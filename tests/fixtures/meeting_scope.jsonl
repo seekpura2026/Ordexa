@@ -1,0 +1,34 @@
+{"kind":"exclusion","heading":"prd#1.1","reason":"Background, not a requirement"}
+{"kind":"exclusion","heading":"prd#1.2","reason":"Role definitions; the rules they imply are R1, R7 and N1"}
+{"kind":"exclusion","heading":"prd#1.5","reason":"Non-goals: visitor booking, calendar sync and billing are out of scope"}
+{"kind":"exclusion","heading":"prd#1.6","reason":"Open questions, tracked as OPEN items on R4/N1 and R9"}
+{"kind":"requirement","as":"r1","source_ids":["R1"],"blocks":["prd#1.3.1@9dc7bee2"],"priority":"MUST","statement":"Admins create, edit and disable rooms; name unique per office, capacity 1-50, equipment multi-select"}
+{"kind":"requirement","as":"r2","source_ids":["R2"],"blocks":["prd#1.3.1@3577ddfc"],"priority":"MUST","statement":"Disabled rooms take no new bookings; future bookings stay and are marked"}
+{"kind":"requirement","as":"r3","source_ids":["R3"],"blocks":["prd#1.3.1@93e3275f"],"priority":"SHOULD","statement":"Filter rooms by office, minimum capacity and equipment"}
+{"kind":"requirement","as":"r4","source_ids":["R4"],"blocks":["prd#1.3.2@2dd1bd53"],"priority":"MUST","statement":"Book a slot: 15-minute grid, 15 min to 4 h, next 30 days, workdays 08:00-20:00"}
+{"kind":"requirement","as":"r5","source_ids":["R5"],"blocks":["prd#1.3.2@3db8bf3a"],"priority":"MUST","risk":"high","statement":"No overlapping bookings per room (touching edges allowed), also under concurrency"}
+{"kind":"requirement","as":"r6","source_ids":["R6"],"blocks":["prd#1.3.2@c5e8619a"],"priority":"MUST","statement":"An employee holds at most one booking at any moment"}
+{"kind":"requirement","as":"r7","source_ids":["R7"],"blocks":["prd#1.3.2@0470e975"],"priority":"MUST","statement":"Employees cancel own future bookings; admins cancel any unfinished booking with a reason"}
+{"kind":"requirement","as":"r8","source_ids":["R8"],"blocks":["prd#1.3.2@3106b1ed"],"priority":"MUST","statement":"Email on booking and admin cancel via company SMTP; failures logged and retryable"}
+{"kind":"requirement","as":"r9","source_ids":["R9"],"blocks":["prd#1.3.2@33a56fbe"],"priority":"SHOULD","statement":"Auto-release 15 minutes after start without check-in, and notify"}
+{"kind":"requirement","as":"r10","source_ids":["R10"],"blocks":["prd#1.3.3@5a017015"],"priority":"MUST","statement":"Room day timeline shows occupied slots only, no names or topics"}
+{"kind":"requirement","as":"r11","source_ids":["R11"],"blocks":["prd#1.3.3@627b2488"],"priority":"MUST","statement":"Employees list their own future and past bookings"}
+{"kind":"requirement","as":"r12","source_ids":["R12"],"blocks":["prd#1.3.3@637e2e44"],"priority":"COULD","statement":"Monthly room utilisation CSV per office"}
+{"kind":"requirement","as":"n1","source_ids":["N1"],"blocks":["prd#1.4@c76cffb3"],"priority":"MUST","statement":"All endpoints need login; employees act only on their own bookings (server side)"}
+{"kind":"requirement","as":"n2","source_ids":["N2"],"blocks":["prd#1.4@b6a385fe"],"priority":"MUST","statement":"P95 booking endpoint under 500 ms at 20 rooms and 500 employees"}
+{"kind":"requirement","as":"n3","source_ids":["N3"],"blocks":["prd#1.4@0fabeb37"],"priority":"SHOULD","statement":"Desktop and mobile browsers; basic WCAG 2.1 AA"}
+{"kind":"scenario","as":"s1","requirement":"@r1","title":"Admin creates a room; duplicate name in the same office is rejected"}
+{"kind":"scenario","as":"s2","requirement":"@r2","title":"Booking a disabled room is rejected","negative":true}
+{"kind":"scenario","as":"s4","requirement":"@r4","title":"Slot outside the grid or hours is rejected","negative":true}
+{"kind":"scenario","as":"s5","requirement":"@r5","title":"Overlapping booking is rejected; touching edges accepted","negative":true,"layer":"integration"}
+{"kind":"scenario","as":"s6","requirement":"@r6","title":"Second simultaneous booking by one employee is rejected","negative":true}
+{"kind":"scenario","as":"s7","requirement":"@r7","title":"Admin cancel without reason is rejected","negative":true}
+{"kind":"scenario","as":"s8","requirement":"@r8","title":"SMTP failure keeps the booking and queues a retry","env":"fake"}
+{"kind":"scenario","as":"s10","requirement":"@r10","title":"Timeline hides other people's names"}
+{"kind":"scenario","as":"s11","requirement":"@r11","title":"Own booking list splits future and past"}
+{"kind":"scenario","as":"sn1","requirement":"@n1","title":"Employee cannot cancel another employee's booking","negative":true,"layer":"integration"}
+{"kind":"scenario","as":"sn2","requirement":"@n2","title":"P95 of booking endpoint under 500 ms","layer":"integration"}
+{"kind":"open","as":"q1","on":["@n1","@r4"],"text":"SSO: company OIDC now, or username/password first?"}
+{"kind":"open","as":"q2","on":["@r9"],"blocking":false,"text":"Is the auto-release grace period configurable by admins?"}
+{"kind":"assumption","covers":"@q1","text":"Start with username/password behind an auth interface; OIDC becomes a later requirement"}
+{"kind":"external","for":["@r8"],"text":"Company SMTP service"}
