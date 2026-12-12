@@ -34,3 +34,20 @@ def record_scope(ctx, verdict, channel, quote):
     Ledger(ctx.ledger.entries + [review]).save(ctx.root)
     paths.write_text(ctx.root, plan.SCOPE, plan.render_scope(coord.Context(ctx.root))[0])
     return review["id"]
+
+
+SOURCES = {"self": "self", "fresh-session": "fresh-session (self-reported)"}
+
+
+def record_task(ctx, ident, verdict, channel, by, quote):
+    """Append a task Review (D-13): verdict, channel, source label, quote; bound to HEAD and the ledger."""
+    if ctx.ledger.get("task", ident) is None:
+        raise OrdexaError("E01", ident, "no task " + ident)
+    if not quote.strip():
+        raise OrdexaError("I02", "--quote", "the reviewer's exact words are required")
+    review = {"id": ctx.ledger.next_id("review", set()), "scope": "task", "task": ident, "verdict": verdict,
+              "channel": channel, "by": by, "source": SOURCES[by], "verified": False, "quote": quote,
+              "bound": {"ledger": "sha256:" + ctx.ledger.digest(), "commit": git(ctx.root, "rev-parse", "HEAD")},
+              "_module": (ctx.config.get("modules") or [DEFAULT_MODULE])[0], "_entity": "review", "_loc": "new"}
+    Ledger(ctx.ledger.entries + [review]).save(ctx.root)
+    return review["id"]

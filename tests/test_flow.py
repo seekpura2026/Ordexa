@@ -37,7 +37,7 @@ class FlowTests(ProjectCase):
         self.ordexa("plan", expect=0)
         out = self.assert_one_action("PLANNED")
         self.assertIn("First ready task: T-0001", out)
-        self.assertIn("arrives in P1b", out)
+        self.assertIn("Building needs git", out)
 
     def test_D13_review_scope_recorded_not_verified(self):
         self.meeting_scoped()
@@ -117,7 +117,7 @@ class FlowTests(ProjectCase):
                   {"kind": "task", "outcome": "limits", "scenarios": ["SC-0002"], "write_scope": ["src/limit.py"]}])
         self.ordexa("plan", expect=0)
         card = (self.root / "plan" / "tasks" / "T-0001.md").read_text("utf-8")
-        self.assertIn("状态: 阻塞: Q-0001 is open and has no confirmed assumption", card)
+        self.assertIn("状态: 阻塞: Q-0001 未关闭，且没有已确认的假设", card)
         self.assertIn("状态: 待办", (self.root / "plan" / "tasks" / "T-0002.md").read_text("utf-8"))
         self.assertIn("O04 .ordexa/ledger/project/task.jsonl:1 - T-0001 is BLOCKED", self.ordexa("verify")[1])
         self.add([{"kind": "assumption", "covers": "Q-0001", "text": "no sync in v1"}])
@@ -213,20 +213,29 @@ class FlowTests(ProjectCase):
         self.assertIn(".ordexa/lock exists", out)
 
     def test_doctor_basic(self):
-        self.ordexa("init", expect=0)
-        code, out = self.ordexa("doctor", expect=0)
-        for word in ("python  3.", "git     ", "ordexa  0.1.0", "profile DELIVERY", "compatible"):
+        self.ordexa("init", "--python", sys.executable, expect=0)
+        code, out = self.ordexa("doctor")
+        for word in ("python  3.", "git     ", "ordexa  0.1.0", "profile DELIVERY", "compatible", "canary  "):
             self.assertIn(word, out)
+        has_pytest = subprocess.run([sys.executable, "-c", "import pytest"], capture_output=True).returncode == 0
+        self.assertEqual(code, 0 if has_pytest else 1, out)
 
     def test_help_every_code_and_topic(self):
         catalogue = json.loads((REPO / "rules.json").read_text("utf-8"))["rules"]
         for rule in catalogue:
             code, out = self.ordexa("help", rule["id"], expect=0)
             self.assertIn(rule["id"], out)
-        for topic in ("start", "intake", "ledger", "references", "scope", "open", "plan", "verify"):
+        for topic in ("start", "intake", "ledger", "references", "scope", "open", "plan", "verify", "build",
+                      "tokens", "failures", "evidence"):
             self.ordexa("help", topic, expect=0)
         code, out = self.ordexa("help", "nonsense", expect=1)
         self.assertIn("I02", out)
+
+    def test_rules_name_existing_tests(self):
+        source = "".join(p.read_text("utf-8") for p in (REPO / "tests").glob("test_*.py"))
+        for rule in json.loads((REPO / "rules.json").read_text("utf-8"))["rules"]:
+            for name in rule.get("tests", []):
+                self.assertIn("def {}(".format(name), source, rule["id"])
 
     def test_rules_json_is_built_from_catalogue(self):
         done = subprocess.run([sys.executable, "-I", str(REPO / "tools" / "build_rules.py"), "--check"],

@@ -7,6 +7,7 @@ from ordexa import intake, plan, verify
 from ordexa.ledger import Ledger, as_list
 from ordexa.project import load_config
 from ordexa.util import paths
+from ordexa.words import WORDS
 
 BATCH = "ordexa.batch.jsonl"
 
@@ -56,8 +57,9 @@ def affecting(ledger, task):
     return items + [a for a in ledger.of("assumption") if asked & set(as_list(a.get("covers")))]
 
 
-def blockers(ledger, task):
-    """Why a task is BLOCKED (D-07, PLAN 5.5); an empty list means it is not blocked."""
+def blockers(ledger, task, w=None):
+    """Why a task is BLOCKED (D-07, PLAN 5.5), worded by ``w``; an empty list means it is not blocked."""
+    w = w or WORDS["en"]
     reqs = task_requirements(ledger, task)
     confirmed, flipped = confirmed_assumptions(ledger), overturned(ledger)
     closers = verify.closing_decisions(ledger)
@@ -68,34 +70,34 @@ def blockers(ledger, task):
         cover = [a for a in ledger.of("assumption")
                  if item["id"] in as_list(a.get("covers")) and a["id"] in confirmed and a["id"] not in flipped]
         if not cover:
-            reasons.append("{} is open and has no confirmed assumption".format(item["id"]))
+            reasons.append(w["r_open"].format(item["id"]))
     for item in ledger.of("reference"):
         if item.get("blocking") and item.get("status") == "MISSING" and reqs & ledger.targets(item.get("on")):
-            reasons.append("{} points to missing content: {}".format(item["id"], item["target"]))
+            reasons.append(w["r_ref"].format(item["id"], item["target"]))
     for aid, decision in sorted(flipped.items()):
         assumption = ledger.get("assumption", aid) or {}
         questions = [ledger.get("open", q) or {} for q in as_list(assumption.get("covers"))]
         hit = any(reqs & ledger.targets(q.get("on")) for q in questions)
         if hit and decision["id"] not in task.get("replanned_for", []):
-            reasons.append("{} was overturned by {}; replan the task and list {} in replanned_for".format(
-                aid, decision["id"], decision["id"]))
+            reasons.append(w["r_flip"].format(aid, decision["id"], decision["id"]))
     return reasons
 
 
-def task_statuses(ledger):
+def task_statuses(ledger, w=None):
     """Map task ID -> (TODO | BLOCKED | WAITING, reason). WAITING: a dependency is blocked, maybe transitively."""
+    w = w or WORDS["en"]
     tasks = {task["id"]: task for task in ledger.of("task")}
     result = {}
 
     def status(ident, trail):
         if ident in result:
             return result[ident]
-        reasons = blockers(ledger, tasks[ident])
+        reasons = blockers(ledger, tasks[ident], w)
         result[ident] = ("BLOCKED", "; ".join(reasons)) if reasons else ("TODO", "")
         if not reasons:
             for dep in tasks[ident].get("depends_on", []):
                 if dep in tasks and dep not in trail and status(dep, trail | {dep})[0] != "TODO":
-                    result[ident] = ("WAITING", "depends on {} ({})".format(dep, result[dep][0]))
+                    result[ident] = ("WAITING", w["r_wait"].format(dep, w["short"][result[dep][0]]))
                     break
         return result[ident]
 
@@ -132,7 +134,7 @@ def state(ctx):
     return "INTAKE"
 
 
-def _action(current, do, write, then, topic, details=()):
+def action(current, do, write, then, topic, details=()):
     lines = ["State: {} (profile DELIVERY)".format(current), "Do:    " + do]
     lines += ["       " + line for line in details]
     lines += ["Write: " + write, "Then:  " + then, "Help:  ordexa help " + topic]
@@ -147,20 +149,20 @@ def next_action(ctx):
     drift = intake.source_drift(ctx.root, ctx.sources)
     if drift:
         source = next(s for s in ctx.sources if s["path"] == drift[0][0])
-        return _action(current, "Source {} {}; register it again.".format(*drift[0]), "nothing",
+        return action(current, "Source {} {}; register it again.".format(*drift[0]), "nothing",
                        "ordexa intake add {} --kind {}".format(source["path"], source["kind"]), "intake")
     broken = verify.run(ctx.ledger, ctx.sources, verify.INTEGRITY)
     if broken:
         first = broken[0]
         detail = "{} {} {}".format(first.code, first.location, first.message)
-        return _action(current, "Fix {} ledger error(s), starting with:".format(len(broken)),
+        return action(current, "Fix {} ledger error(s), starting with:".format(len(broken)),
                        batch + " with \"id\" updates", add + ", then ordexa verify", first.code, [detail])
     if current == "INTAKE" and not ctx.sources:
-        return _action(current, "Register the requirements source (PRD).", "nothing",
+        return action(current, "Register the requirements source (PRD).", "nothing",
                        "ordexa intake add <path> --kind prd", "intake")
     review = latest_scope_review(ctx, plan.render_scope(ctx)[1]) if current == "SCOPE_PENDING" else None
     if review and review.get("verdict") == "rejected":
-        return _action(current, "The owner rejected the scope. Revise the ledger to answer:", batch,
+        return action(current, "The owner rejected the scope. Revise the ledger to answer:", batch,
                        add + ", then ordexa plan --scope", "scope", ["\"{}\"".format(review.get("quote", ""))])
     if current in ("INTAKE", "SCOPE_PENDING"):
         open_rules = verify.run(ctx.ledger, ctx.sources, ("E05", "E06"))
@@ -172,29 +174,24 @@ def next_action(ctx):
                        "exclusions."]
             if any(intake.POINTER.search(b["text"]) for s in ctx.sources for b in s["blocks"]):
                 details.append("Some blocks point outside the sources (见第…节, 详见…): see ordexa help references")
-            return _action(current, "Cover the source: {} block(s) unreferenced, {} MUST without scenario.".format(
+            return action(current, "Cover the source: {} block(s) unreferenced, {} MUST without scenario.".format(
                 blocks, musts), batch, add, "ledger", details)
     if current == "INTAKE":
-        return _action(current, "Generate the scope page for the owner.", "nothing (the tool writes plan/SCOPE.md)",
+        return action(current, "Generate the scope page for the owner.", "nothing (the tool writes plan/SCOPE.md)",
                        "ordexa plan --scope", "scope")
     if current == "SCOPE_PENDING":
-        return _action(current, "Show plan/SCOPE.md to the owner; ask them to confirm or reject it.", "nothing",
+        return action(current, "Show plan/SCOPE.md to the owner; ask them to confirm or reject it.", "nothing",
                        "ordexa review scope --verdict confirmed|rejected --channel chat --quote \"<their words>\"",
                        "scope", ["Record their words verbatim; do not paraphrase."])
     if current == "SCOPED":
         unassigned = verify.run(ctx.ledger, ctx.sources, ("E04",))
         if not ctx.ledger.of("task") or unassigned:
             count = len(unassigned) if ctx.ledger.of("task") else len(ctx.ledger.of("scenario"))
-            return _action(current, "Group scenarios into tasks ({} not in exactly one task).".format(count), batch,
+            return action(current, "Group scenarios into tasks ({} not in exactly one task).".format(count), batch,
                            add + ", then ordexa plan", "plan",
                            ["Task fields: outcome, scenarios, write_scope, depends_on (see help)."])
-        return _action(current, "Build the task plan and task cards.", "nothing (the tool writes plan/tasks/)",
+        return action(current, "Build the task plan and task cards.", "nothing (the tool writes plan/tasks/)",
                        "ordexa plan", "plan")
-    tasks = plan.topo_order(ctx.ledger)
-    statuses = task_statuses(ctx.ledger)
-    ready = [t for t in tasks if statuses[t["id"]][0] == "TODO" and not t.get("depends_on")]
-    first = "First ready task: {} (plan/tasks/{}.md)".format(ready[0]["id"], ready[0]["id"]) if ready else \
-        "No task is ready: answer the OPEN items or propose assumptions (ordexa verify lists O04)."
-    return _action(current, "Planning is complete: {} task(s), {}.".format(len(tasks), summary(ctx.ledger)), "nothing",
-                   "ordexa plan --check (keeps the views current)", "plan",
-                   [first, "Building (begin, run, submit, close) arrives in P1b; it is not in this version."])
+    from ordexa import build
+
+    return build.next_action(ctx)

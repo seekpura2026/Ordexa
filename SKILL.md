@@ -10,8 +10,8 @@ description: >-
 # Ordexa
 
 Ordexa is a coordinator for "requirement -> scenario -> task -> evidence".
-You write meaning into a ledger; the `ordexa` tool decides the next step, writes the views,
-and (from P1b on) runs the tests and records evidence.
+You write meaning into a ledger and the code; the `ordexa` tool decides the next step, writes the
+views, runs the tests itself and records evidence. L0 and L1 are self-verified（自验证）.
 
 Run it as `python3 -I <this skill>/bin/ordexa <command>` from inside the project.
 Below, `ordexa` means that command.
@@ -43,10 +43,11 @@ The usual path in this version:
 3. `ordexa plan --scope` writes `plan/SCOPE.md`. Show it to the owner and record their verdict:
    `ordexa review scope --verdict confirmed|rejected --channel chat --quote "<their words>"`.
 4. Write tasks, `ordexa add --from ...`, then `ordexa plan`. Check with `ordexa plan --check`.
-
-Building (`begin`, `run`, `submit`, `close`) arrives in P1b; `ordexa next` says so when you get there.
+5. Build one task at a time: add given/when/then, `ordexa begin <T>`, commit failing tests named
+   `test_…__SC_0001`, `ordexa run red`, commit the code, `ordexa run green`, `ordexa submit <T>`,
+   a review for high-risk tasks, `ordexa close <T>`. Never run pytest yourself to decide anything.
 
 ## Help
 
 `ordexa help` lists topics and codes. Topics: `start`, `intake`, `ledger`, `references`, `scope`,
-`open`, `plan`, `verify`. `ordexa doctor` checks Python, git, the Ordexa version and the project lock.
+`open`, `plan`, `verify`, `build`, `tokens`, `failures`, `evidence`. `ordexa doctor` checks Python, git, the Ordexa version and the project lock.

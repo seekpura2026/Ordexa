@@ -11,7 +11,7 @@ one task (E04); dependencies must not form a cycle (E03).
 - `outcome`: what works when the task is done, in user terms.
 - `write_scope`: project-relative paths the task may change (no `..`).
 - `test_support`: fixtures and helpers the task's tests may add.
-- `risk: high` marks tasks that need their own review (P1b).
+- `risk: high` marks tasks that need an approving review before close (E16).
 
 `ordexa plan` checks E01-E06 and E15, then writes `plan/SCOPE.md` and one card per task,
 `plan/tasks/T-xxxx.md`, in dependency order. A card shows status (TODO or BLOCKED and why),
@@ -23,5 +23,4 @@ dependency is blocked); the first ready task named by `ordexa next` is TODO with
 config or a source changed since the last plan, or a view was edited by hand. Fix by running
 `ordexa plan` again (or `ordexa intake add` first for a changed source).
 
-When the project is PLANNED, `ordexa next` names the first ready task. Building it
-(`begin`, `run`, `submit`, `close`) arrives in P1b.
+When the project is PLANNED, `ordexa next` names the first ready task; see `ordexa help build`.

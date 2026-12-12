@@ -1,0 +1,191 @@
+"""Evidence in git (D-09): run records as blobs under ``refs/ordexa/runs/<task>/<seq>``.
+
+Nothing is written to the working tree. Records are JSON objects written by the tool only;
+task status is derived from them. Also: clean checkouts for L1 via ``git archive`` and
+``tarfile``, and git blob hashes computed in Python to check the checkout against the tree.
+"""
+import hashlib
+import io
+import json
+import os
+import subprocess
+import tarfile
+import time
+
+from ordexa import VERSION
+from ordexa.errors import OrdexaError
+from ordexa.project import canonical
+
+RUNS = "refs/ordexa/runs/"
+CANARY = "refs/ordexa/canary"
+
+
+def git(root, args, data=None, check=True):
+    """Run git with list arguments; return stdout bytes. Raises S01 when git fails and ``check`` is set."""
+    try:
+        done = subprocess.run(["git"] + list(args), cwd=str(root), input=data, capture_output=True, timeout=300)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise OrdexaError("S01", "git", "git is not available: {}".format(exc))
+    if check and done.returncode != 0:
+        message = done.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise OrdexaError("S01", "git " + args[0], message[-1] if message else "git failed")
+    return done.stdout if done.returncode == 0 else None
+
+
+def text(root, args):
+    """git output as stripped text, or None on failure."""
+    out = git(root, args, check=False)
+    return out.decode("utf-8", "replace").strip() if out is not None else None
+
+
+def is_repo(root):
+    """True when ``root`` is the top of a git work tree with at least one commit.
+
+    A project nested inside another repository is not treated as a repository: evidence and
+    cleanliness would otherwise bind to the outer repository.
+    """
+    top = text(root, ["rev-parse", "--show-toplevel"])
+    if not top or os.path.realpath(top) != os.path.realpath(str(root)):
+        return False
+    return text(root, ["rev-parse", "--verify", "HEAD"]) is not None
+
+
+def head(root):
+    """Commit ID of HEAD."""
+    return text(root, ["rev-parse", "HEAD"])
+
+
+def tree_of(root, commit):
+    """Tree ID of a commit."""
+    return text(root, ["rev-parse", commit + "^{tree}"])
+
+
+def dirty(root, ignored=(".ordexa/", "plan/")):
+    """Changed or untracked paths, ignoring the tool-owned folders (ledger and views are not evidence)."""
+    out = git(root, ["status", "--porcelain", "-z", "--untracked-files=all"]).decode("utf-8", "replace")
+    found = []
+    for item in out.split("\0"):
+        path = item[3:]
+        if item and not any(path.startswith(prefix) for prefix in ignored):
+            found.append(path)
+    return found
+
+
+def changed_files(root, old, new):
+    """Paths that differ between two commits (renames as delete + add)."""
+    out = git(root, ["diff", "--name-only", "--no-renames", "-z", old, new]).decode("utf-8", "replace")
+    return [path for path in out.split("\0") if path]
+
+
+def read_runs(root):
+    """Map task ID -> list of run records in sequence order."""
+    out = text(root, ["for-each-ref", "--format=%(refname) %(objectname)", RUNS]) or ""
+    runs = {}
+    for line in sorted(out.splitlines()):
+        name, obj = line.split(" ", 1)
+        task = name[len(RUNS):].split("/")[0]
+        record = json.loads(git(root, ["cat-file", "blob", obj]).decode("utf-8"))
+        record["_ref"] = name
+        runs.setdefault(task, []).append(record)
+    return runs
+
+
+def write_run(root, task, record):
+    """Store a run record as a blob and point the next ``refs/ordexa/runs/<task>/<seq>`` at it."""
+    seq = len(read_runs(root).get(task, [])) + 1
+    record = dict(record, task=task, seq=seq, runner="ordexa " + VERSION, time=int(time.time()))
+    obj = git(root, ["hash-object", "-w", "--stdin"], canonical(record).encode("utf-8")).decode().strip()
+    git(root, ["update-ref", "{}{}/{:04d}".format(RUNS, task, seq), obj])
+    return record
+
+
+def read_canary(root):
+    """The recorded canary result, or None."""
+    obj = text(root, ["rev-parse", "--verify", "--quiet", CANARY])
+    return json.loads(git(root, ["cat-file", "blob", obj]).decode("utf-8")) if obj else None
+
+
+def write_canary(root, record):
+    """Record the canary result under ``refs/ordexa/canary``."""
+    obj = git(root, ["hash-object", "-w", "--stdin"], canonical(record).encode("utf-8")).decode().strip()
+    git(root, ["update-ref", CANARY, obj])
+
+
+def blob_hash(data):
+    """git's blob ID of some bytes."""
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def extract(root, commit, target):
+    """Extract ``git archive <commit>`` into ``target`` with tarfile; refuse unsafe members."""
+    data = git(root, ["archive", "--format=tar", commit])
+    base = os.path.realpath(str(target))
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        for member in archive.getmembers():
+            path = os.path.realpath(os.path.join(base, member.name))
+            if not (path == base or path.startswith(base + os.sep)) or member.islnk() or member.isdev():
+                raise OrdexaError("E11", member.name, "unsafe member in the archive")
+            if member.issym():
+                link = os.path.realpath(os.path.join(os.path.dirname(path), member.linkname))
+                if not link.startswith(base + os.sep):
+                    raise OrdexaError("E11", member.name, "symlink points outside the checkout")
+        archive.extractall(base)
+
+
+def tree_mismatches(root, commit, target):
+    """Paths where the extracted checkout differs from the commit's blobs (missing, extra or changed)."""
+    out = git(root, ["ls-tree", "-r", "-z", commit]).decode("utf-8", "replace")
+    expected = {}
+    for item in out.split("\0"):
+        if item:
+            meta, path = item.split("\t", 1)
+            mode, kind, obj = meta.split()
+            if kind == "blob":
+                expected[path] = (mode, obj)
+    found = set()
+    for folder, _dirs, files in os.walk(str(target)):
+        for name in files:
+            full = os.path.join(folder, name)
+            found.add(os.path.relpath(full, str(target)).replace(os.sep, "/"))
+    problems = sorted(found - set(expected)) + sorted(set(expected) - found)
+    for path in sorted(found & set(expected)):
+        full = os.path.join(str(target), *path.split("/"))
+        if os.path.islink(full):
+            data = os.readlink(full).encode("utf-8")
+        else:
+            with open(full, "rb") as handle:
+                data = handle.read()
+        if blob_hash(data) != expected[path][1]:
+            problems.append(path)
+    return problems
+
+
+def remotes(root):
+    """Names of the configured git remotes."""
+    return (text(root, ["remote"]) or "").split()
+
+
+def refspecs_missing(root, remote):
+    """True when the remote lacks fetch or push refspecs for refs/ordexa/*."""
+    fetch = text(root, ["config", "--get-all", "remote.{}.fetch".format(remote)]) or ""
+    push = text(root, ["config", "--get-all", "remote.{}.push".format(remote)]) or ""
+    return "refs/ordexa/" not in fetch or "refs/ordexa/" not in push
+
+
+def add_refspecs(root):
+    """Add fetch and push refspecs for refs/ordexa/* to every remote that lacks them.
+
+    A remote without push refspecs pushes the current branch by default; once a push refspec
+    exists that default is gone, so ``HEAD`` is added first to keep plain ``git push`` working.
+    """
+    for remote in remotes(root):
+        if not refspecs_missing(root, remote):
+            continue
+        key = "remote.{}.".format(remote)
+        if "refs/ordexa/" not in (text(root, ["config", "--get-all", key + "fetch"]) or ""):
+            git(root, ["config", "--add", key + "fetch", "+refs/ordexa/*:refs/ordexa/*"])
+        pushes = text(root, ["config", "--get-all", key + "push"]) or ""
+        if "refs/ordexa/" not in pushes:
+            if not pushes:
+                git(root, ["config", "--add", key + "push", "HEAD"])
+            git(root, ["config", "--add", key + "push", "refs/ordexa/*:refs/ordexa/*"])

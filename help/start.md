@@ -18,7 +18,8 @@ You write meaning (the ledger); the tool decides the next step and writes the vi
 | INTAKE | sources registered; ledger being written | `ordexa plan --scope` |
 | SCOPE_PENDING | `plan/SCOPE.md` is current; owner has not confirmed it | `ordexa review scope` |
 | SCOPED | owner confirmed this exact scope page | `ordexa plan` |
-| PLANNED | task DAG and task cards are current | building (P1b) |
+| PLANNED | task DAG and task cards are current | `ordexa begin <T>` |
+| BUILDING | tasks are being built (`ordexa help build`) | every task DONE@L1（自验证） |
 
 Any change that alters the scope page (requirements, exclusions, OPEN items, assumptions,
 external items, sources) sends the project back to INTAKE and needs a new confirmation.
@@ -26,8 +27,8 @@ external items, sources) sends the project back to INTAKE and needs a new confir
 ## Commands in this version
 
 `init [--lang zh|en]`, `intake add|blocks`, `add --from|--list`, `plan [--scope|--check]`,
-`review scope`, `next`, `verify [--quick] [--all]`, `help <code|topic>`, `doctor`.
-`begin`, `run`, `submit` and `close` arrive in P1b.
+`review scope|task`, `next`, `verify [--quick] [--all]`, `help <code|topic>`, `doctor`,
+`begin <T>`, `run red|green|refactor`, `submit <T>`, `close <T>`.
 
 ## Errors
 
@@ -36,4 +37,5 @@ Read that help page; do not read the tool's source.
 
 ## Topics
 
-`intake`, `ledger`, `references`, `scope`, `open`, `plan`, `verify`.
+`intake`, `ledger`, `references`, `scope`, `open`, `plan`, `verify`, `build`, `tokens`,
+`failures`, `evidence`.

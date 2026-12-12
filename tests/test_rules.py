@@ -100,7 +100,7 @@ class RuleTests(ProjectCase):
         self.assertNotIn("E05 ", out)
         self.ordexa("plan", "--scope", expect=0)
         scope = (self.root / "plan" / "SCOPE.md").read_text("utf-8")
-        self.assertIn("覆盖：共 21 个块，15 个被需求引用，6 个排除，0 个未覆盖。", scope)
+        self.assertIn("覆盖：共 21 个块，15 个被需求或外部引用引用，6 个排除，0 个未覆盖。", scope)
 
     def test_E06_negative(self):
         self.small_covered()

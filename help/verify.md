@@ -18,7 +18,10 @@ Exit code 1 means at least one blocking finding.
 | E14 | plan views match their recomputation; sources match intake |
 | E15 | a closed OPEN has a closing decision |
 
-E07-E13 and E16 are listed by `ordexa help` and arrive with building in P1b.
+Building rules, checked by `begin`, `run`, `submit` and `close` (see `ordexa help build`):
+E07 inventory, E08 RED only tests/config, E09 RED failure class, E10 GREEN only src in scope,
+E11 L1 reproduction, E12 clean tree, E13 version range, E16 level and reviews at close,
+E23 regression at close.
 
 ## Observations (not blocking)
 
@@ -31,4 +34,5 @@ Reviewers go through observations; they never stop a command.
 
 I01 invalid JSON line; I02 invalid field or value; I03 invalid command line;
 P01 path outside the project or through a symlink; S01 command not available in this state;
-S02 project lock held (`.ordexa/lock`).
+S02 project lock held (`.ordexa/lock`); S03 GREEN/REFACTOR tests failed; D01 runner canary failed;
+D02 pytest could not run. O07: a test carries a token that is not in the ledger.

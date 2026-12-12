@@ -32,6 +32,9 @@ def check_e01(ledger, sources):
                 if not ok:
                     target = ftype.split(":")[-1] if ":" in ftype else ftype.rstrip("s")
                     message = "{} {}.{} refers to unknown {} {}".format(entry.get("id"), kind, field, target, ref)
+                    if ledger.by_id.get(ref, {}).get("withdrawn"):
+                        message = "{} {}.{} refers to withdrawn {}; withdraw {} too or move it to another {}".format(
+                            entry.get("id"), kind, field, ref, entry.get("id"), target)
                     found.append(location_finding("E01", entry, message))
     return found
 
@@ -88,7 +91,8 @@ def check_e04(ledger, _sources):
 
 def coverage(ledger, sources):
     """Split current blocks into (referenced IDs, excluded IDs, uncovered (block, source) pairs)."""
-    referenced = {ref for req in ledger.of("requirement") for ref in req.get("blocks", [])}
+    referenced = {ref for kind in ("requirement", "reference") for item in ledger.of(kind)
+                  for ref in item.get("blocks", [])}
     index = intake.heading_index(sources)
     heads = [index[x["heading"]] for x in ledger.of("exclusion") if x.get("heading") in index]
     single = {x["block"] for x in ledger.of("exclusion") if x.get("block")}

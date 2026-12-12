@@ -130,7 +130,8 @@
    "positive_example": "每条 MUST 都有至少一个占位",
    "tests": [
     "test_E06_negative",
-    "test_E06_positive"
+    "test_E06_positive",
+    "test_T18_must_scenario_removed"
    ],
    "zh": {
     "title": "MUST 需求没有场景占位",
@@ -144,14 +145,18 @@
    "id": "E07",
    "level": "block",
    "phase": "P1",
-   "status": "planned (P1b)",
+   "status": "active",
    "title": "Executed set differs from inventory",
    "check": "Run executes exactly the task's scenario tokens.",
    "fix": "Add missing tests or tokens, remove skip/xfail, remove duplicate tokens.",
    "help": "",
    "negative_example": "某场景的测试被 skip",
    "positive_example": "每个令牌恰好一个测试且都执行了",
-   "tests": [],
+   "tests": [
+    "test_T05_token_removed_from_test_name",
+    "test_T06_skip_or_xfail_on_scenario_test",
+    "test_D05_marker_token_and_unknown_token"
+   ],
    "zh": {
     "title": "执行集合与清册不符",
     "check": "run 时实际执行的测试集合必须与本任务场景令牌精确对应（不许缺、跳过、重复、意外）；收集期错误先做失败分类",
@@ -164,14 +169,17 @@
    "id": "E08",
    "level": "block",
    "phase": "P1",
-   "status": "planned (P1b)",
+   "status": "active",
    "title": "RED commit contains src",
    "check": "RED commits contain only test, test-support or config files.",
    "fix": "Move source changes to the GREEN commit.",
    "help": "",
    "negative_example": "RED 提交改了 src/",
    "positive_example": "RED 只改测试",
-   "tests": [],
+   "tests": [
+    "test_E08_red_commit_with_src",
+    "test_D05_full_loop_two_tasks"
+   ],
    "zh": {
     "title": "RED 提交含 src",
     "check": "RED 提交只能包含 test、test-support、config 类文件",
@@ -184,14 +192,18 @@
    "id": "E09",
    "level": "block",
    "phase": "P1",
-   "status": "planned (P1b)",
+   "status": "active",
    "title": "RED failure class not accepted",
    "check": "RED accepts only ASSERTION or NOT_IMPLEMENTED failures.",
    "fix": "Make the test fail on its target assertion; fix out-of-scope dependencies first.",
    "help": "",
    "negative_example": "RED 因范围外依赖缺失而失败",
    "positive_example": "RED 因断言失败",
-   "tests": [],
+   "tests": [
+    "test_D05_missing_dependency_red_rejected",
+    "test_D05_red_passing_test_rejected",
+    "test_D05_red_assertion_failure_accepted"
+   ],
    "zh": {
     "title": "RED 的失败类别不被接受",
     "check": "RED 只接受 ASSERTION 或 NOT_IMPLEMENTED（写范围内模块缺失 / 未实现，含由此导致的收集期错误）",
@@ -204,14 +216,19 @@
    "id": "E10",
    "level": "block",
    "phase": "P1",
-   "status": "planned (P1b)",
+   "status": "active",
    "title": "GREEN/REFACTOR changed files outside src or write scope",
    "check": "GREEN and REFACTOR commits change only src inside the task's write scope.",
    "fix": "Move test/config changes back to RED; widening the write scope needs a new plan.",
    "help": "",
    "negative_example": "GREEN 新增 conftest 钩子",
    "positive_example": "GREEN 只改写范围内源码",
-   "tests": [],
+   "tests": [
+    "test_T04_green_modifies_a_test_file",
+    "test_T15_green_writes_outside_write_scope",
+    "test_T22_green_adds_conftest_hook",
+    "test_D05_full_loop_two_tasks"
+   ],
    "zh": {
     "title": "GREEN / REFACTOR 改了 src 以外的文件或越出写范围",
     "check": "GREEN / REFACTOR 提交只能改任务写范围内的 src",
@@ -224,14 +241,17 @@
    "id": "E11",
    "level": "block",
    "phase": "P1",
-   "status": "planned (P1b)",
+   "status": "active",
    "title": "L1 reproduction failed",
    "check": "A clean checkout of the commit reproduces the same results.",
    "fix": "Find the difference locally (uncommitted changes, environment, flaky test), then submit again.",
    "help": "",
    "negative_example": "复跑有场景失败",
    "positive_example": "复跑结果一致",
-   "tests": [],
+   "tests": [
+    "test_T17_l1_checkout_differs_from_tree",
+    "test_D05_full_loop_two_tasks"
+   ],
    "zh": {
     "title": "L1 复现失败",
     "check": "submit 时在干净检出里按提交重跑，结果必须一致；检出文件树哈希不符即复现无效",
@@ -244,14 +264,17 @@
    "id": "E12",
    "level": "block",
    "phase": "P1",
-   "status": "planned (P1b)",
+   "status": "active",
    "title": "Dirty working tree on run/close",
    "check": "The working tree is clean before run and close.",
    "fix": "Commit or discard the changes, then retry.",
    "help": "",
    "negative_example": "有未提交改动时 run",
    "positive_example": "提交后再 run",
-   "tests": [],
+   "tests": [
+    "test_T16_dirty_tree_at_run_or_close",
+    "test_D05_full_loop_two_tasks"
+   ],
    "zh": {
     "title": "工作树不干净时 run / close",
     "check": "run、close 前工作树必须干净（证据存放在 refs/ordexa，不在工作树里）",
@@ -264,14 +287,17 @@
    "id": "E13",
    "level": "block",
    "phase": "P1",
-   "status": "planned (P1b)",
+   "status": "active",
    "title": "Tool version outside the project's compatible range",
    "check": "Writes require an ordexa version inside the range locked in .ordexa/config.json.",
    "fix": "Install a compatible ordexa version (doctor --migrate arrives in P2).",
    "help": "",
    "negative_example": "用不兼容版本写台账",
    "positive_example": "版本在范围内",
-   "tests": [],
+   "tests": [
+    "test_T14_incompatible_version_range_on_writes",
+    "test_D05_full_loop_two_tasks"
+   ],
    "zh": {
     "title": "工具版本不在兼容范围内时写入",
     "check": "写操作要求当前 ordexa 版本满足项目锁定的兼容范围",
@@ -293,7 +319,8 @@
    "positive_example": "plan --check 通过",
    "tests": [
     "test_E14_negative",
-    "test_E14_positive"
+    "test_E14_positive",
+    "test_T13_requirement_changed_without_replan"
    ],
    "zh": {
     "title": "计划视图过期",
@@ -316,7 +343,8 @@
    "positive_example": "有决定条目并注明渠道",
    "tests": [
     "test_E15_negative",
-    "test_E15_positive"
+    "test_E15_positive",
+    "test_T11_open_closed_without_decision"
    ],
    "zh": {
     "title": "关闭 OPEN 没有决定记录",
@@ -330,20 +358,46 @@
    "id": "E16",
    "level": "block",
    "phase": "P1",
-   "status": "planned (P1b)",
+   "status": "active",
    "title": "Close below the profile's level or review",
    "check": "DELIVERY: a task is DONE at L1 or above; scope and high-risk tasks have reviews.",
    "fix": "Submit to get L1; add the missing review as `ordexa next` says.",
    "help": "",
    "negative_example": "没有 L1 就 close",
    "positive_example": "L1 通过、评审齐全",
-   "tests": [],
+   "tests": [
+    "test_E16_high_risk_close_needs_approving_review",
+    "test_D05_full_loop_two_tasks"
+   ],
    "zh": {
     "title": "关闭时等级或评审低于 profile 要求",
     "check": "DELIVERY：任务 DONE 至少 L1；范围确认和高风险任务需要评审记录",
     "negative_example": "没有 L1 就 close",
     "positive_example": "L1 通过、评审齐全",
     "fix": "先 submit 取得 L1；按 next 提示补评审"
+   }
+  },
+  {
+   "id": "E23",
+   "level": "block",
+   "phase": "P1",
+   "status": "active",
+   "title": "Regression at close",
+   "check": "Close reruns the scenarios of every DONE task plus this task; any failure refuses the close.",
+   "fix": "Fix the regression, then run green, submit and close again.",
+   "help": "This keeps earlier DONE tasks honest: a later task may not break them silently.",
+   "negative_example": "本任务的改动让已完成任务的场景测试失败",
+   "positive_example": "所有已完成场景和本任务场景重跑全部通过",
+   "tests": [
+    "test_E23_close_reruns_done_scenarios",
+    "test_D05_full_loop_two_tasks"
+   ],
+   "zh": {
+    "title": "关闭时回归失败",
+    "check": "关闭任务时重跑所有已完成任务的场景（含本任务），任一失败即拒绝关闭",
+    "negative_example": "本任务的改动让已完成任务的场景测试失败",
+    "positive_example": "所有已完成场景和本任务场景重跑全部通过",
+    "fix": "修复回归后重新 run green、submit，再 close"
    }
   },
   {
@@ -401,6 +455,33 @@
    "fix": "Wait for the other command; if none runs, delete .ordexa/lock."
   },
   {
+   "id": "S03",
+   "level": "state",
+   "phase": "P1",
+   "status": "active",
+   "title": "GREEN/REFACTOR tests did not pass",
+   "check": "GREEN/REFACTOR tests did not pass",
+   "fix": "Fix the code inside the write scope, commit, run again."
+  },
+  {
+   "id": "D01",
+   "level": "state",
+   "phase": "P1",
+   "status": "active",
+   "title": "Runner canary failed",
+   "check": "Runner canary failed",
+   "fix": "Point config `python` (ordexa init --python) at an interpreter with pytest; run ordexa doctor."
+  },
+  {
+   "id": "D02",
+   "level": "state",
+   "phase": "P1",
+   "status": "active",
+   "title": "pytest could not run or wrote no report",
+   "check": "pytest could not run or wrote no report",
+   "fix": "Check that `<python> -m pytest --version` works; see `ordexa help failures`."
+  },
+  {
    "id": "O01",
    "level": "observe",
    "phase": "P1",
@@ -453,6 +534,15 @@
    "title": "Task waiting on a blocked dependency",
    "check": "Task waiting on a blocked dependency",
    "fix": "Unblock the dependency named in the message."
+  },
+  {
+   "id": "O07",
+   "level": "observe",
+   "phase": "P1",
+   "status": "active",
+   "title": "Test carries a token that is not in the ledger",
+   "check": "Test carries a token that is not in the ledger",
+   "fix": "Fix the token, or add the scenario; unknown tokens are not run."
   }
  ]
 }

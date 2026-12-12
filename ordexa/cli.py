@@ -8,13 +8,14 @@ import os
 import sys
 from pathlib import Path
 
-from ordexa import VERSION, coord, doctor, help as helppages, intake, plan, review, verify
+from ordexa import VERSION, build, coord, doctor, evidence, help as helppages, intake, plan, review, verify
 from ordexa.errors import OrdexaError
 from ordexa.ledger import apply_batch
-from ordexa.project import DEFAULT_MODULE, WriteLock, compat_range, require_root, rules, save_config
+from ordexa.project import DEFAULT_MODULE, WriteLock, compat_range, compatible, require_root, rules, save_config
 from ordexa.util import paths
 
-COMMANDS = ("init", "intake", "add", "plan", "review", "next", "verify", "help", "doctor")
+COMMANDS = ("init", "intake", "add", "plan", "review", "next", "verify", "help", "doctor",
+            "begin", "run", "submit", "close")
 SHOW_LIMIT = 30
 BATCH_LIMIT = 50
 LIST_KINDS = ("requirement", "scenario", "task", "open", "reference", "external", "assumption", "decision",
@@ -35,6 +36,7 @@ def build_parser():
     init = sub.add_parser("init", help="create .ordexa/ in the current directory")
     init.add_argument("--module", default=DEFAULT_MODULE)
     init.add_argument("--lang", choices=("zh", "en"), default="zh")
+    init.add_argument("--python", default="python3", help="the project's interpreter (runs pytest)")
     take = sub.add_parser("intake", help="register sources and list their blocks")
     take_sub = take.add_subparsers(dest="action", parser_class=Parser)
     take_add = take_sub.add_parser("add")
@@ -52,11 +54,17 @@ def build_parser():
     group = plan_cmd.add_mutually_exclusive_group()
     group.add_argument("--scope", action="store_true")
     group.add_argument("--check", action="store_true")
-    rev = sub.add_parser("review", help="record a review (P1a: scope)")
-    rev.add_argument("target", choices=("scope",))
-    rev.add_argument("--verdict", choices=("confirmed", "rejected"), required=True)
+    rev = sub.add_parser("review", help="record a scope confirmation or a task review")
+    rev.add_argument("target", choices=("scope", "task"))
+    rev.add_argument("task", nargs="?")
+    rev.add_argument("--verdict", choices=("confirmed", "rejected", "approve", "reject"), required=True)
     rev.add_argument("--channel", choices=("chat", "document"), required=True)
+    rev.add_argument("--by", choices=("self", "fresh-session"))
     rev.add_argument("--quote", required=True)
+    for name in ("begin", "submit", "close"):
+        sub.add_parser(name, help="{} a task".format(name)).add_argument("task")
+    run = sub.add_parser("run", help="run the active task's tests")
+    run.add_argument("phase", choices=("red", "green", "refactor"))
     sub.add_parser("next", help="print the one next action")
     ver = sub.add_parser("verify", help="blocking rules and observations")
     ver.add_argument("--quick", action="store_true")
@@ -112,7 +120,8 @@ def cmd_init(args, cwd):
         print("Already initialized: .ordexa/config.json exists.")
     else:
         config = {"schema": "ordexa/config@1", "profile": "DELIVERY", "ordexa": compat_range(),
-                  "modules": [args.module], "lang": args.lang}
+                  "modules": [args.module], "lang": args.lang, "python": args.python,
+                  "classes": build.DEFAULT_CLASSES}
         save_config(cwd, config)
         ignore = paths.contained(cwd, ".gitignore")
         text = paths.read_text(cwd, ".gitignore") if ignore.is_file() else ""
@@ -120,7 +129,10 @@ def cmd_init(args, cwd):
             paths.write_text(cwd, ".gitignore", text + ("" if not text or text.endswith("\n") else "\n")
                              + coord.BATCH + "\n")
         print("Initialized .ordexa/ (profile DELIVERY, ordexa {}).".format(config["ordexa"]["series"]))
-    lines, _ok = doctor.report(cwd)
+    if evidence.text(cwd, ["rev-parse", "--git-dir"]) and evidence.remotes(cwd):
+        evidence.add_refspecs(cwd)
+        print("Added fetch/push refspecs for refs/ordexa/* to: " + ", ".join(evidence.remotes(cwd)))
+    lines, _ok = doctor.report(cwd, canary=False)
     print("\n".join(lines))
     return 0
 
@@ -196,7 +208,8 @@ def cmd_add(args, ctx):
             save_config(ctx.root, ctx.config)
         merged.save(ctx.root)
     names = ["{}{}".format(ident, " (@{})".format(alias) if alias else "") for ident, alias in created]
-    print("Added {}: {}".format(len(created), ", ".join(names) or "-"))
+    if created or not updated:
+        print("Added {}: {}".format(len(created), ", ".join(names) or "-"))
     if updated:
         print("Updated {}: {}".format(len(updated), ", ".join(updated)))
     return 0
@@ -221,9 +234,48 @@ def cmd_plan(args, ctx):
 
 
 def cmd_review(args, ctx):
+    scope_verdicts = ("confirmed", "rejected")
+    if (args.target == "scope") != (args.verdict in scope_verdicts):
+        raise OrdexaError("I03", "--verdict", "scope takes confirmed|rejected; task takes approve|reject")
+    if args.target == "task" and (not args.task or not args.by):
+        raise OrdexaError("I03", "review task", "use: ordexa review task <T> --verdict approve|reject "
+                                                "--channel chat|document --by self|fresh-session --quote \"...\"")
     with WriteLock(ctx.root):
-        ident = review.record_scope(ctx, args.verdict, args.channel, args.quote)
+        if args.target == "scope":
+            ident = review.record_scope(ctx, args.verdict, args.channel, args.quote)
+        else:
+            ident = review.record_task(ctx, args.task, args.verdict, args.channel, args.by, args.quote)
     print("Recorded {} ({}, channel {}: recorded, not verified).".format(ident, args.verdict, args.channel))
+    return 0
+
+
+def print_results(record):
+    """Per-token results of a run record."""
+    for token, result in sorted(record.get("results", {}).items()):
+        detail = " {}".format(result["class"]) if result.get("class") else ""
+        print("  {} {} {}/{} passed{}".format(token, result["outcome"], result["passed"], result["runs"], detail))
+
+
+def cmd_build(args, ctx):
+    with WriteLock(ctx.root):
+        if args.command == "begin":
+            record = build.begin(ctx, args.task)
+            print("{} is ACTIVE; base commit {}.".format(args.task, record["commit"][:12]))
+        elif args.command == "run":
+            task, record = build.run(ctx, args.phase)
+            print_results(record)
+            if record["unknown_tokens"]:
+                print("O07 (observation) tokens not in the ledger, not run: " + ", ".join(record["unknown_tokens"]))
+            print("{} {}_OK at {} (commit {}).".format(task["id"], args.phase.upper(), build.LEVEL["L0"],
+                                                       record["commit"][:12]))
+        elif args.command == "submit":
+            record = build.submit(ctx, args.task)
+            print_results(record)
+            print("{} L1_OK: clean checkout reproduced the results, {}.".format(args.task, build.LEVEL["L1"]))
+        else:
+            record = build.close(ctx, args.task)
+            print_results(record)
+            print("{} DONE@{}; regression of all DONE scenarios passed.".format(args.task, build.LEVEL["L1"]))
     return 0
 
 
@@ -251,7 +303,7 @@ def dispatch(args, cwd):
         print(helppages.show(args.name))
         return 0
     if args.command == "doctor":
-        lines, ok = doctor.report(cwd)
+        lines, ok = doctor.report(cwd, canary=True)
         print("\n".join(lines))
         return 0 if ok else 1
     if args.command == "next" and paths.find_root(cwd) is None:
@@ -262,10 +314,18 @@ def dispatch(args, cwd):
     if args.command == "next":
         print("\n".join(coord.next_action(ctx)))
         return 0
-    handler = {"intake": cmd_intake, "add": cmd_add, "plan": cmd_plan, "review": cmd_review, "verify": cmd_verify}
+    writes = args.command in ("intake", "review", "begin", "run", "submit", "close") or \
+        (args.command == "add" and args.source) or (args.command == "plan" and not args.check)
+    if writes and getattr(args, "action", "add") == "add" and not compatible(ctx.config):
+        lock = ctx.config.get("ordexa", {})
+        raise OrdexaError("E13", ".ordexa/config.json", "ordexa {} is outside the project's range {} >= {}".format(
+            VERSION, lock.get("series"), lock.get("min")))
+    handler = {"intake": cmd_intake, "add": cmd_add, "plan": cmd_plan, "review": cmd_review, "verify": cmd_verify,
+               "begin": cmd_build, "run": cmd_build, "submit": cmd_build, "close": cmd_build}
     code = handler[args.command](args, ctx)
     quiet = getattr(args, "action", "") == "blocks" or getattr(args, "list", None) or getattr(args, "check", False)
-    if args.command in ("intake", "add", "plan", "review") and code == 0 and not quiet:
+    if args.command in ("intake", "add", "plan", "review", "begin", "run", "submit", "close") and code == 0 \
+            and not quiet:
         print("Run `ordexa next` for the next step.")
     return code
 

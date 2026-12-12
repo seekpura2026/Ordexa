@@ -9,7 +9,26 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ACTIVE = {"E01", "E02", "E03", "E04", "E05", "E06", "E14", "E15"}
+TESTS = {
+    "E01": ["test_E01_negative", "test_E01_positive"], "E02": ["test_E02_negative", "test_E02_positive"],
+    "E03": ["test_E03_negative", "test_E03_positive"], "E04": ["test_E04_negative", "test_E04_positive"],
+    "E05": ["test_E05_negative", "test_E05_positive"], "E06": ["test_E06_negative", "test_E06_positive",
+                                                               "test_T18_must_scenario_removed"],
+    "E07": ["test_T05_token_removed_from_test_name", "test_T06_skip_or_xfail_on_scenario_test",
+            "test_D05_marker_token_and_unknown_token"],
+    "E08": ["test_E08_red_commit_with_src", "test_D05_full_loop_two_tasks"],
+    "E09": ["test_D05_missing_dependency_red_rejected", "test_D05_red_passing_test_rejected",
+            "test_D05_red_assertion_failure_accepted"],
+    "E10": ["test_T04_green_modifies_a_test_file", "test_T15_green_writes_outside_write_scope",
+            "test_T22_green_adds_conftest_hook", "test_D05_full_loop_two_tasks"],
+    "E11": ["test_T17_l1_checkout_differs_from_tree", "test_D05_full_loop_two_tasks"],
+    "E12": ["test_T16_dirty_tree_at_run_or_close", "test_D05_full_loop_two_tasks"],
+    "E13": ["test_T14_incompatible_version_range_on_writes", "test_D05_full_loop_two_tasks"],
+    "E14": ["test_E14_negative", "test_E14_positive", "test_T13_requirement_changed_without_replan"],
+    "E15": ["test_E15_negative", "test_E15_positive", "test_T11_open_closed_without_decision"],
+    "E16": ["test_E16_high_risk_close_needs_approving_review", "test_D05_full_loop_two_tasks"],
+    "E23": ["test_E23_close_reruns_done_scenarios", "test_D05_full_loop_two_tasks"],
+}
 
 EN = {
     "E01": ("Referenced ID does not exist",
@@ -60,6 +79,10 @@ EN = {
             "Add {\"kind\":\"decision\",\"closes\":\"Q-0001\",\"channel\":\"chat\","
             "\"text\":\"...\",\"quote\":\"...\"}.",
             "You never need to set an OPEN's status: a decision with \"closes\" closes it."),
+    "E23": ("Regression at close",
+            "Close reruns the scenarios of every DONE task plus this task; any failure refuses the close.",
+            "Fix the regression, then run green, submit and close again.",
+            "This keeps earlier DONE tasks honest: a later task may not break them silently."),
     "E16": ("Close below the profile's level or review",
             "DELIVERY: a task is DONE at L1 or above; scope and high-risk tasks have reviews.",
             "Submit to get L1; add the missing review as `ordexa next` says.", ""),
@@ -72,12 +95,19 @@ OTHER = {
     "P01": ("input", "Path rejected", "Use a path inside the project that is not a symlink."),
     "S01": ("state", "Command not available in this state", "Run `ordexa next` and follow it."),
     "S02": ("state", "Project lock held", "Wait for the other command; if none runs, delete .ordexa/lock."),
+    "S03": ("state", "GREEN/REFACTOR tests did not pass", "Fix the code inside the write scope, commit, run again."),
+    "D01": ("state", "Runner canary failed",
+            "Point config `python` (ordexa init --python) at an interpreter with pytest; run ordexa doctor."),
+    "D02": ("state", "pytest could not run or wrote no report",
+            "Check that `<python> -m pytest --version` works; see `ordexa help failures`."),
     "O01": ("observe", "Requirement counts by priority", "Check that the priorities match the source."),
     "O02": ("observe", "SHOULD/COULD without scenarios", "Add scenarios, or leave them listed as not covered."),
     "O03": ("observe", "Exclusion", "Make sure the reason is true; exclusions are shown to the owner."),
     "O04": ("observe", "Task BLOCKED", "Answer the OPEN item, or propose an assumption the owner confirms."),
     "O05": ("observe", "Requirement cites a changed block", "Point the requirement at the new block IDs."),
     "O06": ("observe", "Task waiting on a blocked dependency", "Unblock the dependency named in the message."),
+    "O07": ("observe", "Test carries a token that is not in the ledger",
+            "Fix the token, or add the scenario; unknown tokens are not run."),
 }
 
 
@@ -87,13 +117,12 @@ def build():
     out = []
     for rule in source["rules"]:
         title, check, fix, help_text = EN[rule["id"]]
-        status = "active" if rule["id"] in ACTIVE else "planned (P1b)"
+        status = "active"
         zh = {key: rule[key] for key in ("title", "check", "negative_example", "positive_example", "fix")}
         out.append({"id": rule["id"], "level": rule["level"], "phase": rule["phase"], "status": status,
                     "title": title, "check": check, "fix": fix, "help": help_text,
                     "negative_example": rule["negative_example"], "positive_example": rule["positive_example"],
-                    "tests": ["test_{}_negative".format(rule["id"]), "test_{}_positive".format(rule["id"])]
-                    if rule["id"] in ACTIVE else [], "zh": zh})
+                    "tests": TESTS[rule["id"]], "zh": zh})
     for code, (level, title, fix) in OTHER.items():
         out.append({"id": code, "level": level, "phase": "P1", "status": "active", "title": title,
                     "check": title, "fix": fix})

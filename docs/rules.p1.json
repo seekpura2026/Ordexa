@@ -162,6 +162,16 @@
       "negative_example": "没有 L1 就 close",
       "positive_example": "L1 通过、评审齐全",
       "fix": "先 submit 取得 L1；按 next 提示补评审"
+    },
+    {
+      "id": "E23",
+      "level": "block",
+      "phase": "P1",
+      "title": "关闭时回归失败",
+      "check": "关闭任务时重跑所有已完成任务的场景（含本任务），任一失败即拒绝关闭",
+      "negative_example": "本任务的改动让已完成任务的场景测试失败",
+      "positive_example": "所有已完成场景和本任务场景重跑全部通过",
+      "fix": "修复回归后重新 run green、submit，再 close"
     }
   ]
 }

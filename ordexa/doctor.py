@@ -1,18 +1,19 @@
-"""``ordexa doctor`` (basic, P1a): Python, git, Ordexa version, project lock."""
+"""``ordexa doctor``: Python, git, Ordexa version, project lock, interpreter and pytest, runner canary,
+evidence refspecs."""
 import platform
 import sys
 
-from ordexa import VERSION
+from ordexa import VERSION, evidence, runner
 from ordexa.project import LOCK, TOOL_ROOT, compatible, git, load_config
 from ordexa.util import paths
 
 
-def report(cwd):
-    """Return (lines, ok)."""
+def report(cwd, canary=True):
+    """Return (lines, ok). With ``canary``, run the runner canary and record it when in a git repo."""
     ok = sys.version_info >= (3, 9)
     lines = ["python  {} {}".format(platform.python_version(), "ok" if ok else "TOO OLD (need 3.9+)")]
     git_version = git(cwd, "--version")
-    lines.append("git     " + (git_version or "not found (needed from P1b on for evidence)"))
+    lines.append("git     " + (git_version or "not found (needed for building and evidence)"))
     lines.append("ordexa  {} ({})".format(VERSION, TOOL_ROOT))
     root = paths.find_root(cwd)
     if root is None:
@@ -28,4 +29,18 @@ def report(cwd):
     if paths.contained(root, LOCK).exists():
         ok = False
         lines.append("lock    {} exists: another command is running, or a crash left it (delete it)".format(LOCK))
+    repo = evidence.is_repo(root)
+    lines.append("repo    " + ("git repository" if repo else "no git repository with a commit (needed to build)"))
+    for remote in evidence.remotes(root) if repo else []:
+        if evidence.refspecs_missing(root, remote):
+            lines.append("refspec WARNING remote {} lacks refs/ordexa/* fetch/push refspecs "
+                         "(ordexa init adds them)".format(remote))
+    if canary:
+        python = runner.interpreter(root, config)
+        result = runner.canary(python)
+        if repo:
+            evidence.write_canary(root, result)
+        ok = ok and result["ok"]
+        lines.append("runner  {} pytest {}".format(python, result.get("pytest") or "?"))
+        lines.append("canary  " + ("ok: " if result["ok"] else "D01 FAILED: ") + result["detail"])
     return lines, ok

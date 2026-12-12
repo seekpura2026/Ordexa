@@ -97,13 +97,13 @@ class FixTests(ProjectCase):
                    "on": ["R-0004"], "blocking": True}])
         self.confirm()
         scope = self.scope()
-        self.assertIn("## 外部引用（不是需求，不计入覆盖）", scope)
+        self.assertIn("## 外部引用（不是需求；只有它引用的块计入覆盖）", scope)
         self.assertIn("RF-0001 [MISSING, 阻塞] 指向 第 10.1 节（SSO 方案）", scope)
         self.assertIn("覆盖：共 21 个块", scope)
         self.add(self.fixture("meeting_tasks.jsonl"))
         self.ordexa("plan", expect=0)
         card = self.card("T-0002")
-        self.assertIn("阻塞: RF-0001 points to missing content", card)
+        self.assertIn("阻塞: RF-0001 指向缺失的内容", card)
         self.assertIn("- RF-0001: 详见第 10.1 节", card)
         self.assertIn("- Q-0001: SSO", card)
         self.assertIn("- A-0001: 先用账号密码", card)
@@ -134,7 +134,7 @@ class FixTests(ProjectCase):
         out = self.ordexa("next")[1]
         self.assertIn("1 blocked, 4 waiting on blocked", out)
         self.assertIn("First ready task: T-0005", out)
-        self.assertIn("状态: 等待（依赖被阻塞）: depends on T-0001 (BLOCKED)", self.card("T-0002"))
+        self.assertIn("状态: 等待（依赖被阻塞）: 依赖 T-0001（阻塞）", self.card("T-0002"))
 
     def test_A9_scope_provenance_and_change_section(self):
         self.start()
