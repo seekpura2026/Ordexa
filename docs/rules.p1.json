@@ -1,0 +1,167 @@
+{
+  "schema": "ordexa/rules@0",
+  "phase": "P1",
+  "note": "初版规则目录（P0 交付）。实现时每条补上正负例测试，并按 PLAN §9.2 准入。",
+  "rules": [
+    {
+      "id": "E01",
+      "level": "block",
+      "phase": "P1",
+      "title": "引用的 ID 不存在",
+      "check": "台账里任何引用（需求→块、场景→需求、任务→场景 / 依赖、条目→挂载）都必须指向存在的条目",
+      "negative_example": "引用一个不存在的 SC-xxxx",
+      "positive_example": "全部引用都存在",
+      "fix": "检查引用的 ID 是否拼错，或先用 add 写入被引用的条目"
+    },
+    {
+      "id": "E02",
+      "level": "block",
+      "phase": "P1",
+      "title": "ID 或令牌重复",
+      "check": "同一实体类型内 ID 唯一；场景令牌全局唯一",
+      "negative_example": "两条场景用同一个令牌",
+      "positive_example": "令牌各不相同",
+      "fix": "改用工具分配的 ID，不要手写 ID"
+    },
+    {
+      "id": "E03",
+      "level": "block",
+      "phase": "P1",
+      "title": "任务依赖成环",
+      "check": "任务依赖必须是无环图",
+      "negative_example": "T1→T2→T1",
+      "positive_example": "线性或树状依赖",
+      "fix": "拆开互相依赖的任务，或合并成一个任务"
+    },
+    {
+      "id": "E04",
+      "level": "block",
+      "phase": "P1",
+      "title": "场景没有归属任务或归属多个任务",
+      "check": "每个场景恰好属于一个任务（PLANNED 起检查）",
+      "negative_example": "场景不在任何任务里，或同时在两个任务里",
+      "positive_example": "每个场景恰好在一个任务里",
+      "fix": "把场景放进唯一一个任务；共享验证用里程碑集成场景（P2）"
+    },
+    {
+      "id": "E05",
+      "level": "block",
+      "phase": "P1",
+      "title": "源段落未被引用也未被排除（DELIVERY）",
+      "check": "每个源块要么被某条需求引用，要么位于带理由的排除标题范围内",
+      "negative_example": "一个规范性段落没人引用",
+      "positive_example": "全部段落被引用或按范围排除",
+      "fix": "为该段落写需求，或在 exclusion 里按标题范围写理由排除（排除会显示在 SCOPE.md 上）"
+    },
+    {
+      "id": "E06",
+      "level": "block",
+      "phase": "P1",
+      "title": "MUST 需求没有场景占位",
+      "check": "每条 MUST 需求在规划时至少有一个场景占位",
+      "negative_example": "MUST 需求没有任何场景",
+      "positive_example": "每条 MUST 都有至少一个占位",
+      "fix": "为该需求加一条场景占位（一行标题即可，细节开工时补）"
+    },
+    {
+      "id": "E07",
+      "level": "block",
+      "phase": "P1",
+      "title": "执行集合与清册不符",
+      "check": "run 时实际执行的测试集合必须与本任务场景令牌精确对应（不许缺、跳过、重复、意外）；收集期错误先做失败分类",
+      "negative_example": "某场景的测试被 skip",
+      "positive_example": "每个令牌恰好一个测试且都执行了",
+      "fix": "补上缺失的测试或令牌，去掉 skip/xfail，删除重复令牌"
+    },
+    {
+      "id": "E08",
+      "level": "block",
+      "phase": "P1",
+      "title": "RED 提交含 src",
+      "check": "RED 提交只能包含 test、test-support、config 类文件",
+      "negative_example": "RED 提交改了 src/",
+      "positive_example": "RED 只改测试",
+      "fix": "把源码改动挪到 GREEN 提交"
+    },
+    {
+      "id": "E09",
+      "level": "block",
+      "phase": "P1",
+      "title": "RED 的失败类别不被接受",
+      "check": "RED 只接受 ASSERTION 或 NOT_IMPLEMENTED（写范围内模块缺失 / 未实现，含由此导致的收集期错误）",
+      "negative_example": "RED 因范围外依赖缺失而失败",
+      "positive_example": "RED 因断言失败",
+      "fix": "修测试让它因目标断言失败；范围外依赖缺失请先处理环境"
+    },
+    {
+      "id": "E10",
+      "level": "block",
+      "phase": "P1",
+      "title": "GREEN / REFACTOR 改了 src 以外的文件或越出写范围",
+      "check": "GREEN / REFACTOR 提交只能改任务写范围内的 src",
+      "negative_example": "GREEN 新增 conftest 钩子",
+      "positive_example": "GREEN 只改写范围内源码",
+      "fix": "把测试 / 配置改动放回 RED（需要时开新任务）；扩大写范围要重新规划"
+    },
+    {
+      "id": "E11",
+      "level": "block",
+      "phase": "P1",
+      "title": "L1 复现失败",
+      "check": "submit 时在干净检出里按提交重跑，结果必须一致；检出文件树哈希不符即复现无效",
+      "negative_example": "复跑有场景失败",
+      "positive_example": "复跑结果一致",
+      "fix": "先在本地找到差异（未提交改动、依赖环境、偶发失败），修好后重新 submit"
+    },
+    {
+      "id": "E12",
+      "level": "block",
+      "phase": "P1",
+      "title": "工作树不干净时 run / close",
+      "check": "run、close 前工作树必须干净（证据存放在 refs/ordexa，不在工作树里）",
+      "negative_example": "有未提交改动时 run",
+      "positive_example": "提交后再 run",
+      "fix": "提交或丢弃改动后重试"
+    },
+    {
+      "id": "E13",
+      "level": "block",
+      "phase": "P1",
+      "title": "工具版本不在兼容范围内时写入",
+      "check": "写操作要求当前 ordexa 版本满足项目锁定的兼容范围",
+      "negative_example": "用不兼容版本写台账",
+      "positive_example": "版本在范围内",
+      "fix": "安装兼容版本，或用 doctor --migrate（P2）"
+    },
+    {
+      "id": "E14",
+      "level": "block",
+      "phase": "P1",
+      "title": "计划视图过期",
+      "check": "台账、配置或源在上次 plan 之后变化，必须重新 plan",
+      "negative_example": "改了需求文本但没重新 plan",
+      "positive_example": "plan --check 通过",
+      "fix": "运行 ordexa plan；源变化还需要重新确认范围"
+    },
+    {
+      "id": "E15",
+      "level": "block",
+      "phase": "P1",
+      "title": "关闭 OPEN 没有决定记录",
+      "check": "关闭 OPEN 必须有决定条目，写明渠道（聊天 = 已记录、未验证）",
+      "negative_example": "把 OPEN 状态直接改成 closed",
+      "positive_example": "有决定条目并注明渠道",
+      "fix": "用 add 写一条 decision 条目，写明来源和原话"
+    },
+    {
+      "id": "E16",
+      "level": "block",
+      "phase": "P1",
+      "title": "关闭时等级或评审低于 profile 要求",
+      "check": "DELIVERY：任务 DONE 至少 L1；范围确认和高风险任务需要评审记录",
+      "negative_example": "没有 L1 就 close",
+      "positive_example": "L1 通过、评审齐全",
+      "fix": "先 submit 取得 L1；按 next 提示补评审"
+    }
+  ]
+}
