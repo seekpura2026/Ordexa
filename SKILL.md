@@ -21,8 +21,9 @@ Below, `ordexa` means that command.
 1. **Never invent facts.** Do not change the PRD's wording, priorities or numbers to make a
    check pass. If something is unknown, write an OPEN item and, if needed, an assumption the
    owner confirms. Record the owner's words verbatim; never write a confirmation they did not give.
-2. **Only the tool writes state.** Write ledger entries with `ordexa add --from <batch.jsonl>`.
-   Never edit `.ordexa/` or `plan/` by hand; never mark anything verified yourself.
+2. **Only the tool writes state.** Your only file is `ordexa.batch.jsonl` at the project root; load it
+   with `ordexa add --from ordexa.batch.jsonl`. Never edit `.ordexa/` or `plan/` by hand; never mark
+   anything verified yourself.
 3. **One rule, one fix.** When a command fails, read the code it prints and run
    `ordexa help <code>`. Fix that one thing. Do not read the tool's source code.
 
@@ -36,7 +37,9 @@ The usual path in this version:
 1. `ordexa init`, then `ordexa intake add docs/PRD.md --kind prd`.
 2. `ordexa intake blocks` shows every block ID. Write requirements (citing blocks and the
    PRD's own numbers), scenario placeholders for every MUST, OPEN items, assumptions and
-   exclusions into `.ordexa/batch.jsonl`; run `ordexa add --from .ordexa/batch.jsonl`.
+   exclusions into `ordexa.batch.jsonl`; run `ordexa add --from ordexa.batch.jsonl`. Copy statements
+   in the PRD's language; mark a priority you chose as `"priority_source":"assumed"`. Text pointing
+   outside the sources ("详见第…节") becomes a `reference`. `ordexa add --list <kind>` shows IDs.
 3. `ordexa plan --scope` writes `plan/SCOPE.md`. Show it to the owner and record their verdict:
    `ordexa review scope --verdict confirmed|rejected --channel chat --quote "<their words>"`.
 4. Write tasks, `ordexa add --from ...`, then `ordexa plan`. Check with `ordexa plan --check`.
@@ -45,5 +48,5 @@ Building (`begin`, `run`, `submit`, `close`) arrives in P1b; `ordexa next` says 
 
 ## Help
 
-`ordexa help` lists topics and codes. Topics: `start`, `intake`, `ledger`, `scope`, `open`,
-`plan`, `verify`. `ordexa doctor` checks Python, git, the Ordexa version and the project lock.
+`ordexa help` lists topics and codes. Topics: `start`, `intake`, `ledger`, `references`, `scope`,
+`open`, `plan`, `verify`. `ordexa doctor` checks Python, git, the Ordexa version and the project lock.

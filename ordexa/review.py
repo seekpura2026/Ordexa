@@ -1,7 +1,8 @@
 """Reviews (D-13). P1a records the scope confirmation: ``review scope``.
 
-A chat confirmation is recorded, never verified (``verified: false``). The review binds
-to the ledger digest and to the hash of the SCOPE.md body the owner saw.
+A chat or document confirmation is recorded, never verified (``verified: false``). The review
+binds to the ledger digest and to the hash of the SCOPE.md body the owner saw, and keeps a
+snapshot of requirements and items so the next scope page can show what changed since.
 """
 from ordexa import coord, plan, verify
 from ordexa.errors import OrdexaError
@@ -26,9 +27,10 @@ def record_scope(ctx, verdict, channel, quote):
     flipped = coord.overturned(ctx.ledger)
     covers = [a["id"] for a in ctx.ledger.of("assumption") if a["id"] not in flipped] if verdict == "confirmed" else []
     review = {"id": ctx.ledger.next_id("review", set()), "scope": "scope", "verdict": verdict, "channel": channel,
-              "verified": False, "quote": quote, "covers": covers,
+              "verified": False, "quote": quote, "covers": covers, "snapshot": plan.snapshot(ctx.ledger),
               "bound": {"ledger": "sha256:" + ctx.ledger.digest(), "scope": body,
                         "commit": git(ctx.root, "rev-parse", "HEAD")},
               "_module": (ctx.config.get("modules") or [DEFAULT_MODULE])[0], "_entity": "review", "_loc": "new"}
     Ledger(ctx.ledger.entries + [review]).save(ctx.root)
+    paths.write_text(ctx.root, plan.SCOPE, plan.render_scope(coord.Context(ctx.root))[0])
     return review["id"]

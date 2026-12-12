@@ -58,7 +58,7 @@ class FlowTests(ProjectCase):
         out = self.assert_one_action("SCOPE_PENDING")
         self.assertIn("R9 必须是 MUST", out)
         self.add([{"kind": "requirement", "id": "R-0009", "priority": "MUST"},
-                  {"kind": "scenario", "requirement": "R-0009", "title": "auto release"}])
+                  {"kind": "scenario", "requirement": "R-0009", "title": "auto release", "layer": "unit"}])
         self.assert_one_action("INTAKE")
         self.ordexa("plan", "--scope", expect=0)
         self.assert_one_action("SCOPE_PENDING")
@@ -89,16 +89,17 @@ class FlowTests(ProjectCase):
         code, out = self.ordexa("verify", expect=1)
         self.assertIn("E05 docs/PRD.md:20", out)
         self.assertIn("O05 ", out)
-        self.assertIn("R-0006 cites changed block prd#1.3.2@c5e8619a", out)
+        self.assertIn("R-0006 cites changed block prd#6e8f3aac@c5e8619a", out)
         self.assertTrue(self.state().startswith("State: INTAKE"))
 
     def test_D02_intake_segmentation(self):
         self.start(SMALL_PRD)
-        rows = [(b["line"], b["path"], b["kind"]) for b in self.blocks()]
-        self.assertEqual(rows, [(4, "1.1", "para"), (7, "1.2", "item"), (8, "1.2", "item"), (12, "1.2", "row"),
-                                (14, "1.2", "code"), (19, "1.3", "item")])
+        rows = [(b["line"], b["trail"], b["kind"]) for b in self.blocks()]
+        self.assertEqual(rows, [(4, ["Background"], "para"), (7, ["Requirements"], "item"),
+                                (8, ["Requirements"], "item"), (12, ["Requirements"], "row"),
+                                (14, ["Requirements"], "code"), (19, ["Open"], "item")])
         code, out = self.ordexa("intake", "blocks", expect=0)
-        self.assertIn("[prd#1.2] 2. Requirements", out)
+        self.assertIn("[{}] 2. Requirements (line 6)".format(self.heading("2. Requirements")), out)
         self.assertIn("docs/PRD.md:12  | N3 | MUST: titles are at most 80 characters |", out)
 
     def test_D03_repeat_defaults_by_risk(self):
@@ -116,15 +117,15 @@ class FlowTests(ProjectCase):
                   {"kind": "task", "outcome": "limits", "scenarios": ["SC-0002"], "write_scope": ["src/limit.py"]}])
         self.ordexa("plan", expect=0)
         card = (self.root / "plan" / "tasks" / "T-0001.md").read_text("utf-8")
-        self.assertIn("Status: BLOCKED: Q-0001 is open and has no confirmed assumption", card)
-        self.assertIn("Status: TODO", (self.root / "plan" / "tasks" / "T-0002.md").read_text("utf-8"))
+        self.assertIn("状态: 阻塞: Q-0001 is open and has no confirmed assumption", card)
+        self.assertIn("状态: 待办", (self.root / "plan" / "tasks" / "T-0002.md").read_text("utf-8"))
         self.assertIn("O04 .ordexa/ledger/project/task.jsonl:1 - T-0001 is BLOCKED", self.ordexa("verify")[1])
         self.add([{"kind": "assumption", "covers": "Q-0001", "text": "no sync in v1"}])
         self.assertIn("is BLOCKED", self.ordexa("verify")[1], "a proposed assumption does not unblock")
         self.ordexa("plan", "--scope", expect=0)
         self.ordexa("review", "scope", "--verdict", "confirmed", "--channel", "chat", "--quote", "yes", expect=0)
         self.ordexa("plan", expect=0)
-        self.assertIn("Status: TODO", (self.root / "plan" / "tasks" / "T-0001.md").read_text("utf-8"))
+        self.assertIn("状态: 待办", (self.root / "plan" / "tasks" / "T-0001.md").read_text("utf-8"))
 
     def test_D07_new_blocking_open_blocks_planned_task(self):
         self.meeting_planned()
@@ -157,7 +158,7 @@ class FlowTests(ProjectCase):
         code, out = self.ordexa("add", "--from", ".ordexa/b.jsonl", expect=1)
         self.assertIn("I01 .ordexa/b.jsonl:3", out)
         code, out = self.add([{"kind": "requirement", "statement": "s", "priority": "MUST", "prio": 1}], expect=1)
-        self.assertIn("I02 .ordexa/batch.jsonl:1 - unknown field(s) for requirement: prio", out)
+        self.assertIn("I02 ordexa.batch.jsonl:1 - unknown field(s) for requirement: prio", out)
         code, out = self.add([{"kind": "requirement", "statement": "s"}], expect=1)
         self.assertIn("needs the field \"priority\"", out)
         code, out = self.add([{"kind": "task", "outcome": "o", "write_scope": ["../x"]}], expect=1)
@@ -222,7 +223,7 @@ class FlowTests(ProjectCase):
         for rule in catalogue:
             code, out = self.ordexa("help", rule["id"], expect=0)
             self.assertIn(rule["id"], out)
-        for topic in ("start", "intake", "ledger", "scope", "open", "plan", "verify"):
+        for topic in ("start", "intake", "ledger", "references", "scope", "open", "plan", "verify"):
             self.ordexa("help", topic, expect=0)
         code, out = self.ordexa("help", "nonsense", expect=1)
         self.assertIn("I02", out)

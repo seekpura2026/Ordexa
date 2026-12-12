@@ -10,20 +10,20 @@ class RuleTests(ProjectCase):
     def test_E01_negative(self):
         self.start()
         code, out = self.add([{"kind": "scenario", "requirement": "R-0099", "title": "x"}], expect=1)
-        self.assertIn("E01 .ordexa/batch.jsonl:1", out)
+        self.assertIn("E01 ordexa.batch.jsonl:1", out)
         self.assertIn("help: ordexa help E01", out)
         code, out = self.add([{"kind": "scenario", "requirement": "@nope", "title": "x"}], expect=1)
-        self.assertIn("E01 .ordexa/batch.jsonl:1 - alias @nope", out)
+        self.assertIn("E01 ordexa.batch.jsonl:1 - alias @nope", out)
         code, out = self.add([{"kind": "requirement", "statement": "s", "priority": "MUST",
                                "blocks": ["prd#9@deadbeef"]}], expect=1)
-        self.assertIn("unknown blocks prd#9@deadbeef", out)
+        self.assertIn("unknown block prd#9@deadbeef", out)
         self.assertFalse((self.root / ".ordexa" / "ledger" / "project").exists(), "a failed batch writes nothing")
 
     def test_E01_positive(self):
         self.start()
         block = self.blocks()[3]["id"]
         self.add([{"kind": "requirement", "as": "r", "statement": "s", "priority": "MUST", "blocks": [block]},
-                  {"kind": "scenario", "requirement": "@r", "title": "x"}])
+                  {"kind": "scenario", "requirement": "@r", "title": "x", "layer": "unit"}])
         self.assertEqual(self.ledger("scenario")[0]["requirement"], "R-0001")
         code, out = self.ordexa("verify", "--quick", expect=0)
         self.assertNotIn("E01", out)
@@ -31,7 +31,7 @@ class RuleTests(ProjectCase):
     def test_E02_negative(self):
         self.start()
         self.add([{"kind": "requirement", "as": "r", "statement": "s", "priority": "MUST"},
-                  {"kind": "scenario", "requirement": "@r", "title": "x"}])
+                  {"kind": "scenario", "requirement": "@r", "title": "x", "layer": "unit"}])
         path = self.root / ".ordexa" / "ledger" / "project" / "scenario.jsonl"
         row = json.loads(path.read_text(encoding="utf-8"))
         row["id"] = "SC-0002"
@@ -41,13 +41,13 @@ class RuleTests(ProjectCase):
         self.assertIn("E02 .ordexa/ledger/project/scenario.jsonl:2 - duplicate scenario token SC_0001", out)
         code, out = self.add([{"kind": "requirement", "as": "a", "statement": "s", "priority": "MUST"},
                               {"kind": "requirement", "as": "a", "statement": "t", "priority": "MUST"}], expect=1)
-        self.assertIn("E02 .ordexa/batch.jsonl:2", out)
+        self.assertIn("E02 ordexa.batch.jsonl:2", out)
 
     def test_E02_positive(self):
         self.start()
         self.add([{"kind": "requirement", "as": "r", "statement": "s", "priority": "MUST"},
-                  {"kind": "scenario", "requirement": "@r", "title": "x"},
-                  {"kind": "scenario", "requirement": "@r", "title": "y"}])
+                  {"kind": "scenario", "requirement": "@r", "title": "x", "layer": "unit"},
+                  {"kind": "scenario", "requirement": "@r", "title": "y", "layer": "unit"}])
         tokens = [row["token"] for row in self.ledger("scenario")]
         self.assertEqual(tokens, ["SC_0001", "SC_0002"])
         self.assertNotIn("E02", self.ordexa("verify", "--quick")[1])
@@ -85,7 +85,7 @@ class RuleTests(ProjectCase):
     def test_E05_negative(self):
         self.start()
         code, out = self.ordexa("verify", expect=1)
-        self.assertIn("E05 docs/PRD.md:4 - prd#1.1@", out)
+        self.assertIn("E05 docs/PRD.md:4 - prd#f4b669c5@", out)
         self.assertIn("公司 3 个办公区", out)
         self.ordexa("plan", "--scope", expect=0)
         self.assertIn("Cover the source: 21 block(s)", self.ordexa("next")[1], "coverage comes before review")
@@ -100,7 +100,7 @@ class RuleTests(ProjectCase):
         self.assertNotIn("E05 ", out)
         self.ordexa("plan", "--scope", expect=0)
         scope = (self.root / "plan" / "SCOPE.md").read_text("utf-8")
-        self.assertIn("Coverage: 21 blocks: 15 referenced by requirements, 6 excluded, 0 uncovered.", scope)
+        self.assertIn("覆盖：共 21 个块，15 个被需求引用，6 个排除，0 个未覆盖。", scope)
 
     def test_E06_negative(self):
         self.small_covered()
@@ -137,7 +137,7 @@ class RuleTests(ProjectCase):
     def test_E15_negative(self):
         self.small_covered()
         code, out = self.add([{"kind": "open", "id": "Q-0001", "status": "closed"}], expect=1)
-        self.assertIn("E15 .ordexa/batch.jsonl:1 - Q-0001 is marked closed without a decision", out)
+        self.assertIn("E15 ordexa.batch.jsonl:1 - Q-0001 is marked closed without a decision", out)
 
     def test_E15_positive(self):
         self.small_covered()

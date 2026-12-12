@@ -1,39 +1,49 @@
 # Ledger and batches
 
-Write a batch file (one JSON object per line), then `ordexa add --from <file>`.
-Suggested file: `.ordexa/batch.jsonl` (inside the project). The batch is all-or-nothing;
-errors name the batch line.
+Write a batch file (one JSON object per line), then `ordexa add --from ordexa.batch.jsonl`.
+The batch file is yours: it sits at the project root and `init` puts it in `.gitignore`.
+Never edit `.ordexa/` or `plan/` by hand. The batch is all-or-nothing; every error is listed
+with its batch line (up to 50), so fix them all and run `add` again.
 
-- `"kind"` is required. The tool assigns IDs; do not invent them.
-- `"as": "name"` gives an entry a local alias; later lines use `"@name"` as a reference.
-- `"id": "R-0003"` instead of a new entry updates the listed fields of that entry.
+- New entries need `"kind"`. The tool assigns IDs; do not invent them.
+- `"as": "name"` gives an entry a local alias; other lines use `"@name"` as a reference.
+- `"id": "R-0003"` updates the listed fields of that entry; the kind follows from the ID.
+- `{"id": "R-0003", "withdrawn": true}` withdraws an entry: it leaves coverage and views.
+  After the scope is confirmed this changes the scope page and needs a new confirmation.
 - `"module": "booking"` files the entry under `.ordexa/ledger/booking/` (default: first module).
+- `ordexa add --list requirement` (or scenario, task, open, reference, external, …) prints IDs
+  with a one-line summary. Use it instead of remembering IDs.
 
 ## Kinds and fields (* = required)
 
 | kind | ID | fields |
 |---|---|---|
-| requirement | R- | statement*, priority* (MUST/SHOULD/COULD), source_ids (the PRD's own numbers, e.g. ["R5"]), blocks (block IDs), risk (low/normal/high) |
-| scenario | SC- | requirement*, title*, negative (bool), layer (unit/integration/e2e), env (fake/sandbox/live), repeat (default 1; 3 for high-risk) |
-| task | T- | outcome*, write_scope* (paths), scenarios, depends_on, test_support, risk, constrained_by (requirements), replanned_for (decisions) |
-| open | Q- | on* (requirements), text*, blocking (default true) |
-| assumption | A- | covers* (an OPEN), text* |
-| decision | D- | text*, channel* (chat/document), closes (an OPEN), overturns (assumptions), quote |
+| requirement | R- | statement*, priority* (MUST/SHOULD/COULD), priority_source (prd/assumed), source_ids, blocks, risk (low/normal/high) |
+| scenario | SC- | requirement*, title*, layer (unit/integration/e2e; required for MUST), negative, env (fake/sandbox/live), repeat |
+| task | T- | outcome*, write_scope*, scenarios, depends_on, test_support, risk, constrained_by, replanned_for |
+| open | Q- | on*, text*, blocking (default true) |
+| assumption | A- | covers* (one OPEN or a list), text* |
+| decision | D- | text*, channel* (chat/document), closes, overturns, quote |
+| reference | RF- | text*, target*, on, blocking (default false), status (MISSING/PROVIDED) |
 | conflict | C- | on*, text* |
-| external | X- | text*, for (requirements), status (NOT_CONFIGURED/SANDBOX/LIVE_VERIFIED) |
-| exclusion | EX- | reason*, and heading (`prd#1.1`) or block |
+| external | X- | text*, for, status (NOT_CONFIGURED/SANDBOX/LIVE_VERIFIED) |
+| exclusion | EX- | reason*, and heading (ID from `intake blocks`) or block |
 
-Scenario tokens (`SC_0012`) are assigned from the ID. Reviews are written only by
-`ordexa review`.
+`on` takes requirement IDs, a module name, or `"*"` (the whole project).
+
+## Writing requirements
+
+- Write `statement` in the source document's language. Copy the PRD's words; never translate.
+- `source_ids`: the PRD's own numbers (e.g. `["R5"]`). `blocks`: the block IDs it comes from.
+- `priority_source`: `prd` (default) when the source states the priority; `assumed` when it gives
+  none and you chose one. Never present a chosen priority as the source's. `risk` is your
+  judgement. SCOPE.md shows both to the owner.
 
 ## Example
 
 ```
-{"kind":"requirement","as":"r5","source_ids":["R5"],"blocks":["prd#1.3.2@3db8bf3a"],"priority":"MUST","risk":"high","statement":"No overlapping bookings per room"}
-{"kind":"scenario","requirement":"@r5","title":"Overlapping booking is rejected","negative":true,"layer":"integration"}
-{"kind":"open","as":"q1","on":["@r5"],"text":"Are recurring bookings in scope?"}
-{"kind":"assumption","covers":"@q1","text":"No recurring bookings in v1"}
+{"kind":"requirement","as":"r5","source_ids":["R5"],"blocks":["prd#6e8f3aac@3db8bf3a"],"priority":"MUST","risk":"high","statement":"同一会议室的预订时间不能重叠"}
+{"kind":"scenario","requirement":"@r5","title":"重叠预订被拒绝","negative":true,"layer":"integration"}
+{"kind":"open","as":"q1","on":["@r5"],"text":"是否支持周期性预订？"}
+{"kind":"assumption","covers":"@q1","text":"第一期不支持周期性预订"}
 ```
-
-Cover every block (E05); every MUST needs a scenario (E06). Keep the PRD's wording and
-priority: SCOPE.md shows the owner every requirement with its priority.

@@ -16,6 +16,9 @@ from ordexa.util import paths
 
 COMMANDS = ("init", "intake", "add", "plan", "review", "next", "verify", "help", "doctor")
 SHOW_LIMIT = 30
+BATCH_LIMIT = 50
+LIST_KINDS = ("requirement", "scenario", "task", "open", "reference", "external", "assumption", "decision",
+              "conflict", "exclusion")
 
 
 class Parser(argparse.ArgumentParser):
@@ -31,6 +34,7 @@ def build_parser():
     sub = parser.add_subparsers(dest="command", parser_class=Parser)
     init = sub.add_parser("init", help="create .ordexa/ in the current directory")
     init.add_argument("--module", default=DEFAULT_MODULE)
+    init.add_argument("--lang", choices=("zh", "en"), default="zh")
     take = sub.add_parser("intake", help="register sources and list their blocks")
     take_sub = take.add_subparsers(dest="action", parser_class=Parser)
     take_add = take_sub.add_parser("add")
@@ -40,8 +44,10 @@ def build_parser():
     take_list = take_sub.add_parser("blocks")
     take_list.add_argument("--uncovered", action="store_true")
     take_list.add_argument("--source")
-    add = sub.add_parser("add", help="write a JSONL batch into the ledger")
-    add.add_argument("--from", dest="source", required=True)
+    add = sub.add_parser("add", help="write a JSONL batch into the ledger, or list entries")
+    add_group = add.add_mutually_exclusive_group(required=True)
+    add_group.add_argument("--from", dest="source")
+    add_group.add_argument("--list", choices=LIST_KINDS)
     plan_cmd = sub.add_parser("plan", help="write SCOPE.md (--scope), task cards, or check views")
     group = plan_cmd.add_mutually_exclusive_group()
     group.add_argument("--scope", action="store_true")
@@ -49,33 +55,56 @@ def build_parser():
     rev = sub.add_parser("review", help="record a review (P1a: scope)")
     rev.add_argument("target", choices=("scope",))
     rev.add_argument("--verdict", choices=("confirmed", "rejected"), required=True)
-    rev.add_argument("--channel", choices=("chat",), required=True)
+    rev.add_argument("--channel", choices=("chat", "document"), required=True)
     rev.add_argument("--quote", required=True)
     sub.add_parser("next", help="print the one next action")
     ver = sub.add_parser("verify", help="blocking rules and observations")
     ver.add_argument("--quick", action="store_true")
+    ver.add_argument("--all", action="store_true", help="print every finding")
     hlp = sub.add_parser("help", help="explain a rule code or a topic")
     hlp.add_argument("name", nargs="?")
     sub.add_parser("doctor", help="check Python, git, version and project lock")
     return parser
 
 
-def print_findings(findings, out):
-    """Group findings by code; each group ends with its fix and help line."""
+def _line_key(finding):
+    """Sort key for batch errors: file, then line number."""
+    path, _sep, line = finding.location.rpartition(":")
+    return (path, int(line)) if line.isdigit() else (finding.location, 0)
+
+
+def _fix_lines(code, out):
+    fix = rules().get(code, {}).get("fix", "")
+    if fix:
+        out.write("  fix: {}\n".format(fix))
+    out.write("  help: ordexa help {}\n".format(code))
+
+
+def print_findings(findings, out, limit=SHOW_LIMIT, by_line=False):
+    """Print findings with code, location and message, then each code's fix and help line.
+
+    Default: grouped by code, at most ``limit`` per code. ``by_line``: one list sorted by
+    location (batch errors), at most ``limit`` in total, then fix and help per code.
+    """
+    if by_line:
+        ordered = sorted(findings, key=_line_key)
+        for finding in ordered[:limit]:
+            out.write("{} {} - {}\n".format(finding.code, finding.location, finding.message))
+        if len(ordered) > limit:
+            out.write("... and {} more error(s)\n".format(len(ordered) - limit))
+        for code in sorted({finding.code for finding in ordered}):
+            _fix_lines(code, out)
+        return
     groups = {}
     for finding in findings:
         groups.setdefault(finding.code, []).append(finding)
-    catalogue = rules()
     for code in sorted(groups):
         items = groups[code]
-        for finding in items[:SHOW_LIMIT]:
+        for finding in items[:limit]:
             out.write("{} {} - {}\n".format(code, finding.location, finding.message))
-        if len(items) > SHOW_LIMIT:
-            out.write("{} ... and {} more\n".format(code, len(items) - SHOW_LIMIT))
-        fix = catalogue.get(code, {}).get("fix", "")
-        if fix:
-            out.write("  fix: {}\n".format(fix))
-        out.write("  help: ordexa help {}\n".format(code))
+        if len(items) > limit:
+            out.write("{} ... and {} more (ordexa verify --all)\n".format(code, len(items) - limit))
+        _fix_lines(code, out)
 
 
 def cmd_init(args, cwd):
@@ -83,8 +112,13 @@ def cmd_init(args, cwd):
         print("Already initialized: .ordexa/config.json exists.")
     else:
         config = {"schema": "ordexa/config@1", "profile": "DELIVERY", "ordexa": compat_range(),
-                  "modules": [args.module]}
+                  "modules": [args.module], "lang": args.lang}
         save_config(cwd, config)
+        ignore = paths.contained(cwd, ".gitignore")
+        text = paths.read_text(cwd, ".gitignore") if ignore.is_file() else ""
+        if coord.BATCH not in text.splitlines():
+            paths.write_text(cwd, ".gitignore", text + ("" if not text or text.endswith("\n") else "\n")
+                             + coord.BATCH + "\n")
         print("Initialized .ordexa/ (profile DELIVERY, ordexa {}).".format(config["ordexa"]["series"]))
     lines, _ok = doctor.report(cwd)
     print("\n".join(lines))
@@ -95,18 +129,19 @@ def cmd_intake(args, ctx):
     if args.action == "blocks":
         _used, _excluded, uncovered = verify.coverage(ctx.ledger, ctx.sources)
         wanted = {block["id"] for block, _source in uncovered}
-        titles = intake.heading_index(ctx.sources)
+        headings = intake.heading_index(ctx.sources)
         for source in ctx.sources:
             if args.source and source["alias"] != args.source:
                 continue
             heading = None
             for block in source["blocks"]:
-                here = "{}#{}".format(source["alias"], block["path"])
+                here = intake.heading_key(source, block)
                 if args.uncovered and block["id"] not in wanted:
                     continue
                 if here != heading:
                     heading = here
-                    print("[{}] {}".format(here, titles.get(here, "")))
+                    head = headings.get(here, {})
+                    print("[{}] {} (line {})".format(here, head.get("title", ""), head.get("line", 1)))
                 print("{}  {}:{}  {}".format(block["id"], source["path"], block["line"],
                                              intake.preview(block["text"], 100)))
         return 0
@@ -119,13 +154,38 @@ def cmd_intake(args, ctx):
     return 0
 
 
+def summarize(entry):
+    """One-line summary of a ledger entry for ``add --list``."""
+    kind = entry.get("type") or entry["_entity"]
+    parts = [entry["id"]]
+    if kind == "requirement":
+        parts += [entry.get("priority", ""), ",".join(entry.get("source_ids", [])) or "-", entry.get("statement", "")]
+    elif kind == "scenario":
+        parts += [entry.get("requirement", ""), entry.get("layer", ""), entry.get("title", "")]
+    elif kind == "task":
+        parts += [",".join(entry.get("scenarios", [])) or "-", entry.get("outcome", "")]
+    elif kind in ("open", "reference", "conflict"):
+        parts += [",".join(entry.get("on", [])) or "-", entry.get("status", ""), entry.get("text", "")]
+    else:
+        parts += [entry.get("status", "") or entry.get("heading", "") or entry.get("block", ""),
+                  entry.get("text", "") or entry.get("reason", "")]
+    return intake.preview("  ".join(p for p in parts if p), 150)
+
+
 def cmd_add(args, ctx):
+    if args.list:
+        for entry in ctx.ledger.of(args.list):
+            print(summarize(entry))
+        return 0
     rel = paths.display(ctx.root, Path(os.getcwd()) / args.source)
     text = paths.read_text(ctx.root, rel)
-    merged, created, updated = apply_batch(ctx.ledger, ctx.config, rel, text)
-    found = verify.run(merged, ctx.sources, verify.INTEGRITY)
+    merged, created, updated, errors, failed = apply_batch(ctx.ledger, ctx.config, rel, text)
+    integrity = verify.run(merged, ctx.sources, verify.INTEGRITY)
+    found = errors + [f for f in integrity if not any(ident in f.message for ident in failed)]
     if found:
-        raise OrdexaError(found[0].code, found[0].location, found[0].message, findings=found)
+        error = OrdexaError(found[0].code, found[0].location, found[0].message, findings=found)
+        error.by_line = True
+        raise error
     with WriteLock(ctx.root):
         modules = list(ctx.config.get("modules", []))
         for entry in merged.entries:
@@ -173,11 +233,13 @@ def cmd_verify(args, ctx):
     found = verify.run(ctx.ledger, ctx.sources, codes)
     if not args.quick:
         found += plan.check(ctx)
+    limit = 10 ** 9 if args.all else SHOW_LIMIT
     if found:
-        print_findings(found, sys.stdout)
+        print_findings(found, sys.stdout, limit)
     if not args.quick:
         print("Observations (not blocking):")
-        print_findings(verify.observations(ctx), sys.stdout)
+        print_findings(verify.observations(ctx), sys.stdout, limit)
+        print("Tasks: {}.".format(coord.summary(ctx.ledger)))
     print("{} blocking finding(s).".format(len(found)))
     return 1 if found else 0
 
@@ -202,7 +264,8 @@ def dispatch(args, cwd):
         return 0
     handler = {"intake": cmd_intake, "add": cmd_add, "plan": cmd_plan, "review": cmd_review, "verify": cmd_verify}
     code = handler[args.command](args, ctx)
-    if args.command in ("intake", "add", "plan", "review") and code == 0 and getattr(args, "action", "") != "blocks":
+    quiet = getattr(args, "action", "") == "blocks" or getattr(args, "list", None) or getattr(args, "check", False)
+    if args.command in ("intake", "add", "plan", "review") and code == 0 and not quiet:
         print("Run `ordexa next` for the next step.")
     return code
 
@@ -219,5 +282,6 @@ def main(argv):
             return 0
         return dispatch(args, os.getcwd())
     except OrdexaError as error:
-        print_findings(error.findings, sys.stdout)
+        by_line = getattr(error, "by_line", False)
+        print_findings(error.findings, sys.stdout, BATCH_LIMIT if by_line else SHOW_LIMIT, by_line)
         return 1

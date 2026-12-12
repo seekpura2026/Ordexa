@@ -8,7 +8,8 @@ You write meaning (the ledger); the tool decides the next step and writes the vi
 1. Run `ordexa next`. It prints exactly one action: what to do, which file to write,
    the command to run afterwards, and the help page to read.
 2. Do that one thing. Run the command it names.
-3. Repeat. Never guess the next step; never edit `plan/` or `.ordexa/ledger/` by hand.
+3. Repeat. Never guess the next step; never edit `.ordexa/` or `plan/` by hand.
+   Your only file is the batch, `ordexa.batch.jsonl` at the project root.
 
 ## Project states (P1a)
 
@@ -24,8 +25,8 @@ external items, sources) sends the project back to INTAKE and needs a new confir
 
 ## Commands in this version
 
-`init`, `intake add|blocks`, `add --from`, `plan [--scope|--check]`, `review scope`,
-`next`, `verify [--quick]`, `help <code|topic>`, `doctor`.
+`init [--lang zh|en]`, `intake add|blocks`, `add --from|--list`, `plan [--scope|--check]`,
+`review scope`, `next`, `verify [--quick] [--all]`, `help <code|topic>`, `doctor`.
 `begin`, `run`, `submit` and `close` arrive in P1b.
 
 ## Errors
@@ -35,4 +36,4 @@ Read that help page; do not read the tool's source.
 
 ## Topics
 
-`intake`, `ledger`, `scope`, `open`, `plan`, `verify`.
+`intake`, `ledger`, `references`, `scope`, `open`, `plan`, `verify`.

@@ -15,7 +15,9 @@ one task (E04); dependencies must not form a cycle (E03).
 
 `ordexa plan` checks E01-E06 and E15, then writes `plan/SCOPE.md` and one card per task,
 `plan/tasks/T-xxxx.md`, in dependency order. A card shows status (TODO or BLOCKED and why),
-order, dependencies, write scope, scenarios with tokens, and the requirements it serves.
+order, dependencies, write scope, scenarios with tokens, the requirements it serves, and the OPEN
+items, references and assumptions that affect it. Status is TODO, BLOCKED, or WAITING (a
+dependency is blocked); the first ready task named by `ordexa next` is TODO with no dependencies.
 
 `ordexa plan --check` recomputes every view and reports E14 for any difference: the ledger,
 config or a source changed since the last plan, or a view was edited by hand. Fix by running

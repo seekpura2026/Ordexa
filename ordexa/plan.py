@@ -1,19 +1,23 @@
-"""Generated views: ``plan/SCOPE.md`` and ``plan/tasks/T-xxxx.md``.
+"""Generated views: ``plan/SCOPE.md`` and ``plan/tasks/T-xxxx.md``, in the owner's language.
 
 Views are read-only output. Every view ends with a stamp of the inputs digest (config,
 source registry, ledger without reviews), so ``plan --check`` can recompute the views
 and report any difference as E14. The scope confirmation binds to the hash of the
-SCOPE.md body without that stamp: the confirmation stays valid while the page the
-owner confirmed stays the same.
+SCOPE.md body: everything above the meta marker. Below the marker sit the change summary
+since the last review and the stamp; they do not affect the confirmation.
 """
 from ordexa import coord, intake, verify
 from ordexa.errors import Finding, OrdexaError
+from ordexa.ledger import ALL, as_list, public
 from ordexa.project import canonical, sha
 from ordexa.util import paths
+from ordexa.words import words
 
 SCOPE = "plan/SCOPE.md"
 TASKS = "plan/tasks"
 STAMP = "<!-- ordexa:inputs "
+META = "<!-- ordexa:meta (not part of the confirmed page) -->"
+SNAPSHOT_KINDS = ("requirement", "open", "assumption", "decision", "conflict", "external", "reference")
 
 
 def inputs_digest(ctx):
@@ -25,8 +29,14 @@ def inputs_digest(ctx):
 
 
 def body_hash(text):
-    """Hash of a view without its inputs stamp."""
-    return sha("\n".join(line for line in text.splitlines() if not line.startswith(STAMP)))
+    """Hash of the part of a view above the meta marker (without the inputs stamp)."""
+    body = text.split(META, 1)[0]
+    return sha("\n".join(line for line in body.splitlines() if not line.startswith(STAMP)).rstrip())
+
+
+def snapshot(ledger):
+    """ID -> short content hash of requirements and items, stored with each scope review."""
+    return {e["id"]: sha(canonical(public(e)))[:12] for kind in SNAPSHOT_KINDS for e in ledger.of(kind)}
 
 
 def _cell(text):
@@ -37,57 +47,110 @@ def _stamp(ctx):
     return "{}sha256:{} -->\n".format(STAMP, inputs_digest(ctx))
 
 
+def _targets(w, values):
+    """Display a ``targets`` list: "*" and module names in words."""
+    shown = [w["all"] if v == ALL else (v if v[:2] in ("R-",) else w["module"].format(v)) for v in as_list(values)]
+    return ", ".join(shown) or "-"
+
+
+def _lines(ctx, block_ids, w):
+    """Cited blocks as ``alias:line`` ranges."""
+    index = intake.block_index(ctx.sources)
+    parts = []
+    for ref in block_ids:
+        if ref not in index:
+            parts.append(ref)
+            continue
+        block, source, status = index[ref]
+        span = str(block["line"]) if block["end"] <= block["line"] else "{}-{}".format(block["line"], block["end"])
+        parts.append("{}:{}{}".format(source["alias"], span, w["changed_block"] if status == "changed" else ""))
+    return ", ".join(parts) or "-"
+
+
+def _changes(ctx, w):
+    """The change section: last verdict and quote, and entries added, removed or changed since."""
+    reviews = coord.scope_reviews(ctx.ledger)
+    out = ["## " + w["changes"], ""]
+    if not reviews:
+        return out + [w["no_review"]]
+    last = reviews[-1]
+    out.append(w["last"].format(last["id"], last["verdict"], last["channel"], _cell(last.get("quote", ""))))
+    if "snapshot" not in last:
+        return out + ["", w["no_snapshot"]]
+    old, new = last["snapshot"], snapshot(ctx.ledger)
+    groups = [(w["added"], sorted(set(new) - set(old))), (w["removed"], sorted(set(old) - set(new))),
+              (w["modified"], sorted(i for i in set(new) & set(old) if new[i] != old[i]))]
+    lines = ["- {}: {}".format(label, ", ".join(ids)) for label, ids in groups if ids]
+    return out + [""] + (lines or [w["no_change"]])
+
+
 def render_scope(ctx):
     """SCOPE.md text and its body hash."""
-    ledger = ctx.ledger
+    ledger, w = ctx.ledger, words(ctx.config)
     used, excluded, uncovered = verify.coverage(ledger, ctx.sources)
     total = sum(len(s["blocks"]) for s in ctx.sources)
     requirements = ledger.of("requirement")
+    scenarios = ledger.of("scenario")
     closers = verify.closing_decisions(ledger)
-    overturned = coord.overturned(ledger)
-    out = ["# Scope", "",
-           "Profile DELIVERY. The owner confirms this page with `ordexa review scope`; "
-           "a chat confirmation is recorded, not verified.", "", "## Sources", ""]
+    flipped = coord.overturned(ledger)
+    out = ["# " + w["scope"], "", w["intro"], "", "## " + w["sources"], ""]
     for source in ctx.sources:
-        out.append("- {} = `{}` ({}, sha256:{}, {} blocks)".format(
-            source["alias"], source["path"], source["kind"], source["sha256"][:12], len(source["blocks"])))
-    out += ["", "Coverage: {} blocks: {} referenced by requirements, {} excluded, {} uncovered.".format(
-        total, len(used), len(excluded), len(uncovered)), "", "## Requirements by priority", "",
-        "| Priority | Count |", "|---|---|"]
+        out.append("- {} = `{}` ({}, sha256:{}, {} {})".format(source["alias"], source["path"], source["kind"],
+                                                             source["sha256"][:12], len(source["blocks"]), w["blocks"]))
+    out += ["", w["coverage"].format(total, len(used), len(excluded), len(uncovered)), "",
+            "## " + w["by_priority"], "", "| {} | {} |".format(w["priority"], w["count"]), "|---|---|"]
     for priority in ("MUST", "SHOULD", "COULD"):
         out.append("| {} | {} |".format(priority, sum(1 for r in requirements if r.get("priority") == priority)))
-    out += ["", "## Requirements", "", "| ID | Source IDs | Priority | Risk | Statement |", "|---|---|---|---|---|"]
+    out += ["", "## " + w["requirements"], "", w["req_note"], "", w["req_head"], "|---|---|---|---|---|---|---|"]
     for req in requirements:
-        out.append("| {} | {} | {} | {} | {} |".format(req["id"], _cell(", ".join(req.get("source_ids", [])) or "-"),
-                                                     req.get("priority"), req.get("risk"), _cell(req.get("statement"))))
-    out += ["", "## Exclusions (not requirements)", ""]
-    titles = intake.heading_index(ctx.sources)
+        priority = req.get("priority") + (w["assumed"] if req.get("priority_source") == "assumed" else "")
+        count = sum(1 for sc in scenarios if sc.get("requirement") == req["id"])
+        out.append("| {} | {} | {} | {} | {} | {} | {} |".format(
+            req["id"], _cell(", ".join(req.get("source_ids", [])) or "-"), priority, req.get("risk"),
+            _lines(ctx, req.get("blocks", []), w), count, _cell(req.get("statement"))))
+    out += ["", "## " + w["exclusions"], ""]
+    headings = intake.heading_index(ctx.sources)
     for item in ledger.of("exclusion"):
         target = item.get("heading") or item.get("block")
-        label = " ({})".format(titles[target]) if target in titles else ""
+        label = " ({})".format(headings[target]["title"]) if target in headings else ""
         out.append("- {} `{}`{}: {}".format(item["id"], target, label, _cell(item["reason"])))
-    out += ["", "## Open items", ""]
+    out += ["", "## " + w["opens"], ""]
     for item in ledger.of("open"):
-        state = "closed by {} ({}, recorded, not verified)".format(
-            closers[item["id"]]["id"], closers[item["id"]]["channel"]) if item["id"] in closers else "open"
-        kind = "blocking" if item.get("blocking", True) else "non-blocking"
-        out.append("- {} [{}, {}] on {}: {}".format(item["id"], kind, state, ", ".join(item["on"]),
-                                                    _cell(item["text"])))
+        closer = closers.get(item["id"])
+        state = w["closed"].format(closer["id"], closer["channel"]) if closer else w["open"]
+        kind = w["blocking"] if item.get("blocking", True) else w["non_blocking"]
+        out.append("- {} [{}, {}] {} {}: {}".format(item["id"], kind, state, w["on"], _targets(w, item["on"]),
+                                                   _cell(item["text"])))
     for item in ledger.of("conflict"):
-        out.append("- {} [conflict] on {}: {}".format(item["id"], ", ".join(item["on"]), _cell(item["text"])))
-    out += ["", "## Assumptions (confirming this page confirms them)", ""]
+        out.append("- {} [{}] {} {}: {}".format(item["id"], w["conflict"], w["on"], _targets(w, item["on"]),
+                                               _cell(item["text"])))
+    out += ["", "## " + w["assumptions"], ""]
     for item in ledger.of("assumption"):
-        note = " (overturned by {})".format(overturned[item["id"]]["id"]) if item["id"] in overturned else ""
-        out.append("- {} for {}{}: {}".format(item["id"], item["covers"], note, _cell(item["text"])))
-    out += ["", "## External items", ""]
+        note = w["overturned"].format(flipped[item["id"]]["id"]) if item["id"] in flipped else ""
+        out.append("- {} {} {}{}: {}".format(item["id"], w["for"], ", ".join(as_list(item["covers"])), note,
+                                            _cell(item["text"])))
+    out += ["", "## " + w["references"], ""]
+    for item in ledger.of("reference"):
+        kind = w["blocking"] if item.get("blocking") else w["non_blocking"]
+        out.append("- {} [{}, {}] {} {}; {} {}: “{}”".format(
+            item["id"], item["status"], kind, w["points_to"], _cell(item["target"]), w["on"],
+            _targets(w, item.get("on")), _cell(item["text"])))
+    out += ["", "## " + w["externals"], ""]
     for item in ledger.of("external"):
-        out.append("- {} [{}] for {}: {}".format(item["id"], item["status"], ", ".join(item.get("for", [])) or "-",
-                                                 _cell(item["text"])))
-    out += ["", "## SHOULD / COULD without scenarios (not covered)", ""]
+        out.append("- {} [{}] {} {}: {}".format(item["id"], item["status"], w["for"],
+                                               ", ".join(item.get("for", [])) or "-", _cell(item["text"])))
+    out += ["", "## " + w["uncovered"], ""]
     for req in coord.uncovered_optional(ledger):
         out.append("- {} ({})".format(req["id"], req["priority"]))
+    out += ["", "## " + w["appendix"], ""]
+    for req in requirements:
+        titles = ["{} {}".format(sc["id"], _cell(sc["title"]))
+                  for sc in scenarios if sc.get("requirement") == req["id"]]
+        if titles:
+            out.append("- {}: {}".format(req["id"], "; ".join(titles)))
     body = "\n".join(out) + "\n"
-    return body + _stamp(ctx), body_hash(body)
+    text = body + "\n" + META + "\n\n" + "\n".join(_changes(ctx, w)) + "\n" + _stamp(ctx)
+    return text, body_hash(body)
 
 
 def topo_order(ledger):
@@ -104,35 +167,36 @@ def topo_order(ledger):
     return order
 
 
-def render_card(ctx, task, position, total):
+def render_card(ctx, task, position, total, statuses):
     """One task card."""
-    ledger = ctx.ledger
-    reasons = coord.blockers(ledger, task)
+    ledger, w = ctx.ledger, words(ctx.config)
+    state, reason = statuses[task["id"]]
     out = ["# {} {}".format(task["id"], _cell(task["outcome"])), "",
-           "- Status: " + ("BLOCKED: " + "; ".join(reasons) if reasons else "TODO"),
-           "- Order: {} of {}".format(position, total),
-           "- Depends on: " + (", ".join(task.get("depends_on", [])) or "none"),
-           "- Risk: " + task.get("risk", "normal"),
-           "- Write scope: " + ", ".join("`{}`".format(p) for p in task["write_scope"]),
-           "- Test support: " + (", ".join("`{}`".format(p) for p in task.get("test_support", [])) or "none")]
+           "- {}: {}{}".format(w["status"], w[state], ": " + reason if reason else ""),
+           "- {}: {} / {}".format(w["order"], position, total),
+           "- {}: {}".format(w["depends"], ", ".join(task.get("depends_on", [])) or w["none"]),
+           "- {}: {}".format(w["risk"], task.get("risk", "normal")),
+           "- {}: {}".format(w["write_scope"], ", ".join("`{}`".format(p) for p in task["write_scope"])),
+           "- {}: {}".format(w["test_support"],
+                             ", ".join("`{}`".format(p) for p in task.get("test_support", [])) or w["none"])]
     if task.get("constrained_by"):
-        out.append("- Constrained by: " + ", ".join(task["constrained_by"]))
-    out += ["", "## Scenarios", "", "| ID | Token | Requirement | Title | Negative | Layer | Env | Repeat |",
-            "|---|---|---|---|---|---|---|---|"]
-    requirement_ids = []
+        out.append("- {}: {}".format(w["constrained"], ", ".join(task["constrained_by"])))
+    out += ["", "## " + w["scenarios"], "", w["sc_head"], "|---|---|---|---|---|---|---|---|"]
     for sid in task.get("scenarios", []):
         sc = ledger.get("scenario", sid) or {}
-        requirement_ids.append(sc.get("requirement"))
         out.append("| {} | {} | {} | {} | {} | {} | {} | {} |".format(
             sid, sc.get("token"), sc.get("requirement"), _cell(sc.get("title", "")),
-            "yes" if sc.get("negative") else "no",
-            sc.get("layer"), sc.get("env"), sc.get("repeat")))
-    out += ["", "## Requirements", ""]
-    for rid in sorted(set(r for r in requirement_ids + task.get("constrained_by", []) if r)):
+            w["yes"] if sc.get("negative") else w["no"], sc.get("layer"), sc.get("env"), sc.get("repeat")))
+    out += ["", "## " + w["requirements"], ""]
+    for rid in sorted(coord.task_requirements(ledger, task)):
         req = ledger.get("requirement", rid) or {}
         out.append("- {} ({}, {}): {}".format(rid, ", ".join(req.get("source_ids", [])) or "-", req.get("priority"),
                                               _cell(req.get("statement", ""))))
-    out += ["", "## Next", "", "Building this task (`ordexa begin {}`) arrives in P1b.".format(task["id"]), ""]
+    items = coord.affecting(ledger, task)
+    if items:
+        out += ["", "## " + w["affecting"], ""]
+        out += ["- {}: {}".format(item["id"], _cell(item["text"])) for item in items]
+    out += ["", "## " + w["next"], "", w["next_text"].format(task["id"]), ""]
     return "\n".join(out) + _stamp(ctx)
 
 
@@ -141,8 +205,9 @@ def render_all(ctx, with_cards):
     views = {SCOPE: render_scope(ctx)[0]}
     if with_cards:
         order = topo_order(ctx.ledger)
+        statuses = coord.task_statuses(ctx.ledger)
         for position, task in enumerate(order, 1):
-            views["{}/{}.md".format(TASKS, task["id"])] = render_card(ctx, task, position, len(order))
+            views["{}/{}.md".format(TASKS, task["id"])] = render_card(ctx, task, position, len(order), statuses)
     return views
 
 
@@ -182,8 +247,7 @@ def _gate(ctx, codes):
 def write_scope(ctx):
     """``plan --scope``: ledger integrity must hold; writes SCOPE.md."""
     _gate(ctx, verify.INTEGRITY)
-    text, _body = render_scope(ctx)
-    paths.write_text(ctx.root, SCOPE, text)
+    paths.write_text(ctx.root, SCOPE, render_scope(ctx)[0])
     return SCOPE
 
 

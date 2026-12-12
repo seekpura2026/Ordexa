@@ -124,7 +124,7 @@
    "status": "active",
    "title": "MUST requirement without scenario placeholder",
    "check": "Every MUST requirement has at least one scenario.",
-   "fix": "Add a scenario placeholder: {\"kind\":\"scenario\",\"requirement\":\"R-0001\",\"title\":\"...\"}.",
+   "fix": "Add a scenario placeholder: {\"kind\":\"scenario\",\"requirement\":\"R-0001\",\"title\":\"...\",\"layer\":\"unit\"}.",
    "help": "Details (given/when/then) come when the task begins.",
    "negative_example": "MUST 需求没有任何场景",
    "positive_example": "每条 MUST 都有至少一个占位",
@@ -362,7 +362,7 @@
    "status": "active",
    "title": "Invalid field or value",
    "check": "Invalid field or value",
-   "fix": "Use the fields and values listed in `ordexa help ledger`."
+   "fix": "Use the fields and values listed in `ordexa help ledger`; fix every listed line, then run add again."
   },
   {
    "id": "I03",
@@ -444,6 +444,15 @@
    "title": "Requirement cites a changed block",
    "check": "Requirement cites a changed block",
    "fix": "Point the requirement at the new block IDs."
+  },
+  {
+   "id": "O06",
+   "level": "observe",
+   "phase": "P1",
+   "status": "active",
+   "title": "Task waiting on a blocked dependency",
+   "check": "Task waiting on a blocked dependency",
+   "fix": "Unblock the dependency named in the message."
   }
  ]
 }

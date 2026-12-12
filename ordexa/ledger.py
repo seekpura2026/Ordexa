@@ -3,7 +3,9 @@
 ``add --from <batch.jsonl>`` is the only write path for agents. A batch line is a JSON
 object with a ``kind``. New entries get tool-assigned IDs; ``"as": "name"`` gives a local
 alias that later lines of the same batch reference as ``"@name"``. A line with an existing
-``"id"`` updates the given fields of that entry. Errors point to the batch line.
+``"id"`` updates the given fields of that entry (the kind follows from the ID), and
+``"withdrawn": true`` withdraws it. The whole batch is validated; every error names its
+batch line, and nothing is written unless the batch is clean.
 """
 import json
 import re
@@ -14,38 +16,44 @@ from ordexa.util import paths
 
 LEDGER = ".ordexa/ledger"
 ENTITIES = ("requirement", "scenario", "task", "item", "review", "exclusion")
-ITEM_TYPES = ("open", "assumption", "decision", "conflict", "external")
+ITEM_TYPES = ("open", "assumption", "decision", "conflict", "external", "reference")
 PREFIX = {"requirement": "R", "scenario": "SC", "task": "T", "open": "Q", "assumption": "A",
-          "decision": "D", "conflict": "C", "external": "X", "exclusion": "EX", "review": "RV"}
+          "decision": "D", "conflict": "C", "external": "X", "reference": "RF", "exclusion": "EX", "review": "RV"}
 MODULE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+ALL = "*"
 
-# field -> (type, required, default). Types: str, bool, int, strs, paths, blocks,
-# enum:<a,b>, ref:<kind>, refs:<kind>, heading, block.
+# field -> (type, required, default). Types: str, bool, int, strs, paths, blocks, enum:<a,b>,
+# ref:<kind>, refs:<kind> (a single string is accepted as a one-item list), targets
+# (requirement IDs, module names or "*"), heading, block.
 SPEC = {
     "requirement": {"statement": ("str", True, None), "priority": ("enum:MUST,SHOULD,COULD", True, None),
+                    "priority_source": ("enum:prd,assumed", False, "prd"),
                     "source_ids": ("strs", False, []), "blocks": ("blocks", False, []),
                     "risk": ("enum:low,normal,high", False, "normal")},
     "scenario": {"requirement": ("ref:requirement", True, None), "title": ("str", True, None),
-                 "negative": ("bool", False, False), "layer": ("enum:unit,integration,e2e", False, "unit"),
+                 "negative": ("bool", False, False), "layer": ("enum:unit,integration,e2e", False, None),
                  "env": ("enum:fake,sandbox,live", False, "fake"), "repeat": ("int", False, None),
                  "token": ("str", False, None)},
     "task": {"outcome": ("str", True, None), "scenarios": ("refs:scenario", False, []),
              "write_scope": ("paths", True, None), "test_support": ("paths", False, []),
              "depends_on": ("refs:task", False, []), "risk": ("enum:low,normal,high", False, "normal"),
              "constrained_by": ("refs:requirement", False, []), "replanned_for": ("refs:decision", False, [])},
-    "open": {"on": ("refs:requirement", True, None), "text": ("str", True, None),
+    "open": {"on": ("targets", True, None), "text": ("str", True, None),
              "blocking": ("bool", False, True), "status": ("enum:open,closed", False, "open")},
-    "assumption": {"covers": ("ref:open", True, None), "text": ("str", True, None)},
+    "assumption": {"covers": ("refs:open", True, None), "text": ("str", True, None)},
     "decision": {"text": ("str", True, None), "channel": ("enum:chat,document", True, None),
                  "closes": ("ref:open", False, None), "overturns": ("refs:assumption", False, []),
                  "quote": ("str", False, None)},
-    "conflict": {"on": ("refs:requirement", True, None), "text": ("str", True, None)},
+    "conflict": {"on": ("targets", True, None), "text": ("str", True, None)},
     "external": {"text": ("str", True, None), "for": ("refs:requirement", False, []),
                  "status": ("enum:NOT_CONFIGURED,SANDBOX,LIVE_VERIFIED", False, "NOT_CONFIGURED")},
+    "reference": {"text": ("str", True, None), "target": ("str", True, None), "on": ("targets", False, []),
+                  "blocking": ("bool", False, False), "status": ("enum:MISSING,PROVIDED", False, "MISSING")},
     "exclusion": {"heading": ("heading", False, None), "block": ("block", False, None),
                   "reason": ("str", True, None)},
 }
-COMMON = ("kind", "id", "as", "module")
+COMMON = ("kind", "id", "as", "module", "withdrawn")
+LIST_TYPES = ("strs", "paths", "blocks", "targets")
 
 
 def kind_of(entry):
@@ -63,11 +71,19 @@ def public(entry):
     return {key: value for key, value in entry.items() if not key.startswith("_")}
 
 
+def as_list(value):
+    """A stored reference field as a list (older entries may hold a single string)."""
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
+
+
 class Ledger:
-    """All ledger entries in memory, with their file locations."""
+    """All ledger entries in memory, with their file locations. Withdrawn entries are kept but inactive."""
 
     def __init__(self, entries):
         self.entries = entries
+        self.active = [entry for entry in entries if not entry.get("withdrawn")]
         self.by_id = {}
         for entry in entries:
             self.by_id.setdefault(entry.get("id"), entry)
@@ -99,13 +115,28 @@ class Ledger:
         return cls(entries)
 
     def of(self, kind):
-        """Entries of one batch kind, in file order."""
-        return [entry for entry in self.entries if kind_of(entry) == kind]
+        """Active entries of one batch kind, in file order."""
+        return [entry for entry in self.active if kind_of(entry) == kind]
 
     def get(self, kind, ident):
-        """The entry with this ID if it has this kind, else None."""
+        """The active entry with this ID if it has this kind, else None."""
         entry = self.by_id.get(ident)
-        return entry if entry is not None and kind_of(entry) == kind else None
+        if entry is None or entry.get("withdrawn") or kind_of(entry) != kind:
+            return None
+        return entry
+
+    def modules(self):
+        """Module names that hold entries."""
+        return {entry["_module"] for entry in self.entries}
+
+    def targets(self, values):
+        """Requirement IDs named by a ``targets`` field: IDs, module names or "*"."""
+        found = set()
+        for value in as_list(values):
+            for req in self.of("requirement"):
+                if value in (ALL, req["_module"], req["id"]):
+                    found.add(req["id"])
+        return found
 
     def digest(self, with_reviews=True):
         """sha256 over all entries (optionally without reviews), independent of file order."""
@@ -136,8 +167,11 @@ def _check_value(kind, field, value, location):
     def bad(expect):
         raise OrdexaError("I02", location, "{}.{} must be {}".format(kind, field, expect))
 
-    if ftype in ("str", "heading", "block", "ref:requirement", "ref:open") and not isinstance(value, str):
-        bad("a string")
+    if (ftype.startswith("refs:") or ftype == "targets") and isinstance(value, str):
+        value = [value]
+    if ftype in ("str", "heading", "block") or ftype.startswith("ref:"):
+        if not isinstance(value, str):
+            bad("a string")
     if ftype == "str" and not value.strip():
         bad("a non-empty string")
     if ftype == "bool" and not isinstance(value, bool):
@@ -146,7 +180,7 @@ def _check_value(kind, field, value, location):
         bad("an integer from 1 to 100")
     if ftype.startswith("enum:") and value not in ftype[5:].split(","):
         bad("one of " + ftype[5:])
-    if ftype in ("strs", "paths", "blocks") or ftype.startswith("refs:"):
+    if ftype in LIST_TYPES or ftype.startswith("refs:"):
         if not isinstance(value, list) or not all(isinstance(v, str) and v.strip() for v in value):
             bad("a list of strings")
     if ftype == "paths":
@@ -163,60 +197,68 @@ def _resolve(value, aliases, location):
         return [_resolve(item, aliases, location) for item in value]
     if isinstance(value, str) and value.startswith("@"):
         if value[1:] not in aliases:
-            raise OrdexaError("E01", location, "alias {} is not defined earlier in this batch".format(value))
+            raise OrdexaError("E01", location, "alias {} is not defined in this batch".format(value))
         return aliases[value[1:]]
     return value
 
 
-def apply_batch(ledger, config, batch_name, text):
-    """Merge a batch into a copy of the ledger. Returns (new ledger, created, updated)."""
-    entries = [dict(entry) for entry in ledger.entries]
-    by_id = {entry.get("id"): entry for entry in entries}
-    aliases, created, updated, taken = {}, [], [], set()
-    rows = []
-    for number, line in enumerate(text.splitlines(), 1):
-        if not line.strip():
-            continue
-        location = "{}:{}".format(batch_name, number)
-        try:
-            row = json.loads(line)
-        except ValueError as exc:
-            raise OrdexaError("I01", location, "line is not valid JSON: {}".format(exc))
-        if not isinstance(row, dict) or row.get("kind") not in SPEC:
-            raise OrdexaError("I02", location, "each line needs \"kind\": one of " + ", ".join(SPEC))
-        unknown = sorted(set(row) - set(SPEC[row["kind"]]) - set(COMMON))
+class _Batch:
+    """Working state of one batch: a copy of the entries plus the errors found so far."""
+
+    def __init__(self, ledger, config, name):
+        self.ledger, self.config, self.name = ledger, config, name
+        self.entries = [dict(entry) for entry in ledger.entries]
+        self.by_id = {entry.get("id"): entry for entry in self.entries}
+        self.aliases, self.taken, self.errors, self.failed = {}, set(), [], set()
+        self.created, self.updated = [], []
+
+    def first_pass(self, location, row):
+        """Kind, ID and alias of one line (aliases are registered even if the line fails later)."""
+        if not isinstance(row, dict):
+            raise OrdexaError("I02", location, "each line must be a JSON object")
+        target = self.by_id.get(row.get("id")) if "id" in row else None
+        if "id" in row and target is None:
+            raise OrdexaError("E01", location, "update of unknown ID {}".format(row["id"]))
+        if target is not None:
+            kind = kind_of(target)
+            if row.setdefault("kind", kind) != kind:
+                raise OrdexaError("I02", location, "{} is a {}, not a {}".format(row["id"], kind, row["kind"]))
+            if kind == "review":
+                raise OrdexaError("I02", location, "reviews are written only by ordexa review")
+        elif row.get("kind") not in SPEC:
+            raise OrdexaError("I02", location, "a new entry needs \"kind\": one of " + ", ".join(SPEC))
+        else:
+            row["id"] = self.ledger.next_id(row["kind"], self.taken)
+            self.taken.add(row["id"])
+            row["_new"] = True
+        if "as" in row:
+            if not isinstance(row["as"], str) or row["as"] in self.aliases:
+                raise OrdexaError("E02", location, "alias {} is defined twice in this batch".format(row["as"]))
+            self.aliases[row["as"]] = row["id"]
+        unknown = sorted(set(row) - set(SPEC[row["kind"]]) - set(COMMON) - {"_new"})
         if unknown:
             raise OrdexaError("I02", location, "unknown field(s) for {}: {}".format(row["kind"], ", ".join(unknown)))
-        if "id" in row:
-            target = by_id.get(row["id"])
-            if target is None:
-                raise OrdexaError("E01", location, "update of unknown ID " + str(row["id"]))
-            if kind_of(target) != row["kind"]:
-                message = "{} is a {}, not a {}".format(row["id"], kind_of(target), row["kind"])
-                raise OrdexaError("I02", location, message)
-        else:
-            row["id"] = ledger.next_id(row["kind"], taken)
-            taken.add(row["id"])
-        if "as" in row:
-            if not isinstance(row["as"], str) or row["as"] in aliases:
-                raise OrdexaError("E02", location, "alias {} is defined twice in this batch".format(row["as"]))
-            aliases[row["as"]] = row["id"]
-        rows.append((location, row))
-    for location, row in rows:
+
+    def second_pass(self, location, row):
+        """Validate fields and merge one line."""
         kind = row["kind"]
         fields = {}
         for field, value in row.items():
             if field in SPEC[kind]:
-                fields[field] = _check_value(kind, field, _resolve(value, aliases, location), location)
-        if row["id"] in by_id:
-            target = by_id[row["id"]]
+                fields[field] = _check_value(kind, field, _resolve(value, self.aliases, location), location)
+        if "withdrawn" in row:
+            if row.get("_new") or not isinstance(row["withdrawn"], bool):
+                raise OrdexaError("I02", location, "\"withdrawn\": true is only valid in an update")
+            fields["withdrawn"] = row["withdrawn"]
+        if not row.get("_new"):
+            target = self.by_id[row["id"]]
             if row.get("module", target["_module"]) != target["_module"]:
                 raise OrdexaError("I02", location, "the module of an entry cannot change")
             target.update(fields)
             target["_loc"] = location
-            updated.append(row["id"])
-            continue
-        module = row.get("module") or (config.get("modules") or [DEFAULT_MODULE])[0]
+            self.updated.append(row["id"])
+            return
+        module = row.get("module") or (self.config.get("modules") or [DEFAULT_MODULE])[0]
         if not isinstance(module, str) or not MODULE.match(module):
             raise OrdexaError("I02", location, "module must match [a-z0-9-], at most 32 characters")
         entry = {"id": row["id"]}
@@ -230,22 +272,53 @@ def apply_batch(ledger, config, batch_name, text):
             elif default is not None:
                 entry[field] = default
         entry.update({"_module": module, "_entity": entity_of(kind), "_loc": location})
-        entries.append(entry)
-        by_id[entry["id"]] = entry
-        created.append((row["id"], row.get("as")))
-    _fill_scenario_defaults(entries, by_id)
-    return Ledger(entries), created, updated
+        self.entries.append(entry)
+        self.by_id[entry["id"]] = entry
+        self.created.append((row["id"], row.get("as")))
+
+    def scenario_defaults(self, new_ids):
+        """Token from the ID; ``repeat`` 3 for high-risk requirements; MUST scenarios need a layer (D-03)."""
+        for entry in self.entries:
+            if entry["_entity"] != "scenario":
+                continue
+            requirement = self.by_id.get(entry.get("requirement"), {})
+            if entry.get("layer") is None:
+                if requirement.get("priority") == "MUST" and entry["id"] in new_ids:
+                    self.errors.append(Finding("I02", entry["_loc"], "a scenario of a MUST requirement needs "
+                                                                     "\"layer\": unit, integration or e2e"))
+                    self.failed.add(entry["id"])
+                entry["layer"] = entry.get("layer") or "unit"
+            entry.setdefault("token", entry["id"].replace("-", "_"))
+            if entry.get("repeat") is None:
+                entry["repeat"] = 3 if requirement.get("risk") == "high" else 1
 
 
-def _fill_scenario_defaults(entries, by_id):
-    """Token ``SC_0001`` from the ID; ``repeat`` 3 for high-risk requirements, else 1 (D-03)."""
-    for entry in entries:
-        if entry["_entity"] != "scenario":
+def apply_batch(ledger, config, batch_name, text):
+    """Merge a batch into a copy of the ledger. Returns (new ledger, created, updated, errors, failed IDs)."""
+    batch = _Batch(ledger, config, batch_name)
+    rows = []
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
             continue
-        entry.setdefault("token", entry["id"].replace("-", "_"))
-        if entry.get("repeat") is None:
-            requirement = by_id.get(entry.get("requirement"), {})
-            entry["repeat"] = 3 if requirement.get("risk") == "high" else 1
+        location = "{}:{}".format(batch_name, number)
+        try:
+            row = json.loads(line)
+            batch.first_pass(location, row)
+            rows.append((location, row))
+        except ValueError as exc:
+            batch.errors.append(Finding("I01", location, "line is not valid JSON: {}".format(exc)))
+        except OrdexaError as error:
+            batch.errors.extend(error.findings)
+            if isinstance(row, dict) and row.get("_new"):
+                batch.failed.add(row["id"])
+    for location, row in rows:
+        try:
+            batch.second_pass(location, row)
+        except OrdexaError as error:
+            batch.errors.extend(error.findings)
+            batch.failed.add(row["id"])
+    batch.scenario_defaults({ident for ident, _alias in batch.created})
+    return Ledger(batch.entries), batch.created, batch.updated, batch.errors, batch.failed
 
 
 def location_finding(code, entry, message):

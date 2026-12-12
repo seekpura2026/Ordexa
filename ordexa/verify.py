@@ -4,7 +4,7 @@ One rule checks one thing. Each check returns a list of ``Finding``.
 """
 from ordexa import intake
 from ordexa.errors import Finding
-from ordexa.ledger import SPEC, location_finding
+from ordexa.ledger import ALL, SPEC, as_list, location_finding
 
 INTEGRITY = ("E01", "E02", "E03", "E15")
 
@@ -13,17 +13,16 @@ def check_e01(ledger, sources):
     """E01: every reference points to an existing entry of the right kind (or block/heading)."""
     blocks = intake.block_index(sources)
     headings = intake.heading_index(sources)
+    modules = ledger.modules()
     found = []
-    for entry in ledger.entries:
+    for entry in ledger.active:
         kind = entry.get("type") if entry["_entity"] == "item" else entry["_entity"]
         for field, (ftype, _req, _default) in SPEC.get(kind, {}).items():
-            value = entry.get(field)
-            if value in (None, []):
-                continue
-            values = value if isinstance(value, list) else [value]
-            for ref in values:
+            for ref in as_list(entry.get(field)):
                 if ftype.startswith("ref"):
                     ok = ledger.get(ftype.split(":")[1], ref) is not None
+                elif ftype == "targets":
+                    ok = ref == ALL or ref in modules or ledger.get("requirement", ref) is not None
                 elif ftype in ("blocks", "block"):
                     ok = ref in blocks
                 elif ftype == "heading":
@@ -31,7 +30,7 @@ def check_e01(ledger, sources):
                 else:
                     continue
                 if not ok:
-                    target = ftype.split(":")[-1] if ":" in ftype else ftype
+                    target = ftype.split(":")[-1] if ":" in ftype else ftype.rstrip("s")
                     message = "{} {}.{} refers to unknown {} {}".format(entry.get("id"), kind, field, target, ref)
                     found.append(location_finding("E01", entry, message))
     return found
@@ -90,15 +89,21 @@ def check_e04(ledger, _sources):
 def coverage(ledger, sources):
     """Split current blocks into (referenced IDs, excluded IDs, uncovered (block, source) pairs)."""
     referenced = {ref for req in ledger.of("requirement") for ref in req.get("blocks", [])}
-    heads = [x["heading"] for x in ledger.of("exclusion") if x.get("heading")]
+    index = intake.heading_index(sources)
+    heads = [index[x["heading"]] for x in ledger.of("exclusion") if x.get("heading") in index]
     single = {x["block"] for x in ledger.of("exclusion") if x.get("block")}
     used, excluded, uncovered = set(), set(), []
+
+    def under(block, source, head):
+        trail = head["trail"]
+        same = head["alias"] == source["alias"]
+        return same and (block["trail"] == trail if not trail else block["trail"][:len(trail)] == trail)
+
     for source in sources:
         for block in source["blocks"]:
-            here = "{}#{}".format(source["alias"], block["path"])
             if block["id"] in referenced:
                 used.add(block["id"])
-            elif block["id"] in single or any(here == h or here.startswith(h + ".") for h in heads):
+            elif block["id"] in single or any(under(block, source, head) for head in heads):
                 excluded.add(block["id"])
             else:
                 uncovered.append((block, source))
@@ -163,9 +168,13 @@ def observations(ctx):
         target = item.get("heading") or item.get("block")
         found.append(Finding("O03", item["_loc"], "{} excludes {}: {}".format(item["id"], target, item["reason"]),
                              "observe"))
+    statuses = coord.task_statuses(ledger)
     for task in ledger.of("task"):
         for reason in coord.blockers(ledger, task):
             found.append(Finding("O04", task["_loc"], "{} is BLOCKED: {}".format(task["id"], reason), "observe"))
+        if statuses[task["id"]][0] == "WAITING":
+            found.append(Finding("O06", task["_loc"], "{} is waiting: {}".format(task["id"], statuses[task["id"]][1]),
+                                 "observe"))
     index = intake.block_index(ctx.sources)
     for req in ledger.of("requirement"):
         for ref in req.get("blocks", []):

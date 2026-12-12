@@ -1,34 +1,34 @@
-{"kind":"exclusion","heading":"prd#1.1","reason":"Background, not a requirement"}
-{"kind":"exclusion","heading":"prd#1.2","reason":"Role definitions; the rules they imply are R1, R7 and N1"}
-{"kind":"exclusion","heading":"prd#1.5","reason":"Non-goals: visitor booking, calendar sync and billing are out of scope"}
-{"kind":"exclusion","heading":"prd#1.6","reason":"Open questions, tracked as OPEN items on R4/N1 and R9"}
-{"kind":"requirement","as":"r1","source_ids":["R1"],"blocks":["prd#1.3.1@9dc7bee2"],"priority":"MUST","statement":"Admins create, edit and disable rooms; name unique per office, capacity 1-50, equipment multi-select"}
-{"kind":"requirement","as":"r2","source_ids":["R2"],"blocks":["prd#1.3.1@3577ddfc"],"priority":"MUST","statement":"Disabled rooms take no new bookings; future bookings stay and are marked"}
-{"kind":"requirement","as":"r3","source_ids":["R3"],"blocks":["prd#1.3.1@93e3275f"],"priority":"SHOULD","statement":"Filter rooms by office, minimum capacity and equipment"}
-{"kind":"requirement","as":"r4","source_ids":["R4"],"blocks":["prd#1.3.2@2dd1bd53"],"priority":"MUST","statement":"Book a slot: 15-minute grid, 15 min to 4 h, next 30 days, workdays 08:00-20:00"}
-{"kind":"requirement","as":"r5","source_ids":["R5"],"blocks":["prd#1.3.2@3db8bf3a"],"priority":"MUST","risk":"high","statement":"No overlapping bookings per room (touching edges allowed), also under concurrency"}
-{"kind":"requirement","as":"r6","source_ids":["R6"],"blocks":["prd#1.3.2@c5e8619a"],"priority":"MUST","statement":"An employee holds at most one booking at any moment"}
-{"kind":"requirement","as":"r7","source_ids":["R7"],"blocks":["prd#1.3.2@0470e975"],"priority":"MUST","statement":"Employees cancel own future bookings; admins cancel any unfinished booking with a reason"}
-{"kind":"requirement","as":"r8","source_ids":["R8"],"blocks":["prd#1.3.2@3106b1ed"],"priority":"MUST","statement":"Email on booking and admin cancel via company SMTP; failures logged and retryable"}
-{"kind":"requirement","as":"r9","source_ids":["R9"],"blocks":["prd#1.3.2@33a56fbe"],"priority":"SHOULD","statement":"Auto-release 15 minutes after start without check-in, and notify"}
-{"kind":"requirement","as":"r10","source_ids":["R10"],"blocks":["prd#1.3.3@5a017015"],"priority":"MUST","statement":"Room day timeline shows occupied slots only, no names or topics"}
-{"kind":"requirement","as":"r11","source_ids":["R11"],"blocks":["prd#1.3.3@627b2488"],"priority":"MUST","statement":"Employees list their own future and past bookings"}
-{"kind":"requirement","as":"r12","source_ids":["R12"],"blocks":["prd#1.3.3@637e2e44"],"priority":"COULD","statement":"Monthly room utilisation CSV per office"}
-{"kind":"requirement","as":"n1","source_ids":["N1"],"blocks":["prd#1.4@c76cffb3"],"priority":"MUST","statement":"All endpoints need login; employees act only on their own bookings (server side)"}
-{"kind":"requirement","as":"n2","source_ids":["N2"],"blocks":["prd#1.4@b6a385fe"],"priority":"MUST","statement":"P95 booking endpoint under 500 ms at 20 rooms and 500 employees"}
-{"kind":"requirement","as":"n3","source_ids":["N3"],"blocks":["prd#1.4@0fabeb37"],"priority":"SHOULD","statement":"Desktop and mobile browsers; basic WCAG 2.1 AA"}
-{"kind":"scenario","as":"s1","requirement":"@r1","title":"Admin creates a room; duplicate name in the same office is rejected"}
-{"kind":"scenario","as":"s2","requirement":"@r2","title":"Booking a disabled room is rejected","negative":true}
-{"kind":"scenario","as":"s4","requirement":"@r4","title":"Slot outside the grid or hours is rejected","negative":true}
-{"kind":"scenario","as":"s5","requirement":"@r5","title":"Overlapping booking is rejected; touching edges accepted","negative":true,"layer":"integration"}
-{"kind":"scenario","as":"s6","requirement":"@r6","title":"Second simultaneous booking by one employee is rejected","negative":true}
-{"kind":"scenario","as":"s7","requirement":"@r7","title":"Admin cancel without reason is rejected","negative":true}
-{"kind":"scenario","as":"s8","requirement":"@r8","title":"SMTP failure keeps the booking and queues a retry","env":"fake"}
-{"kind":"scenario","as":"s10","requirement":"@r10","title":"Timeline hides other people's names"}
-{"kind":"scenario","as":"s11","requirement":"@r11","title":"Own booking list splits future and past"}
-{"kind":"scenario","as":"sn1","requirement":"@n1","title":"Employee cannot cancel another employee's booking","negative":true,"layer":"integration"}
-{"kind":"scenario","as":"sn2","requirement":"@n2","title":"P95 of booking endpoint under 500 ms","layer":"integration"}
-{"kind":"open","as":"q1","on":["@n1","@r4"],"text":"SSO: company OIDC now, or username/password first?"}
-{"kind":"open","as":"q2","on":["@r9"],"blocking":false,"text":"Is the auto-release grace period configurable by admins?"}
-{"kind":"assumption","covers":"@q1","text":"Start with username/password behind an auth interface; OIDC becomes a later requirement"}
-{"kind":"external","for":["@r8"],"text":"Company SMTP service"}
+{"kind": "exclusion", "heading": "prd#f4b669c5", "reason": "背景说明，非需求"}
+{"kind": "exclusion", "heading": "prd#6dc70d1f", "reason": "角色定义；其中的规则由 R1、R7、N1 承载"}
+{"kind": "exclusion", "heading": "prd#e1ed4127", "reason": "非目标：访客预订、日历对接、计费不在范围内"}
+{"kind": "exclusion", "heading": "prd#1a92765b", "reason": "待定问题，已记为 OPEN 条目"}
+{"kind": "requirement", "as": "r1", "source_ids": ["R1"], "blocks": ["prd#2e8e1507@9dc7bee2"], "priority": "MUST", "statement": "管理员可以新建、编辑、停用会议室；会议室字段：名称（同办公区内唯一）、办公区、容量（1–50）、设备（投影/视频会议/白板，多选）。"}
+{"kind": "requirement", "as": "r2", "source_ids": ["R2"], "blocks": ["prd#2e8e1507@3577ddfc"], "priority": "MUST", "statement": "停用的会议室不能被新预订；已有的未来预订保留，并在列表上标“会议室已停用”。"}
+{"kind": "requirement", "as": "r3", "source_ids": ["R3"], "blocks": ["prd#2e8e1507@93e3275f"], "priority": "SHOULD", "statement": "员工可以按办公区、容量下限、设备筛选会议室。"}
+{"kind": "requirement", "as": "r4", "source_ids": ["R4"], "blocks": ["prd#6e8f3aac@2dd1bd53"], "priority": "MUST", "statement": "员工可以预订某会议室的一个时间段；时间段以 15 分钟为粒度，最短 15 分钟，最长 4 小时，只能预订未来 30 天内、工作日 08:00–20:00。"}
+{"kind": "requirement", "as": "r5", "source_ids": ["R5"], "blocks": ["prd#6e8f3aac@3db8bf3a"], "priority": "MUST", "statement": "同一会议室的预订时间不能重叠（含边界：10:00–11:00 与 11:00–12:00 不算重叠）。并发提交时也必须保证不重叠。", "risk": "high"}
+{"kind": "requirement", "as": "r6", "source_ids": ["R6"], "blocks": ["prd#6e8f3aac@c5e8619a"], "priority": "MUST", "statement": "同一员工同一时刻最多持有 1 个预订（不能同时占两个会议室）。"}
+{"kind": "requirement", "as": "r7", "source_ids": ["R7"], "blocks": ["prd#6e8f3aac@0470e975"], "priority": "MUST", "statement": "员工可以取消自己的、尚未开始的预订；管理员可以取消任何未结束的预订，必须填写原因。"}
+{"kind": "requirement", "as": "r8", "source_ids": ["R8"], "blocks": ["prd#6e8f3aac@3106b1ed"], "priority": "MUST", "statement": "预订成功、被管理员取消时，给预订人发邮件通知（使用公司 SMTP 服务；发送失败不影响预订结果，但要记录并可重试）。"}
+{"kind": "requirement", "as": "r9", "source_ids": ["R9"], "blocks": ["prd#6e8f3aac@33a56fbe"], "priority": "SHOULD", "statement": "会议开始 15 分钟后仍未签到（员工在页面点“签到”），系统自动释放该预订，并通知预订人。"}
+{"kind": "requirement", "as": "r10", "source_ids": ["R10"], "blocks": ["prd#ea9aab98@5a017015"], "priority": "MUST", "statement": "员工可以看到某会议室某一天的占用时间轴（只显示“已占用”，不显示他人姓名和主题）。"}
+{"kind": "requirement", "as": "r11", "source_ids": ["R11"], "blocks": ["prd#ea9aab98@627b2488"], "priority": "MUST", "statement": "员工可以看到自己的预订列表（未来的、历史的）。"}
+{"kind": "requirement", "as": "r12", "source_ids": ["R12"], "blocks": ["prd#ea9aab98@637e2e44"], "priority": "COULD", "statement": "导出某办公区某月的会议室使用率报表（CSV）。"}
+{"kind": "requirement", "as": "n1", "source_ids": ["N1"], "blocks": ["prd#61a66853@c76cffb3"], "priority": "MUST", "statement": "所有接口需要登录；员工只能操作自己的预订（服务端校验）。"}
+{"kind": "requirement", "as": "n2", "source_ids": ["N2"], "blocks": ["prd#61a66853@b6a385fe"], "priority": "MUST", "statement": "P95 预订接口响应 < 500ms（20 间会议室、500 名员工规模）。"}
+{"kind": "requirement", "as": "n3", "source_ids": ["N3"], "blocks": ["prd#61a66853@0fabeb37"], "priority": "SHOULD", "statement": "界面支持桌面和手机浏览器；满足 WCAG 2.1 AA 的基本要求（可键盘操作、对比度）。"}
+{"kind": "scenario", "as": "s1", "requirement": "@r1", "title": "管理员新建会议室；同办公区重名被拒绝", "layer": "unit"}
+{"kind": "scenario", "as": "s2", "requirement": "@r2", "title": "预订已停用的会议室被拒绝", "layer": "unit", "negative": true}
+{"kind": "scenario", "as": "s4", "requirement": "@r4", "title": "超出粒度或时段的预订被拒绝", "layer": "unit", "negative": true}
+{"kind": "scenario", "as": "s5", "requirement": "@r5", "title": "重叠预订被拒绝，边界相接可以预订", "layer": "integration", "negative": true}
+{"kind": "scenario", "as": "s6", "requirement": "@r6", "title": "同一员工同一时刻的第二个预订被拒绝", "layer": "unit", "negative": true}
+{"kind": "scenario", "as": "s7", "requirement": "@r7", "title": "管理员取消时不填原因被拒绝", "layer": "unit", "negative": true}
+{"kind": "scenario", "as": "s8", "requirement": "@r8", "title": "SMTP 发送失败不影响预订并进入重试", "layer": "unit"}
+{"kind": "scenario", "as": "s10", "requirement": "@r10", "title": "时间轴不显示他人姓名和主题", "layer": "unit"}
+{"kind": "scenario", "as": "s11", "requirement": "@r11", "title": "自己的预订列表分为未来和历史", "layer": "unit"}
+{"kind": "scenario", "as": "sn1", "requirement": "@n1", "title": "员工不能取消他人的预订", "layer": "integration", "negative": true}
+{"kind": "scenario", "as": "sn2", "requirement": "@n2", "title": "预订接口 P95 小于 500ms", "layer": "integration"}
+{"kind": "open", "as": "q1", "on": ["@n1", "@r4"], "text": "SSO 用公司现有的 OIDC，还是先用账号密码？（倾向 OIDC，待 IT 确认）"}
+{"kind": "open", "as": "q2", "on": ["@r9"], "blocking": false, "text": "自动释放（R9）是否需要管理员可配置的宽限时间？"}
+{"kind": "assumption", "covers": "@q1", "text": "先用账号密码登录，放在认证接口后面；OIDC 作为后续需求"}
+{"kind": "external", "for": ["@r8"], "text": "公司 SMTP 服务"}

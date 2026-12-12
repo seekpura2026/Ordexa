@@ -32,7 +32,8 @@ EN = {
             "List uncovered blocks with `ordexa intake blocks --uncovered`. Under DELIVERY this blocks scope "
             "confirmation and planning."),
     "E06": ("MUST requirement without scenario placeholder", "Every MUST requirement has at least one scenario.",
-            "Add a scenario placeholder: {\"kind\":\"scenario\",\"requirement\":\"R-0001\",\"title\":\"...\"}.",
+            "Add a scenario placeholder: {\"kind\":\"scenario\",\"requirement\":\"R-0001\",\"title\":\"...\","
+            "\"layer\":\"unit\"}.",
             "Details (given/when/then) come when the task begins."),
     "E07": ("Executed set differs from inventory", "Run executes exactly the task's scenario tokens.",
             "Add missing tests or tokens, remove skip/xfail, remove duplicate tokens.", ""),
@@ -65,7 +66,8 @@ EN = {
 }
 OTHER = {
     "I01": ("input", "Line is not valid JSON", "Write one JSON object per line (no comments, no trailing commas)."),
-    "I02": ("input", "Invalid field or value", "Use the fields and values listed in `ordexa help ledger`."),
+    "I02": ("input", "Invalid field or value", "Use the fields and values listed in `ordexa help ledger`; "
+            "fix every listed line, then run add again."),
     "I03": ("input", "Invalid command line", "Run `ordexa help start` or `ordexa <command> --help`."),
     "P01": ("input", "Path rejected", "Use a path inside the project that is not a symlink."),
     "S01": ("state", "Command not available in this state", "Run `ordexa next` and follow it."),
@@ -75,6 +77,7 @@ OTHER = {
     "O03": ("observe", "Exclusion", "Make sure the reason is true; exclusions are shown to the owner."),
     "O04": ("observe", "Task BLOCKED", "Answer the OPEN item, or propose an assumption the owner confirms."),
     "O05": ("observe", "Requirement cites a changed block", "Point the requirement at the new block IDs."),
+    "O06": ("observe", "Task waiting on a blocked dependency", "Unblock the dependency named in the message."),
 }
 
 

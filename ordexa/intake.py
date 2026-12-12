@@ -4,12 +4,15 @@ The block segmentation is adapted from engineering-delivery v6.3.5 (commit e8424
 ``templates/package/checks/build_prd_index.py`` (``split_blocks`` and ``headings_of``).
 Kept: paragraph, list-item and table-row segmentation, code fences, HTML comments and
 setext/ATX headings. Dropped: comma/semicolon clause splitting, keyword classification,
-metadata and reference heuristics. New: positional heading paths and content-hash IDs.
+metadata and reference heuristics. New: heading-text paths and content-hash IDs.
 
-A block ID is ``<alias>#<heading path>@<hash8>``. The heading path is positional
-(``1.3.2`` = second H3 under the third H2 under the first H1; ``0`` before any heading)
-and the hash covers the whitespace-normalized block text. When a source changes, new
-text gives new IDs; blocks that disappeared are kept as ``changed`` (P1: no re-anchoring).
+A block ID is ``<alias>#<heading hash>@<content hash>`` (8 hex each). The heading hash covers
+the path of heading texts from the top down to the block's heading, each normalised (leading
+section numbers such as "3.2 ", "04 ", "一、" stripped, whitespace collapsed), so inserting or
+renumbering sections leaves other IDs unchanged. A single level-1 heading that comes first is
+the document title (it often carries a version) and is left out of the paths. The same text twice under one heading gets
+``-2``, ``-3``. When a source changes, new text gives new IDs; blocks that disappeared are
+kept as ``changed`` (P1: no similarity re-anchoring).
 """
 import hashlib
 import json
@@ -26,6 +29,19 @@ RULE_LINE = re.compile(r"^(?:[=\-_*]\s*){3,}$")
 BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 SEPARATOR = re.compile(r"^\|?[\s:|-]+\|?$")
 ALIAS = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+NUMBERING = re.compile(r"^(?:第[0-9一二三四五六七八九十百]+[章节部分篇]\s*|[0-9]+(?:\.[0-9]+)*[.)、．]?\s+"
+                       r"|[0-9]+(?:\.[0-9]+)+[.)、．]?|[一二三四五六七八九十百]+[、.．]\s*|[(（][0-9一二三四五六七八九十]+[)）]\s*)")
+POINTER = re.compile(r"见第|详见|参见|参考第|[Ss]ee (?:section|chapter|§)|[Rr]efer to")
+
+
+def hash8(text):
+    """First 8 hex digits of sha256."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:8]
+
+
+def normalise_heading(title):
+    """Heading text without leading section numbering, whitespace collapsed."""
+    return " ".join(NUMBERING.sub("", title.strip(), count=1).split()) or " ".join(title.split())
 
 
 def _is_separator(line):
@@ -36,10 +52,12 @@ def _is_separator(line):
 class _Splitter:
     """One pass over the lines; collects headings and blocks."""
 
-    def __init__(self, lines):
+    def __init__(self, lines, skip_title=False):
         self.lines = lines
-        self.counts = [0] * 6
-        self.path = "0"
+        self.skip_title = skip_title
+        self.stack = []
+        self.heading_hash = hash8("")
+        self.trail = []
         self.title = ""
         self.headings = []
         self.blocks = []
@@ -54,16 +72,22 @@ class _Splitter:
         self.buf = []
 
     def add(self, start, end, kind, text):
-        self.blocks.append({"path": self.path, "title": self.title, "line": start, "end": end,
-                            "kind": kind, "text": text})
+        self.blocks.append({"heading": self.heading_hash, "trail": self.trail, "title": self.title, "line": start,
+                            "end": end, "kind": kind, "text": text})
 
     def heading(self, number, level, title):
-        self.counts[level - 1] += 1
-        for deeper in range(level, 6):
-            self.counts[deeper] = 0
-        self.path = ".".join(str(count) for count in self.counts[:level])
         self.title = re.sub(r"\s+#+\s*$", "", title).strip()
-        self.headings.append({"path": self.path, "title": self.title, "line": number})
+        if self.skip_title and not self.headings:
+            self.headings.append({"heading": self.heading_hash, "trail": [], "title": self.title,
+                                  "line": number, "level": level})
+            return
+        while self.stack and self.stack[-1][0] >= level:
+            self.stack.pop()
+        self.stack.append((level, normalise_heading(self.title)))
+        self.trail = [text for _level, text in self.stack]
+        self.heading_hash = hash8("\n".join(self.trail))
+        self.headings.append({"heading": self.heading_hash, "trail": self.trail, "title": self.title,
+                              "line": number, "level": level})
 
     def run(self):
         lines = self.lines
@@ -126,11 +150,11 @@ class _Splitter:
 def parse(text, alias):
     """Split Markdown text into headings and blocks with IDs (duplicates get a ``-n`` suffix)."""
     headings, blocks = _Splitter(text.splitlines()).run()
+    if headings and headings[0]["level"] == 1 and sum(1 for h in headings if h["level"] == 1) == 1:
+        headings, blocks = _Splitter(text.splitlines(), skip_title=True).run()
     seen = {}
     for block in blocks:
-        normalized = " ".join(block["text"].split())
-        digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:8]
-        base = "{}#{}@{}".format(alias, block["path"], digest)
+        base = "{}#{}@{}".format(alias, block["heading"], hash8(" ".join(block["text"].split())))
         seen[base] = seen.get(base, 0) + 1
         block["id"] = base if seen[base] == 1 else "{}-{}".format(base, seen[base])
     return headings, blocks
@@ -185,7 +209,7 @@ def register(root, target, kind, alias=None):
     paths.write_text(root, "{}/{}.json".format(SOURCES, alias), json.dumps(record, ensure_ascii=False, indent=1) + "\n")
     old_ids = {block["id"] for block in old["blocks"]} if old else set()
     return {"alias": alias, "path": rel, "blocks": len(blocks), "new": len(ids - old_ids),
-            "changed": len(changed), "under_headings": sum(1 for b in blocks if b["path"] != "0"),
+            "changed": len(changed), "under_headings": sum(1 for b in blocks if b["trail"]),
             "seconds": time.perf_counter() - started}
 
 
@@ -214,13 +238,18 @@ def block_index(sources):
     return index
 
 
+def heading_key(source, item):
+    """``alias#hash`` of a heading or of a block's heading."""
+    return "{}#{}".format(source["alias"], item["heading"])
+
+
 def heading_index(sources):
-    """Map ``alias#path`` -> heading title (``alias#0`` is the text before any heading)."""
+    """Map ``alias#heading hash`` -> heading record (title, trail, line); includes the text before any heading."""
     index = {}
     for source in sources:
-        index["{}#0".format(source["alias"])] = "(before the first heading)"
-        for heading in source["headings"]:
-            index["{}#{}".format(source["alias"], heading["path"])] = heading["title"]
+        top = {"heading": hash8(""), "trail": [], "title": "(before the first heading)", "line": 1}
+        for heading in [top] + source["headings"]:
+            index.setdefault(heading_key(source, heading), dict(heading, alias=source["alias"]))
     return index
 
 

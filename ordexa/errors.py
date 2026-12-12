@@ -12,8 +12,11 @@ class Finding:
         self.entry = entry
 
     def key(self):
-        """Stable sort key: code, then location."""
-        return (self.code, self.location, self.message)
+        """Stable sort key: code, then file, then numeric line."""
+        path, _sep, line = self.location.rpartition(":")
+        if not line.isdigit():
+            path, line = self.location, "0"
+        return (self.code, path, int(line), self.message)
 
 
 class OrdexaError(Exception):

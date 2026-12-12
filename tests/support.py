@@ -60,7 +60,7 @@ class ProjectCase(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return rel
 
-    def batch(self, rows, name=".ordexa/batch.jsonl"):
+    def batch(self, rows, name="ordexa.batch.jsonl"):
         """Write a batch file from dicts (or raw strings) and return its relative path."""
         lines = [row if isinstance(row, str) else json.dumps(row, ensure_ascii=False) for row in rows]
         return self.write(name, "\n".join(lines) + "\n")
@@ -79,6 +79,11 @@ class ProjectCase(unittest.TestCase):
         """Current blocks of the registered source 'prd'."""
         data = json.loads((self.root / ".ordexa" / "sources" / "prd.json").read_text(encoding="utf-8"))
         return data["blocks"]
+
+    def heading(self, title):
+        """Heading ID (``prd#hash``) of the heading with this title."""
+        data = json.loads((self.root / ".ordexa" / "sources" / "prd.json").read_text(encoding="utf-8"))
+        return "prd#" + next(h["heading"] for h in data["headings"] if h["title"] == title)
 
     def ledger(self, entity, module="project"):
         path = self.root / ".ordexa" / "ledger" / module / (entity + ".jsonl")
@@ -108,16 +113,16 @@ class ProjectCase(unittest.TestCase):
         self.start(SMALL_PRD)
         ids = {b["line"]: b["id"] for b in self.blocks()}
         self.add([
-            {"kind": "exclusion", "heading": "prd#1.1", "reason": "background"},
-            {"kind": "exclusion", "heading": "prd#1.3", "reason": "tracked as Q item"},
+            {"kind": "exclusion", "heading": self.heading("1. Background"), "reason": "background"},
+            {"kind": "exclusion", "heading": self.heading("3. Open"), "reason": "tracked as Q item"},
             {"kind": "requirement", "as": "n1", "source_ids": ["N1"], "blocks": [ids[7]], "priority": "MUST",
              "statement": "create note"},
             {"kind": "requirement", "as": "n2", "source_ids": ["N2"], "blocks": [ids[8]], "priority": "SHOULD",
              "statement": "tag notes"},
             {"kind": "requirement", "as": "n3", "source_ids": ["N3"], "blocks": [ids[12], ids[14]],
              "priority": "MUST", "statement": "title <= 80"},
-            {"kind": "scenario", "requirement": "@n1", "title": "create"},
-            {"kind": "scenario", "requirement": "@n3", "title": "81 chars rejected", "negative": True},
+            {"kind": "scenario", "requirement": "@n1", "title": "create", "layer": "unit"},
+            {"kind": "scenario", "requirement": "@n3", "title": "81 chars rejected", "negative": True, "layer": "unit"},
             {"kind": "open", "on": ["@n1"], "text": "sync?"},
         ])
         return ids
