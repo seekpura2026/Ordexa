@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Build the repo-root ``rules.json`` from ``docs/rules.p1.json`` plus English help text.
+
+The P0 catalogue (Chinese) is kept verbatim under ``zh``; the English fields are what
+``ordexa help`` and error output show. Run with ``--check`` to fail when rules.json is stale.
+"""
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+ACTIVE = {"E01", "E02", "E03", "E04", "E05", "E06", "E14", "E15"}
+
+EN = {
+    "E01": ("Referenced ID does not exist",
+            "Every reference (requirement->block, scenario->requirement, task->scenario/dependency, "
+            "item->target, exclusion->heading/block) points to an existing entry of the right kind.",
+            "Check the spelling of the ID, or add the referenced entry first (same batch: use \"@alias\").",
+            "Typed: a scenario's requirement must be a requirement ID; a block must be a current or changed block "
+            "from `ordexa intake blocks`; an exclusion heading is `<alias>#<heading path>` (e.g. prd#1.1)."),
+    "E02": ("Duplicate ID or token", "IDs are unique; scenario tokens are unique.",
+            "Let the tool assign IDs and tokens; do not copy ledger lines by hand.",
+            "In a batch, each \"as\" alias may be defined once."),
+    "E03": ("Task dependency cycle", "Task depends_on links form a directed acyclic graph.",
+            "Split the mutually dependent tasks, or merge them into one task.", ""),
+    "E04": ("Scenario not in exactly one task", "Once tasks exist, every scenario belongs to exactly one task.",
+            "Put the scenario into exactly one task's \"scenarios\" list (update the task by \"id\").", ""),
+    "E05": ("Source block neither referenced nor excluded",
+            "Every current source block is cited by a requirement's \"blocks\" or lies in an exclusion.",
+            "Write a requirement that cites the block, or add an exclusion (heading range or block) with a reason; "
+            "exclusions are listed on SCOPE.md.",
+            "List uncovered blocks with `ordexa intake blocks --uncovered`. Under DELIVERY this blocks scope "
+            "confirmation and planning."),
+    "E06": ("MUST requirement without scenario placeholder", "Every MUST requirement has at least one scenario.",
+            "Add a scenario placeholder: {\"kind\":\"scenario\",\"requirement\":\"R-0001\",\"title\":\"...\"}.",
+            "Details (given/when/then) come when the task begins."),
+    "E07": ("Executed set differs from inventory", "Run executes exactly the task's scenario tokens.",
+            "Add missing tests or tokens, remove skip/xfail, remove duplicate tokens.", ""),
+    "E08": ("RED commit contains src", "RED commits contain only test, test-support or config files.",
+            "Move source changes to the GREEN commit.", ""),
+    "E09": ("RED failure class not accepted", "RED accepts only ASSERTION or NOT_IMPLEMENTED failures.",
+            "Make the test fail on its target assertion; fix out-of-scope dependencies first.", ""),
+    "E10": ("GREEN/REFACTOR changed files outside src or write scope",
+            "GREEN and REFACTOR commits change only src inside the task's write scope.",
+            "Move test/config changes back to RED; widening the write scope needs a new plan.", ""),
+    "E11": ("L1 reproduction failed", "A clean checkout of the commit reproduces the same results.",
+            "Find the difference locally (uncommitted changes, environment, flaky test), then submit again.", ""),
+    "E12": ("Dirty working tree on run/close", "The working tree is clean before run and close.",
+            "Commit or discard the changes, then retry.", ""),
+    "E13": ("Tool version outside the project's compatible range",
+            "Writes require an ordexa version inside the range locked in .ordexa/config.json.",
+            "Install a compatible ordexa version (doctor --migrate arrives in P2).", ""),
+    "E14": ("Plan views out of date",
+            "Ledger, config or sources changed after the last plan: a view differs from its recomputation.",
+            "Run `ordexa plan` (or `ordexa plan --scope` before scope confirmation); a changed source needs "
+            "`ordexa intake add` first and a new scope confirmation.",
+            "Views end with an inputs stamp; `ordexa plan --check` recomputes them. Do not edit plan/ by hand."),
+    "E15": ("OPEN closed without a decision", "An OPEN marked closed has a decision that closes it.",
+            "Add {\"kind\":\"decision\",\"closes\":\"Q-0001\",\"channel\":\"chat\","
+            "\"text\":\"...\",\"quote\":\"...\"}.",
+            "You never need to set an OPEN's status: a decision with \"closes\" closes it."),
+    "E16": ("Close below the profile's level or review",
+            "DELIVERY: a task is DONE at L1 or above; scope and high-risk tasks have reviews.",
+            "Submit to get L1; add the missing review as `ordexa next` says.", ""),
+}
+OTHER = {
+    "I01": ("input", "Line is not valid JSON", "Write one JSON object per line (no comments, no trailing commas)."),
+    "I02": ("input", "Invalid field or value", "Use the fields and values listed in `ordexa help ledger`."),
+    "I03": ("input", "Invalid command line", "Run `ordexa help start` or `ordexa <command> --help`."),
+    "P01": ("input", "Path rejected", "Use a path inside the project that is not a symlink."),
+    "S01": ("state", "Command not available in this state", "Run `ordexa next` and follow it."),
+    "S02": ("state", "Project lock held", "Wait for the other command; if none runs, delete .ordexa/lock."),
+    "O01": ("observe", "Requirement counts by priority", "Check that the priorities match the source."),
+    "O02": ("observe", "SHOULD/COULD without scenarios", "Add scenarios, or leave them listed as not covered."),
+    "O03": ("observe", "Exclusion", "Make sure the reason is true; exclusions are shown to the owner."),
+    "O04": ("observe", "Task BLOCKED", "Answer the OPEN item, or propose an assumption the owner confirms."),
+    "O05": ("observe", "Requirement cites a changed block", "Point the requirement at the new block IDs."),
+}
+
+
+def build():
+    """Return the rules.json document."""
+    source = json.loads((ROOT / "docs" / "rules.p1.json").read_text(encoding="utf-8"))
+    out = []
+    for rule in source["rules"]:
+        title, check, fix, help_text = EN[rule["id"]]
+        status = "active" if rule["id"] in ACTIVE else "planned (P1b)"
+        zh = {key: rule[key] for key in ("title", "check", "negative_example", "positive_example", "fix")}
+        out.append({"id": rule["id"], "level": rule["level"], "phase": rule["phase"], "status": status,
+                    "title": title, "check": check, "fix": fix, "help": help_text,
+                    "negative_example": rule["negative_example"], "positive_example": rule["positive_example"],
+                    "tests": ["test_{}_negative".format(rule["id"]), "test_{}_positive".format(rule["id"])]
+                    if rule["id"] in ACTIVE else [], "zh": zh})
+    for code, (level, title, fix) in OTHER.items():
+        out.append({"id": code, "level": level, "phase": "P1", "status": "active", "title": title,
+                    "check": title, "fix": fix})
+    return {"schema": "ordexa/rules@1", "built_from": "docs/rules.p1.json", "rules": out}
+
+
+def main(argv):
+    text = json.dumps(build(), ensure_ascii=False, indent=1) + "\n"
+    target = ROOT / "rules.json"
+    if "--check" in argv:
+        current = target.read_text(encoding="utf-8") if target.exists() else ""
+        if current != text:
+            print("rules.json is stale: run python3 tools/build_rules.py")
+            return 1
+        print("rules.json is current")
+        return 0
+    target.write_text(text, encoding="utf-8")
+    print("wrote rules.json")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

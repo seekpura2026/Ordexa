@@ -1,0 +1,38 @@
+# Ordexa: start here
+
+Ordexa turns a PRD into a construction package: requirements -> scenarios -> tasks -> evidence.
+You write meaning (the ledger); the tool decides the next step and writes the views.
+
+## The loop
+
+1. Run `ordexa next`. It prints exactly one action: what to do, which file to write,
+   the command to run afterwards, and the help page to read.
+2. Do that one thing. Run the command it names.
+3. Repeat. Never guess the next step; never edit `plan/` or `.ordexa/ledger/` by hand.
+
+## Project states (P1a)
+
+| State | Meaning | Leaves with |
+|---|---|---|
+| INTAKE | sources registered; ledger being written | `ordexa plan --scope` |
+| SCOPE_PENDING | `plan/SCOPE.md` is current; owner has not confirmed it | `ordexa review scope` |
+| SCOPED | owner confirmed this exact scope page | `ordexa plan` |
+| PLANNED | task DAG and task cards are current | building (P1b) |
+
+Any change that alters the scope page (requirements, exclusions, OPEN items, assumptions,
+external items, sources) sends the project back to INTAKE and needs a new confirmation.
+
+## Commands in this version
+
+`init`, `intake add|blocks`, `add --from`, `plan [--scope|--check]`, `review scope`,
+`next`, `verify [--quick]`, `help <code|topic>`, `doctor`.
+`begin`, `run`, `submit` and `close` arrive in P1b.
+
+## Errors
+
+Every error prints a code, a location, a one-line message, the fix, and `ordexa help <code>`.
+Read that help page; do not read the tool's source.
+
+## Topics
+
+`intake`, `ledger`, `scope`, `open`, `plan`, `verify`.

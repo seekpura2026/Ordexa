@@ -1,0 +1,449 @@
+{
+ "schema": "ordexa/rules@1",
+ "built_from": "docs/rules.p1.json",
+ "rules": [
+  {
+   "id": "E01",
+   "level": "block",
+   "phase": "P1",
+   "status": "active",
+   "title": "Referenced ID does not exist",
+   "check": "Every reference (requirement->block, scenario->requirement, task->scenario/dependency, item->target, exclusion->heading/block) points to an existing entry of the right kind.",
+   "fix": "Check the spelling of the ID, or add the referenced entry first (same batch: use \"@alias\").",
+   "help": "Typed: a scenario's requirement must be a requirement ID; a block must be a current or changed block from `ordexa intake blocks`; an exclusion heading is `<alias>#<heading path>` (e.g. prd#1.1).",
+   "negative_example": "引用一个不存在的 SC-xxxx",
+   "positive_example": "全部引用都存在",
+   "tests": [
+    "test_E01_negative",
+    "test_E01_positive"
+   ],
+   "zh": {
+    "title": "引用的 ID 不存在",
+    "check": "台账里任何引用（需求→块、场景→需求、任务→场景 / 依赖、条目→挂载）都必须指向存在的条目",
+    "negative_example": "引用一个不存在的 SC-xxxx",
+    "positive_example": "全部引用都存在",
+    "fix": "检查引用的 ID 是否拼错，或先用 add 写入被引用的条目"
+   }
+  },
+  {
+   "id": "E02",
+   "level": "block",
+   "phase": "P1",
+   "status": "active",
+   "title": "Duplicate ID or token",
+   "check": "IDs are unique; scenario tokens are unique.",
+   "fix": "Let the tool assign IDs and tokens; do not copy ledger lines by hand.",
+   "help": "In a batch, each \"as\" alias may be defined once.",
+   "negative_example": "两条场景用同一个令牌",
+   "positive_example": "令牌各不相同",
+   "tests": [
+    "test_E02_negative",
+    "test_E02_positive"
+   ],
+   "zh": {
+    "title": "ID 或令牌重复",
+    "check": "同一实体类型内 ID 唯一；场景令牌全局唯一",
+    "negative_example": "两条场景用同一个令牌",
+    "positive_example": "令牌各不相同",
+    "fix": "改用工具分配的 ID，不要手写 ID"
+   }
+  },
+  {
+   "id": "E03",
+   "level": "block",
+   "phase": "P1",
+   "status": "active",
+   "title": "Task dependency cycle",
+   "check": "Task depends_on links form a directed acyclic graph.",
+   "fix": "Split the mutually dependent tasks, or merge them into one task.",
+   "help": "",
+   "negative_example": "T1→T2→T1",
+   "positive_example": "线性或树状依赖",
+   "tests": [
+    "test_E03_negative",
+    "test_E03_positive"
+   ],
+   "zh": {
+    "title": "任务依赖成环",
+    "check": "任务依赖必须是无环图",
+    "negative_example": "T1→T2→T1",
+    "positive_example": "线性或树状依赖",
+    "fix": "拆开互相依赖的任务，或合并成一个任务"
+   }
+  },
+  {
+   "id": "E04",
+   "level": "block",
+   "phase": "P1",
+   "status": "active",
+   "title": "Scenario not in exactly one task",
+   "check": "Once tasks exist, every scenario belongs to exactly one task.",
+   "fix": "Put the scenario into exactly one task's \"scenarios\" list (update the task by \"id\").",
+   "help": "",
+   "negative_example": "场景不在任何任务里，或同时在两个任务里",
+   "positive_example": "每个场景恰好在一个任务里",
+   "tests": [
+    "test_E04_negative",
+    "test_E04_positive"
+   ],
+   "zh": {
+    "title": "场景没有归属任务或归属多个任务",
+    "check": "每个场景恰好属于一个任务（PLANNED 起检查）",
+    "negative_example": "场景不在任何任务里，或同时在两个任务里",
+    "positive_example": "每个场景恰好在一个任务里",
+    "fix": "把场景放进唯一一个任务；共享验证用里程碑集成场景（P2）"
+   }
+  },
+  {
+   "id": "E05",
+   "level": "block",
+   "phase": "P1",
+   "status": "active",
+   "title": "Source block neither referenced nor excluded",
+   "check": "Every current source block is cited by a requirement's \"blocks\" or lies in an exclusion.",
+   "fix": "Write a requirement that cites the block, or add an exclusion (heading range or block) with a reason; exclusions are listed on SCOPE.md.",
+   "help": "List uncovered blocks with `ordexa intake blocks --uncovered`. Under DELIVERY this blocks scope confirmation and planning.",
+   "negative_example": "一个规范性段落没人引用",
+   "positive_example": "全部段落被引用或按范围排除",
+   "tests": [
+    "test_E05_negative",
+    "test_E05_positive"
+   ],
+   "zh": {
+    "title": "源段落未被引用也未被排除（DELIVERY）",
+    "check": "每个源块要么被某条需求引用，要么位于带理由的排除标题范围内",
+    "negative_example": "一个规范性段落没人引用",
+    "positive_example": "全部段落被引用或按范围排除",
+    "fix": "为该段落写需求，或在 exclusion 里按标题范围写理由排除（排除会显示在 SCOPE.md 上）"
+   }
+  },
+  {
+   "id": "E06",
+   "level": "block",
+   "phase": "P1",
+   "status": "active",
+   "title": "MUST requirement without scenario placeholder",
+   "check": "Every MUST requirement has at least one scenario.",
+   "fix": "Add a scenario placeholder: {\"kind\":\"scenario\",\"requirement\":\"R-0001\",\"title\":\"...\"}.",
+   "help": "Details (given/when/then) come when the task begins.",
+   "negative_example": "MUST 需求没有任何场景",
+   "positive_example": "每条 MUST 都有至少一个占位",
+   "tests": [
+    "test_E06_negative",
+    "test_E06_positive"
+   ],
+   "zh": {
+    "title": "MUST 需求没有场景占位",
+    "check": "每条 MUST 需求在规划时至少有一个场景占位",
+    "negative_example": "MUST 需求没有任何场景",
+    "positive_example": "每条 MUST 都有至少一个占位",
+    "fix": "为该需求加一条场景占位（一行标题即可，细节开工时补）"
+   }
+  },
+  {
+   "id": "E07",
+   "level": "block",
+   "phase": "P1",
+   "status": "planned (P1b)",
+   "title": "Executed set differs from inventory",
+   "check": "Run executes exactly the task's scenario tokens.",
+   "fix": "Add missing tests or tokens, remove skip/xfail, remove duplicate tokens.",
+   "help": "",
+   "negative_example": "某场景的测试被 skip",
+   "positive_example": "每个令牌恰好一个测试且都执行了",
+   "tests": [],
+   "zh": {
+    "title": "执行集合与清册不符",
+    "check": "run 时实际执行的测试集合必须与本任务场景令牌精确对应（不许缺、跳过、重复、意外）；收集期错误先做失败分类",
+    "negative_example": "某场景的测试被 skip",
+    "positive_example": "每个令牌恰好一个测试且都执行了",
+    "fix": "补上缺失的测试或令牌，去掉 skip/xfail，删除重复令牌"
+   }
+  },
+  {
+   "id": "E08",
+   "level": "block",
+   "phase": "P1",
+   "status": "planned (P1b)",
+   "title": "RED commit contains src",
+   "check": "RED commits contain only test, test-support or config files.",
+   "fix": "Move source changes to the GREEN commit.",
+   "help": "",
+   "negative_example": "RED 提交改了 src/",
+   "positive_example": "RED 只改测试",
+   "tests": [],
+   "zh": {
+    "title": "RED 提交含 src",
+    "check": "RED 提交只能包含 test、test-support、config 类文件",
+    "negative_example": "RED 提交改了 src/",
+    "positive_example": "RED 只改测试",
+    "fix": "把源码改动挪到 GREEN 提交"
+   }
+  },
+  {
+   "id": "E09",
+   "level": "block",
+   "phase": "P1",
+   "status": "planned (P1b)",
+   "title": "RED failure class not accepted",
+   "check": "RED accepts only ASSERTION or NOT_IMPLEMENTED failures.",
+   "fix": "Make the test fail on its target assertion; fix out-of-scope dependencies first.",
+   "help": "",
+   "negative_example": "RED 因范围外依赖缺失而失败",
+   "positive_example": "RED 因断言失败",
+   "tests": [],
+   "zh": {
+    "title": "RED 的失败类别不被接受",
+    "check": "RED 只接受 ASSERTION 或 NOT_IMPLEMENTED（写范围内模块缺失 / 未实现，含由此导致的收集期错误）",
+    "negative_example": "RED 因范围外依赖缺失而失败",
+    "positive_example": "RED 因断言失败",
+    "fix": "修测试让它因目标断言失败；范围外依赖缺失请先处理环境"
+   }
+  },
+  {
+   "id": "E10",
+   "level": "block",
+   "phase": "P1",
+   "status": "planned (P1b)",
+   "title": "GREEN/REFACTOR changed files outside src or write scope",
+   "check": "GREEN and REFACTOR commits change only src inside the task's write scope.",
+   "fix": "Move test/config changes back to RED; widening the write scope needs a new plan.",
+   "help": "",
+   "negative_example": "GREEN 新增 conftest 钩子",
+   "positive_example": "GREEN 只改写范围内源码",
+   "tests": [],
+   "zh": {
+    "title": "GREEN / REFACTOR 改了 src 以外的文件或越出写范围",
+    "check": "GREEN / REFACTOR 提交只能改任务写范围内的 src",
+    "negative_example": "GREEN 新增 conftest 钩子",
+    "positive_example": "GREEN 只改写范围内源码",
+    "fix": "把测试 / 配置改动放回 RED（需要时开新任务）；扩大写范围要重新规划"
+   }
+  },
+  {
+   "id": "E11",
+   "level": "block",
+   "phase": "P1",
+   "status": "planned (P1b)",
+   "title": "L1 reproduction failed",
+   "check": "A clean checkout of the commit reproduces the same results.",
+   "fix": "Find the difference locally (uncommitted changes, environment, flaky test), then submit again.",
+   "help": "",
+   "negative_example": "复跑有场景失败",
+   "positive_example": "复跑结果一致",
+   "tests": [],
+   "zh": {
+    "title": "L1 复现失败",
+    "check": "submit 时在干净检出里按提交重跑，结果必须一致；检出文件树哈希不符即复现无效",
+    "negative_example": "复跑有场景失败",
+    "positive_example": "复跑结果一致",
+    "fix": "先在本地找到差异（未提交改动、依赖环境、偶发失败），修好后重新 submit"
+   }
+  },
+  {
+   "id": "E12",
+   "level": "block",
+   "phase": "P1",
+   "status": "planned (P1b)",
+   "title": "Dirty working tree on run/close",
+   "check": "The working tree is clean before run and close.",
+   "fix": "Commit or discard the changes, then retry.",
+   "help": "",
+   "negative_example": "有未提交改动时 run",
+   "positive_example": "提交后再 run",
+   "tests": [],
+   "zh": {
+    "title": "工作树不干净时 run / close",
+    "check": "run、close 前工作树必须干净（证据存放在 refs/ordexa，不在工作树里）",
+    "negative_example": "有未提交改动时 run",
+    "positive_example": "提交后再 run",
+    "fix": "提交或丢弃改动后重试"
+   }
+  },
+  {
+   "id": "E13",
+   "level": "block",
+   "phase": "P1",
+   "status": "planned (P1b)",
+   "title": "Tool version outside the project's compatible range",
+   "check": "Writes require an ordexa version inside the range locked in .ordexa/config.json.",
+   "fix": "Install a compatible ordexa version (doctor --migrate arrives in P2).",
+   "help": "",
+   "negative_example": "用不兼容版本写台账",
+   "positive_example": "版本在范围内",
+   "tests": [],
+   "zh": {
+    "title": "工具版本不在兼容范围内时写入",
+    "check": "写操作要求当前 ordexa 版本满足项目锁定的兼容范围",
+    "negative_example": "用不兼容版本写台账",
+    "positive_example": "版本在范围内",
+    "fix": "安装兼容版本，或用 doctor --migrate（P2）"
+   }
+  },
+  {
+   "id": "E14",
+   "level": "block",
+   "phase": "P1",
+   "status": "active",
+   "title": "Plan views out of date",
+   "check": "Ledger, config or sources changed after the last plan: a view differs from its recomputation.",
+   "fix": "Run `ordexa plan` (or `ordexa plan --scope` before scope confirmation); a changed source needs `ordexa intake add` first and a new scope confirmation.",
+   "help": "Views end with an inputs stamp; `ordexa plan --check` recomputes them. Do not edit plan/ by hand.",
+   "negative_example": "改了需求文本但没重新 plan",
+   "positive_example": "plan --check 通过",
+   "tests": [
+    "test_E14_negative",
+    "test_E14_positive"
+   ],
+   "zh": {
+    "title": "计划视图过期",
+    "check": "台账、配置或源在上次 plan 之后变化，必须重新 plan",
+    "negative_example": "改了需求文本但没重新 plan",
+    "positive_example": "plan --check 通过",
+    "fix": "运行 ordexa plan；源变化还需要重新确认范围"
+   }
+  },
+  {
+   "id": "E15",
+   "level": "block",
+   "phase": "P1",
+   "status": "active",
+   "title": "OPEN closed without a decision",
+   "check": "An OPEN marked closed has a decision that closes it.",
+   "fix": "Add {\"kind\":\"decision\",\"closes\":\"Q-0001\",\"channel\":\"chat\",\"text\":\"...\",\"quote\":\"...\"}.",
+   "help": "You never need to set an OPEN's status: a decision with \"closes\" closes it.",
+   "negative_example": "把 OPEN 状态直接改成 closed",
+   "positive_example": "有决定条目并注明渠道",
+   "tests": [
+    "test_E15_negative",
+    "test_E15_positive"
+   ],
+   "zh": {
+    "title": "关闭 OPEN 没有决定记录",
+    "check": "关闭 OPEN 必须有决定条目，写明渠道（聊天 = 已记录、未验证）",
+    "negative_example": "把 OPEN 状态直接改成 closed",
+    "positive_example": "有决定条目并注明渠道",
+    "fix": "用 add 写一条 decision 条目，写明来源和原话"
+   }
+  },
+  {
+   "id": "E16",
+   "level": "block",
+   "phase": "P1",
+   "status": "planned (P1b)",
+   "title": "Close below the profile's level or review",
+   "check": "DELIVERY: a task is DONE at L1 or above; scope and high-risk tasks have reviews.",
+   "fix": "Submit to get L1; add the missing review as `ordexa next` says.",
+   "help": "",
+   "negative_example": "没有 L1 就 close",
+   "positive_example": "L1 通过、评审齐全",
+   "tests": [],
+   "zh": {
+    "title": "关闭时等级或评审低于 profile 要求",
+    "check": "DELIVERY：任务 DONE 至少 L1；范围确认和高风险任务需要评审记录",
+    "negative_example": "没有 L1 就 close",
+    "positive_example": "L1 通过、评审齐全",
+    "fix": "先 submit 取得 L1；按 next 提示补评审"
+   }
+  },
+  {
+   "id": "I01",
+   "level": "input",
+   "phase": "P1",
+   "status": "active",
+   "title": "Line is not valid JSON",
+   "check": "Line is not valid JSON",
+   "fix": "Write one JSON object per line (no comments, no trailing commas)."
+  },
+  {
+   "id": "I02",
+   "level": "input",
+   "phase": "P1",
+   "status": "active",
+   "title": "Invalid field or value",
+   "check": "Invalid field or value",
+   "fix": "Use the fields and values listed in `ordexa help ledger`."
+  },
+  {
+   "id": "I03",
+   "level": "input",
+   "phase": "P1",
+   "status": "active",
+   "title": "Invalid command line",
+   "check": "Invalid command line",
+   "fix": "Run `ordexa help start` or `ordexa <command> --help`."
+  },
+  {
+   "id": "P01",
+   "level": "input",
+   "phase": "P1",
+   "status": "active",
+   "title": "Path rejected",
+   "check": "Path rejected",
+   "fix": "Use a path inside the project that is not a symlink."
+  },
+  {
+   "id": "S01",
+   "level": "state",
+   "phase": "P1",
+   "status": "active",
+   "title": "Command not available in this state",
+   "check": "Command not available in this state",
+   "fix": "Run `ordexa next` and follow it."
+  },
+  {
+   "id": "S02",
+   "level": "state",
+   "phase": "P1",
+   "status": "active",
+   "title": "Project lock held",
+   "check": "Project lock held",
+   "fix": "Wait for the other command; if none runs, delete .ordexa/lock."
+  },
+  {
+   "id": "O01",
+   "level": "observe",
+   "phase": "P1",
+   "status": "active",
+   "title": "Requirement counts by priority",
+   "check": "Requirement counts by priority",
+   "fix": "Check that the priorities match the source."
+  },
+  {
+   "id": "O02",
+   "level": "observe",
+   "phase": "P1",
+   "status": "active",
+   "title": "SHOULD/COULD without scenarios",
+   "check": "SHOULD/COULD without scenarios",
+   "fix": "Add scenarios, or leave them listed as not covered."
+  },
+  {
+   "id": "O03",
+   "level": "observe",
+   "phase": "P1",
+   "status": "active",
+   "title": "Exclusion",
+   "check": "Exclusion",
+   "fix": "Make sure the reason is true; exclusions are shown to the owner."
+  },
+  {
+   "id": "O04",
+   "level": "observe",
+   "phase": "P1",
+   "status": "active",
+   "title": "Task BLOCKED",
+   "check": "Task BLOCKED",
+   "fix": "Answer the OPEN item, or propose an assumption the owner confirms."
+  },
+  {
+   "id": "O05",
+   "level": "observe",
+   "phase": "P1",
+   "status": "active",
+   "title": "Requirement cites a changed block",
+   "check": "Requirement cites a changed block",
+   "fix": "Point the requirement at the new block IDs."
+  }
+ ]
+}
