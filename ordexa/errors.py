@@ -1,0 +1,24 @@
+"""Findings and errors: every one carries a code, a location and a one-line message."""
+
+
+class Finding:
+    """One rule result. ``level`` is ``block`` or ``observe``."""
+
+    def __init__(self, code, location, message, level="block", entry=None):
+        self.code = code
+        self.location = location
+        self.message = message
+        self.level = level
+        self.entry = entry
+
+    def key(self):
+        """Stable sort key: code, then location."""
+        return (self.code, self.location, self.message)
+
+
+class OrdexaError(Exception):
+    """A command failed. Carries one or more findings; the CLI prints them with fix and help."""
+
+    def __init__(self, code, location, message, findings=None):
+        super().__init__(message)
+        self.findings = findings or [Finding(code, location, message)]
