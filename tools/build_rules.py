@@ -65,8 +65,12 @@ EN = {
             "Move test/config changes back to RED; widening the write scope needs a new plan.", ""),
     "E11": ("L1 reproduction failed", "A clean checkout of the commit reproduces the same results.",
             "Find the difference locally (uncommitted changes, environment, flaky test), then submit again.", ""),
-    "E12": ("Dirty working tree on run/close", "The working tree is clean before run and close.",
-            "Commit or discard the changes, then retry.", ""),
+    "E12": ("Working tree not clean where the step requires it",
+            "begin, submit and close need a fully clean tree, including the ledger (.ordexa/) and views (plan/); "
+            "run red/green/refactor needs a clean tree except those tool-owned folders.",
+            "Commit or discard the changes (for the ledger and views: git add .ordexa plan, then git commit), "
+            "then retry.",
+            "Evidence binds to commits, so the commit must hold what the step relies on."),
     "E13": ("Tool version outside the project's compatible range",
             "Writes require an ordexa version inside the range locked in .ordexa/config.json.",
             "Install a compatible ordexa version (doctor --migrate arrives in P2).", ""),
@@ -97,7 +101,7 @@ OTHER = {
     "S02": ("state", "Project lock held", "Wait for the other command; if none runs, delete .ordexa/lock."),
     "S03": ("state", "GREEN/REFACTOR tests did not pass", "Fix the code inside the write scope, commit, run again."),
     "D01": ("state", "Runner canary failed",
-            "Point config `python` (ordexa init --python) at an interpreter with pytest; run ordexa doctor."),
+            "Run ordexa doctor: it prints the exact commands to create .venv with pytest and set config python."),
     "D02": ("state", "pytest could not run or wrote no report",
             "Check that `<python> -m pytest --version` works; see `ordexa help failures`."),
     "O01": ("observe", "Requirement counts by priority", "Check that the priorities match the source."),

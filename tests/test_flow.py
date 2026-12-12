@@ -219,6 +219,9 @@ class FlowTests(ProjectCase):
             self.assertIn(word, out)
         has_pytest = subprocess.run([sys.executable, "-c", "import pytest"], capture_output=True).returncode == 0
         self.assertEqual(code, 0 if has_pytest else 1, out)
+        if not has_pytest:
+            self.assertIn("-m pip install pytest", out)
+            self.assertIn("ordexa init --python .venv", out)
 
     def test_help_every_code_and_topic(self):
         catalogue = json.loads((REPO / "rules.json").read_text("utf-8"))["rules"]
@@ -230,6 +233,20 @@ class FlowTests(ProjectCase):
             self.ordexa("help", topic, expect=0)
         code, out = self.ordexa("help", "nonsense", expect=1)
         self.assertIn("I02", out)
+
+    def test_every_printable_code_has_help(self):
+        import re
+        source = "".join(p.read_text("utf-8") for p in (REPO / "ordexa").rglob("*.py"))
+        known = {r["id"] for r in json.loads((REPO / "rules.json").read_text("utf-8"))["rules"]}
+        printable = set(re.findall(r"\b([EISDOP]\d\d)\b", source))
+        self.assertEqual(printable - known, set())
+        for code in sorted(printable):
+            code_, out = self.ordexa("help", code, expect=0)
+            self.assertIn("Fix", out)
+        code, out = self.ordexa("help", expect=0)
+        self.assertLessEqual(len(out.splitlines()), 30, "the index fits one screen")
+        for code in known:
+            self.assertIn(code, out)
 
     def test_rules_name_existing_tests(self):
         source = "".join(p.read_text("utf-8") for p in (REPO / "tests").glob("test_*.py"))

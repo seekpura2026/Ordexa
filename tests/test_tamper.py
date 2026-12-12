@@ -41,6 +41,7 @@ class TamperTests(BuildCase):
         rows[0]["status"] = "DONE"
         path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
         self.ordexa("plan", expect=0)
+        self.commit({}, "tampered state")
         out = self.ordexa("next")[1]
         self.assertIn("Begin T-0001", out)
         self.assertIn("0 DONE", out)
@@ -103,6 +104,17 @@ class TamperTests(BuildCase):
         hook = ("def pytest_runtest_makereport(item, call):\n    pass\n")
         out = self.red_then({"src/calc/add.py": ADD_SRC, "conftest.py": hook})
         self.assertIn("E10 conftest.py - GREEN commit changes a config file", out)
+
+    def test_T25_uncommitted_ledger_at_submit(self):
+        self.to_red()
+        self.commit({"src/calc/add.py": ADD_SRC}, "green")
+        self.ordexa("review", "task", "T-0001", "--verdict", "approve", "--channel", "chat", "--by", "self",
+                    "--quote", "ok", expect=0)
+        self.ordexa("run", "green", expect=0)
+        out = self.ordexa("submit", "T-0001", expect=1)[1]
+        self.assertIn("E12 .ordexa/ledger/project/review.jsonl - uncommitted change (ledger and views must be", out)
+        self.commit({}, "ledger")
+        self.ordexa("submit", "T-0001", expect=0)
 
     def test_T24_closing_a_blocked_task(self):
         self.to_l1()

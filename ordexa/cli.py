@@ -11,7 +11,8 @@ from pathlib import Path
 from ordexa import VERSION, build, coord, doctor, evidence, help as helppages, intake, plan, review, verify
 from ordexa.errors import OrdexaError
 from ordexa.ledger import apply_batch
-from ordexa.project import DEFAULT_MODULE, WriteLock, compat_range, compatible, require_root, rules, save_config
+from ordexa.project import (DEFAULT_MODULE, WriteLock, compat_range, compatible, load_config, require_root, rules,
+                            save_config)
 from ordexa.util import paths
 
 COMMANDS = ("init", "intake", "add", "plan", "review", "next", "verify", "help", "doctor",
@@ -36,7 +37,8 @@ def build_parser():
     init = sub.add_parser("init", help="create .ordexa/ in the current directory")
     init.add_argument("--module", default=DEFAULT_MODULE)
     init.add_argument("--lang", choices=("zh", "en"), default="zh")
-    init.add_argument("--python", default="python3", help="the project's interpreter (runs pytest)")
+    init.add_argument("--python", help="the project's interpreter with pytest (default python3); "
+                                       "on an existing project, sets config python")
     take = sub.add_parser("intake", help="register sources and list their blocks")
     take_sub = take.add_subparsers(dest="action", parser_class=Parser)
     take_add = take_sub.add_parser("add")
@@ -118,17 +120,23 @@ def print_findings(findings, out, limit=SHOW_LIMIT, by_line=False):
 def cmd_init(args, cwd):
     if paths.find_root(cwd) == Path(os.path.abspath(cwd)):
         print("Already initialized: .ordexa/config.json exists.")
+        if args.python:
+            config = load_config(cwd)
+            config["python"] = args.python
+            save_config(cwd, config)
+            print("Set config python to {} (commit .ordexa/config.json).".format(args.python))
     else:
         config = {"schema": "ordexa/config@1", "profile": "DELIVERY", "ordexa": compat_range(),
-                  "modules": [args.module], "lang": args.lang, "python": args.python,
+                  "modules": [args.module], "lang": args.lang, "python": args.python or "python3",
                   "classes": build.DEFAULT_CLASSES}
         save_config(cwd, config)
-        ignore = paths.contained(cwd, ".gitignore")
-        text = paths.read_text(cwd, ".gitignore") if ignore.is_file() else ""
-        if coord.BATCH not in text.splitlines():
-            paths.write_text(cwd, ".gitignore", text + ("" if not text or text.endswith("\n") else "\n")
-                             + coord.BATCH + "\n")
         print("Initialized .ordexa/ (profile DELIVERY, ordexa {}).".format(config["ordexa"]["series"]))
+    ignore = paths.contained(cwd, ".gitignore")
+    text = paths.read_text(cwd, ".gitignore") if ignore.is_file() else ""
+    missing = [line for line in (coord.BATCH, ".venv/") if line not in text.splitlines()]
+    if missing:
+        paths.write_text(cwd, ".gitignore", text + ("" if not text or text.endswith("\n") else "\n")
+                         + "".join(line + "\n" for line in missing))
     if evidence.text(cwd, ["rev-parse", "--git-dir"]) and evidence.remotes(cwd):
         evidence.add_refspecs(cwd)
         print("Added fetch/push refspecs for refs/ordexa/* to: " + ", ".join(evidence.remotes(cwd)))

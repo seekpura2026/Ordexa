@@ -22,11 +22,12 @@ COUNT = "#scenarios:"
 
 
 def inputs_digest(ctx):
-    """sha256 of everything a view is computed from."""
+    """sha256 of everything a view is computed from (config ``python`` is the environment, not a plan input)."""
     sources = [{"alias": s["alias"], "path": s["path"], "kind": s["kind"], "sha256": s["sha256"],
                 "blocks": [b["id"] for b in s["blocks"]], "changed": [b["id"] for b in s.get("changed", [])]}
                for s in ctx.sources]
-    return sha(canonical({"config": ctx.config, "sources": sources, "ledger": ctx.ledger.digest(False)}))
+    config = {key: value for key, value in ctx.config.items() if key != "python"}
+    return sha(canonical({"config": config, "sources": sources, "ledger": ctx.ledger.digest(False)}))
 
 
 def body_hash(text):

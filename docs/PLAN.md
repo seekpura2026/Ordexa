@@ -329,7 +329,7 @@ git refs/ordexa/runs/*               证据
 **任务**：
 ```text
 TODO → ACTIVE → RED_OK → GREEN_OK →（可选 REFACTOR_OK）→ SUBMITTED ──L1 通过──→ DONE@L1 ──L2 签名──→ DONE@L2
-  │                                                         └──L1 失败──→ ACTIVE
+  │                                                         └──L1 失败──→ 留在 GREEN_OK，修复后重新 run green 再 submit
   └─ BLOCKED（未被假设覆盖的 OPEN，或假设被推翻）        REOPENED（修订或 L2 失败）→ ACTIVE
 ```
 - **状态机硬性规定（设计保证，有端到端测试，不算阻断规则）**：
@@ -630,6 +630,7 @@ worker 按阶段实现，一个阶段一个分支；我负责阶段审计、组�
 ### 实施中的调整
 
 - E23 关闭时回归失败（P1b-2 增设，关闭前重跑已完成场景需要一条独立规则）
+- L1 失败不退回 ACTIVE：任务留在 GREEN_OK（或 REFACTOR_OK），修复后重新 run green 再 submit（P1c 定）
 
 ## 附录 A　数据模型草案（JSONL，一行一条；为了好读这里换了行）
 

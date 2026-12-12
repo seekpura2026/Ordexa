@@ -32,8 +32,14 @@ class BuildTests(BuildCase):
         self.assertIn("ordexa review task T-0002", self.ordexa("next")[1])
         self.ordexa("review", "task", "T-0002", "--verdict", "approve", "--channel", "chat", "--by", "fresh-session",
                     "--quote", "看过了，可以", expect=0)
+        self.assertIn("Commit the ledger and views first (E12), then: ordexa close T-0002", self.ordexa("next")[1])
+        self.assertIn("E12 .ordexa/ledger/project/review.jsonl", self.ordexa("close", "T-0002", expect=1)[1])
+        self.commit({}, "review")
         self.ordexa("close", "T-0002", expect=0)
-        self.assertIn("All 2 tasks are DONE@L1（自验证）", self.ordexa("next")[1])
+        out = self.ordexa("next")[1]
+        self.assertIn("State: DONE", out)
+        self.assertIn("Everything is done: all 2 tasks are DONE@L1（自验证）", out)
+        self.assertIn("Handoff and DELIVERY.md arrive in P2", out)
         outside = [x for x in self.git("status", "--porcelain").splitlines() if not x[3:].startswith(".ordexa/")]
         self.assertEqual(outside, [], "evidence never touches the worktree")
         refs = self.git("for-each-ref", "refs/ordexa/runs/T-0001/").splitlines()
@@ -111,9 +117,11 @@ class BuildTests(BuildCase):
         self.assertIn("approving review", self.ordexa("close", "T-0002", expect=1)[1])
         self.ordexa("review", "task", "T-0002", "--verdict", "reject", "--channel", "chat", "--by", "self",
                     "--quote", "不行", expect=0)
+        self.commit({}, "review")
         self.assertIn("E16", self.ordexa("close", "T-0002", expect=1)[1])
         self.ordexa("review", "task", "T-0002", "--verdict", "approve", "--channel", "document", "--by", "self",
                     "--quote", "可以", expect=0)
+        self.commit({}, "review")
         self.ordexa("close", "T-0002", expect=0)
 
     def test_E23_close_reruns_done_scenarios(self):
@@ -130,6 +138,7 @@ class BuildTests(BuildCase):
         self.ordexa("submit", "T-0002", expect=0)
         self.ordexa("review", "task", "T-0002", "--verdict", "approve", "--channel", "chat", "--by", "self",
                     "--quote", "ok", expect=0)
+        self.commit({}, "review")
         code, out = self.ordexa("close", "T-0002", expect=1)
         self.assertIn("E23 tests/test_add.py::test_adds__SC_0001 - regression", out)
 

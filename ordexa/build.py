@@ -80,8 +80,15 @@ def missing_details(ctx, task):
             if not all((ctx.ledger.get("scenario", sid) or {}).get(k) for k in ("given", "when", "then"))]
 
 
-def gate(ctx, task, clean=True):
-    """Checks shared by begin, run, submit and close: not blocked, ledger and views valid, tree clean."""
+TOOL_OWNED = (".ordexa/", "plan/")
+
+
+def gate(ctx, task, whole_tree):
+    """Checks shared by begin, run, submit and close: not blocked, ledger and views valid, tree clean (E12).
+
+    ``whole_tree`` (begin, submit, close): the commit must also hold the current ledger and views.
+    Otherwise (run red/green/refactor) uncommitted tool-owned files under .ordexa/ and plan/ are allowed.
+    """
     if not evidence.is_repo(ctx.root):
         raise OrdexaError("S01", str(ctx.root), "building needs a git repository with at least one commit")
     broken = verify.run(ctx.ledger, ctx.sources, verify.INTEGRITY)
@@ -96,10 +103,11 @@ def gate(ctx, task, clean=True):
         _fail(found)
     if coord.state(ctx) != "PLANNED":
         raise OrdexaError("S01", plan.SCOPE, "the project is not PLANNED; run ordexa next")
-    if clean:
-        changed = evidence.dirty(ctx.root)
-        if changed:
-            _fail([Finding("E12", path, "uncommitted change") for path in changed])
+    changed = evidence.dirty(ctx.root, () if whole_tree else TOOL_OWNED)
+    if changed:
+        _fail([Finding("E12", path, "uncommitted change" + (" (ledger and views must be committed here)"
+                                                         if path.startswith(TOOL_OWNED) else ""))
+               for path in changed])
 
 
 def active(ctx, table):
@@ -118,7 +126,8 @@ def ensure_canary(ctx, python):
     result = runner.canary(python)
     evidence.write_canary(ctx.root, result)
     if not result["ok"]:
-        raise OrdexaError("D01", python, "runner canary failed: {}".format(result["detail"]))
+        raise OrdexaError("D01", python, "runner canary failed: {}; run ordexa doctor for the fix".format(
+            result["detail"]))
     return result
 
 
@@ -133,7 +142,7 @@ def begin(ctx, ident):
         raise OrdexaError("S01", busy[0], "{} is in progress; finish it first (one task at a time)".format(busy[0]))
     if table[ident][0] != "TODO":
         raise OrdexaError("S01", ident, "{} is already {}".format(ident, table[ident][0]))
-    gate(ctx, task)
+    gate(ctx, task, whole_tree=True)
     waiting = [d for d in task.get("depends_on", []) if table.get(d, ("TODO",))[0] != "DONE"]
     if waiting:
         raise OrdexaError("S01", ident, "dependencies are not DONE: " + ", ".join(waiting))
@@ -176,7 +185,7 @@ def run(ctx, phase):
     table = states(ctx)
     task = active(ctx, table)
     state, last, _records = table[task["id"]]
-    gate(ctx, task)
+    gate(ctx, task, whole_tree=False)
     if state not in ALLOWED[phase]:
         raise OrdexaError("S01", task["id"], "{} is {}; run {} is not possible now".format(task["id"], state, phase))
     base = {"red": last.get("begin"), "green": last.get("red")}.get(phase) or last.get("refactor") or last["green"]
@@ -212,7 +221,7 @@ def run(ctx, phase):
 
 
 def identities(ctx, by_token, commit):
-    """Per test: AST hash of the test function and the git blob of its file (for P2's E17)."""
+    """Per test: AST hash of the test function and the git blob of its file (kept for P2)."""
     found = {}
     for token, item in by_token.items():
         rel, _sep, name = item["nodeid"].partition("::")
@@ -229,7 +238,7 @@ def submit(ctx, ident):
     table = states(ctx)
     if task is None or table[ident][0] not in ALLOWED["submit"]:
         raise OrdexaError("S01", ident, "submit needs a task in GREEN_OK or REFACTOR_OK")
-    gate(ctx, task, clean=False)
+    gate(ctx, task, whole_tree=True)
     last = table[ident][1]
     final = max((last[p] for p in ("green", "refactor") if p in last), key=lambda r: r["seq"])
     python = runner.interpreter(ctx.root, ctx.config)
@@ -270,7 +279,7 @@ def close(ctx, ident):
     if task is None:
         raise OrdexaError("E01", ident, "no task " + ident)
     table = states(ctx)
-    gate(ctx, task)
+    gate(ctx, task, whole_tree=True)
     state = table[ident][0]
     if state in ("ACTIVE", "RED_OK", "GREEN_OK", "REFACTOR_OK"):
         raise OrdexaError("E16", ident, "{} is {}; DELIVERY needs L1 (ordexa submit {}) before close".format(
@@ -308,6 +317,17 @@ def close(ctx, ident):
     return record
 
 
+def _step(ctx, label, do, then, topic, details):
+    """An action for begin/submit/close, preceded by a commit when ledger or views are uncommitted (E12)."""
+    pending = [p for p in evidence.dirty(ctx.root) if p.startswith(TOOL_OWNED)]
+    if pending:
+        shown = ", ".join(pending[:3]) + (" …" if len(pending) > 3 else "")
+        return coord.action(label, "Commit the ledger and views first (E12), then: " + then, "nothing",
+                            "git add .ordexa plan, git commit, then " + then, "build",
+                            details + ["Uncommitted: " + shown])
+    return coord.action(label, do, "nothing", then, topic, details)
+
+
 def next_action(ctx):
     """``next`` once PLANNED: the one step of the construction loop to take now."""
     act = coord.action
@@ -328,8 +348,9 @@ def next_action(ctx):
     if current:
         return _next_in_progress(ctx, current[0], table[current[0]["id"]], label)
     if done == len(tasks):
-        return act(label, "All {} tasks are DONE@{}.".format(done, LEVEL["L1"]), "nothing", "ordexa verify",
-                   "evidence", ["Delivery and handoff (DELIVERY.md) arrive in P2."])
+        return act("DONE", "Everything is done: all {} tasks are DONE@{}. Nothing is left to build.".format(
+            done, LEVEL["L1"]), "nothing", "nothing (ordexa verify shows the observations)", "evidence",
+            ["Handoff and DELIVERY.md arrive in P2; this version stops here."])
     if not ready:
         return act(label, counts, coord.BATCH + " (answers, assumptions)", "ordexa verify (O04/O06 say why)", "open",
                    [first])
@@ -339,8 +360,8 @@ def next_action(ctx):
         return act(label, "{} is next; add given/when/then to {}.".format(task["id"], ", ".join(lacking)),
                    coord.BATCH + ' with {"id":"SC-…","given":"…","when":"…","then":"…"} per scenario',
                    "ordexa add --from {}, then ordexa plan".format(coord.BATCH), "build", [counts])
-    return act(label, "Begin {}: {}".format(task["id"], task["outcome"]), "nothing", "ordexa begin " + task["id"],
-               "build", [counts, "Card: plan/tasks/{}.md".format(task["id"])])
+    return _step(ctx, label, "Begin {}: {}".format(task["id"], task["outcome"]), "ordexa begin " + task["id"],
+                 "build", [counts, "Card: plan/tasks/{}.md".format(task["id"])])
 
 
 def _next_in_progress(ctx, task, row, label):
@@ -361,12 +382,12 @@ def _next_in_progress(ctx, task, row, label):
                    "src in {}; commit src only".format(", ".join(task["write_scope"])), "ordexa run green", "build",
                    details)
     if state in ("GREEN_OK", "REFACTOR_OK"):
-        return act(label, "{}: optionally refactor (commit src, ordexa run refactor); then submit for L1.".format(
-            ident), "nothing", "ordexa submit " + ident, "evidence", details)
+        do = "{}: optionally refactor (commit src, ordexa run refactor); then submit for L1.".format(ident)
+        return _step(ctx, label, do, "ordexa submit " + ident, "evidence", details)
     reviews = task_reviews(ctx, ident)
     if task.get("risk") == "high" and not (reviews and reviews[-1].get("verdict") == "approve"):
         return act(label, "{} is high risk: have a fresh session review it; record its exact words.".format(ident),
                    "nothing", "ordexa review task {} --verdict approve|reject --channel chat --by fresh-session "
                    "--quote \"<words>\"".format(ident), "build", details)
-    return act(label, "{} is L1_OK ({}); close it (reruns every DONE scenario).".format(ident, LEVEL["L1"]),
-               "nothing", "ordexa close " + ident, "build", details)
+    return _step(ctx, label, "{} is L1_OK ({}); close it (reruns every DONE scenario).".format(ident, LEVEL["L1"]),
+                 "ordexa close " + ident, "build", details)

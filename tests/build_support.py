@@ -32,15 +32,12 @@ class BuildCase(ProjectCase):
     @classmethod
     def setUpClass(cls):
         folder = Path(tempfile.mkdtemp(prefix="ordexa-template-"))
+        cls.addClassCleanup(shutil.rmtree, str(folder), True)
         cls.template = folder / "calc"
         maker = cls("run")
         maker.root = cls.template
         shutil.copytree(str(CALC), str(cls.template))
         maker.make_planned()
-
-    @classmethod
-    def tearDownClass(cls):
-        shutil.rmtree(str(cls.template.parent), True)
 
     def setUp(self):
         super().setUp()

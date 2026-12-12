@@ -70,7 +70,7 @@ class FixTests(ProjectCase):
         self.write(".gitignore", "node_modules/")
         self.ordexa("init", expect=0)
         self.ordexa("init", expect=0)
-        self.assertEqual(read(self.root / ".gitignore"), "node_modules/\nordexa.batch.jsonl\n")
+        self.assertEqual(read(self.root / ".gitignore"), "node_modules/\nordexa.batch.jsonl\n.venv/\n")
         self.write("docs/PRD.md", read(MEETING_PRD))
         self.ordexa("intake", "add", "docs/PRD.md", "--kind", "prd", expect=0)
         out = self.ordexa("next")[1]

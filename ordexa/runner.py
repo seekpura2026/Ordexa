@@ -54,6 +54,15 @@ def pytest(python, cwd, args):
     return report, argv
 
 
+def has_pytest(python):
+    """True when ``<python> -c "import pytest"`` succeeds."""
+    try:
+        done = subprocess.run([python, "-c", "import pytest"], capture_output=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
+
+
 def canary(python):
     """Run a throwaway failing test; the runner is usable only if it is reported as an assertion failure."""
     folder = tempfile.mkdtemp(prefix="ordexa-canary-")

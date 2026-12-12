@@ -60,13 +60,13 @@ def tree_of(root, commit):
     return text(root, ["rev-parse", commit + "^{tree}"])
 
 
-def dirty(root, ignored=(".ordexa/", "plan/")):
-    """Changed or untracked paths, ignoring the tool-owned folders (ledger and views are not evidence)."""
+def dirty(root, ignored=()):
+    """Changed or untracked paths except ``ignored`` prefixes. The project lock file is never counted."""
     out = git(root, ["status", "--porcelain", "-z", "--untracked-files=all"]).decode("utf-8", "replace")
     found = []
     for item in out.split("\0"):
         path = item[3:]
-        if item and not any(path.startswith(prefix) for prefix in ignored):
+        if item and path != ".ordexa/lock" and not any(path.startswith(prefix) for prefix in ignored):
             found.append(path)
     return found
 

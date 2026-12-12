@@ -265,10 +265,10 @@
    "level": "block",
    "phase": "P1",
    "status": "active",
-   "title": "Dirty working tree on run/close",
-   "check": "The working tree is clean before run and close.",
-   "fix": "Commit or discard the changes, then retry.",
-   "help": "",
+   "title": "Working tree not clean where the step requires it",
+   "check": "begin, submit and close need a fully clean tree, including the ledger (.ordexa/) and views (plan/); run red/green/refactor needs a clean tree except those tool-owned folders.",
+   "fix": "Commit or discard the changes (for the ledger and views: git add .ordexa plan, then git commit), then retry.",
+   "help": "Evidence binds to commits, so the commit must hold what the step relies on.",
    "negative_example": "有未提交改动时 run",
    "positive_example": "提交后再 run",
    "tests": [
@@ -470,7 +470,7 @@
    "status": "active",
    "title": "Runner canary failed",
    "check": "Runner canary failed",
-   "fix": "Point config `python` (ordexa init --python) at an interpreter with pytest; run ordexa doctor."
+   "fix": "Run ordexa doctor: it prints the exact commands to create .venv with pytest and set config python."
   },
   {
    "id": "D02",

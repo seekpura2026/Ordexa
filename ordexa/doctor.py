@@ -1,5 +1,6 @@
 """``ordexa doctor``: Python, git, Ordexa version, project lock, interpreter and pytest, runner canary,
 evidence refspecs."""
+import os
 import platform
 import sys
 
@@ -43,4 +44,14 @@ def report(cwd, canary=True):
         ok = ok and result["ok"]
         lines.append("runner  {} pytest {}".format(python, result.get("pytest") or "?"))
         lines.append("canary  " + ("ok: " if result["ok"] else "D01 FAILED: ") + result["detail"])
+        if not runner.has_pytest(python):
+            lines += ["fix     {} has no pytest. In the project folder run:".format(python)] + \
+                     ["          " + step for step in venv_steps()]
     return lines, ok
+
+
+def venv_steps():
+    """The exact commands that give the project a venv with pytest and point Ordexa at it."""
+    venv_python = ".venv\\Scripts\\python.exe" if os.name == "nt" else ".venv/bin/python"
+    return [("py" if os.name == "nt" else "python3") + " -m venv .venv", venv_python + " -m pip install pytest",
+            "ordexa init --python " + venv_python + "   (sets config python; .venv/ is git-ignored)"]

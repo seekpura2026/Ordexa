@@ -10,6 +10,24 @@ def topics():
     return sorted(path.stem for path in HELP_DIR.glob("*.md"))
 
 
+GROUPS = (("block", "Blocking rules"), ("observe", "Observations"), ("input", "Input and paths"),
+          ("state", "State and runner"))
+
+
+def index():
+    """One screen: topics with their titles, then every code grouped by level."""
+    lines = ["Usage: ordexa help <topic|code>", "", "Topics:"]
+    for topic in topics():
+        title = (HELP_DIR / (topic + ".md")).read_text(encoding="utf-8").splitlines()[0].lstrip("# ")
+        lines.append("  {:<11} {}".format(topic, title))
+    lines += ["", "Codes:"]
+    for level, label in GROUPS:
+        codes = sorted(code for code, rule in rules().items() if rule["level"] == level)
+        lines.append("  {:<17} {}".format(label + ":", " ".join(codes)))
+    lines += ["", "Start with: ordexa next"]
+    return "\n".join(lines)
+
+
 def render_rule(rule):
     """A rule page."""
     lines = ["{} ({}, {}, {}): {}".format(rule["id"], rule["level"], rule["phase"], rule.get("status", "active"),
@@ -27,8 +45,7 @@ def render_rule(rule):
 def show(name):
     """Text for a code or topic; with no name, the index."""
     if not name:
-        codes = sorted(rules())
-        return "Topics: {}\nCodes:  {}\nUse: ordexa help <topic|code>".format(", ".join(topics()), ", ".join(codes))
+        return index()
     if name.upper() in rules():
         return render_rule(rules()[name.upper()])
     if name in topics():
