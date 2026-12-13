@@ -29,6 +29,7 @@ VISIBLE = {  # owner-visible fields per kind: what the review snapshot keeps and
     "exclusion": ("heading", "block", "reason"),
 }
 COUNT = "#scenarios:"
+PRIORITIES = ("MUST", "SHOULD", "COULD")
 
 
 def inputs_digest(ctx):
@@ -130,11 +131,8 @@ def _ref(ledger, ident, w):
 
 def _decision_line(ledger, decision, w):
     """One decision: channel, text, quote, and what it does."""
-    effects = []
-    for field, label in (("closes", "d_closes"), ("overturns", "d_overturns"), ("amends", "d_amends")):
-        ids = as_list(decision.get(field))
-        if ids:
-            effects.append("{} {}".format(w[label], ", ".join(_ref(ledger, i, w) for i in ids)))
+    effects = ["{} {}".format(w["d_" + field], ", ".join(_ref(ledger, i, w) for i in as_list(decision.get(field))))
+               for field in ("closes", "overturns", "amends") if as_list(decision.get(field))]
     if decision.get("on"):
         effects.append("{} {}".format(w["d_on"], ", ".join(_ref(ledger, i, w) if i[:2] == "R-" else
                                                           _targets(w, [i]) for i in as_list(decision["on"]))))
@@ -154,14 +152,12 @@ def render_scope(ctx):
     rewrites = verify.rewritten(ledger, ctx.sources)
     rewritten_ids = {req["id"] for req, _texts in rewrites}
     out = ["# " + w["scope"], "", w["intro"], "", "## " + w["sources"], ""]
-    for source in ctx.sources:
-        out.append("- {} = `{}` ({}, sha256:{}, {} {})".format(source["alias"], source["path"], source["kind"],
-                                                             source["sha256"][:12], len(source["blocks"]), w["blocks"]))
+    out += ["- {} = `{}` ({}, sha256:{}, {} {})".format(s["alias"], s["path"], s["kind"], s["sha256"][:12],
+                                                       len(s["blocks"]), w["blocks"]) for s in ctx.sources]
     out += ["", w["coverage"].format(total, split["requirement"], split["reference"], split["open"], len(excluded),
                                      len(uncovered)), "",
             "## " + w["by_priority"], "", "| {} | {} |".format(w["priority"], w["count"]), "|---|---|"]
-    for priority in ("MUST", "SHOULD", "COULD"):
-        out.append("| {} | {} |".format(priority, sum(1 for r in requirements if r.get("priority") == priority)))
+    out += ["| {} | {} |".format(p, sum(1 for r in requirements if r.get("priority") == p)) for p in PRIORITIES]
     out += ["", "## " + w["requirements"], "", w["req_note"], "", w["req_head"], "|---|---|---|---|---|---|---|"]
     for req in requirements:
         marks = {"assumed": w["assumed"], "owner": w["owner_set"]}
@@ -172,21 +168,14 @@ def render_scope(ctx):
         out.append("| {} | {} | {} | {} | {} | {} | {} |".format(
             req["id"], _cell(", ".join(req.get("source_ids", [])) or "-"), priority, req.get("risk"),
             _lines(ctx, req.get("blocks", []), w), count, statement))
-    out += ["", "## " + w["deferrals"], ""]
-    for req in requirements:
-        if req.get("deferred"):
-            out.append("- {} ({})：{}；{}：{}".format(req["id"], req["priority"], _cell(req["statement"]),
-                                                   w["reason"], _cell(req["deferred"])))
-    for item in ledger.of("external"):
-        if item.get("deferred"):
-            out.append("- {} ({})：{}；{}：{}".format(item["id"], w["external_label"], _cell(item["text"]),
-                                                   w["reason"], _cell(item["deferred"])))
+    out += ["", "## " + w["deferrals"], ""] + ["- {} ({})：{}；{}：{}".format(
+        item["id"], item.get("priority") or w["external_label"], _cell(item.get("statement") or item["text"]),
+        w["reason"], _cell(item["deferred"])) for item in requirements + ledger.of("external") if item.get("deferred")]
     out += ["", "## " + w["exclusions"], ""]
     headings = intake.heading_index(ctx.sources)
-    for item in ledger.of("exclusion"):
-        target = item.get("heading") or item.get("block")
-        label = " ({})".format(headings[target]["title"]) if target in headings else ""
-        out.append("- {} `{}`{}: {}".format(item["id"], target, label, _cell(item["reason"])))
+    for item, target in [(x, x.get("heading") or x.get("block")) for x in ledger.of("exclusion")]:
+        out.append("- {} `{}`{}: {}".format(item["id"], target, " ({})".format(headings[target]["title"]) if target
+                                            in headings else "", _cell(item["reason"])))
     out += ["", "## " + w["opens"], ""]
     for item in ledger.of("open") + ledger.of("conflict"):
         closer = closers.get(item["id"])
@@ -202,12 +191,9 @@ def render_scope(ctx):
             note = w["amended"].format(amended[item["id"]]["id"]) if item["id"] in amended else ""
             out.append("- {} {} {}{}: {}".format(item["id"], w["for"], ", ".join(as_list(item["covers"])), note,
                                                 _cell(item["text"])))
-    out += ["", "## " + w["overturned_head"], ""]
-    for item in ledger.of("assumption"):
-        if item["id"] in flipped:
-            decision = flipped[item["id"]]
-            out.append("- {}: {}；{}".format(item["id"], _cell(item["text"]), w["overturned"].format(
-                decision["id"], _cell(decision["text"]))))
+    out += ["", "## " + w["overturned_head"], ""] + ["- {}: {}；{}".format(item["id"], _cell(item["text"]), w[
+        "overturned"].format(flipped[item["id"]]["id"], _cell(flipped[item["id"]]["text"])))
+        for item in ledger.of("assumption") if item["id"] in flipped]
     out += ["", "## " + w["decisions"], ""]
     out += [_decision_line(ledger, decision, w) for decision in ledger.of("decision")]
     out += ["", "## " + w["references"], ""]
@@ -217,20 +203,15 @@ def render_scope(ctx):
         out.append("- {} [{}, {}] {} {}; {} {}: “{}”{}".format(
             item["id"], item["status"], kind, w["points_to"], _cell(item["target"]), w["on"],
             _targets(w, item.get("on")), _cell(item["text"]), cited))
-    out += ["", "## " + w["externals"], ""]
-    for item in ledger.of("external"):
-        out.append("- {} [{}] {} {}: {}".format(item["id"], item["status"], w["for"],
-                                               ", ".join(item.get("for", [])) or "-", _cell(item["text"])))
-    out += ["", "## " + w["appendix"], ""]
-    for req in requirements:
-        titles = ["{} {}".format(sc["id"], _cell(sc["title"]))
-                  for sc in scenarios if sc.get("requirement") == req["id"]]
-        if titles:
-            out.append("- {}: {}".format(req["id"], "; ".join(titles)))
-    out += ["", "## " + w["rewrites"], ""]
-    for req, texts in rewrites:
-        out.append("- {}：{}“{}”；{}“{}”".format(req["id"], w["statement_label"], _cell(req["statement"]),
-                                              w["source_label"], _cell(" ".join(texts))))
+    out += ["", "## " + w["externals"], ""] + ["- {} [{}] {} {}: {}".format(
+        item["id"], item["status"], w["for"], ", ".join(item.get("for", [])) or "-", _cell(item["text"]))
+        for item in ledger.of("external")]
+    titles = {req["id"]: ["{} {}".format(sc["id"], _cell(sc["title"])) for sc in scenarios
+                          if sc.get("requirement") == req["id"]] for req in requirements}
+    out += ["", "## " + w["appendix"], ""] + ["- {}: {}".format(r, "; ".join(t)) for r, t in titles.items() if t]
+    out += ["", "## " + w["rewrites"], ""] + ["- {}：{}“{}”；{}“{}”".format(
+        req["id"], w["statement_label"], _cell(req["statement"]), w["source_label"], _cell(" ".join(texts)))
+        for req, texts in rewrites]
     body = "\n".join(out) + "\n"
     text = body + "\n" + META + "\n\n" + "\n".join(_changes(ctx, w)) + "\n" + _stamp(ctx)
     return text, body_hash(body)
@@ -263,8 +244,7 @@ def render_card(ctx, task, position, total, statuses):
            "- {}: {}".format(w["write_scope"], ", ".join("`{}`".format(p) for p in task["write_scope"])),
            "- {}: {}".format(w["test_support"],
                              ", ".join("`{}`".format(p) for p in task.get("test_support", [])) or w["none"])]
-    if task.get("constrained_by"):
-        out.append("- {}: {}".format(w["constrained"], ", ".join(task["constrained_by"])))
+    out += ["- {}: {}".format(w["constrained"], ", ".join(c)) for c in [task.get("constrained_by")] if c]
     out += ["", "## " + w["scenarios"], "", w["sc_head"], "|---|---|---|---|---|---|---|---|"]
     for sid in task.get("scenarios", []):
         sc = ledger.get("scenario", sid) or {}

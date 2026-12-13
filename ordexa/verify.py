@@ -49,16 +49,13 @@ def check_e01(ledger, sources):
 
 def check_e02(ledger, _sources):
     """E02: IDs are unique; scenario tokens are unique."""
-    found, seen_ids, seen_tokens = [], set(), set()
+    found, seen = [], set()
     for entry in ledger.entries:
-        if entry.get("id") in seen_ids:
-            found.append(location_finding("E02", entry, "duplicate ID {}".format(entry.get("id"))))
-        seen_ids.add(entry.get("id"))
         token = entry.get("token") if entry["_entity"] == "scenario" else None
-        if token in seen_tokens:
-            found.append(location_finding("E02", entry, "duplicate scenario token {}".format(token)))
-        if token:
-            seen_tokens.add(token)
+        for key, label in ((entry.get("id"), "ID"), (token and "token " + token, "scenario")):
+            if key and key in seen:
+                found.append(location_finding("E02", entry, "duplicate {} {}".format(label, key)))
+            seen.add(key)
     return found
 
 
@@ -85,15 +82,12 @@ def check_e03(ledger, _sources):
 
 def check_e04(ledger, _sources):
     """E04: once tasks exist, every scenario belongs to exactly one task."""
-    tasks = ledger.of("task")
-    if not tasks:
-        return []
-    found = []
-    for scenario in ledger.of("scenario"):
+    tasks, found = ledger.of("task"), []
+    for scenario in ledger.of("scenario") if tasks else []:
         owners = [task["id"] for task in tasks if scenario["id"] in task.get("scenarios", [])]
         if len(owners) != 1:
-            detail = "no task" if not owners else "several tasks: " + ", ".join(owners)
-            found.append(location_finding("E04", scenario, "{} belongs to {}".format(scenario["id"], detail)))
+            found.append(location_finding("E04", scenario, "{} belongs to {}".format(
+                scenario["id"], "no task" if not owners else "several tasks: " + ", ".join(owners))))
     return found
 
 
@@ -135,14 +129,9 @@ def coverage(ledger, sources):
 
 def check_e05(ledger, sources):
     """E05 (DELIVERY): every current block is cited by a requirement, a reference or an OPEN, or excluded."""
-    uncovered = coverage(ledger, sources)[2]
-    found = []
-    for block, source in uncovered:
-        location = "{}:{}".format(source["path"], block["line"])
-        message = "{} not cited (requirement, reference, OPEN) or excluded: \"{}\"".format(
-            block["id"], intake.preview(block["text"]))
-        found.append(Finding("E05", location, message, entry=block["id"]))
-    return found
+    return [Finding("E05", "{}:{}".format(source["path"], block["line"]), "{} not cited (requirement, reference, "
+                    "OPEN) or excluded: \"{}\"".format(block["id"], intake.preview(block["text"])), entry=block["id"])
+            for block, source in coverage(ledger, sources)[2]]
 
 
 def check_e06(ledger, _sources):
@@ -187,12 +176,10 @@ def _plain(text):
 def rewritten(ledger, sources):
     """Requirements whose statement is not a substring of the text of the blocks they cite (F11)."""
     index = intake.block_index(sources)
-    found = []
-    for req in ledger.of("requirement"):
-        texts = [index[b][0]["text"] for b in req.get("blocks", []) if b in index]
-        if texts and _plain(req.get("statement", "")) not in _plain(" ".join(texts)):
-            found.append((req, texts))
-    return found
+    cited = [(req, [index[b][0]["text"] for b in req.get("blocks", []) if b in index]) for req in ledger.of(
+        "requirement")]
+    return [(req, texts) for req, texts in cited if texts and _plain(req.get("statement", "")) not in _plain(
+        " ".join(texts))]
 
 
 CHECKS = {"E01": check_e01, "E02": check_e02, "E03": check_e03, "E04": check_e04,
@@ -201,10 +188,7 @@ CHECKS = {"E01": check_e01, "E02": check_e02, "E03": check_e03, "E04": check_e04
 
 def run(ledger, sources, codes):
     """Run the named ledger rules and return all findings, sorted."""
-    found = []
-    for code in codes:
-        found.extend(CHECKS[code](ledger, sources))
-    return sorted(found, key=lambda f: f.key())
+    return sorted((f for code in codes for f in CHECKS[code](ledger, sources)), key=lambda f: f.key())
 
 
 def observations(ctx):

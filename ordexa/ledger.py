@@ -102,23 +102,18 @@ class Ledger:
         folder = paths.contained(root, LEDGER)
         if not folder.is_dir():
             return cls(entries)
-        for module_dir in sorted(p for p in folder.iterdir() if p.is_dir()):
-            for entity in ENTITIES:
-                rel = "{}/{}/{}.jsonl".format(LEDGER, module_dir.name, entity)
-                if not paths.contained(root, rel).is_file():
-                    continue
-                for number, line in enumerate(paths.read_text(root, rel).splitlines(), 1):
-                    if not line.strip():
-                        continue
-                    location = "{}:{}".format(rel, number)
-                    try:
-                        entry = json.loads(line)
-                    except ValueError as exc:
-                        raise OrdexaError("I01", location, "ledger line is not valid JSON: {}".format(exc))
-                    if not isinstance(entry, dict):
-                        raise OrdexaError("I01", location, "ledger line is not a JSON object")
-                    entry.update({"_module": module_dir.name, "_entity": entity, "_loc": location})
-                    entries.append(entry)
+        files = [("{}/{}/{}.jsonl".format(LEDGER, d.name, e), d.name, e)
+                 for d in sorted(p for p in folder.iterdir() if p.is_dir()) for e in ENTITIES]
+        for rel, module, entity in [f for f in files if paths.contained(root, f[0]).is_file()]:
+            for number, line in [(n, x) for n, x in enumerate(paths.read_text(root, rel).splitlines(), 1) if x.strip()]:
+                location = "{}:{}".format(rel, number)
+                try:
+                    entry = json.loads(line)
+                except ValueError as exc:
+                    raise OrdexaError("I01", location, "ledger line is not valid JSON: {}".format(exc))
+                if not isinstance(entry, dict):
+                    raise OrdexaError("I01", location, "ledger line is not a JSON object")
+                entries.append(dict(entry, _module=module, _entity=entity, _loc=location))
         return cls(entries)
 
     def of(self, kind):
