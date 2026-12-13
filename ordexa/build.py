@@ -121,6 +121,8 @@ def begin(ctx, ident):
     waiting = [d for d in task.get("depends_on", []) if hists.get(d) and hists[d].state != "DONE"]
     if waiting:
         refuse("S01", ident, "dependencies are not DONE: " + ", ".join(waiting), hint=["ordexa next"])
+    if not expected(ctx, task):
+        refuse("S01", ident, "{} has no live scenario (all retired): withdraw it".format(ident), hint=["ordexa next"])
     lacking = missing_details(ctx, task)
     if lacking:
         refuse("S01", ident, "scenarios need given/when/then first: " + ", ".join(lacking), hint=["ordexa next"])
@@ -268,7 +270,7 @@ def exercise(ctx, run, commit, tokens, scopes, classifier, repeats, test_side_fr
         folder = checkout.folder
         frames = runner.project_frames(folder, classifier)
         items, report, scope = runner.collect(run, folder, scopes, frames)
-        known = {sc["token"] for sc in ctx.ledger.of("scenario")}
+        known = {sc.get("token") for sc in ctx.ledger.entries if sc["_entity"] == "scenario"}
         by_token, found, unknown = runner.inventory(items, tokens, known)
         rounds, argvs, meta = runner.execute(run, folder, by_token, repeats)
         found += runner.outcome_findings(by_token, rounds)
@@ -330,6 +332,12 @@ def _beats(ctx, run, task, hist, classifier, against, required, prior, scopes):
             if token not in prior or token in passed_old:
                 beaten[token].append(commit)
     return beaten, notes
+
+
+def retired_tests(ctx, result):
+    """(token, node ID) of collected tests whose scenario was withdrawn (retired tokens are not run)."""
+    retired = {e.get("token") for e in ctx.ledger.entries if e["_entity"] == "scenario" and e.get("withdrawn")}
+    return [(t, v["nodeid"]) for t, v in result["collected"].items() if t in retired]
 
 
 def prior_identities(hist, tokens):
@@ -399,8 +407,9 @@ def _red_judgement(ctx, run, task, hist, classifier, result, against, unproven, 
         for token in sorted(current):
             now, before = result["collected"][token], prior.get(token, {})
             path = now["nodeid"].partition("::")[0]
+            retired = [n.partition("::")[2] for t, n in retired_tests(ctx, result) if n.startswith(path + "::")]
             if (not now.get("file") or (before.get("file") and now["file"] != before["file"])) and lost(
-                    ctx, red, head, (before.get("nodeid") or path).partition("::")[0], path):
+                    ctx, red, head, (before.get("nodeid") or path).partition("::")[0], path, retired):
                 test_change.append("code outside the tests changed in " + path)
         for path in classifier.counted(evidence.changed_files(ctx.root, red, head)):
             if classifier.of(path) in ("test-support", "config") and lost(ctx, red, head, path):
@@ -493,6 +502,9 @@ def run(ctx, phase, against=(), unproven=()):
                 if side and outcome["class"] == "MISSING_DEPENDENCY":
                     extra = "; the missing name is on the test side ({}): fix it, commit, run red".format(side[0])
                     record["test_side_missing"] = side
+                if any(n.startswith(result["by_token"][token]["nodeid"].partition("::")[0] + "::")
+                       for _t, n in retired_tests(ctx, result)) and outcome.get("type") is None:
+                    extra += "; the file holds retired tests: delete the imports only they used (not a test change)"
                 found.append(Finding("S03", result["by_token"][token]["nodeid"], "{}/{} runs passed: {}{}".format(
                     outcome["passed"], outcome["runs"], outcome["message"], extra)))
     _write(ctx, task["id"], record, found)
@@ -517,6 +529,10 @@ def _unrun(ctx, classifier, record, head):
 
 def _task(ctx, ident):
     task, hists = ctx.ledger.get("task", ident), all_histories(ctx)
+    gone = ctx.ledger.get("task", ident, withdrawn=True)
+    if task is None and gone:
+        refuse("S01", ident, "{} is WITHDRAWN ({}); that cannot be undone: add a new task, which takes over its "
+               "scenarios".format(ident, gone.get("withdrawn_reason")), hint=["ordexa next"])
     if task is None or ident not in hists:
         refuse("E01", ident, "no task " + ident, hint=["ordexa add --list task"])
     return task, hists, hists[ident]

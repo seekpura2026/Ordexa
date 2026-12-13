@@ -38,7 +38,8 @@ SPEC = {
     "task": {"outcome": ("str", True, None), "scenarios": ("refs:scenario", False, []),
              "write_scope": ("paths", True, None), "test_support": ("paths", False, []),
              "depends_on": ("refs:task", False, []), "risk": ("enum:low,normal,high", False, "normal"),
-             "constrained_by": ("refs:requirement", False, []), "replan": ("str", False, None)},
+             "constrained_by": ("refs:requirement", False, []), "replan": ("str", False, None),
+             "withdrawn_reason": ("str", False, None)},
     "open": {"on": ("targets", True, None), "text": ("str", True, None), "blocks": ("blocks", False, []),
              "blocking": ("bool", False, True), "status": ("enum:open,closed", False, "open")},
     "assumption": {"covers": ("refs:open|conflict|reference", True, None), "text": ("str", True, None)},
@@ -290,6 +291,12 @@ class _Batch:
             if kind == "decision":
                 raise OrdexaError("I02", location, "decisions are records and cannot be withdrawn; "
                                                    "record a new decision that corrects it")
+            target = self.by_id.get(row["id"], {})
+            if kind in ("task", "scenario") and target.get("withdrawn") and not row["withdrawn"]:
+                raise OrdexaError("I02", location, "a withdrawn {} cannot be restored; add a new one".format(kind))
+            if kind == "task" and row["withdrawn"] and not (row.get("withdrawn_reason") or target.get(
+                    "withdrawn_reason")):
+                raise OrdexaError("I02", location, "withdrawing a task needs \"withdrawn_reason\"")
             fields["withdrawn"] = row["withdrawn"]
         if not row.get("_new"):
             target = self.by_id[row["id"]]
@@ -367,6 +374,22 @@ class _Batch:
                                                "\"<what changed, or why nothing needs to>\" to this line".format(
                                                    task["id"], ", ".join(ledger.stale(task)))))
 
+    def retire_check(self, rows):
+        """S2-U5: a requirement withdrawn or deferred in this batch takes its scenarios with it, in the same batch,
+        and every task that holds them gets a ``replan`` line."""
+        gone = {r["id"] for _loc, r in rows if r.get("kind") == "requirement" and (r.get("withdrawn") or r.get(
+            "deferred"))}
+        replanned = {r["id"] for _loc, r in rows if r.get("kind") == "task" and "replan" in r}
+        for location, row in [(loc, r) for loc, r in rows if r["id"] in gone]:
+            retiring = {s["id"] for s in self.ledger.of("scenario") if s.get("requirement") == row["id"]}
+            live = sorted(s for s in retiring if not self.by_id[s].get("withdrawn"))
+            holders = sorted({t["id"] for t in self.entries if t["_entity"] == "task" and not t.get("withdrawn")
+                              and set(t.get("scenarios", [])) & retiring} - replanned)
+            for what, ids in (("withdraw its scenarios", live), ("add a replan line for", holders)):
+                if ids:
+                    self.errors.append(Finding("I02", location, "{} leaves scope: in the same batch, {} {}".format(
+                        row["id"], what, ", ".join(ids))))
+
     def deferral_check(self):
         """``deferred`` is allowed only on SHOULD/COULD requirements (a MUST changes priority first)."""
         for entry in self.entries:
@@ -404,6 +427,7 @@ def apply_batch(ledger, config, batch_name, text):
             batch.failed.add(row["id"])
     batch.scenario_defaults({ident for ident, _alias in batch.created})
     batch.deferral_check()
+    batch.retire_check(rows)
     batch.bases(rows)
     return Ledger(batch.entries), batch.created, batch.updated, batch.errors, batch.failed
 

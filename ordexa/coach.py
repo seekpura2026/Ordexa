@@ -45,6 +45,12 @@ def next_action(ctx):
         return act(label, counts, coord.BATCH + " (answers, assumptions)", "ordexa verify (O04/O06 say why)", "open",
                    [first])
     task = ready[0]
+    if not expected(ctx, task):
+        why = (ctx.ledger.of("decision") or [{"text": "its scenarios were retired"}])[-1]["text"]
+        return act(label, "{} has no live scenario (all retired); withdraw it.".format(task["id"]), "{} with "
+                   "{{\"id\":\"{}\",\"withdrawn\":true,\"withdrawn_reason\":\"{}\"}}".format(
+                       coord.BATCH, task["id"], why), "ordexa add --from {}, then ordexa plan".format(coord.BATCH),
+                   "plan", [counts])
     lacking = missing_details(ctx, task)
     if lacking:
         return act(label, "{} is next; add given/when/then to {}.".format(task["id"], ", ".join(lacking)),

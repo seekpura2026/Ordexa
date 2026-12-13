@@ -15,7 +15,8 @@ INTEGRITY = ("E01", "E02", "E03", "E15")
 def check_e01(ledger, sources):
     """E01: every reference points to an existing entry of the right kind (or block/heading).
 
-    Decision fields closes/overturns/amends/on are history: they may name withdrawn entries.
+    Decision fields closes/overturns/amends/on are history: they may name withdrawn entries; so do a task's
+    scenarios and dependencies (retired scenarios, withdrawn tasks: P1 cannot tell DONE tasks apart here).
     Every other reference must name an active entry.
     """
     blocks = intake.block_index(sources)
@@ -25,7 +26,8 @@ def check_e01(ledger, sources):
     for entry in ledger.active:
         kind = entry.get("type") if entry["_entity"] == "item" else entry["_entity"]
         for field, (ftype, _req, _default) in SPEC.get(kind, {}).items():
-            history = kind == "decision" and field in HISTORY
+            history = (kind == "decision" and field in HISTORY) or (kind == "task" and field in (
+                "scenarios", "depends_on"))
             for ref in as_list(entry.get(field)):
                 if ftype.startswith("ref"):
                     ok = ledger.get(ftype.split(":")[1], ref, withdrawn=history) is not None

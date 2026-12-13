@@ -2,6 +2,8 @@
 derived risk, statement marks and display. The meeting-room PRD is test data."""
 import unittest
 
+from build_support import DIV_TEST
+from state_support import StateCase
 from support import ProjectCase
 
 OVERTURN = {"kind": "decision", "closes": "Q-0001", "overturns": ["A-0001"], "channel": "chat",
@@ -74,6 +76,73 @@ class P1fPlanTests(ProjectCase):
         self.meeting_planned()
         code, out = self.add([{"id": "T-0002", "replanned_for": ["D-0001"]}], expect=1)
         self.assertIn("unknown field(s) for task: replanned_for", out)
+
+
+class P1fBuildTests(StateCase):
+    """Withdrawal, retired tokens and HOLD on the calc fixture (T-0001 add, T-0002 div)."""
+
+    def rescope(self):
+        self.ordexa("plan", "--scope", expect=0)
+        self.commit({}, "scope change")
+        self.ordexa("review", "scope", "--verdict", "confirmed", "--channel", "chat", "--quote", "确认", expect=0)
+        self.ordexa("plan", expect=0)
+        self.commit({}, "plan")
+
+    def test_S1_H_withdrawn_task_refuses_everything(self):
+        self.use("ACTIVE")
+        code, out = self.add([{"id": "T-0001", "withdrawn": True}], expect=1)
+        self.assertIn("withdrawing a task needs \"withdrawn_reason\"", out)
+        self.add([{"id": "T-0001", "withdrawn": True, "withdrawn_reason": "split differently"},
+                  {"kind": "task", "outcome": "add, again", "scenarios": ["SC-0001"], "write_scope": ["src/calc/"]}])
+        self.ordexa("plan", expect=0)
+        self.commit({}, "withdraw")
+        for args in (("begin", "T-0001"), ("submit", "T-0001"), ("close", "T-0001")):
+            self.assertIn("T-0001 is WITHDRAWN (split differently)", self.ordexa(*args, expect=1)[1], args)
+        for phase in ("red", "green", "refactor"):
+            self.ordexa("run", phase, expect=1)
+        self.ordexa("review", "task", "T-0001", "--verdict", "approve", "--channel", "chat", "--by",
+                    "fresh-session", "--commit", "HEAD", "--quote", "ok", expect=1)
+        code, out = self.add([{"id": "T-0001", "withdrawn": False}], expect=1)
+        self.assertIn("a withdrawn task cannot be restored", out)
+
+    def test_withdrawn_tasks_rejections_move_to_the_successor(self):
+        self.use("GREEN_OK")
+        self.approve(verdict="reject")
+        self.add([{"id": "T-0001", "withdrawn": True, "withdrawn_reason": "redo"},
+                  {"kind": "task", "outcome": "add, again", "scenarios": ["SC-0001"], "write_scope": ["src/calc/"]}])
+        self.ordexa("plan", expect=0)
+        self.commit({}, "withdraw and take over")
+        self.ordexa("begin", "T-0003", expect=0)
+        self.assertIn("T-0003 review trigger: rejection: RV-0002 by fresh-session (on withdrawn T-0001)",
+                      self.ordexa("verify")[1])
+
+    def test_S2_U5_requirement_withdrawn_after_done(self):
+        self.use("DONE")
+        code, out = self.add([{"id": "R-0001", "withdrawn": True}], expect=1)
+        self.assertIn("R-0001 leaves scope: in the same batch, withdraw its scenarios SC-0001", out)
+        self.assertIn("add a replan line for T-0001", out)
+        self.add([{"id": "R-0001", "withdrawn": True}, {"id": "SC-0001", "withdrawn": True},
+                  {"id": "T-0001", "replan": "add is out of scope; the code stays"},
+                  {"kind": "exclusion", "block": self.ledger("requirement")[0]["blocks"][0], "reason": "withdrawn"}])
+        code, out = self.add([{"id": "SC-0001", "withdrawn": False}], expect=1)
+        self.assertIn("a withdrawn scenario cannot be restored", out)
+        self.assertNotIn("E01", self.ordexa("verify")[1])
+        self.rescope()
+        self.ordexa("begin", "T-0002", expect=0)
+        self.commit({"tests/test_div.py": DIV_TEST, "src/calc/add.py": "def add(a, b):\n    return 0\n"}, "red")
+        out = self.ordexa("run", "red", expect=1)[1]
+        self.assertNotIn("O07", out, "a retired token is not unknown")
+
+    def test_S2_U5_task_without_live_scenario_is_withdrawn(self):
+        self.use("TODO")
+        self.add([{"id": "R-0001", "withdrawn": True}, {"id": "SC-0001", "withdrawn": True},
+                  {"id": "T-0001", "replan": "nothing left to build"},
+                  {"kind": "exclusion", "block": self.ledger("requirement")[0]["blocks"][0], "reason": "withdrawn"}])
+        self.rescope()
+        self.assertIn("has no live scenario (all retired)", self.ordexa("begin", "T-0001", expect=1)[1])
+        text = self.ordexa("next")[1]
+        self.assertIn("T-0001 has no live scenario (all retired); withdraw it", text)
+        self.assertIn('"withdrawn":true,"withdrawn_reason":', text)
 
 
 if __name__ == "__main__":

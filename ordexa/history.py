@@ -183,19 +183,22 @@ def _parts(text, path):
     return named, rest
 
 
-def weakened(old, new, path):
-    """True when ``new`` deletes or changes something ``old`` had (pure additions do not count)."""
+def weakened(old, new, path, retired=()):
+    """True when ``new`` deletes or changes something ``old`` had (pure additions do not count); with ``retired``
+    test names, removed imports and those tests do not count."""
     if new is None:
         return True
     (old_named, old_rest), (new_named, new_rest) = _parts(old, path), _parts(new, path)
-    return any(new_named.get(k) != v for k, v in old_named.items()) or bool(old_rest - new_rest)
+    return any(new_named.get(k) != v for k, v in old_named.items() if not (retired and (
+        k.startswith("import ") and k not in new_named or k.split(".")[-1] in retired))) or bool(old_rest - new_rest)
 
 
-def lost(ctx, old, new, path, new_path=None):
-    """True when ``path`` existed at commit ``old`` and lost or changed code by ``new`` (additions do not count)."""
+def lost(ctx, old, new, path, new_path=None, retired=()):
+    """True when ``path`` existed at commit ``old`` and lost or changed code by ``new`` (additions do not count).
+    With ``retired`` test names, removing those tests and imports is no loss (S2-U5)."""
     before = evidence.text(ctx.root, ["show", "{}:{}".format(old, path)])
     return before is not None and weakened(before, evidence.text(ctx.root, ["show", "{}:{}".format(
-        new, new_path or path)]), path)
+        new, new_path or path)]), path, set(retired))
 
 
 def baseline_changes(ctx, task, hists):
@@ -253,6 +256,13 @@ def triggers(ctx, task, hist, hists=None):
         found.append("history grafted: .git/info/grafts or replace refs are present")
     found += ["rejection: {} by {}".format(r["id"], r.get("by")) for r in task_reviews(ctx, task["id"])
               if r.get("verdict") == "reject" and r.get("by") != "self"]
+    for old in [t for t in ctx.ledger.entries if t["_entity"] == "task" and t.get("withdrawn")
+                and set(t.get("scenarios", [])) & set(task.get("scenarios", []))]:
+        found += ["rejection: {} by {} (on withdrawn {})".format(r["id"], r.get("by"), old["id"]) for r in
+                  task_reviews(ctx, old["id"]) if r.get("verdict") == "reject" and r.get("by") != "self"]
+        found += ["test change: {} (on withdrawn {})".format(item, old["id"]) for r in (evidence.read_runs(
+            ctx.root).get(old["id"], []) if evidence.is_repo(ctx.root) else []) if r["phase"] == "red" and r.get(
+                "ok") for item in r.get("test_change") or []]
     off = hist.off_seen()
     if off:
         found.append("off-history runs: " + ", ".join("{} {}".format(r["phase"], r["commit"][:12]) for r in off))

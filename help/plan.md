@@ -41,4 +41,13 @@ before and after. A batch that edits a stale task (or changes its basis and edit
 on that line (I02). A task's own changes (its scenarios, constraints, write scope) update only those
 elements. Tasks written after a change are not blocked by it. Nobody reviews an ordinary replan in P1.
 
+## Withdrawing and retiring
+
+Withdraw a task that is not DONE with `{"id":"T-0003","withdrawn":true,"withdrawn_reason":"…"}`; it
+cannot be undone, and a WITHDRAWN task refuses every command. Give its scenarios to a new task: the
+old task's non-self rejections and test changes go with them. When a requirement is withdrawn or
+deferred, withdraw its scenarios in the same batch and add a `replan` line for every task holding them;
+withdrawn scenarios cannot be restored. Their tokens retire: not inventoried, not run, and a DONE task
+stays DONE. A task left without a live scenario cannot begin; `next` asks to withdraw it.
+
 When the project is PLANNED, `ordexa next` names the first ready task; see `ordexa help build`.
