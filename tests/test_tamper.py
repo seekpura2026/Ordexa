@@ -86,15 +86,12 @@ class TamperTests(BuildCase):
         self.write("notes.txt", "dirty")
         self.assertIn("E12 notes.txt", self.ordexa("close", "T-0001", expect=1)[1])
 
-    def test_T17_l1_checkout_differs_from_tree(self):
+    def test_T17_export_rules_do_not_change_the_checkout(self):
         self.commit({".gitattributes": "src/calc/add.py export-ignore\n"}, "attributes")
         self.to_red()
         self.commit({"src/calc/add.py": ADD_SRC}, "green")
-        out = self.ordexa("run", "green", expect=1)[1]
-        self.assertIn("E11 src/calc/add.py - checkout differs from the commit's tree", out)
-        text = self.ordexa("next")[1]
-        self.assertIn("fix the config (e.g. .gitattributes export rules)", text)
-        self.assertIn("Then:  ordexa run red", text)
+        self.ordexa("run", "green", expect=0)
+        self.ordexa("submit", "T-0001", expect=0)
 
     def test_T18_must_scenario_removed(self):
         self.add([{"id": "SC-0001", "withdrawn": True}, {"id": "T-0001", "scenarios": []}])

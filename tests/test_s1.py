@@ -112,7 +112,7 @@ class S1Tests(StateCase):
     def test_S1_C2_before_green_attempt(self):
         self.use("RED_OK")
         self.commit({"tests/test_add.py": ADD_TEST.replace("add(2, 3) == 5", "add(2, 2) == 4")}, "retest")
-        self.assertIn("I02", self.ordexa("run", "red", "--unproven", "SC_0001", expect=1)[1],
+        self.assertIn("I03", self.ordexa("run", "red", "--unproven", "SC_0001", expect=1)[1],
                       "F08: no --unproven before the first GREEN attempt")
         self.ordexa("run", "red", expect=0)
         self.assertEqual(self.progress()[-1]["test_change"], [], "no test change before the first GREEN attempt")

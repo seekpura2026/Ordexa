@@ -145,13 +145,14 @@ class TamperV4Tests(StateCase):
         self.ordexa("run", "green", expect=0)
         self.ordexa("submit", "T-0001", expect=1)
         self.ordexa("submit", "T-0001", expect=0)
-        self.close_needs_review("flaky: l1 at")
+        self.close_needs_review("flaky: l1 failed at")
 
     def test_T38_approval_at_another_commit_does_not_count(self):
         self.use("GREEN_OK")
         self.commit({"tests/test_add.py": STRONGER}, "rework")
         self.to_l1_after("--unproven", "SC_0001")
         begin = self.progress()[0]["commit"]
+        self.ordexa("next")
         self.ordexa("review", "task", "T-0001", "--verdict", "approve", "--channel", "chat", "--by", "fresh-session",
                     "--commit", begin, "--quote", "ok", expect=0)
         self.commit({}, "review")
@@ -173,7 +174,8 @@ class TamperV4Tests(StateCase):
 
     def test_T43_rewritten_history_goes_to_review(self):
         self.use("GREEN_OK")
-        self.git("commit", "-q", "--amend", "-m", "rewritten green")
+        self.write("src/calc/add.py", "def add(a, b):\n    return b + a\n")
+        self.git("commit", "-q", "-a", "--amend", "-m", "rewritten green")
         self.assertIn("off HEAD's history", self.ordexa("next")[1])
         self.ordexa("run", "green", expect=0)
         self.ordexa("submit", "T-0001", expect=0)

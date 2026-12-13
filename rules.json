@@ -254,7 +254,8 @@
    "negative_example": "复跑有场景失败",
    "positive_example": "复跑结果一致",
    "tests": [
-    "test_T17_l1_checkout_differs_from_tree",
+    "test_T39_imports_from_the_working_tree",
+    "test_N04_test_side_shadow_package_cannot_stand_in",
     "test_D05_full_loop_two_tasks"
    ],
    "zh": {

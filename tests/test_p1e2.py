@@ -96,7 +96,7 @@ class P1e2Tests(StateCase):
         self.assertIn("E23", self.ordexa("close", "T-0001", expect=1)[1])
         flag.unlink()
         out = self.ordexa("close", "T-0001", expect=1)[1]
-        self.assertIn("flaky: close failed before at this tree and environment", out)
+        self.assertIn("flaky: close failed on this task's own tests", out)
         self.assertIn("flaky", self.ordexa("next")[1])
 
     def test_F04_identity_from_the_collected_test(self):
@@ -135,7 +135,7 @@ class P1e2Tests(StateCase):
         self.ordexa("submit", "T-0002", expect=0)
         out = self.ordexa("close", "T-0002", expect=1)[1]
         self.assertIn("test change: DONE test SC_0001 changed since the last close", out)
-        self.assertIn("shared test side: tests/test_add.py changed since the last close", out)
+        self.assertIn("shared test side: tests/test_add.py changed or lost code since the last close", out)
 
     def test_F06_off_history_runs_stay_remembered(self):
         self.use("RED_OK")
@@ -170,7 +170,7 @@ class P1e2Tests(StateCase):
     def test_F08_unproven_refused_before_the_first_green_attempt(self):
         self.use("RED_OK")
         self.commit({"tests/test_add.py": WEAK}, "weaken")
-        self.assertIn("I02", self.ordexa("run", "red", "--unproven", "SC_0001", expect=1)[1])
+        self.assertIn("I03", self.ordexa("run", "red", "--unproven", "SC_0001", expect=1)[1])
         self.ordexa("run", "red", expect=0)
 
     def test_F09_import_origin_by_module_name(self):

@@ -142,6 +142,7 @@ class BuildTests(BuildCase):
                     "--quote", "不行", expect=0)
         self.commit({}, "review")
         self.assertIn("E16", self.ordexa("close", "T-0002", expect=1)[1])
+        self.ordexa("next")
         self.ordexa("review", "task", "T-0002", "--verdict", "approve", "--channel", "document",
                     "--by", "fresh-session", "--commit", "HEAD",
                     "--quote", "可以", expect=0)
@@ -160,6 +161,7 @@ class BuildTests(BuildCase):
         self.commit({"src/calc/div.py": DIV_SRC, "src/calc/add.py": "def add(a, b):\n    return a - b\n"}, "green")
         self.ordexa("run", "green", expect=0)
         self.ordexa("submit", "T-0002", expect=0)
+        self.ordexa("next")
         self.ordexa("review", "task", "T-0002", "--verdict", "approve", "--channel", "chat", "--by", "fresh-session",
                     "--commit", "HEAD",
                     "--quote", "ok", expect=0)

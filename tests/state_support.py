@@ -131,6 +131,8 @@ class StateCase(BuildCase):
         return out
 
     def approve(self, task="T-0001", verdict="approve", by="fresh-session", extra=()):
+        """Record a review the way the review step does: ``next`` writes the package, then the verdict."""
+        self.ordexa("next")
         return self.ordexa("review", "task", task, "--verdict", verdict, "--channel", "chat", "--by", by,
                            "--commit", "HEAD", "--quote", "看过了", *extra)
 
