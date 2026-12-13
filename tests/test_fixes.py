@@ -279,7 +279,7 @@ class FixTests(ProjectCase):
         self.assertIn("section number", ledger)
         self.assertIn("same batch file", ledger)
         build = self.ordexa("help", "build")[1]
-        self.assertIn("`self` or `fresh-session`", build)
+        self.assertIn("`self`, `fresh-session` or `owner`", build)
         self.assertIn("self-reported", build)
         self.assertIn("judge whether the test is strong", " ".join(self.ordexa("help", "tokens")[1].split()))
 

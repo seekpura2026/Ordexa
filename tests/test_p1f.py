@@ -253,9 +253,8 @@ class P1fBuildTests(StateCase):
         self.use("DONE")
         code, out = self.add([{"id": "R-0001", "withdrawn": True}], expect=1)
         self.assertIn("R-0001 leaves scope: in the same batch, withdraw its scenarios SC-0001", out)
-        self.assertIn("add a replan line for T-0001", out)
+        self.assertNotIn("add a replan line for T-0001", out, "F16: DONE holders need no replan")
         self.add([{"id": "R-0001", "withdrawn": True}, {"id": "SC-0001", "withdrawn": True},
-                  {"id": "T-0001", "replan": "add is out of scope; the code stays"},
                   {"kind": "exclusion", "block": self.ledger("requirement")[0]["blocks"][0], "reason": "withdrawn"}])
         code, out = self.add([{"id": "SC-0001", "withdrawn": False}], expect=1)
         self.assertIn("a withdrawn scenario cannot be restored", out)

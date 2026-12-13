@@ -61,7 +61,8 @@ def withdraw_line(ctx, task):
     reqs = {(ctx.ledger.get("scenario", s, withdrawn=True) or {}).get("requirement") for s in task.get("scenarios", [])}
     why = next((d["text"] for d in reversed(ctx.ledger.of("decision")) if reqs & set(as_list(d.get("on")))),
                "<reason>")
-    return json.dumps({"id": task["id"], "withdrawn": True, "withdrawn_reason": why}, ensure_ascii=False)
+    return json.dumps({"id": task["id"], "withdrawn": True, "withdrawn_reason": why}, ensure_ascii=False,
+                      separators=(",", ":"))
 
 
 def missing_details(ctx, task):
@@ -85,15 +86,15 @@ def overlays(ctx, task):
         refuse("S01", hold["id"], "{} is on HOLD by the owner's decision {}: “{}”; add, plan and review still work"
                .format("the project" if ALL in held else task["id"], hold["id"], hold["quote"]), hint=["ordexa next"])
     status, reason = coord.task_statuses(ctx.ledger, done=done)[task["id"]]
-    if not expected(ctx, task):
-        refuse("S01", task["id"], "{} has no live scenario (all retired): withdraw it with this batch line: {}".format(
-            task["id"], withdraw_line(ctx, task)), hint=["ordexa add --from " + coord.BATCH])
     if status != "TODO":
         refuse("S01", task["id"], "{} is {}: {} (blocked tasks cannot begin, run, submit or close)".format(
             task["id"], status, reason), hint=["ordexa next"])
     found = verify.run(ctx.ledger, ctx.sources, ("E04", "E05", "E06")) + plan.check(ctx)
     if found:
         _fail(found, hint=["ordexa next"])
+    if not expected(ctx, task):
+        refuse("S01", task["id"], "{} has no live scenario (all retired): withdraw it with this batch line: {}".format(
+            task["id"], withdraw_line(ctx, task)), hint=["ordexa add --from " + coord.BATCH])
     if coord.state(ctx) != "PLANNED":
         refuse("S01", plan.SCOPE, "the project is not PLANNED (scope or plan changed); building waits",
                hint=["ordexa next"])

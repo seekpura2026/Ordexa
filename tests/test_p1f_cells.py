@@ -276,7 +276,6 @@ class CellTests(StateCase):
         self.ordexa("submit", "T-0001", expect=0)
         self.ordexa("close", "T-0001", expect=0)
         self.add([{"id": "R-0003", "withdrawn": True}, {"id": "SC-0003", "withdrawn": True},
-                  {"id": "T-0001", "replan": "C3 dropped; its test stays and retires"},
                   {"kind": "exclusion", "block": block, "reason": "withdrawn"}])
         self.rescope()
         self.assertIn("State: BUILDING", self.state_line())
@@ -294,7 +293,6 @@ class CellTests(StateCase):
     def test_S3_Q06_deferred_then_restored_with_code_in_place(self):
         self.use("DONE")
         self.add([{"id": "R-0001", "withdrawn": True}, {"id": "SC-0001", "withdrawn": True},
-                  {"id": "T-0001", "replan": "add leaves scope"},
                   {"kind": "exclusion", "block": self.ledger("requirement")[0]["blocks"][0], "reason": "out"}])
         self.rescope()
         self.add([{"kind": "requirement", "as": "back", "priority": "MUST", "statement": "add(a, b) 返回 a 与 b 的和。",

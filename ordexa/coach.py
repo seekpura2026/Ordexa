@@ -96,7 +96,7 @@ def blocked_step(ctx, task, label, details):
         deps = [d for d in task.get("depends_on", []) if d not in {g["id"] for g in gone}]
         deps += [s for g in gone for s in ctx.ledger.successors(g)]
         return act(label, "{} depends on withdrawn {}.".format(ident, ", ".join(g["id"] for g in gone)),
-                   "{} with {}".format(coord.BATCH, json.dumps({"id": ident, "depends_on": deps})), batch, "plan",
+                   "{} with {}".format(coord.BATCH, json.dumps({"id": ident, "depends_on": deps}, separators=(",", ":"))), batch, "plan",
                    details)
     if ctx.ledger.stale(task):
         return act(label, "{} needs replan: its basis changed ({}).".format(ident, ", ".join(ctx.ledger.stale(task))),
