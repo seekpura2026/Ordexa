@@ -47,7 +47,7 @@ class BuildTests(BuildCase):
         self.assertEqual(len(refs), 5)
         record = json.loads(self.git("cat-file", "blob", refs[1].split()[0]))
         self.assertEqual(record["phase"], "red")
-        self.assertIn("SC_0001", record["identities"])
+        self.assertIn("SC_0001", record["collected"])
         review = [json.loads(x) for x in (self.root / ".ordexa/ledger/project/review.jsonl").read_text("utf-8")
                   .splitlines()][-1]
         self.assertEqual((review["source"], review["verified"]), ("fresh-session (self-reported)", False))

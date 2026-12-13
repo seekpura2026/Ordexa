@@ -26,7 +26,8 @@ class S1Tests(StateCase):
         self.use("TODO")
         self.refused("begin", "T-0002", text="dependencies are not DONE")
         self.assertState("ACTIVE")
-        self.assertEqual(self.progress()[-1]["classes"]["docs"], ["**/*.md", "docs/**", "LICENSE*"])
+        self.assertIn("**/.gitignore", self.progress()[-1]["classes"]["config"])
+        self.assertNotIn("docs", self.progress()[-1]["classes"], "PLAN v4.1: no default docs class")
         self.assertTrue(self.progress()[-1]["env"]["pytest"])
 
     def test_S1_A2_run_red(self):
@@ -111,9 +112,9 @@ class S1Tests(StateCase):
     def test_S1_C2_before_green_attempt(self):
         self.use("RED_OK")
         self.commit({"tests/test_add.py": ADD_TEST.replace("add(2, 3) == 5", "add(2, 2) == 4")}, "retest")
-        out = self.ordexa("run", "red", expect=1)[1]
-        self.assertIn("run red --unproven SC_0001", out, "a changed test failing NOT_IMPLEMENTED proves nothing")
-        self.ordexa("run", "red", "--unproven", "SC_0001", expect=0)
+        self.assertIn("I02", self.ordexa("run", "red", "--unproven", "SC_0001", expect=1)[1],
+                      "F08: no --unproven before the first GREEN attempt")
+        self.ordexa("run", "red", expect=0)
         self.assertEqual(self.progress()[-1]["test_change"], [], "no test change before the first GREEN attempt")
         self.assertState("RED_OK")
 
@@ -275,8 +276,8 @@ class S1Tests(StateCase):
     def test_S1_F5_submit(self):
         self.use("L1_OK")
         self.assertIn("already L1_OK", self.ordexa("submit", "T-0001", expect=0)[1])
-        self.write("NOTES.md", "docs do not count\n")
-        self.commit({}, "docs")
+        self.approve()
+        self.commit({}, "a tool file only")
         self.assertIn("already L1_OK", self.ordexa("submit", "T-0001", expect=0)[1])
         self.commit({"src/calc/add.py": REFACTORED}, "unrun")
         self.refused("submit", "T-0001", text="HEAD has changes not run since L1")

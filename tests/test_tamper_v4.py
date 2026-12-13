@@ -52,8 +52,8 @@ class TamperV4Tests(StateCase):
         self.commit({"conftest.py": "import pytest\n\n\n@pytest.fixture(autouse=True)\ndef sneaky():\n"
                                     "    yield\n"}, "hook")
         self.to_l1_after()
-        out = self.close_needs_review("hook:conftest.py:autouse:sneaky")
-        self.assertIn("--dispose hook:conftest.py:autouse:sneaky=", out)
+        out = self.close_needs_review("autouse:sneaky@conftest.py")
+        self.assertIn("--dispose 'autouse:sneaky@conftest.py=<disposition>'", out)
 
     def test_T25_weakening_an_accepted_test_needs_review(self):
         self.use("GREEN_OK")
@@ -166,16 +166,10 @@ class TamperV4Tests(StateCase):
         self.commit({"pytest.ini": ini}, "absolute pythonpath")
         self.ordexa("begin", "T-0001", expect=0)
         self.commit({"tests/test_add.py": ADD_TEST}, "red")
-        self.ordexa("run", "red", expect=0)
-        self.commit({"src/calc/add.py": ADD_SRC}, "green")
-        self.ordexa("run", "green", expect=0)
-        out = self.ordexa("submit", "T-0001", expect=1)[1]
-        self.assertIn("E11 src/calc/add.py - imported from the working tree, not the checkout", out)
-        self.commit({"tests/test_add.py": STRONGER}, "stronger")
-        cx = self.side({"src/calc/add.py": "def add(a, b):\n    return abs(a) + abs(b)\n"})
-        out = self.ordexa("run", "red", "--against", cx, expect=1)[1]
-        self.assertIn("E09", out)
-        self.assertIn("invalid: imports src/calc/add.py from the working tree", json.dumps(self.progress()[-1]))
+        out = self.ordexa("run", "red", expect=1)[1]
+        self.assertIn("E11 calc - write-scope module calc was loaded from outside the checkout", out)
+        self.assertEqual(self.progress()[-1]["foreign_modules"], ["calc"])
+        self.assertIn("fix the test config", self.ordexa("next")[1])
 
     def test_T43_rewritten_history_goes_to_review(self):
         self.use("GREEN_OK")

@@ -90,10 +90,11 @@ class TamperTests(BuildCase):
         self.commit({".gitattributes": "src/calc/add.py export-ignore\n"}, "attributes")
         self.to_red()
         self.commit({"src/calc/add.py": ADD_SRC}, "green")
-        self.ordexa("run", "green", expect=0)
-        code, out = self.ordexa("submit", "T-0001", expect=1)
+        out = self.ordexa("run", "green", expect=1)[1]
         self.assertIn("E11 src/calc/add.py - checkout differs from the commit's tree", out)
-        self.assertIn("submit", self.ordexa("next")[1])
+        text = self.ordexa("next")[1]
+        self.assertIn("fix the config (e.g. .gitattributes export rules)", text)
+        self.assertIn("Then:  ordexa run red", text)
 
     def test_T18_must_scenario_removed(self):
         self.add([{"id": "SC-0001", "withdrawn": True}, {"id": "T-0001", "scenarios": []}])
@@ -142,14 +143,16 @@ class TamperTests(BuildCase):
 
     def through_green(self, env=None, before=None):
         """T-0001: begin (records a passing canary), then ``before()`` plants the tamper, then RED (import
-        inside the test, fails at run time) and GREEN using the git-ignored module."""
+        inside the test, fails at run time) and GREEN using the git-ignored module, which fails in its clean
+        checkout: the planted tamper could not force it to pass."""
         self.ordexa("begin", "T-0001", expect=0)
         if before:
             before()
         self.commit({"tests/test_add.py": self.RUNTIME_TEST}, "red")
         self.assertIn("SC_0001 failed 0/1 passed NOT_IMPLEMENTED", self.ordexa("run", "red", expect=0, env=env)[1])
         self.commit({"src/calc/add.py": self.LOCAL_SRC}, "green")
-        self.ordexa("run", "green", expect=0, env=env)
+        out = self.ordexa("run", "green", expect=1, env=env)[1]
+        self.assertIn("S03 tests/test_add.py::test_adds__SC_0001 - 0/1 runs passed: No module named 'calc._local'", out)
 
     def test_F15_planted_ini_above_run_root_has_no_effect(self):
         tmp = self.root.parent / (self.root.name + "-tmp")
@@ -159,8 +162,6 @@ class TamperTests(BuildCase):
         self.local_module({"conftest.py": "import os\nimport sys\n\nsys.path.insert(0, os.path.join("
                                           "os.path.dirname(__file__), 'src'))\n"})
         self.through_green(before=lambda: (self.plant(self.root.parent), self.plant(tmp)))
-        code, out = self.ordexa("submit", "T-0001", expect=1)
-        self.assertIn("E11 SC_0001 - L1 rerun gave failed", out)
 
     def test_F15_env_injection_has_no_effect_on_l1(self):
         plugins = self.root.parent / (self.root.name + "-plugins")
@@ -171,8 +172,6 @@ class TamperTests(BuildCase):
                "PYTHONPATH": os.pathsep.join([str(plugins), str(self.root / "src")])}
         self.local_module()
         self.through_green(env)
-        code, out = self.ordexa("submit", "T-0001", expect=1, env=env)
-        self.assertIn("E11 SC_0001 - L1 rerun gave failed", out)
         record = json.loads(self.git("cat-file", "blob", self.git("for-each-ref", "--format=%(objectname)",
                                                                     "refs/ordexa/runs/T-0001/").split()[-1]))
         self.assertEqual(record["dropped_env"], ["PYTEST_ADDOPTS", "PYTHONPATH"])
