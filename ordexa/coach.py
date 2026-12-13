@@ -4,12 +4,13 @@
 E23 paths, the counterexample-branch warning, and the review step with its package and command.
 """
 import os
+import shlex
 
 from ordexa import coord, evidence, plan
 from ordexa.build import LEVEL, expected, missing_details, restore
 from ordexa.classes import TEST_SIDE, in_scope
-from ordexa.history import IN_PROGRESS, all_histories, approval, begin_scenarios, observations, task_reviews, \
-    triggers
+from ordexa.history import IN_PROGRESS, all_histories, approval, begin_scenarios, flaky, last_close, \
+    observations, open_rejection, triggers
 from ordexa.util import paths
 
 REVIEW_DIR = ".ordexa/local/review"
@@ -63,22 +64,30 @@ def step(ctx, label, do, then, topic, details):
 
 
 def _regression(ctx, task, record, label, details):
-    """The three E23 paths (§5.5.3 close 4)."""
-    failing = record.get("failing") or {}
+    """The E23 paths (§5.5.3 close 4): this task's tokens, another DONE task's tokens, a lost token, or the
+    environment."""
+    act, failing, missing = coord.action, record.get("failing") or {}, record.get("missing") or {}
+    if missing:
+        names = ", ".join("{} ({})".format(t, o) for t, o in sorted(missing.items()))
+        return act(label, "close found no test for {}: restore the token in its test file.".format(names),
+                   "the test file with the token restored (a test change on this task if it is a DONE test)",
+                   "ordexa run red, then ordexa run green, submit and close", "tokens", details)
     own = sorted(t for t, owner in failing.items() if owner == task["id"])
     foreign = sorted("{} ({})".format(t, owner) for t, owner in failing.items() if owner != task["id"])
     if own:
-        return coord.action(label, "close failed on this task's own tests {}: fix and rerun.".format(", ".join(own)),
-                            "the fix: src in the write scope, or the tests", "ordexa run green (src fix) or ordexa run "
-                            "red (test fix), then submit and close", "rework", details)
+        return act(label, "close failed on this task's own tests {}: fix and rerun.".format(", ".join(own)),
+                   "the fix: src in the write scope, or the tests", "ordexa run green (src fix) or ordexa run red "
+                   "(test fix), then submit and close", "rework", details + [
+                       "If they fail only sometimes (flaky), close needs a review first: ordexa close {} "
+                       "lists the triggers (复跑先败后过).".format(task["id"])])
     if foreign:
-        return coord.action(label, "close broke DONE tests {}: a cross-task fix, done here (needs a review).".format(
+        return act(label, "close broke DONE tests {}: a cross-task fix, done here (needs a review).".format(
             ", ".join(foreign)), "widen {}'s write_scope to the files involved ({} with {{\"id\":\"{}\","
             "\"write_scope\":[...]}}), fix them".format(task["id"], coord.BATCH, task["id"]),
             "ordexa add --from {}, then ordexa plan, then ordexa run green".format(coord.BATCH), "rework",
             details + ["If nothing in the code explains it, it may be the environment: run ordexa doctor."])
-    return coord.action(label, "close failed although no test failed: it may be the environment.", "nothing",
-                        "ordexa doctor, then ordexa close " + task["id"], "evidence", details)
+    return act(label, "close failed although no test failed: it may be the environment.", "nothing",
+               "ordexa doctor, then ordexa close " + task["id"], "evidence", details)
 
 
 def in_progress(ctx, task, hist, label):
@@ -93,17 +102,27 @@ def in_progress(ctx, task, hist, label):
         diff = classifier.counted(evidence.changed_files(ctx.root, tip, head, check=False) or []) if tip else []
         if diff and evidence.is_ancestor(ctx.root, tip, head) and all(
                 classifier.of(p) == "src" and in_scope(p, task["write_scope"]) for p in diff):
-            return act(label, "You seem to be on a counterexample branch; switch back to {}.".format(begin["branch"]),
-                       "nothing", "git checkout " + begin["branch"], "rework", details)
-    if hist.off:
+            return act(label, "You seem to be on a counterexample branch; switch back to {} (if you switched "
+                       "branches on purpose, ignore this).".format(begin["branch"]), "nothing",
+                       "git checkout " + begin["branch"], "rework", details)
+    hist.remember_off()
+    if hist.off_seen():
         details.append("Runs off HEAD's history are ignored and need a review: " + ", ".join(
-            "{} {}".format(r["phase"], r["commit"][:12]) for r in hist.off))
+            "{} {}".format(r["phase"], r["commit"][:12]) for r in hist.off_seen()))
     if last and not last.get("ok"):
         codes = last.get("findings") or ["S03"]
         details.append("Last {} failed: {} (ordexa help {})".format(last["phase"], ", ".join(codes), codes[0]))
         if last["phase"] == "close":
             return _regression(ctx, task, last, label, details)
     files = classifier.counted(evidence.changed_files(ctx.root, last["commit"], head)) if last else []
+    if last and not last.get("ok") and last.get("foreign_modules") and not files:
+        return act(label, "{}: {} loaded {} from outside the checkout; fix the test config (e.g. pythonpath).".format(
+            ident, last["phase"], ", ".join(last["foreign_modules"])), "the config fix, committed", "ordexa run red",
+            "evidence", details)
+    if last and not last.get("ok") and last.get("mismatched") and not files:
+        return act(label, "{}: the checkout of {} differs from its tree in {}; fix the config (e.g. .gitattributes "
+                   "export rules).".format(ident, last["phase"], ", ".join(last["mismatched"])),
+                   "the config fix, committed", "ordexa run red", "evidence", details)
     tests = [p for p in files if classifier.of(p) in TEST_SIDE]
     srcs = [p for p in files if classifier.of(p) == "src"]
     last_red = hist.last("red", ok=True)
@@ -114,6 +133,7 @@ def in_progress(ctx, task, hist, label):
                  "git revert --no-edit HEAD", "ordexa run " + then]
         if not tests:
             steps = steps[:2] + ["ordexa next"]
+            details.append("After RED passes, bring the src back (git revert --no-edit <park commit>), then run green.")
         return act(label, "HEAD has src changes that RED cannot take: park them, run {}, then bring them back."
                    .format(first), "nothing", steps[0] + ", then the $ lines", "rework",
                    details + ["$ " + line for line in steps])
@@ -128,6 +148,12 @@ def in_progress(ctx, task, hist, label):
     if srcs:
         return act(label, "{}: src changes are committed; run GREEN.".format(ident), "nothing", "ordexa run green",
                    "build", details)
+    if last and last["phase"] != "red" and not last.get("ok") and any(r.get("class") == "MISSING_DEPENDENCY" for r in
+                                           (last.get("results") or {}).values()):
+        return act(label, "{}: the code needs a module outside the write scope; widen the scope.".format(ident),
+                   "{} with {{\"id\":\"{}\",\"write_scope\":[...]}}".format(coord.BATCH, ident),
+                   "ordexa add --from {}, then ordexa plan, then ordexa run green".format(coord.BATCH), "rework",
+                   details)
     if hist.state == "ACTIVE":
         tokens = ", ".join(sorted(expected(ctx, task)))
         return act(label, "{}: write one failing test per scenario token: {}.".format(ident, tokens),
@@ -143,7 +169,7 @@ def in_progress(ctx, task, hist, label):
                    "ordexa run green" if last["phase"] != "l1" else "ordexa run green, then ordexa submit " + ident,
                    "rework", details + (["A flaky L1 may also pass on a retry: ordexa submit {} (flagged 复跑先败后过, "
                                          "needs a review)".format(ident)] if last["phase"] == "l1" else []))
-    rejection = _open_rejection(ctx, task, hist)
+    rejection = open_rejection(ctx, ident)
     if rejection:
         details.append("Rejected by {} ({}): “{}”".format(rejection.get("by"), rejection["id"],
                                                          rejection.get("quote", "")))
@@ -159,25 +185,17 @@ def in_progress(ctx, task, hist, label):
                   "--quote \"<their words>\"".format(ident, l1[:12])
         if rejection:
             command += " --answers " + rejection["id"]
-        command += "".join(" --dispose {}=<disposition>".format(k) for k in sorted(observations(hist)))
+        command += "".join(" --dispose " + shlex.quote(k + "=<disposition>") for k in sorted(observations(hist)))
         return act(label, "{} needs a review ({}). Give {} to a fresh session; record its exact words.".format(
-            ident, ", ".join(sorted({k for k, _d in found})), package), "nothing", command, "rework",
+            ident, ", ".join(sorted({t.split(":")[0] for t in found})), package), "nothing", command, "rework",
             details + ["Or rework: commit test changes and run red, or src changes and run green."])
     return step(ctx, label, "{} is L1_OK ({}); close it (reruns every DONE scenario).".format(ident, LEVEL["L1"]),
                 "ordexa close " + ident, "build", details)
 
 
-def _open_rejection(ctx, task, hist):
-    """The last non-self rejection when no later counting approval answers it."""
-    reviews = task_reviews(ctx, task["id"])
-    rejections = [r for r in reviews if r.get("verdict") == "reject" and r.get("by") != "self"]
-    if not rejections:
-        return None
-    later = [r for r in reviews[reviews.index(rejections[-1]) + 1:] if r.get("answers") == rejections[-1]["id"]]
-    return None if later else rejections[-1]
-
-
 def _diff(ctx, old, new, files=None):
+    if files is not None and not files:
+        return "(no counted changes)"
     return evidence.text(ctx.root, ["diff", old, new, "--"] + list(files or [])) or "(no differences)"
 
 
@@ -188,7 +206,7 @@ def write_package(ctx, task, hist, found):
     counted = classifier.counted(evidence.changed_files(ctx.root, begin["commit"], l1["commit"]))
     out = ["# Review package: {} {}".format(task["id"], task["outcome"]), "",
            "L1 commit: {} (record --commit {})".format(l1["commit"], l1["commit"][:12]), "", "## Triggers", ""]
-    out += ["- {}: {}".format(kind, detail) for kind, detail in found]
+    out += ["- " + trigger for trigger in found]
     out += ["", "## Diff against the begin commit {}".format(begin["commit"][:12]), "", "```diff",
             _diff(ctx, begin["commit"], l1["commit"], counted), "```"]
     reds = [r for r in hist.on if r["phase"] == "red" and r.get("ok")]
@@ -212,10 +230,19 @@ def write_package(ctx, task, hist, found):
         for field in ("given", "when", "then", "layer", "env", "repeat"):
             if old.get(field) != new.get(field):
                 out.append("- {} {}: {} → {}".format(sid, field, old.get(field), new.get(field)))
-    rejection = _open_rejection(ctx, task, hist)
-    out += ["", "## Last rejection", "", "“{}” ({})".format(rejection.get("quote"), rejection["id"]) if rejection
-            else "none"]
-    out += ["", "## 复跑先败后过", ""] + (["- " + f for f in hist.flaky()] or ["- none"])
+    rejection = open_rejection(ctx, task["id"])
+    out += ["", "## Open rejection", "", "“{}” ({} by {})".format(rejection.get("quote"), rejection["id"],
+                                                                  rejection.get("by")) if rejection else "none"]
+    out += ["", "## 复跑先败后过", ""] + (["- " + f for f in flaky(ctx, hist)] or ["- none"])
+    base = last_close(all_histories(ctx))
+    shared = [t.split(": ", 1)[1].split(" changed")[0].replace("shared test side ", "").replace("DONE test ", "")
+              for t in found if t.startswith(("test change: DONE", "shared test side"))]
+    if base and shared:
+        files = sorted({p for p in classifier.counted(evidence.changed_files(ctx.root, base["commit"], l1["commit"]))
+                        if classifier.of(p) in TEST_SIDE})
+        out += ["", "## DONE tests and shared test side since the last close {} (before → after)".format(
+            base["commit"][:12]), "", "\n".join("- " + s for s in shared), "", "```diff",
+            _diff(ctx, base["commit"], l1["commit"], files), "```"]
     rel = "{}/{}.md".format(REVIEW_DIR, task["id"])
     paths.write_text(ctx.root, rel, "\n".join(out) + "\n")
     return rel

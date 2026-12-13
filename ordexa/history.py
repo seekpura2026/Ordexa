@@ -1,26 +1,30 @@
 """What the run records say about one task (§5.5.2, §5.5.3, D-11).
 
-Progress is the phase of the last ok record whose commit is on HEAD's history; records off that history are
-ignored for progress and intervals, and are a review trigger. Intervals: E08 from the last written run, E10
-from the last ok RED. Review triggers and the counting approval live here too.
+Progress is the phase of the last ok record whose commit is on HEAD's history (replace refs ignored); records off
+that history are ignored for progress and intervals and are a review trigger, which a marker record keeps even if
+the commit is grafted back later. Counterexample commits are exempt. Review triggers, the open rejection and the
+counting approval are computed here once, for ``next``, the review package, ``review`` and ``close`` alike.
 """
 import json
+import shlex
 
-from ordexa import evidence
-from ordexa.classes import Classifier
+from ordexa import evidence, runner
+from ordexa.classes import TEST_SIDE, Classifier
 
 STATE_OF = {"begin": "ACTIVE", "red": "RED_OK", "green": "GREEN_OK", "refactor": "REFACTOR_OK",
             "l1": "L1_OK", "close": "DONE"}
 IN_PROGRESS = ("ACTIVE", "RED_OK", "GREEN_OK", "REFACTOR_OK", "L1_OK")
 RANK = {"env": ("fake", "sandbox", "live"), "layer": ("unit", "integration", "e2e")}
-MANDATORY = ("hook", "missing-test-function", "two-tokens")
 
 
 class History:
-    """One task's run records split into those on HEAD's history and those off it."""
+    """One task's run records: on HEAD's history, off it, and the markers that remember off-history runs."""
 
     def __init__(self, ctx, task_id, records, head):
-        self.ctx, self.task_id, self.records = ctx, task_id, records
+        self.ctx, self.task_id = ctx, task_id
+        self.markers = [r for r in records if r["phase"] == "marker"]
+        self.records = [r for r in records if r["phase"] != "marker"]
+        self.exempt = exempt = evidence.pinned(ctx.root, task_id) if head else set()
         cache = {}
 
         def on(record):
@@ -28,8 +32,8 @@ class History:
             if commit not in cache:
                 cache[commit] = bool(commit and head and evidence.is_ancestor(ctx.root, commit, head))
             return cache[commit]
-        self.on = [r for r in records if on(r)]
-        self.off = [r for r in records if not on(r)]
+        self.on = [r for r in self.records if on(r)]
+        self.off = [r for r in self.records if not on(r) and r.get("commit") not in exempt]
         self.state = "TODO"
         for record in self.on:
             if record.get("ok"):
@@ -48,25 +52,33 @@ class History:
 
     def classifier(self):
         """File classes recorded at begin (D-05)."""
-        begin = self.begin
-        return Classifier(self.ctx, (begin or {}).get("classes"))
+        return Classifier(self.ctx, (self.begin or {}).get("classes"))
 
     def green_attempted(self):
-        """True after a written GREEN whose interval held src changes (§5.5.3 RED rule 6)."""
-        return any(r["phase"] == "green" and r.get("src_changed") for r in self.on)
+        """True after a written GREEN whose interval held src changes, on history or not (§5.5.3 RED 6, 8)."""
+        return any(r["phase"] == "green" and r.get("src_changed") for r in self.records)
 
-    def flaky(self):
-        """L1 or close failed, then passed with the same counted tree and environment: 复跑先败后过."""
-        found = []
-        for phase in ("l1", "close"):
-            failed = []
-            for record in (r for r in self.on if r["phase"] == phase):
-                key = (record.get("counted_tree"), json.dumps(record.get("env"), sort_keys=True))
-                if not record.get("ok"):
-                    failed.append(key)
-                elif key in failed:
-                    found.append("{} at {}".format(phase, record["commit"][:12]))
-        return found
+    def off_seen(self):
+        """Off-history runs now, or remembered by a marker."""
+        seqs = {r["seq"] for r in self.off} | {s for m in self.markers for s in m.get("off", [])}
+        return [r for r in self.records if r["seq"] in seqs and r.get("commit") not in self.exempt]
+
+    def remember_off(self):
+        """Write a marker the first time off-history runs are seen, so a later graft cannot hide them (F06)."""
+        known = {s for m in self.markers for s in m.get("off", [])}
+        new = [r["seq"] for r in self.off if r["seq"] not in known]
+        if new:
+            evidence.write_run(self.ctx.root, self.task_id, {"phase": "marker", "ok": None, "off": new,
+                                                             "commit": evidence.head(self.ctx.root)})
+
+    def failed_tokens(self):
+        """Tokens that failed in an L1 or close run of this task (they run 3x from then on, T51)."""
+        return {t for r in self.records if r["phase"] in ("l1", "close") and not r.get("ok")
+                for t, result in (r.get("results") or {}).items() if result.get("outcome") != "passed"}
+
+    def latest_collected(self):
+        """The newest record on history that carries the plugin's collected identities."""
+        return next((r for r in reversed(self.on) if r.get("collected")), None)
 
 
 def all_histories(ctx):
@@ -92,10 +104,9 @@ def begin_scenarios(ctx, commit):
 
 def downgrades(ctx, task, hist):
     """Env or layer downgraded, or repeat lowered, after begin (D-11 trigger 5)."""
-    begin = hist.begin
-    if not begin:
+    if not hist.begin:
         return []
-    before, found = begin_scenarios(ctx, begin["commit"]), []
+    before, found = begin_scenarios(ctx, hist.begin["commit"]), []
     for sid in task.get("scenarios", []):
         old, new = before.get(sid), ctx.ledger.get("scenario", sid)
         if not old or not new:
@@ -114,45 +125,121 @@ def task_reviews(ctx, ident):
     return [r for r in ctx.ledger.of("review") if r.get("scope") == "task" and r.get("task") == ident]
 
 
+def open_rejection(ctx, ident):
+    """The last non-self rejection, unless a later fresh-session approval answers it (one rule for coach and
+    approval, F15)."""
+    reviews = task_reviews(ctx, ident)
+    rejections = [r for r in reviews if r.get("verdict") == "reject" and r.get("by") != "self"]
+    if not rejections:
+        return None
+    later = reviews[reviews.index(rejections[-1]) + 1:]
+    answered = any(r.get("verdict") == "approve" and r.get("by") == "fresh-session"
+                   and r.get("answers") == rejections[-1]["id"] for r in later)
+    return None if answered else rejections[-1]
+
+
 def observations(hist):
-    """Mandatory observations recorded on RED runs: {key: text}."""
+    """Mandatory observations recorded on runs: {key: text}."""
     found = {}
     for record in hist.on:
-        for key, text in (record.get("observations") or {}).items():
-            found[key] = text
+        found.update(record.get("observations") or {})
     return found
 
 
-def triggers(ctx, task, hist, extra=()):
-    """Review triggers (D-11 items 1-9): list of (kind, detail)."""
-    found = [(kind, detail) for kind, detail in extra]
+def last_close(hists):
+    """The newest passing close of any task (the baseline of identities, shared files and hooks)."""
+    closes = [r for h in hists.values() for r in h.on if r["phase"] == "close" and r.get("ok")]
+    return max(closes, key=lambda r: r.get("time", 0)) if closes else None
+
+
+def baseline_changes(ctx, task, hists):
+    """DONE tests whose identity changed, and shared test-side files changed, since the last passing close."""
+    base = last_close(hists)
+    latest = hists[task["id"]].latest_collected()
+    if not base or not latest:
+        return []
+    done = {t for item in ctx.ledger.of("task") if item["id"] != task["id"] and hists[item["id"]].state == "DONE"
+            for t in item_tokens(ctx, item)}
+    found = ["test change: DONE test {} changed since the last close".format(t) for t in sorted(done)
+             if t in base.get("baseline", {}) and latest["collected"].get(t, {}).get("identity")
+             != base["baseline"][t].get("identity")]
+    own = {t for t in item_tokens(ctx, task)}
+    owner_files = {}
+    for token, info in latest["collected"].items():
+        owner_files.setdefault(info["nodeid"].partition("::")[0], set()).add(token)
+    classifier = hists[task["id"]].classifier()
+    old, new = evidence.blobs(ctx.root, base["commit"]), evidence.blobs(ctx.root, evidence.head(ctx.root))
+    for path in sorted(set(old) | set(new)):
+        if old.get(path) == new.get(path) or not classifier.counts(path) or classifier.of(path) not in TEST_SIDE:
+            continue
+        if classifier.of(path) == "test" and owner_files.get(path, {"?"}) <= own:
+            continue
+        found.append("shared test side: {} changed since the last close".format(path))
+    return found
+
+
+def item_tokens(ctx, task):
+    return [(ctx.ledger.get("scenario", sid) or {}).get("token") for sid in task.get("scenarios", [])
+            if ctx.ledger.get("scenario", sid)]
+
+
+def triggers(ctx, task, hist, hists=None):
+    """Review triggers (D-11 items 1-10): sorted list of 'kind: detail'."""
+    hists = hists or all_histories(ctx)
+    found = []
     if task.get("risk") == "high":
-        found.append(("high risk", "task risk is high"))
+        found.append("high risk: task risk is high")
     for record in hist.on:
-        for item in record.get("test_change") or []:
-            found.append(("test change", item))
-        if record["phase"] == "red" and record.get("ok") and record.get("against"):
-            found.append(("counterexample", ", ".join(c[:12] for c in record["against"])))
+        if record["phase"] == "red" and record.get("ok"):
+            found += ["test change: " + item for item in record.get("test_change") or []]
+            if record.get("against"):
+                found.append("counterexample: " + ", ".join(c[:12] for c in record["against"]))
         if record["phase"] == "close" and not record.get("ok") and record.get("foreign"):
-            found.append(("cross-task fix", ", ".join(sorted(record["foreign"]))))
-    for key, text in sorted(observations(hist).items()):
-        found.append(("observation", "{} ({})".format(key, text)))
-    found += [("downgrade", item) for item in downgrades(ctx, task, hist)]
-    found += [("flaky", item) for item in hist.flaky()]
-    for review in task_reviews(ctx, task["id"]):
-        if review.get("verdict") == "reject" and review.get("by") != "self":
-            found.append(("rejection", "{} by {}".format(review["id"], review.get("by"))))
-    if hist.off:
-        found.append(("off-history runs", ", ".join("{} {}".format(r["phase"], r["commit"][:12]) for r in hist.off)))
+            found.append("cross-task fix: " + ", ".join(sorted(record["foreign"])))
+    found += ["observation: {} ({})".format(k, v) for k, v in sorted(observations(hist).items())]
+    found += ["downgrade: " + item for item in downgrades(ctx, task, hist)]
+    found += ["flaky: " + item for item in flaky(ctx, hist)]
+    found += ["rejection: {} by {}".format(r["id"], r.get("by")) for r in task_reviews(ctx, task["id"])
+              if r.get("verdict") == "reject" and r.get("by") != "self"]
+    off = hist.off_seen()
+    if off:
+        found.append("off-history runs: " + ", ".join("{} {}".format(r["phase"], r["commit"][:12]) for r in off))
+    found += baseline_changes(ctx, task, hists)
+    return sorted(set(found))
+
+
+def flaky(ctx, hist):
+    """复跑先败后过: an L1 or close failed, then passed, with the same counted tree and environment; for close,
+    already when a failed close matches the tree and environment of HEAD (judged before the rerun, F03)."""
+    found = []
+    for phase in ("l1", "close"):
+        failed = []
+        for record in (r for r in hist.on if r["phase"] == phase):
+            key = (record.get("counted_tree"), json.dumps(record.get("env"), sort_keys=True))
+            if not record.get("ok"):
+                failed.append(key)
+            elif key in failed:
+                found.append("{} at {}".format(phase, record["commit"][:12]))
+        if phase == "close" and failed and evidence.is_repo(ctx.root):
+            head = evidence.head(ctx.root)
+            env = runner.Runner(ctx.root, ctx.config).fingerprint()
+            now = (evidence.counted_tree(ctx.root, head, hist.classifier().counts), json.dumps(env, sort_keys=True))
+            if now in failed:
+                found.append("close failed before at this tree and environment")
     return found
 
 
 def approval(ctx, task, hist, found):
-    """(counting approval or None, what is missing) for a task with triggers (D-11, E16)."""
+    """(counting approval or None, what is missing) for a task with triggers (D-11, E16).
+
+    It counts when it is a fresh-session approval, at a commit equal to L1 up to files that do not count, answers
+    the open rejection, disposes every mandatory observation, and saw every current trigger (F13).
+    """
     if not found:
         return True, []
     l1 = hist.last("l1", ok=True)
     reviews = task_reviews(ctx, task["id"])
+    rejection = open_rejection(ctx, task["id"])
     rejections = [r for r in reviews if r.get("verdict") == "reject" and r.get("by") != "self"]
     needed = sorted(observations(hist))
     classifier, missing = hist.classifier(), []
@@ -163,20 +250,22 @@ def approval(ctx, task, hist, found):
                            or review.get("answers") != rejections[-1]["id"]):
             missing.append("{} does not answer the last rejection {}".format(review["id"], rejections[-1]["id"]))
             continue
-        commit = review.get("commit")
-        if not l1 or not commit or (commit != l1["commit"] and classifier.counted(
-                evidence.changed_files(ctx.root, commit, l1["commit"], check=False) or ["?"])):
+        diff = evidence.changed_files(ctx.root, review.get("commit") or "?", l1["commit"], check=False) \
+            if l1 else None
+        if diff is None or classifier.counted(diff):
             missing.append("{} --commit is not the L1 commit (or differs in counted files)".format(review["id"]))
             continue
         undisposed = [key for key in needed if key not in (review.get("dispose") or {})]
         if undisposed:
             missing.append("{} has no --dispose for {}".format(review["id"], ", ".join(undisposed)))
             continue
+        unseen = [t for t in found if t not in (review.get("saw") or [])]
+        if unseen:
+            missing.append("{} came before these triggers: {}".format(review["id"], "; ".join(unseen)))
+            continue
         return review, []
-    if not missing:
-        missing.append("an approval with --by fresh-session --commit {}".format(l1["commit"][:12] if l1 else "<L1>"))
-        if rejections:
-            missing[-1] += " --answers " + rejections[-1]["id"]
-        if needed:
-            missing[-1] += " " + " ".join("--dispose {}=<disposition>".format(key) for key in needed)
+    if not missing or rejection:
+        missing.append("an approval with --by fresh-session --commit {}{}{}".format(
+            l1["commit"][:12] if l1 else "<L1>", " --answers " + rejection["id"] if rejection else "",
+            "".join(" --dispose " + shlex.quote(k + "=<disposition>") for k in needed)))
     return None, missing

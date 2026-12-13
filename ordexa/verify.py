@@ -238,9 +238,9 @@ def observations(ctx):
         hist = hists[task["id"]]
         if not hist.records:
             continue
-        for kind, detail in history.triggers(ctx, task, hist):
-            if kind != "high risk":
-                found.append(Finding("O09", task["_loc"], "{} review trigger: {}: {}".format(task["id"], kind, detail),
+        for trigger in history.triggers(ctx, task, hist, hists):
+            if not trigger.startswith("high risk"):
+                found.append(Finding("O09", task["_loc"], "{} review trigger: {}".format(task["id"], trigger),
                                      "observe"))
         if hist.state == "DONE" and any(r.get("verdict") == "reject" and r.get("by") != "self"
                                         for r in history.task_reviews(ctx, task["id"])):

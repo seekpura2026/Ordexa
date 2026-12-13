@@ -74,9 +74,13 @@ def record_task(ctx, ident, verdict, channel, by, quote, commit, answers=None, d
         if not sep or not value.strip():
             raise OrdexaError("I02", "--dispose", "use --dispose <observation>=<disposition>")
         disposition[key] = value
+    from ordexa import history
+
+    hists = history.all_histories(ctx)
+    saw = history.triggers(ctx, ctx.ledger.get("task", ident), hists[ident], hists)
     review = {"id": ctx.ledger.next_id("review", set()), "scope": "task", "task": ident, "verdict": verdict,
               "channel": channel, "by": by, "source": SOURCES[by], "verified": False, "quote": quote,
-              "commit": full, "answers": answers, "dispose": disposition,
+              "commit": full, "answers": answers, "dispose": disposition, "saw": saw,
               "bound": {"ledger": "sha256:" + ctx.ledger.digest(), "commit": git(ctx.root, "rev-parse", "HEAD")},
               "_module": (ctx.config.get("modules") or [DEFAULT_MODULE])[0], "_entity": "review", "_loc": "new"}
     Ledger(ctx.ledger.entries + [review]).save(ctx.root)
