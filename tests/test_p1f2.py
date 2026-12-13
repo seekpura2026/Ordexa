@@ -428,5 +428,54 @@ class FindingTests(StateCase):
         self.assertIn("add exclusions for its blocks", self.ordexa("help", "plan")[1])
 
 
+class ScopeReviewTests(StateCase):
+    """F03: only the latest scope review counts."""
+
+    def confirm(self, verdict="confirmed", quote="确认"):
+        self.ordexa("plan", "--scope", expect=0)
+        self.commit({}, "page")
+        self.ordexa("review", "scope", "--verdict", verdict, "--channel", "chat", "--quote", quote, expect=0)
+
+    def test_F03_revert_to_an_older_confirmed_page(self):
+        self.use("TODO")
+        self.add([{"id": "R-0001", "risk": "high"}])
+        self.confirm(quote="R-0001 是高风险")
+        self.ordexa("plan", expect=0)
+        self.commit({}, "plan")
+        self.add([{"id": "R-0001", "risk": "normal"}])
+        self.assertNotIn("PLANNED", self.ordexa("next")[1].splitlines()[0], "RV-0001's page does not count again")
+        self.ordexa("plan", expect=1)
+        self.ordexa("begin", "T-0001", expect=1)
+
+    def test_F03_open_item_variant(self):
+        self.use("TODO")
+        self.add([{"kind": "open", "on": ["R-0002"], "blocking": False, "text": "整数除法？"}])
+        self.confirm(quote="要问清楚整数除法")
+        self.ordexa("plan", expect=0)
+        self.commit({}, "plan")
+        self.add([{"id": "Q-0001", "withdrawn": True}])
+        self.ordexa("plan", "--scope", expect=0)
+        self.assertIn("State: SCOPE_PENDING", self.ordexa("next")[1])
+
+    def test_F03_change_and_revert_before_asking_keeps_the_confirmation(self):
+        self.use("TODO")
+        self.add([{"id": "R-0001", "risk": "high"}])
+        self.add([{"id": "R-0001", "risk": "normal"}])
+        self.assertIn("State: PLANNED", self.ordexa("next")[1])
+        self.ordexa("begin", "T-0001", expect=0)
+
+    def test_F03_rejection_then_revert_needs_a_new_confirmation(self):
+        self.use("TODO")
+        self.add([{"id": "R-0001", "risk": "high"}])
+        self.confirm("rejected", "不要改风险")
+        self.add([{"id": "R-0001", "risk": "normal"}])
+        self.ordexa("plan", "--scope", expect=0)
+        self.commit({}, "page")
+        text = self.ordexa("next")[1]
+        self.assertIn("State: SCOPE_PENDING", text)
+        self.assertIn("latest review RV-0002 rejected the scope (“不要改风险”); a page confirmed earlier does not count",
+                      text)
+
+
 if __name__ == "__main__":
     unittest.main()

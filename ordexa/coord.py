@@ -121,9 +121,10 @@ def summary(ledger, done=()):
 
 
 def latest_scope_review(ctx, body):
-    """The last scope review bound to this SCOPE.md body hash, or None."""
-    bound = [r for r in scope_reviews(ctx.ledger) if r.get("bound", {}).get("scope") == body]
-    return bound[-1] if bound else None
+    """The latest scope review, if it is bound to this SCOPE.md body hash; else None. Only the latest review counts:
+    going back to a page an earlier review confirmed needs a new confirmation (F03)."""
+    reviews = scope_reviews(ctx.ledger)
+    return reviews[-1] if reviews and reviews[-1].get("bound", {}).get("scope") == body else None
 
 
 def state(ctx):
@@ -195,9 +196,13 @@ def next_action(ctx):
             return action(current, "Commit the registered sources first (E12); then ask the owner.", "nothing",
                           "git add {} .ordexa plan, git commit (git init first if needed)".format(" ".join(pending)),
                           "intake", ["review scope refuses while a source is uncommitted."])
+        last = (scope_reviews(ctx.ledger) or [{}])[-1]
+        note = ["The owner's latest review {} rejected the scope (“{}”); a page confirmed earlier does not count: "
+                "this page needs a new confirmation.".format(last["id"], last.get("quote", ""))] \
+            if last.get("verdict") == "rejected" else []
         return action(current, "Show plan/SCOPE.md to the owner; ask them to confirm or reject it.", "nothing",
                        "ordexa review scope --verdict confirmed|rejected --channel chat --quote \"<their words>\"",
-                       "scope", ["Record their words verbatim; do not paraphrase."])
+                       "scope", ["Record their words verbatim; do not paraphrase."] + note)
     if current == "SCOPED":
         unassigned = verify.run(ctx.ledger, ctx.sources, ("E04",))
         if not ctx.ledger.of("task") or unassigned:
