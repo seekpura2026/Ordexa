@@ -169,6 +169,32 @@ def last_close(hists):
 NOT_SHARED = ("requirements", ".gitignore")
 
 
+IMPLICIT = {"setup_module", "teardown_module", "setup_function", "teardown_function", "setup_class", "teardown_class",
+            "setup_method", "teardown_method", "setup", "teardown", "setUp", "tearDown", "setUpClass", "tearDownClass",
+            "setUpModule", "tearDownModule", "load_tests"}  # code pytest or unittest runs by itself (D-05 v4.6)
+IMPLICIT_VARS = {"pytestmark", "pytest_plugins", "collect_ignore", "collect_ignore_glob"}
+
+
+def _autouse(node):
+    return any(k.arg == "autouse" and getattr(k.value, "value", True) is not False for k in ast.walk(node)
+               if isinstance(k, ast.keyword))
+
+
+def fixtures(text):
+    """Fixture names a test-side file defines (decorator form; ``name=`` wins), for overrides (D-05 v4.6)."""
+    try:
+        tree = ast.parse(text or "")
+    except (SyntaxError, ValueError):
+        return set()
+    found = set()
+    for node in [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
+        for d in node.decorator_list:
+            if getattr(getattr(d, "func", d), "attr", getattr(getattr(d, "func", d), "id", None)) == "fixture":
+                found |= {k.value.value for k in getattr(d, "keywords", []) if k.arg == "name" and isinstance(
+                    k.value, ast.Constant)} or {node.name}
+    return found
+
+
 def _names(node):
     """The names an assignment binds when its targets are names or tuples of names (O4), else None."""
     targets = [e for t in getattr(node, "targets", [])
@@ -225,8 +251,9 @@ def _parts(text, path):
                 named[prefix + node.name] = ast.dump(node)
                 rest.update("global " + n for g in ast.walk(node) if isinstance(g, (ast.Global, ast.Nonlocal))
                             for n in g.names)
-                rest.update("autouse " + prefix + node.name for d in node.decorator_list for k in getattr(
-                    d, "keywords", []) if k.arg == "autouse" and getattr(k.value, "value", True) is not False)
+                rest.update("autouse " + prefix + node.name for d in node.decorator_list if _autouse(d))
+                rest.update(["runs " + prefix + node.name] * (node.name in IMPLICIT or node.name.startswith(
+                    "pytest_")))
             elif isinstance(node, (ast.Import, ast.ImportFrom)) and all(a.name != "*" for a in node.names):
                 for alias in node.names:  # ``import a.b`` binds a, like ``import a``
                     what = alias.name if alias.asname else alias.name.split(".")[0]
@@ -235,7 +262,7 @@ def _parts(text, path):
             elif isinstance(node, (ast.If, ast.Try)) and _binds([node]):
                 used(node, "")
                 named.update({prefix + n: ast.dump(node) for n in _binds([node])})
-            elif _names(node) is not None:
+            elif _names(node) is not None and not (set(_names(node)) & IMPLICIT_VARS or _autouse(node.value)):
                 used(node.value, "")
                 named.update({prefix + n: ast.dump(node.value) for n in _names(node)})
             elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:

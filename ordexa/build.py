@@ -17,7 +17,7 @@ from ordexa import coord, evidence, plan, runner, statics, verify
 from ordexa.classes import DEFAULT_CLASSES, TEST_SIDE, in_scope
 from ordexa.errors import Finding, OrdexaError
 from ordexa.ledger import ALL, as_list, holds
-from ordexa.history import IN_PROGRESS, all_histories, approval, last_close, lost, observations, triggers
+from ordexa.history import IN_PROGRESS, all_histories, approval, fixtures, last_close, lost, observations, triggers
 
 looks_like_test = runner.looks_like_test
 RECORD_ONLY = ("pytest_addoption", "pytest_configure", "pytest_report_header", "pytest_terminal_summary",
@@ -460,7 +460,15 @@ def _red_judgement(ctx, run, task, hist, classifier, result, against, unproven, 
             if (not now.get("file") or (before.get("file") and now["file"] != before["file"])) and lost(
                     ctx, red, head, (before.get("nodeid") or path).partition("::")[0], path, retired):
                 test_change.append("code outside the tests changed in " + path)
-        for path in classifier.counted(evidence.changed_files(ctx.root, red, head)):
+        changed_paths = classifier.counted(evidence.changed_files(ctx.root, red, head))
+        sides = [p for p in evidence.blobs(ctx.root, red) if p.endswith(".py") and classifier.of(p) in TEST_SIDE]
+        known = set().union(*[fixtures(evidence.text(ctx.root, ["show", "{}:{}".format(red, p)]))
+                              for p in sides])  # an override of a fixture a test could see (D-05 v4.6)
+        for path in [p for p in changed_paths if p.endswith(".py") and classifier.of(p) in TEST_SIDE]:
+            added = fixtures(evidence.text(ctx.root, ["show", "{}:{}".format(head, path)])) - fixtures(
+                evidence.text(ctx.root, ["show", "{}:{}".format(red, path)]))
+            test_change += ["fixture override: {} in {}".format(n, path) for n in sorted(added & known)]
+        for path in changed_paths:
             new = evidence.text(ctx.root, ["show", "{}:{}".format(red, path)]) is None
             if (classifier.of(path) in ("test-support", "config") or new and classifier.of(path) == "test") and lost(
                     ctx, red, head, path, fresh=True):
