@@ -30,8 +30,8 @@ TODO → ACTIVE → RED_OK → GREEN_OK → [REFACTOR_OK] → L1_OK → DONE@L1�
    (`ordexa help evidence`).
 7. A task with a review trigger (`ordexa help rework`) needs a counting approval: `next` writes the
    review package and prints `ordexa review task T-0001 --verdict approve|reject --channel chat
-   --by fresh-session --commit <L1 commit> --quote "<words>"`. `--by` is `self` or `fresh-session`;
-   P1 stores both as self-reported, and self reviews never count. The reviewer judges test
+   --by fresh-session --commit <L1 commit> --quote "<words>"`. `--by` is `self`, `fresh-session` or `owner`;
+   all are self-reported in P1; self reviews never count. The reviewer judges test
    strength: the runner does not. Commit the ledger afterwards.
 8. `ordexa close T-0001`: needs L1_OK and the approval (E16), a fully clean tree (E12), HEAD equal to
    L1 up to files that do not count; then reruns, in a clean checkout of HEAD, the scenarios of every

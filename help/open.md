@@ -15,12 +15,17 @@
 |---|---|
 | a full answer to Q-0001 | decision `closes: "Q-0001"`, `quote`, `text` (your one-line summary) |
 | a partial answer | decision closing Q-0001, plus a new OPEN for what is still open |
-| your assumption A-0001 is wrong | decision `overturns: ["A-0001"]` (affected tasks become BLOCKED until replanned: `ordexa help plan`) |
+| your assumption A-0001 is wrong | decision `overturns: ["A-0001"]`; affected tasks need a replan (`ordexa help plan`) |
 | A-0001 is nearly right | update A-0001's text, and a decision `amends: ["A-0001"]` (shown 按 D-xxxx 修改) |
 | an extra detail for R-0002 | decision `on: ["R-0002"]` plus scenarios for it; the statement keeps the source text |
 | "R-0003 is MUST" | update `priority` and `priority_source: "owner"` (clear `deferred` with null), plus a decision `on` it |
 | "skip R-0004 for now" / "do it after all" | set or clear `deferred` (SHOULD/COULD), plus a decision `on` it |
 | an interim answer for missing content | decision `on` the requirements; if the content is still missing, an assumption covering the reference |
+
+Write an answer, an overturn or an amendment in the same batch as the `replan` lines of the tasks it
+affects and any new scenarios it asks for: then the owner confirms the scope once. (A decision that
+only `closes` an item needs no replan.) Withdrawing a requirement takes its scenarios, the holders'
+`replan` lines and exclusions for its blocks in the same batch (`ordexa help plan`).
 
 `quote` is required: the owner's exact words. Never put the owner's facts into an assumption as if
 they were your guess. Decisions are records: they cannot be withdrawn or edited, and they may name entries

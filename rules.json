@@ -369,7 +369,7 @@
    "phase": "P1",
    "status": "active",
    "title": "Close below the profile's level or review",
-   "check": "DELIVERY: the task is at L1, and a task with any review trigger has a counting approval: by fresh-session, --commit differing from the L1 commit only in files that do not count, answering the last non-self rejection, and disposing every mandatory observation.",
+   "check": "DELIVERY: the task is at L1, and a task with any review trigger has a counting approval: by fresh-session or owner, --commit differing from the L1 commit only in files that do not count, answering the last non-self rejection, and disposing every mandatory observation.",
    "fix": "Before L1: ordexa submit first. At L1_OK: run ordexa next to write the review package, then have a fresh session review it and record its words with the printed command.",
    "help": "Triggers: high risk, test change, counterexample, mandatory observations, downgrade, flaky, cross-task fix, non-self rejection, runs off HEAD's history. Self reviews never count.",
    "negative_example": "有改测的任务没有算数的批准就 close",

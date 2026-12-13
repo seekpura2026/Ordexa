@@ -52,7 +52,7 @@ ordexa review task T-0001 --verdict approve|reject --channel chat --by fresh-ses
   --commit <L1 commit> --quote "<their words>" [--answers RV-0007] [--dispose <observation>=<disposition>]
 ```
 
-It counts when it is `--by fresh-session`, `--commit` differs from the L1 commit only in files that
+It counts when it is `--by fresh-session` or `--by owner`, `--commit` differs from the L1 commit only in files that
 do not count, it answers the last non-self rejection (`--answers`), and every mandatory observation
 has a `--dispose`. Self reviews never count; a self rejection creates no obligation. After a rejection
 you may rework or ask for another review; both records stay.

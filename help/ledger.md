@@ -19,12 +19,12 @@ with its batch line (up to 50), so fix them all and run `add` again.
 | kind | ID | fields |
 |---|---|---|
 | requirement | R- | statement*, priority* (MUST/SHOULD/COULD), priority_source (prd/assumed/owner), source_ids, blocks, risk, deferred (reason; SHOULD/COULD only) |
-| scenario | SC- | requirement*, title*, layer (unit/integration/e2e; required for MUST), negative, env (default fake), repeat (default 3 for a high-risk requirement, else 1), given, when, then |
-| task | T- | outcome*, write_scope*, scenarios, depends_on, test_support, risk, constrained_by, replan |
+| scenario | SC- | requirement*, title*, layer (unit/integration/e2e; required for MUST), negative, env (default fake), repeat (default 3 for a high-risk requirement, else 1), given, when, then, withdrawn |
+| task | T- | outcome*, write_scope*, scenarios, depends_on, test_support, risk, constrained_by, replan, withdrawn, withdrawn_reason |
 | open | Q- | on*, text*, blocks, blocking (default true) |
 | conflict | C- | on*, text*, blocking (default true) |
 | assumption | A- | covers* (OPEN, conflict or reference IDs), text* |
-| decision | D- | text*, channel* (chat/document), quote* (owner's words), closes, overturns, amends, on |
+| decision | D- | text*, channel* (chat/document), quote* (owner's words), closes, overturns, amends, on, class (scope/process), task, hold, corrects |
 | reference | RF- | text*, target*, on, blocks, blocking (default false), status (MISSING/PROVIDED) |
 | external | X- | text*, for, status (NOT_CONFIGURED/SANDBOX/LIVE_VERIFIED), deferred |
 | exclusion | EX- | reason*, and heading (ID from `intake blocks`) or block |
@@ -34,7 +34,7 @@ the task cards, marked （默认）.
 
 ## Writing requirements
 
-- `statement`: copy the source's words, in its language; never translate. The tool compares it with
+- `statement`: copy the source's words; never translate. The tool compares it with
   the cited blocks, after taking off labels such as "MUST R1：" or "OPEN Q1：". Units are sentences
   (split at 。！？；!?;) of paragraphs and list items, and cells of table rows (number-only cells are
   optional). SCOPE.md marks a statement （节选） when it starts or ends inside a unit (the sentence is

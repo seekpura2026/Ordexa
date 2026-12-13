@@ -126,8 +126,8 @@ EN = {
             "The close run records the failing tokens and their tasks; ordexa next names the path."),
     "E16": ("Close below the profile's level or review",
             "DELIVERY: the task is at L1, and a task with any review trigger has a counting approval: by "
-            "fresh-session, --commit differing from the L1 commit only in files that do not count, answering the "
-            "last non-self rejection, and disposing every mandatory observation.",
+            "fresh-session or owner, --commit differing from the L1 commit only in files that do not count, "
+            "answering the last non-self rejection, and disposing every mandatory observation.",
             "Before L1: ordexa submit first. At L1_OK: run ordexa next to write the review package, then have a "
             "fresh session review it and record its words with the printed command.",
             "Triggers: high risk, test change, counterexample, mandatory observations, downgrade, flaky, cross-task "

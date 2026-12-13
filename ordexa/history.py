@@ -345,7 +345,7 @@ def approval(ctx, task, hist, found):
             continue
         return review, []
     if not missing or rejection:
-        missing.append("an approval with --by fresh-session --commit {}{}{}".format(
+        missing.append("an approval with --by fresh-session (or --by owner) --commit {}{}{}".format(
             l1["commit"][:12] if l1 else "<L1>", " --answers " + rejection["id"] if rejection else "",
             "".join(" --dispose " + shlex.quote(k + "=<disposition>") for k in needed)))
     return None, missing

@@ -48,7 +48,8 @@ elements. Tasks written after a change are not blocked by it. Nobody reviews an 
 Withdraw a task that is not DONE with `{"id":"T-0003","withdrawn":true,"withdrawn_reason":"…"}`; it
 cannot be undone, and a WITHDRAWN task refuses every command. Give its scenarios to a new task: the
 old task's non-self rejections and test changes go with them. When a requirement is withdrawn or
-deferred, withdraw its scenarios in the same batch and add a `replan` line for every task holding them;
+deferred, withdraw its scenarios in the same batch, add exclusions for its blocks (E05) and a `replan`
+line for every task that is not DONE and holds them (DONE tasks are read-only);
 withdrawn scenarios cannot be restored. Their tokens retire: not inventoried, not run, and a DONE task
 stays DONE. A task left without a live scenario cannot begin; `next` asks to withdraw it.
 
