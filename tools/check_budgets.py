@@ -44,7 +44,7 @@ def measure():
     total = sum(loc.values())
     for name, count in sorted(loc.items()):
         lines.append("loc     {:5d}  {}".format(count, name))
-    lines.append("loc     {:5d}  total (P1 target {}, tolerance up to {}){}".format(
+    lines.append("loc     {:5d}  total (P1 target {}, stop line {}){}".format(
         total, LIMITS["target_loc"], LIMITS["core_loc"], "  OVER THE TARGET" if total > LIMITS["target_loc"] else ""))
     if total > LIMITS["core_loc"]:
         bad.append("core LOC {} > {}".format(total, LIMITS["core_loc"]))
