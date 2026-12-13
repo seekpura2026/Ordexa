@@ -53,11 +53,13 @@ class P1f3Tests(StateCase):
         changes = {"global": "\n\ndef _t():\n    global add\n    add = lambda a, b: 5\n", "autouse": fixture}
         for name, extra in changes.items():
             self.assertTrue(self.red_after_green({"tests/test_add.py": ADD_TEST + extra}), name)
-        star = {"tests/helpers.py": "def add(a, b):\n    return 5\n", "tests/test_add.py": ADD_TEST + "from helpers import *\n"}
+        star = {"tests/helpers.py": "def add(a, b):\n    return 5\n",
+                "tests/test_add.py": ADD_TEST + "from helpers import *\n"}
         self.assertTrue(self.red_after_green(star), "N02: a star import")
         pure = {"N10 try": "try:\n    import numpy\nexcept ImportError:\n    numpy = None\n",
                 "N10 typing": "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from os import PathLike\n",
-                "O4 tuple": "LOW, HIGH = 1, 2\n", "a global of a new name": "\n\ndef _c():\n    global SEEN\n    SEEN = 1\n"}
+                "O4 tuple": "LOW, HIGH = 1, 2\n",
+                "a global of a new name": "\n\ndef _c():\n    global SEEN\n    SEEN = 1\n"}
         for name, extra in pure.items():
             self.assertEqual(self.red_after_green({"tests/test_add.py": ADD_TEST + extra}), [], name)
 
@@ -68,7 +70,8 @@ class P1f3Tests(StateCase):
         self.assertEqual(self.red_after_green({"tests/conftest.py": plain}), [], "control: a new plain fixture")
 
     def test_H2_11_src_import_error_through_conftest_or_plugin(self):
-        fixture = "import pytest\n\nfrom calc import add as _m\n\n\n@pytest.fixture(autouse=True)\ndef _r():\n    yield\n"
+        fixture = "import pytest\n\nfrom calc import add as _m\n\n\n" \
+                  "@pytest.fixture(autouse=True)\ndef _r():\n    yield\n"
         slip = ADD_SRC + "\nLIMIT = NOT_DEFINED\n"
         for name, files in {"conftest": {"tests/conftest.py": fixture},
                             "plugin": {"tests/fx.py": fixture, "tests/conftest.py": "pytest_plugins = ['fx']\n"},
