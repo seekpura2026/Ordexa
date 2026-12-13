@@ -198,11 +198,20 @@ def _bare(text):
     return "".join(c for c in unicodedata.normalize("NFKC", text).translate(DASH) if c not in JOIN and not c.isspace())
 
 
-def _rewritten(statement, source):
-    """True when the statement is not in the source, or every place it is starts or ends inside a number (N01)."""
+def _rewritten(statement, text):
+    """True when the bare statement is not in the bare source, or every place it is starts or ends inside a number
+    (N01), judged on the source text itself: a separator means nothing was cut, and a "." is a decimal point only
+    between digits (P3)."""
+    norm = unicodedata.normalize("NFKC", text).translate(DASH)
+    keep = [i for i, c in enumerate(norm) if c not in JOIN and not c.isspace()]
+    source = "".join(norm[i] for i in keep)
+
+    def number(k):
+        return 0 <= k < len(norm) and (norm[k] in NUM - {"."} or norm[k] == "." and 0 < k < len(norm) - 1 and
+                                       norm[k - 1].isdigit() and norm[k + 1].isdigit())
     spots = [i for i in range(len(source)) if source.startswith(statement, i)]
-    return all(i and source[i - 1] in NUM and statement[:1] in NUM or i + len(statement) < len(source) and
-               source[i + len(statement)] in NUM and statement[-1:] in NUM for i in spots)
+    return all(number(keep[i] - 1) and statement[:1] in NUM or number(keep[i + len(statement) - 1] + 1) and
+               statement[-1:] in NUM for i in spots) if statement else False
 
 
 def _units(block):
@@ -235,7 +244,7 @@ def marks(ledger, sources):
             edges.update({at + len(plain.rstrip(END)), at + len(plain)})
             at += len(plain)
         hits = [i for i in range(len(joined)) if joined.startswith(statement, i)]
-        if cited and _rewritten(_bare(raw.strip().rstrip(END)), _bare(" ".join(b[0]["text"] for b in cited))):
+        if cited and _rewritten(_bare(raw.strip().rstrip(END)), " ".join(b[0]["text"] for b in cited)):
             found.append((req, "rewritten", " ".join(b[0]["text"] for b in cited)))
         elif hits and not any(i in edges and i + len(statement) in edges for i in hits):
             spans, pos = [], 0
