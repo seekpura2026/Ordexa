@@ -58,7 +58,8 @@ class TamperTests(BuildCase):
 
     def test_T13_requirement_changed_without_replan(self):
         self.add([{"id": "R-0001", "statement": "add(a, b) 返回 a 与 b 的差。"}])
-        self.assertIn("E14 plan/SCOPE.md", self.ordexa("begin", "T-0001", expect=1)[1])
+        self.assertIn("T-0001 is BLOCKED: needs replan: its basis changed (R-0001)",
+                      self.ordexa("begin", "T-0001", expect=1)[1])
 
     def test_T14_incompatible_version_range_on_writes(self):
         path = self.root / ".ordexa/config.json"

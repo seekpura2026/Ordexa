@@ -243,7 +243,8 @@ def render_card(ctx, task, position, total, statuses):
         out.append("- {}: {}".format(w["card_" + state], reason))
     out += ["- {}: {} / {}".format(w["order"], position, total),
            "- {}: {}".format(w["depends"], ", ".join(task.get("depends_on", [])) or w["none"]),
-           "- {}: {}".format(w["risk"], task.get("risk", "normal")),
+           "- {}: {}{}".format(w["risk"], ledger.risk(task)[0], w["risk_from"].format(ledger.risk(task)[1])
+                               if ledger.risk(task)[1] else ""),
            "- {}: {}".format(w["write_scope"], ", ".join("`{}`".format(p) for p in task["write_scope"])),
            "- {}: {}".format(w["test_support"],
                              ", ".join("`{}`".format(p) for p in task.get("test_support", [])) or w["none"])]

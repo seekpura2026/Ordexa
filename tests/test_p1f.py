@@ -72,6 +72,19 @@ class P1fPlanTests(ProjectCase):
         self.add([{"id": "T-0002", "replan": "nothing to change"}, {"id": "T-0005", "replan": "same"}])
         self.assertNotIn("needs replan", self.ordexa("verify")[1], "a note alone passes; the card shows it (T28)")
 
+    # A. Derived task risk
+
+    def test_D11_task_risk_is_derived(self):
+        self.meeting_planned()
+        high = next(r["id"] for r in self.ledger("requirement") if r.get("risk") == "high")
+        task = next(t["id"] for t in self.ledger("task") if self.requirement_of(t["id"]) == high
+                    or any(s["requirement"] == high for s in self.ledger("scenario") if s["id"] in t["scenarios"]))
+        code, out = self.add([{"id": task, "risk": "low"}], expect=1)
+        self.assertIn("{}: risk low is below the high its requirements give".format(task), out)
+        self.assertIn("风险: high（来自 {}）".format(high), self.card(task))
+        self.assertIn("高风险：该需求的任务要全新会话评审，场景默认跑 3 次", (self.root / "plan" / "SCOPE.md").read_text(
+            "utf-8"))
+
     def test_replanned_for_is_gone(self):
         self.meeting_planned()
         code, out = self.add([{"id": "T-0002", "replanned_for": ["D-0001"]}], expect=1)

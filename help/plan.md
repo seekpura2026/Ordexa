@@ -5,13 +5,15 @@ one task (E04); dependencies must not form a cycle (E03).
 
 ```
 {"kind":"task","as":"t1","outcome":"Librarians register books","scenarios":["SC-0001"],"write_scope":["src/catalog/"]}
-{"kind":"task","outcome":"Readers borrow books within the limit","scenarios":["SC-0002"],"write_scope":["src/loans/"],"depends_on":["@t1"],"risk":"high"}
+{"kind":"task","outcome":"Readers borrow books within the limit","scenarios":["SC-0002"],"write_scope":["src/loans/"],"depends_on":["@t1"]}
 ```
 
 - `outcome`: what works when the task is done, in user terms.
 - `write_scope`: project-relative paths the task may change (no `..`).
 - `test_support`: fixtures and helpers the task's tests may add.
-- `risk: high` marks tasks that need an approving review before close (E16).
+- `risk` is derived: the highest risk of the requirements whose scenarios the task holds
+  (`constrained_by` does not count). A high-risk task needs a fresh-session review before close (E16),
+  and its scenarios run 3 times by default. The task's own `risk` may only raise it (lower is I02).
 
 `ordexa plan` checks E01-E06 and E15, then writes `plan/SCOPE.md` and one card per task,
 `plan/tasks/T-xxxx.md`, in dependency order. A card shows order, dependencies, write scope,

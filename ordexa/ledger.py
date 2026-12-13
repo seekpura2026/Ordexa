@@ -37,7 +37,7 @@ SPEC = {
                  "then": ("str", False, None)},
     "task": {"outcome": ("str", True, None), "scenarios": ("refs:scenario", False, []),
              "write_scope": ("paths", True, None), "test_support": ("paths", False, []),
-             "depends_on": ("refs:task", False, []), "risk": ("enum:low,normal,high", False, "normal"),
+             "depends_on": ("refs:task", False, []), "risk": ("enum:low,normal,high", False, None),
              "constrained_by": ("refs:requirement", False, []), "replan": ("str", False, None),
              "withdrawn_reason": ("str", False, None)},
     "open": {"on": ("targets", True, None), "text": ("str", True, None), "blocks": ("blocks", False, []),
@@ -65,6 +65,7 @@ HISTORY = ("closes", "overturns", "amends", "on", "corrects", "task")  # decisio
 SCOPE_ONLY = ("closes", "overturns", "amends", "on")
 DEFAULTED = ("layer", "env", "repeat")
 LIST_TYPES = ("strs", "paths", "blocks", "targets")
+RISKS = ("low", "normal", "high")
 
 
 def corrected(ledger):
@@ -181,6 +182,14 @@ class Ledger:
         found.update({d["id"]: d["text"] for d in self.of("decision") if d["id"] in decisions
                       or d.get("corrects") in decisions})
         return found
+
+    def risk(self, task):
+        """(risk, source): the task's risk derived from the requirements of its scenarios (D-11); ``risk`` on the task
+        may only raise it (source None then)."""
+        reqs = sorted({(self.get("scenario", s) or {}).get("requirement") for s in task.get("scenarios", [])} - {None})
+        found = max([((self.get("requirement", r) or {}).get("risk", "normal"), r) for r in reqs] or [("normal", None)],
+                    key=lambda pair: RISKS.index(pair[0]))
+        return (task["risk"], None) if RISKS.index(task.get("risk") or "low") > RISKS.index(found[0]) else found
 
     def stale(self, task):
         """Basis elements that changed since the task was created or last replanned (S2-U3): a changed or removed
@@ -380,6 +389,10 @@ class _Batch:
             task = self.by_id.get(row.get("id"))
             if row.get("kind") != "task" or task is None or task["id"] in self.failed:
                 continue
+            derived = ledger.risk(dict(task, risk=None))[0]
+            if "risk" in row and RISKS.index(row["risk"] or "low") < RISKS.index(derived):
+                self.errors.append(Finding("I02", location, "{}: risk {} is below the {} its requirements give; a "
+                                           "task's risk may only raise it".format(task["id"], row["risk"], derived)))
             before, now = task.get("basis"), ledger.basis(task)
             if task["id"] in created or before is None:
                 task["basis"] = now

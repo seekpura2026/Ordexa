@@ -13,7 +13,7 @@ WORDS = {
         "assumed": "（假定）", "owner_set": "（负责人定）", "changed_block": "（已变化）",
         "deferred_cell": "暂缓", "rewritten": "（改写）",
         "req_note": "“假定”表示源文档没有给出优先级，由 agent 选定；“负责人定”表示负责人在评审中设定或修改；"
-                    "风险一栏是 agent 的判断；“（改写）”表示陈述不是所引原文的原样摘录，对照见附录。",
+                    "风险一栏是 agent 的判断，高风险：该需求的任务要全新会话评审，场景默认跑 3 次；“（改写）”表示陈述不是所引原文的原样摘录，对照见附录。",
         "deferrals": "暂缓（本次不做；确认本页即同意暂缓）", "reason": "理由", "external_label": "外部依赖",
         "exclusions": "排除（非需求）",
         "opens": "待定问题（OPEN）与冲突", "blocking": "阻塞", "non_blocking": "不阻塞", "open": "未关闭",
@@ -34,7 +34,7 @@ WORDS = {
         "all": "全部需求", "module": "模块 {} 的全部需求",
         "card_note": "进度与状态见 `ordexa next`（卡片不显示进度）。",
         "card_BLOCKED": "阻塞（来自台账）", "card_WAITING": "等待（依赖被阻塞）", "default_mark": "（默认）",
-        "order": "顺序", "depends": "依赖", "risk": "风险", "write_scope": "写范围",
+        "order": "顺序", "depends": "依赖", "risk": "风险", "risk_from": "（来自 {}）", "write_scope": "写范围",
         "test_support": "测试支持", "constrained": "受约束于", "none": "无", "scenarios": "场景",
         "sc_head": "| ID | 令牌 | 需求 | 标题 | 负例 | 层级 | 环境 | 重复 |", "yes": "是", "no": "否",
         "affecting": "相关的问题、冲突、引用、假设与决定", "next": "下一步", "gwt": "假如 {}；当 {}；那么 {}",
@@ -59,7 +59,8 @@ WORDS = {
         "assumed": " (assumed)", "owner_set": " (set by owner)", "changed_block": " (changed)",
         "deferred_cell": "deferred", "rewritten": " (rewritten)",
         "req_note": "\"Assumed\" means the source gives no priority and the agent chose one; \"set by owner\" "
-                    "means the owner set or changed it in a review; risk is the agent's judgement; "
+                    "means the owner set or changed it in a review; risk is the agent's judgement (high risk: the "
+                    "requirement's tasks need a fresh-session review, scenarios run 3 times by default); "
                     "\"(rewritten)\" means the statement is not a verbatim excerpt of the cited text (see appendix).",
         "deferrals": "Deferred (not in this delivery; confirming the page agrees)", "reason": "reason",
         "external_label": "external",
@@ -86,7 +87,8 @@ WORDS = {
         "card_note": "Progress and status: `ordexa next` (cards never show progress).",
         "card_BLOCKED": "Blocked (from the ledger)", "card_WAITING": "Waiting (a dependency is blocked)",
         "default_mark": " (default)",
-        "order": "Order", "depends": "Depends on", "risk": "Risk", "write_scope": "Write scope",
+        "order": "Order", "depends": "Depends on", "risk": "Risk", "risk_from": " (from {})",
+        "write_scope": "Write scope",
         "test_support": "Test support", "constrained": "Constrained by", "none": "none", "scenarios": "Scenarios",
         "sc_head": "| ID | Token | Requirement | Title | Negative | Layer | Env | Repeat |", "yes": "yes", "no": "no",
         "affecting": "Open items, conflicts, references, assumptions and decisions", "next": "Next",

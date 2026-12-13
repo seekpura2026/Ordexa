@@ -241,7 +241,7 @@ def triggers(ctx, task, hist, hists=None):
     """Review triggers (D-11 items 1-10): sorted list of 'kind: detail'."""
     hists = hists or all_histories(ctx)
     found = []
-    if task.get("risk") == "high":
+    if ctx.ledger.risk(task)[0] == "high":
         found.append("high risk: task risk is high")
     for record in hist.on:
         if record["phase"] == "red" and record.get("ok"):
