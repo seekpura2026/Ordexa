@@ -62,9 +62,9 @@ class TamperV4Tests(StateCase):
         self.to_l1_after("--unproven", "SC_0001")
         self.close_needs_review("test change")
         self.use("GREEN_OK")
-        self.commit({"tests/test_add.py": "LIMIT = 9\n" + ADD_TEST}, "module constant")
+        self.commit({"tests/test_add.py": "LIMIT = 9\n" + ADD_TEST}, "a new module constant: a pure addition")
         self.to_l1_after()
-        self.close_needs_review("code outside the tests changed")
+        self.ordexa("close", "T-0001", expect=0)
 
     def test_T26_sloppy_counterexamples_do_not_beat(self):
         self.use("GREEN_OK")

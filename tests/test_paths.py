@@ -192,15 +192,16 @@ class PathTests(StateCase):
         branch = self.git("symbolic-ref", "--short", "HEAD").strip()
         self.git("checkout", "-q", "-b", "cx")
         self.commit({"src/calc/add.py": "def add(a, b):\n    return b + a\n"}, "cx")
-        self.ordexa("run", "green", expect=0)
+        self.git("checkout", "-q", branch)
+        self.commit({"src/calc/add.py": "def add(a, b):\n    total = a + b\n    return total\n"}, "refactor")
+        self.ordexa("run", "refactor", expect=0)
+        self.git("checkout", "-q", "cx")
         text = self.ordexa("next")[1]
         self.assertIn("counterexample branch; switch back to " + branch, text)
         self.next_step()
-        self.assertIn("off HEAD's history", self.ordexa("next")[1])
+        self.assertNotIn("off HEAD's history", self.ordexa("next")[1])
         self.next_step()
-        text = self.review_round()
-        self.assertIn("off-history runs", text)
-        self.next_step()
+        self.assertIn("DONE@L1", self.next_step()[1])
 
     def test_S3_Q16_import_added_at_top_of_test_file(self):
         self.use("GREEN_OK")
@@ -208,12 +209,11 @@ class PathTests(StateCase):
         self.next_step()
         record = self.progress()[-1]
         self.assertEqual(record["required"], [])
-        self.assertIn("code outside the tests changed in tests/test_add.py", record["test_change"])
+        self.assertEqual(record["test_change"], [], "a new import is a pure addition (PLAN v4.3)")
         self.commit({"src/calc/add.py": ADD_SRC + "\n"}, "touch")
         self.next_step()
         self.next_step()
-        self.review_round()
-        self.next_step()
+        self.assertIn("DONE@L1", self.next_step()[1])
 
     def test_S3_Q17_loosen_an_assertion_and_rename_only(self):
         self.use("GREEN_OK")

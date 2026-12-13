@@ -323,7 +323,7 @@ class P1e2Tests(StateCase):
         self.use("RED_OK")
         self.git("checkout", "-q", "-b", "feature/add")
         self.commit({"src/calc/add.py": ADD_SRC}, "feature")
-        self.assertIn("if you switched branches on purpose, ignore this", self.ordexa("next")[1])
+        self.assertNotIn("counterexample branch", self.ordexa("next")[1], "H3-S1: runs here descend from the last run")
 
     def test_F22_approval_at_an_identical_tree_counts(self):
         self.use("L1_OK")
