@@ -81,8 +81,9 @@ def blockers(ledger, task, w=None):
     return reasons
 
 
-def task_statuses(ledger, w=None):
-    """Map task ID -> (TODO | BLOCKED | WAITING, reason). WAITING: a dependency is blocked, maybe transitively."""
+def task_statuses(ledger, w=None, done=()):
+    """Map task ID -> (TODO | BLOCKED | WAITING, reason). WAITING: a dependency that is not DONE is blocked, maybe
+    transitively; ``done`` (from the run records) are DONE tasks, which neither block nor wait (§5.5.2)."""
     w = w or WORDS["en"]
     tasks = {task["id"]: task for task in ledger.of("task")}
     result = {}
@@ -90,11 +91,11 @@ def task_statuses(ledger, w=None):
     def status(ident, trail):
         if ident in result:
             return result[ident]
-        reasons = blockers(ledger, tasks[ident], w)
+        reasons = blockers(ledger, tasks[ident], w) if ident not in done else []
         result[ident] = ("BLOCKED", "; ".join(reasons)) if reasons else ("TODO", "")
         if not reasons:
             for dep in tasks[ident].get("depends_on", []):
-                if dep in tasks and dep not in trail and status(dep, trail | {dep})[0] != "TODO":
+                if dep in tasks and dep not in done and dep not in trail and status(dep, trail | {dep})[0] != "TODO":
                     result[ident] = ("WAITING", w["r_wait"].format(dep, w["short"][result[dep][0]]))
                     break
         return result[ident]

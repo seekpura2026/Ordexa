@@ -24,7 +24,7 @@ def next_action(ctx):
     act = coord.action
     hists = all_histories(ctx)
     tasks = plan.topo_order(ctx.ledger)
-    statuses = coord.task_statuses(ctx.ledger)
+    statuses = coord.task_statuses(ctx.ledger, done={t for t, h in hists.items() if h.state == "DONE"})
     label = "BUILDING" if any(h.records for h in hists.values()) else "PLANNED"
     done = sum(1 for t in tasks if hists[t["id"]].state == "DONE")
     ready = [t for t in tasks if hists[t["id"]].state == "TODO" and statuses[t["id"]][0] == "TODO"

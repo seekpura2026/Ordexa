@@ -68,7 +68,8 @@ def overlays(ctx, task):
     if hold:
         refuse("S01", hold["id"], "{} is on HOLD by the owner's decision {}: “{}”; add, plan and review still work"
                .format("the project" if ALL in held else task["id"], hold["id"], hold["quote"]), hint=["ordexa next"])
-    status, reason = coord.task_statuses(ctx.ledger)[task["id"]]
+    done = {t for t, h in all_histories(ctx).items() if h.state == "DONE"}
+    status, reason = coord.task_statuses(ctx.ledger, done=done)[task["id"]]
     if status != "TODO":
         refuse("S01", task["id"], "{} is {}: {} (blocked tasks cannot begin, run, submit or close)".format(
             task["id"], status, reason), hint=["ordexa verify"])
@@ -140,6 +141,24 @@ def begin(ctx, ident):
         "phase": "begin", "ok": True, "commit": commit, "tree": evidence.tree_of(ctx.root, commit), "level": "L0",
         "classes": ctx.config.get("classes") or DEFAULT_CLASSES, "branch": evidence.branch(ctx.root),
         "env": run.fingerprint()})
+
+
+def progress_checks(ctx, merged):
+    """S2-U6 for the task in progress: a new dependency must be DONE, and the write scope cannot shrink past files
+    the task already changed (I02)."""
+    hists, found = all_histories(ctx) if evidence.is_repo(ctx.root) else {}, []
+    for ident, hist in hists.items():
+        old, new = ctx.ledger.get("task", ident), merged.get("task", ident)
+        if hist.state not in IN_PROGRESS or not new:
+            continue
+        found += [Finding("I02", new["_loc"], "{} is in progress: a new dependency {} must be DONE".format(ident, d))
+                  for d in set(new.get("depends_on", [])) - set(old.get("depends_on", []))
+                  if hists.get(d) is None or hists[d].state != "DONE"]
+        changed = hist.classifier().counted(evidence.changed_files(ctx.root, hist.begin["commit"], "HEAD"))
+        found += [Finding("I02", new["_loc"], "{} already changed {}, outside the new write scope".format(ident, p))
+                  for p in changed if hist.classifier().of(p) == "src" and in_scope(p, old["write_scope"])
+                  and not in_scope(p, new["write_scope"])]
+    return found
 
 
 def restore(base, files):

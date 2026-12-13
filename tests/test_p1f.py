@@ -143,6 +143,23 @@ class P1fBuildTests(StateCase):
         self.assertIn("T-0003 review trigger: rejection: RV-0002 by fresh-session (on withdrawn T-0001)",
                       self.ordexa("verify")[1])
 
+    def test_S2_U3_E_done_task_with_a_changed_basis_does_not_hold_up_others(self):
+        self.use("DONE")
+        self.add([{"kind": "decision", "on": ["R-0001"], "channel": "chat", "text": "add also takes floats",
+                   "quote": "浮点也要"}])
+        self.rescope()
+        self.assertIn("T-0001 is DONE; its basis changed since (D-0001)", self.ordexa("verify")[1])
+        self.ordexa("begin", "T-0002", expect=0)
+
+    def test_S2_U6_in_progress_dependency_and_write_scope(self):
+        self.use("GREEN_OK")
+        self.add([{"kind": "task", "outcome": "later", "write_scope": ["src/later.py"],
+                   "constrained_by": ["R-0001"]}])
+        code, out = self.add([{"id": "T-0001", "depends_on": ["T-0003"]}], expect=1)
+        self.assertIn("T-0001 is in progress: a new dependency T-0003 must be DONE", out)
+        code, out = self.add([{"id": "T-0001", "write_scope": ["src/calc/other.py"]}], expect=1)
+        self.assertIn("T-0001 already changed src/calc/add.py, outside the new write scope", out)
+
     def test_S2_U5_requirement_withdrawn_after_done(self):
         self.use("DONE")
         code, out = self.add([{"id": "R-0001", "withdrawn": True}], expect=1)

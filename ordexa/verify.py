@@ -212,16 +212,20 @@ def observations(ctx):
         target = item.get("heading") or item.get("block")
         found.append(Finding("O03", item["_loc"], "{} excludes {}: {}".format(item["id"], target, item["reason"]),
                              "observe"))
-    statuses = coord.task_statuses(ledger)
-    for task in ledger.of("task"):
+    from ordexa import history
+
+    hists = history.all_histories(ctx)
+    done = {t for t, h in hists.items() if h.state == "DONE"}
+    statuses = coord.task_statuses(ledger, done=done)
+    found += [Finding("O04", t["_loc"], "{} is DONE; its basis changed since ({}): new behaviour needs new scenarios "
+                      "and a new task".format(t["id"], ", ".join(ledger.stale(t))), "observe")
+              for t in ledger.of("task") if t["id"] in done and ledger.stale(t)]
+    for task in [t for t in ledger.of("task") if t["id"] not in done]:
         for reason in coord.blockers(ledger, task):
             found.append(Finding("O04", task["_loc"], "{} is BLOCKED: {}".format(task["id"], reason), "observe"))
         if statuses[task["id"]][0] == "WAITING":
             found.append(Finding("O06", task["_loc"], "{} is waiting: {}".format(task["id"], statuses[task["id"]][1]),
                                  "observe"))
-    from ordexa import history
-
-    hists = history.all_histories(ctx)
     for task in ledger.of("task"):
         hist = hists[task["id"]]
         for trigger in history.triggers(ctx, task, hist, hists) if hist.state in history.IN_PROGRESS else []:

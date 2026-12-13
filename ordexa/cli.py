@@ -225,6 +225,7 @@ def cmd_add(args, ctx):
     merged, created, updated, errors, failed = apply_batch(ctx.ledger, ctx.config, rel, text)
     integrity = verify.run(merged, ctx.sources, verify.INTEGRITY)
     found = errors + [f for f in integrity if not any(ident in f.message for ident in failed)]
+    found += [] if errors else build.progress_checks(ctx, merged)
     if found:
         error = OrdexaError(found[0].code, found[0].location, found[0].message, findings=found)
         error.by_line = True
