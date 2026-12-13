@@ -164,11 +164,11 @@ class P1f3Tests(StateCase):
     def test_N05_hold_follows_the_requirement(self):
         self.use("TODO")
         self.hold()
-        self.add([{"kind": "scenario", "as": "s", "requirement": "R-0001", "title": "两数相加", "layer": "unit",
-                   "given": "a=2, b=3", "when": "add", "then": "5"},
-                  {"kind": "task", "outcome": "加法 2", "scenarios": ["@s"], "write_scope": ["src/calc/add.py"]}],
-                 expect=1)  # v4.6: the held work is frozen, so the duplicate is refused at add (test_p1f4 V01/N05)
-        self.assertIn("State: HOLD", self.walk(("wait",)))
+        out = self.add([{"kind": "scenario", "as": "s", "requirement": "R-0001", "title": "两数相加", "layer": "unit",
+                         "given": "a=2, b=3", "when": "add", "then": "5"},
+                        {"kind": "task", "outcome": "加法 2", "scenarios": ["@s"], "write_scope": ["src/calc/add.py"]}],
+                       expect=1)[1]  # v4.6: the held work is frozen, refused at add (test_p1f4 V01/N05)
+        self.assertIn("the same work as T-0001 holds on HOLD by D-0001", out)
 
     def test_H2_05_held_task_may_gain_scenarios_and_a_release_in_the_batch_counts(self):
         self.use("TODO")
