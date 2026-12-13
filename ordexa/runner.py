@@ -13,7 +13,7 @@ from pathlib import Path
 from ordexa.errors import Finding, OrdexaError
 from ordexa.classes import in_scope
 from ordexa.statics import static_tests
-from ordexa.project import TOOL_ROOT
+from ordexa.project import TOOL_ROOT, sha
 
 PLUGIN_DIR = TOOL_ROOT / "ordexa_runtime"
 TOKEN_NAME = re.compile(r"__(SC_\d+)$")
@@ -95,7 +95,7 @@ class Runner:
         return report, argv
 
     def fingerprint(self):
-        """Environment fingerprint: interpreter path and version, pytest version (None when Python cannot run)."""
+        """Environment fingerprint: real interpreter path and version, pytest version (None when it cannot run)."""
         if not hasattr(self, "_fingerprint"):
             code = ("import json, platform, sys\ntry:\n    import pytest\n    v = pytest.__version__\n"
                     "except Exception:\n    v = None\n"
@@ -103,7 +103,7 @@ class Runner:
             try:
                 done = subprocess.run([self.python, "-c", code], capture_output=True, text=True, timeout=120)
                 path, version, pytest_version = json.loads(done.stdout)
-                self._fingerprint = {"python": path, "version": version, "pytest": pytest_version}
+                self._fingerprint = {"python": os.path.realpath(path), "version": version, "pytest": pytest_version}
             except (OSError, ValueError, subprocess.SubprocessError):
                 self._fingerprint = None
         return self._fingerprint
@@ -151,6 +151,8 @@ def project_frames(run_root, classifier):
     base = os.path.realpath(str(run_root))
 
     def frame_class(path):
+        if not os.path.isabs(path):
+            return None
         full = os.path.realpath(path)
         if not full.startswith(base + os.sep) or "site-packages" in full or "dist-packages" in full:
             return None
@@ -162,11 +164,14 @@ def classify(exc, scope, frame_class=None):
     """Failure class of an exception record (D-05).
 
     ASSERTION: AssertionError or pytest's Failed (pytest.raises/warns not raised, pytest.fail), when the innermost
-    frame from a project file is not in a src file; an AssertionError raised in src is ERROR.
+    frame from a project file is not in a src file, or any exception of the wrong type escaping a raises/warns or
+    assertRaises block; an AssertionError raised in src is ERROR.
     """
     if not exc:
         return "ERROR"
     kind = exc.get("type")
+    if exc.get("escaped"):
+        return "ASSERTION"
     if kind in ("AssertionError", "Failed"):
         classes = [c for c in (frame_class(p) for p in exc.get("paths", [])) if c] if frame_class else []
         return "ERROR" if classes and classes[-1] == "src" else "ASSERTION"
@@ -189,20 +194,32 @@ def tokens_of(name, sc_marks):
 
 
 def collect(run, root, scope, frame_class=None):
-    """Collect the project's tests. Returns (items, errors): items carry tokens; errors carry a class."""
+    """Collect the project's tests, one item per test function (parametrized cases are one test, F16).
+
+    Returns (items, report): items carry tokens, all node IDs, a combined identity and any collection error; the
+    report carries the file digests and the result-changing code the plugin found.
+    """
     report, _argv = run.pytest(root, ["--collect-only"])
-    items = []
+    functions = {}
     for item in report["items"]:
-        items.append({"nodeid": item["nodeid"], "tokens": tokens_of(item["function"], item["sc"]),
-                      "skip": bool(SKIP_MARKS & set(item["markers"])), "error": None})
-    errors = []
+        base = item["nodeid"].split("[")[0]
+        entry = functions.setdefault(base, {"nodeid": base, "nodeids": [], "tokens": set(), "skip": False,
+                                            "error": None, "parts": []})
+        entry["nodeids"].append(item["nodeid"])
+        entry["tokens"] |= tokens_of(item["function"], item["sc"])
+        entry["skip"] = entry["skip"] or bool(SKIP_MARKS & set(item["markers"]))
+        entry["parts"].append(item.get("identity") or "")
+    items = []
+    for entry in functions.values():
+        entry["identity"] = sha("".join(sorted(entry.pop("parts"))))[:16]
+        items.append(entry)
     for error in report["errors"]:
         rel = os.path.relpath(error["path"], str(root)).replace(os.sep, "/") if error["path"] else error["nodeid"]
-        errors.append({"path": rel, "exc": error["exc"], "class": classify(error["exc"], scope, frame_class)})
-        for name, marks, scs, _digest, _check in static_tests(root, rel):
-            items.append({"nodeid": "{}::{}".format(rel, name), "tokens": tokens_of(name, scs),
-                          "skip": bool(SKIP_MARKS & marks), "error": errors[-1]})
-    return items, errors
+        failure = {"path": rel, "exc": error["exc"], "class": classify(error["exc"], scope, frame_class)}
+        for name, marks, scs, _check in static_tests(root, rel):
+            items.append({"nodeid": "{}::{}".format(rel, name), "nodeids": [], "tokens": tokens_of(name, scs),
+                          "skip": bool(SKIP_MARKS & marks), "error": failure, "identity": None})
+    return items, report
 
 
 def inventory(items, expected, known):
@@ -223,28 +240,35 @@ def inventory(items, expected, known):
     return by_token, found, unknown
 
 
+def _merge(results):
+    """One result for a test function from its parametrized cases: the first failure, else a pass."""
+    if any(r is None for r in results) or not results:
+        return None
+    failed = next((r for r in results if r.get("outcome") != "passed" or r.get("xfail")), None)
+    return failed or {"outcome": "passed", "xfail": False, "exc": None, "ran": all(r.get("ran") for r in results)}
+
+
 def execute(run, root, by_token, repeats):
     """Run the selected tests; tokens with ``repeat`` n run n times, each round in a fresh process.
 
-    Returns (token -> list of result dicts, one per round; argvs; meta with the environment and the files of all
-    imported modules). Tests with collection errors are not run.
+    Returns (token -> list of result dicts, one per round; argvs; meta with the environment, the imported modules
+    by name and the result-changing code found). Tests with collection errors are not run.
     """
     runnable = {token: item for token, item in by_token.items() if not item["error"]}
     rounds = {token: [] for token in by_token}
-    argvs, meta = [], {"env": None, "modules": set()}
+    argvs, meta = [], {"env": None, "modules": {}, "hooks": set()}
     for number in range(1, max([repeats.get(t, 1) for t in runnable] + [1]) + 1):
         chosen = sorted(t for t in runnable if repeats.get(t, 1) >= number)
         if not chosen:
             continue
-        report, argv = run.pytest(root, [runnable[t]["nodeid"] for t in chosen])
+        report, argv = run.pytest(root, [n for t in chosen for n in runnable[t]["nodeids"]])
         argvs.append(argv)
         meta["env"] = report.get("env")
-        meta["modules"].update(report.get("modules", []))
+        meta["modules"].update(report.get("modules") or {})
+        meta["hooks"].update(report.get("hooks") or [])
         for token in chosen:
-            rounds[token].append(report["results"].get(runnable[token]["nodeid"]))
+            rounds[token].append(_merge([report["results"].get(n) for n in runnable[token]["nodeids"]]))
     return rounds, argvs, meta
-
-
 def outcome_findings(by_token, rounds):
     """E07 for tests that did not execute, or were skipped or xfailed at run time."""
     found = []

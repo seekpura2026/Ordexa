@@ -1,17 +1,11 @@
-"""Static reading of test files (D-05): test functions and their tokens, own assertions, test identities,
-the code around them, and result-changing pytest hooks. Nothing here imports or runs project code.
+"""Static reading of test files (D-05): test functions, their tokens and markers, and whether each test's own
+body holds an assertion. Test identity and result-changing hooks come from the plugin at run time instead.
+Nothing here imports or runs project code.
 """
 import ast
-import re
 from pathlib import Path
 
-from ordexa.project import sha
-
-HOOKS = ("pytest_runtest_makereport", "pytest_collection_modifyitems", "pytest_runtest_call",
-         "pytest_pyfunc_call", "pytest_report_teststatus", "pytest_runtest_protocol", "pytest_runtest_setup",
-         "pytest_runtest_teardown", "pytest_collect_file", "pytest_pycollect_makeitem", "pytest_configure",
-         "pytest_sessionfinish", "pytest_terminal_summary")
-ADDOPTS_PLUGIN = re.compile(r"^\s*addopts\s*=.*(?:^|\s)-p\s*\S+", re.M)
+TEST_SIDE_PREFIXES = ("tests", "test", "conftest")
 
 
 def _parse(root, rel):
@@ -44,9 +38,26 @@ def own_nodes(function):
             stack.extend(ast.iter_child_nodes(node))
 
 
-def checks(function):
-    """True when the test's own body can fail on its own: assert, pytest.raises/warns, self.assert*/self.fail, or
-    a call named assert* (an assertion library or helper, e.g. assert_that)."""
+def helpers(tree):
+    """Names that call project test-side code: functions defined in the file, names imported from test-side
+    modules (tests.*, conftest, relative imports) and aliases of such modules."""
+    found = set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            found.add(node.name)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level or (node.module or "").split(".")[0] in TEST_SIDE_PREFIXES:
+                found.update(alias.asname or alias.name for alias in node.names)
+        elif isinstance(node, ast.Import):
+            found.update((alias.asname or alias.name).split(".")[0] for alias in node.names
+                         if alias.name.split(".")[0] in TEST_SIDE_PREFIXES)
+    return found
+
+
+def checks(function, local=()):
+    """True when the test's own body can fail on its own: assert, pytest.raises/warns, self.assert*/self.fail, a
+    call named assert*, a call to project test-side code (an assertion helper), or a fluent chain such as
+    expect(x).to_be(y)."""
     for node in own_nodes(function):
         if isinstance(node, ast.Assert):
             return True
@@ -58,80 +69,30 @@ def checks(function):
                 return True
             if (owner == "self" and name == "fail") or name.startswith("assert"):
                 return True
+            if (owner is None and name in local) or (owner in local and owner != "self"):
+                return True
+            if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Call):
+                return True
     return False
 
 
-def identity(function):
-    """The test's own AST, without its name and docstring (renaming or re-documenting is not a change)."""
-    body = list(function.body)
-    if body and isinstance(body[0], ast.Expr) and isinstance(getattr(body[0], "value", None), ast.Constant) \
-            and isinstance(body[0].value.value, str):
-        body = body[1:]
-    return sha(ast.dump(ast.Module(body=body, type_ignores=[])) + ast.dump(ast.arguments(
-        posonlyargs=[], args=function.args.args, vararg=None, kwonlyargs=[], kw_defaults=[], kwarg=None,
-        defaults=function.args.defaults)) + "".join(ast.dump(d) for d in function.decorator_list))[:16]
-
-
-def _members(tree):
-    for node in tree.body:
-        if isinstance(node, ast.ClassDef):
-            for child in node.body:
-                yield node.name + "::", child
-        else:
-            yield "", node
-
-
 def static_tests(root, rel):
-    """Tests in a file: [(qualified name, marker names, sc args, identity, has its own check)]."""
+    """Tests in a file: [(qualified name, marker names, sc args, has its own check)]. When a name is defined
+    twice, the last definition wins, as in Python."""
     tree = _parse(root, rel)
-    found = []
-    for prefix, child in (_members(tree) if tree else ()):
-        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and child.name.startswith("test"):
-            names, scs = marks(child.decorator_list)
-            found.append((prefix + child.name, names, scs, identity(child), checks(child)))
-    return found
-
-
-def outside(root, rel):
-    """Hash of a test file without its test functions: imports, module code, helpers, classes' other members."""
-    tree = _parse(root, rel)
-    if tree is None:
-        return None
-    kept = []
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
-            continue
-        if isinstance(node, ast.ClassDef):
-            node = ast.ClassDef(name=node.name, bases=node.bases, keywords=node.keywords, decorator_list=[],
-                                body=[c for c in node.body if not (isinstance(c, (ast.FunctionDef,
-                                      ast.AsyncFunctionDef)) and c.name.startswith("test"))])
-        kept.append(node)
-    return sha("".join(ast.dump(n) for n in kept))[:16]
+    found = {}
+    local = helpers(tree) if tree else set()
+    for node in tree.body if tree else ():
+        members = [(node.name + "::", c) for c in node.body] if isinstance(node, ast.ClassDef) else [("", node)]
+        for prefix, child in members:
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and child.name.startswith("test"):
+                names, scs = marks(child.decorator_list)
+                found[prefix + child.name] = (prefix + child.name, names, scs, checks(child, local))
+    return list(found.values())
 
 
 def find(root, nodeid):
-    """(identity, has own check) of the test a node ID names, or None when it cannot be found statically."""
+    """Whether the test a node ID names has its own check, or None when it cannot be found statically."""
     rel, _sep, name = nodeid.partition("::")
     name = name.split("[")[0]
-    return next(((ident, check) for qual, _m, _s, ident, check in static_tests(root, rel) if qual == name), None)
-
-
-def hooks(root, rel):
-    """Result-changing hooks and autouse fixtures in a conftest, or ``-p`` in a config file's addopts."""
-    if rel.endswith(".py"):
-        tree = _parse(root, rel)
-        found = []
-        for node in ast.walk(tree) if tree else ():
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                if node.name in HOOKS:
-                    found.append(node.name)
-                for deco in node.decorator_list:
-                    if isinstance(deco, ast.Call) and any(k.arg == "autouse" and getattr(k.value, "value", None)
-                                                          for k in deco.keywords):
-                        found.append("autouse:" + node.name)
-        return found
-    try:
-        text = Path(root, rel).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return []
-    return ["addopts -p"] if ADDOPTS_PLUGIN.search(text) else []
+    return next((check for qual, _m, _s, check in static_tests(root, rel) if qual == name), None)
