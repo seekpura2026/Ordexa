@@ -1,14 +1,17 @@
 """What the run records say about one task (§5.5.2, §5.5.3, D-11).
 
-Progress is the phase of the last ok record whose commit is on HEAD's history (replace refs ignored); records off
-that history are ignored for progress and intervals and are a review trigger, which a marker record keeps even if
-the commit is grafted back later. Counterexample commits are exempt. Review triggers, the open rejection and the
+Progress is the phase of the last ok record whose commit is on HEAD's history (replace refs ignored), or whose tree
+equals the tree of a commit on it (D-09: amend of the message, a rebase without content changes); records off that
+history are ignored for progress and intervals and are a review trigger, which a marker record keeps even if the
+commit is grafted back later. Counterexample commits are exempt. Review triggers, the open rejection and the
 counting approval are computed here once, for ``next``, the review package, ``review`` and ``close`` alike.
 """
+import ast
+import collections
 import json
 import shlex
 
-from ordexa import evidence, runner
+from ordexa import evidence
 from ordexa.classes import TEST_SIDE, Classifier
 
 STATE_OF = {"begin": "ACTIVE", "red": "RED_OK", "green": "GREEN_OK", "refactor": "REFACTOR_OK",
@@ -25,12 +28,15 @@ class History:
         self.markers = [r for r in records if r["phase"] == "marker"]
         self.records = [r for r in records if r["phase"] != "marker"]
         self.exempt = exempt = evidence.pinned(ctx.root, task_id) if head else set()
-        cache = {}
+        cache, trees = {}, []
 
         def on(record):
             commit = record.get("commit")
             if commit not in cache:
                 cache[commit] = bool(commit and head and evidence.is_ancestor(ctx.root, commit, head))
+                if not cache[commit] and head and record.get("tree"):
+                    trees[:] = trees or [evidence.trees_on(ctx.root, head)]
+                    cache[commit] = record["tree"] in trees[0]
             return cache[commit]
         self.on = [r for r in self.records if on(r)]
         self.off = [r for r in self.records if not on(r) and r.get("commit") not in exempt]
@@ -152,8 +158,47 @@ def last_close(hists):
     return max(closes, key=lambda r: r.get("time", 0)) if closes else None
 
 
+NOT_SHARED = ("requirements", ".gitignore")
+
+
+def _parts(text, path):
+    """What a shared file holds, for 'deleted or changed?' (D-11 trigger 10): for Python, definitions and
+    assignments by name (the last one wins, so a same-name redefinition is a change; class members too) and the
+    other statements, as ast.dump without positions; for other files, the stripped non-empty lines."""
+    if not path.endswith(".py"):
+        return {}, collections.Counter(line.strip() for line in text.splitlines() if line.strip())
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return {}, collections.Counter(text.splitlines())
+    named, rest = {}, collections.Counter()
+
+    def visit(nodes, prefix):
+        for node in nodes:
+            if isinstance(node, ast.ClassDef):
+                named[prefix + node.name] = ast.dump(ast.Tuple(elts=node.bases + node.decorator_list, ctx=ast.Load()))
+                visit(node.body, prefix + node.name + ".")
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                named[prefix + node.name] = ast.dump(node)
+            elif isinstance(node, ast.Assign) and all(isinstance(t, ast.Name) for t in node.targets):
+                named.update({prefix + t.id: ast.dump(node.value) for t in node.targets})
+            else:
+                rest[prefix + ast.dump(node)] += 1
+    visit(tree.body, "")
+    return named, rest
+
+
+def weakened(old, new, path):
+    """True when ``new`` deletes or changes something ``old`` had (pure additions do not count)."""
+    if new is None:
+        return True
+    (old_named, old_rest), (new_named, new_rest) = _parts(old, path), _parts(new, path)
+    return any(new_named.get(k) != v for k, v in old_named.items()) or bool(old_rest - new_rest)
+
+
 def baseline_changes(ctx, task, hists):
-    """DONE tests whose identity changed, and shared test-side files changed, since the last passing close."""
+    """DONE tests whose identity changed, and shared test-side files with deletions or changes, since the last
+    passing close (D-11 trigger 10)."""
     base = last_close(hists)
     latest = hists[task["id"]].latest_collected()
     if not base or not latest:
@@ -169,12 +214,17 @@ def baseline_changes(ctx, task, hists):
         owner_files.setdefault(info["nodeid"].partition("::")[0], set()).add(token)
     classifier = hists[task["id"]].classifier()
     old, new = evidence.blobs(ctx.root, base["commit"]), evidence.blobs(ctx.root, evidence.head(ctx.root))
-    for path in sorted(set(old) | set(new)):
-        if old.get(path) == new.get(path) or not classifier.counts(path) or classifier.of(path) not in TEST_SIDE:
+    for path in sorted(old):
+        name = path.rpartition("/")[2]
+        if old[path] == new.get(path) or not classifier.counts(path) or classifier.of(path) not in TEST_SIDE \
+                or name.startswith(NOT_SHARED) or name.endswith(".lock"):
             continue
         if classifier.of(path) == "test" and owner_files.get(path, {"?"}) <= own:
             continue
-        found.append("shared test side: {} changed since the last close".format(path))
+        before, after = (evidence.text(ctx.root, ["cat-file", "blob", b]) if b else None for b in (old[path],
+                                                                                                    new.get(path)))
+        if weakened(before or "", after, path):
+            found.append("shared test side: {} changed or lost code since the last close".format(path))
     return found
 
 
@@ -198,7 +248,9 @@ def triggers(ctx, task, hist, hists=None):
             found.append("cross-task fix: " + ", ".join(sorted(record["foreign"])))
     found += ["observation: {} ({})".format(k, v) for k, v in sorted(observations(hist).items())]
     found += ["downgrade: " + item for item in downgrades(ctx, task, hist)]
-    found += ["flaky: " + item for item in flaky(ctx, hist)]
+    found += ["flaky: " + item for item in flaky(hist)]
+    if evidence.is_repo(ctx.root) and evidence.grafted(ctx.root):
+        found.append("history grafted: .git/info/grafts or replace refs are present")
     found += ["rejection: {} by {}".format(r["id"], r.get("by")) for r in task_reviews(ctx, task["id"])
               if r.get("verdict") == "reject" and r.get("by") != "self"]
     off = hist.off_seen()
@@ -208,24 +260,17 @@ def triggers(ctx, task, hist, hists=None):
     return sorted(set(found))
 
 
-def flaky(ctx, hist):
-    """复跑先败后过: an L1 or close failed, then passed, with the same counted tree and environment; for close,
-    already when a failed close matches the tree and environment of HEAD (judged before the rerun, F03)."""
-    found = []
-    for phase in ("l1", "close"):
-        failed = []
-        for record in (r for r in hist.on if r["phase"] == phase):
-            key = (record.get("counted_tree"), json.dumps(record.get("env"), sort_keys=True))
-            if not record.get("ok"):
-                failed.append(key)
-            elif key in failed:
-                found.append("{} at {}".format(phase, record["commit"][:12]))
-        if phase == "close" and failed and evidence.is_repo(ctx.root):
-            head = evidence.head(ctx.root)
-            env = runner.Runner(ctx.root, ctx.config).fingerprint()
-            now = (evidence.counted_tree(ctx.root, head, hist.classifier().counts), json.dumps(env, sort_keys=True))
-            if now in failed:
-                found.append("close failed before at this tree and environment")
+def flaky(hist):
+    """复跑先败后过 (D-05, v4.2): every run is in a clean checkout, so an L1 that failed and later passed is always a
+    trigger, and so is a close that failed on this task's own tokens (failures on DONE tokens are a cross-task fix)."""
+    found, l1 = [], [r for r in hist.on if r["phase"] == "l1"]
+    failed = [r for r in l1 if not r.get("ok")]
+    if failed and any(r.get("ok") and r["seq"] > failed[0]["seq"] for r in l1):
+        found.append("l1 failed at {}, then passed".format(failed[0]["commit"][:12]))
+    own = [r for r in hist.on if r["phase"] == "close" and not r.get("ok")
+           and hist.task_id in (r.get("failing") or {}).values()]
+    if own:
+        found.append("close failed on this task's own tests at {}".format(own[0]["commit"][:12]))
     return found
 
 

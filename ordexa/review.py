@@ -4,6 +4,9 @@ A chat or document confirmation is recorded, never verified (``verified: false``
 binds to the ledger digest and to the hash of the SCOPE.md body the owner saw, and keeps a
 snapshot of requirements and items so the next scope page can show what changed since.
 """
+import json
+from pathlib import Path
+
 from ordexa import coord, plan, verify
 from ordexa import evidence
 from ordexa.errors import Finding, OrdexaError
@@ -78,6 +81,12 @@ def record_task(ctx, ident, verdict, channel, by, quote, commit, answers=None, d
 
     hists = history.all_histories(ctx)
     saw = history.triggers(ctx, ctx.ledger.get("task", ident), hists[ident], hists)
+    package = Path(ctx.root, ".ordexa", "local", "review", ident + ".json")
+    shown = json.loads(package.read_text(encoding="utf-8")).get("triggers") if package.is_file() else None
+    if verdict == "approve" and saw and shown != saw:
+        raise OrdexaError("E16", ident, "the triggers changed since the review package was written (now: {}); "
+                          "run ordexa next to write it again and have it reviewed again".format("; ".join(saw)),
+                          hint=["ordexa next"])
     review = {"id": ctx.ledger.next_id("review", set()), "scope": "task", "task": ident, "verdict": verdict,
               "channel": channel, "by": by, "source": SOURCES[by], "verified": False, "quote": quote,
               "commit": full, "answers": answers, "dispose": disposition, "saw": saw,

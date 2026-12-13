@@ -38,61 +38,106 @@ def own_nodes(function):
             stack.extend(ast.iter_child_nodes(node))
 
 
-def helpers(tree):
-    """Names that call project test-side code: functions defined in the file, names imported from test-side
-    modules (tests.*, conftest, relative imports) and aliases of such modules."""
-    found = set()
+def _module_file(root, rel, node):
+    """The test-side file an import names (tests.*, test.*, conftest, or a relative import), or None."""
+    name = node.module if isinstance(node, ast.ImportFrom) else node
+    level = getattr(node, "level", 0)
+    if level:
+        parts = rel.split("/")[:-1]
+        parts = parts[:len(parts) - (level - 1)] + (name.split(".") if name else [])
+    elif (name or "").split(".")[0] in TEST_SIDE_PREFIXES:
+        parts = name.split(".")
+    else:
+        return None
+    return next((c for c in ("/".join(parts) + ".py", "/".join(parts + ["__init__.py"])) if Path(root, c).is_file()),
+                None)
+
+
+def _call(node):
+    func = node.func
+    name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+    return name, getattr(func.value, "id", None) if isinstance(func, ast.Attribute) else None
+
+
+def _library_check(name, owner):
+    return (name in ("raises", "warns") and owner in ("pytest", None)) or (name == "fail" and owner in (
+        "pytest", "self")) or name.startswith(("assert", "expect"))
+
+
+def _asserts(function):
+    """The function's own body holds an assertion (one level: assert, pytest.raises/warns/fail, assert*/expect*)."""
+    return any(isinstance(n, ast.Assert) or (isinstance(n, ast.Call) and _library_check(*_call(n)))
+               for n in own_nodes(function))
+
+
+def project_code(root, rel, tree):
+    """(names, asserting, imported classes): functions and methods defined in the file or in the test-side modules
+    it imports from, the ones among them whose own body holds an assertion, and imported class name -> tree."""
+    names, asserting, files, aliases, classes = set(), set(), [tree], {}, {}
     for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            found.add(node.name)
-        elif isinstance(node, ast.ImportFrom):
-            if node.level or (node.module or "").split(".")[0] in TEST_SIDE_PREFIXES:
-                found.update(alias.asname or alias.name for alias in node.names)
-        elif isinstance(node, ast.Import):
-            found.update((alias.asname or alias.name).split(".")[0] for alias in node.names
-                         if alias.name.split(".")[0] in TEST_SIDE_PREFIXES)
-    return found
+        if isinstance(node, (ast.ImportFrom, ast.Import)):
+            for alias in node.names:
+                target = _module_file(root, rel, node if isinstance(node, ast.ImportFrom) else alias.name)
+                other = _parse(root, target) if target else None
+                if other is not None:
+                    local = alias.asname or alias.name.split(".")[0]
+                    names.add(local)
+                    aliases[local] = alias.name
+                    files.append(other)
+                    classes.update({local: c for c in other.body
+                                    if isinstance(c, ast.ClassDef) and c.name == alias.name})
+    for other in files:
+        for node in ast.walk(other):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                names.add(node.name)
+                if _asserts(node):
+                    asserting.add(node.name)
+    asserting |= {local for local, original in aliases.items() if original in asserting}
+    return names, asserting, classes
 
 
-def checks(function, local=()):
-    """True when the test's own body can fail on its own: assert, pytest.raises/warns, self.assert*/self.fail, a
-    call named assert*, a call to project test-side code (an assertion helper), or a fluent chain such as
-    expect(x).to_be(y)."""
+def checks(function, names=(), asserting=()):
+    """True when the test's own body can fail on its own (RED 5): assert, pytest.raises/warns/fail, self.assert*,
+    a library call named assert*/expect* (assert_that, expect(x).to_be(y)), or a call to project code that itself
+    holds an assertion (static, one level deep)."""
     for node in own_nodes(function):
         if isinstance(node, ast.Assert):
             return True
         if isinstance(node, ast.Call):
-            func = node.func
-            name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
-            owner = getattr(func.value, "id", None) if isinstance(func, ast.Attribute) else None
-            if name in ("raises", "warns") and owner in ("pytest", None):
-                return True
-            if (owner == "self" and name == "fail") or name.startswith("assert"):
-                return True
-            if (owner is None and name in local) or (owner in local and owner != "self"):
-                return True
-            if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Call):
+            name, owner = _call(node)
+            if name in names or (owner in names and owner != "self"):
+                if name in asserting:
+                    return True
+            elif _library_check(name, owner):
                 return True
     return False
 
 
 def static_tests(root, rel):
     """Tests in a file: [(qualified name, marker names, sc args, has its own check)]. When a name is defined
-    twice, the last definition wins, as in Python."""
+    twice, the last definition wins, as in Python. Test methods a class inherits from a class in this file or in
+    an imported test-side file are listed with check None (not checked statically: an observation)."""
     tree = _parse(root, rel)
     found = {}
-    local = helpers(tree) if tree else set()
+    names, asserting, imported = project_code(root, rel, tree) if tree else (set(), set(), {})
+    local = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)} if tree else {}
     for node in tree.body if tree else ():
-        members = [(node.name + "::", c) for c in node.body] if isinstance(node, ast.ClassDef) else [("", node)]
-        for prefix, child in members:
+        members = [(node.name + "::", c, True) for c in node.body] if isinstance(node, ast.ClassDef) else [
+            ("", node, True)]
+        if isinstance(node, ast.ClassDef):
+            for base in [b.id for b in node.bases if isinstance(b, ast.Name)]:
+                parent = local.get(base) or imported.get(base)
+                members = [(node.name + "::", c, False) for c in (parent.body if parent else [])] + members
+        for prefix, child, own in members:
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and child.name.startswith("test"):
-                names, scs = marks(child.decorator_list)
-                found[prefix + child.name] = (prefix + child.name, names, scs, checks(child, local))
+                tags, scs = marks(child.decorator_list)
+                found[prefix + child.name] = (prefix + child.name, tags, scs,
+                                              checks(child, names, asserting) if own else None)
     return list(found.values())
 
 
 def find(root, nodeid):
-    """Whether the test a node ID names has its own check, or None when it cannot be found statically."""
+    """Whether the test a node ID names has its own check, or None when it cannot be checked statically."""
     rel, _sep, name = nodeid.partition("::")
     name = name.split("[")[0]
     return next((check for qual, _m, _s, check in static_tests(root, rel) if qual == name), None)

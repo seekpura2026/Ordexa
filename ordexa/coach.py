@@ -3,6 +3,7 @@
 ``next`` reads the task's history and HEAD and names the one step to take: rework paths after GREEN, the three
 E23 paths, the counterexample-branch warning, and the review step with its package and command.
 """
+import json
 import os
 import shlex
 
@@ -105,24 +106,37 @@ def in_progress(ctx, task, hist, label):
             return act(label, "You seem to be on a counterexample branch; switch back to {} (if you switched "
                        "branches on purpose, ignore this).".format(begin["branch"]), "nothing",
                        "git checkout " + begin["branch"], "rework", details)
-    hist.remember_off()
     if hist.off_seen():
         details.append("Runs off HEAD's history are ignored and need a review: " + ", ".join(
             "{} {}".format(r["phase"], r["commit"][:12]) for r in hist.off_seen()))
     if last and not last.get("ok"):
         codes = last.get("findings") or ["S03"]
         details.append("Last {} failed: {} (ordexa help {})".format(last["phase"], ", ".join(codes), codes[0]))
-        if last["phase"] == "close":
+        if last["phase"] == "close" and "E16" not in codes:
             return _regression(ctx, task, last, label, details)
+        details += ["The checkout has no .git: P1 does not run tests that need git metadata (ordexa help evidence)."
+                    for r in (last.get("results") or {}).values() if "not a git repository" in r.get("message", "")
+                    or ("git" in r.get("message", "") and "128" in r.get("message", ""))][:1]
     files = classifier.counted(evidence.changed_files(ctx.root, last["commit"], head)) if last else []
     if last and not last.get("ok") and last.get("foreign_modules") and not files:
         return act(label, "{}: {} loaded {} from outside the checkout; fix the test config (e.g. pythonpath).".format(
             ident, last["phase"], ", ".join(last["foreign_modules"])), "the config fix, committed", "ordexa run red",
             "evidence", details)
+    if last and not last.get("ok") and last.get("unsupported") and not files:
+        return act(label, "{}: P1 cannot check out {} (ordexa help evidence).".format(ident, ", ".join(
+            last["unsupported"])), "the files themselves, committed (vendor a submodule's code, replace a symlink "
+            "that leaves the repository with the data)", "ordexa run red (test side) or ordexa run green (src)",
+            "evidence", details)
+    if last and not last.get("ok") and last.get("uncommitted") and not files:
+        return act(label, "{}: {} exist only in the working tree; runs use committed files only.".format(
+            ident, ", ".join(last["uncommitted"])), "those files committed (a generated file too; widen the write "
+            "scope first if it is src outside it), or a committed conftest that generates them",
+            "ordexa run red (test side) or ordexa run green (src)", "evidence", details)
     if last and not last.get("ok") and last.get("mismatched") and not files:
-        return act(label, "{}: the checkout of {} differs from its tree in {}; fix the config (e.g. .gitattributes "
-                   "export rules).".format(ident, last["phase"], ", ".join(last["mismatched"])),
-                   "the config fix, committed", "ordexa run red", "evidence", details)
+        return act(label, "{}: the checkout of {} differs from its tree in {} (file names that differ only in case "
+                   "on this file system?).".format(ident, last["phase"], ", ".join(last["mismatched"])),
+                   "the files renamed apart, committed", "ordexa run red (test side) or ordexa run green (src)",
+                   "evidence", details)
     tests = [p for p in files if classifier.of(p) in TEST_SIDE]
     srcs = [p for p in files if classifier.of(p) == "src"]
     last_red = hist.last("red", ok=True)
@@ -233,7 +247,7 @@ def write_package(ctx, task, hist, found):
     rejection = open_rejection(ctx, task["id"])
     out += ["", "## Open rejection", "", "“{}” ({} by {})".format(rejection.get("quote"), rejection["id"],
                                                                   rejection.get("by")) if rejection else "none"]
-    out += ["", "## 复跑先败后过", ""] + (["- " + f for f in flaky(ctx, hist)] or ["- none"])
+    out += ["", "## 复跑先败后过", ""] + (["- " + f for f in flaky(hist)] or ["- none"])
     base = last_close(all_histories(ctx))
     shared = [t.split(": ", 1)[1].split(" changed")[0].replace("shared test side ", "").replace("DONE test ", "")
               for t in found if t.startswith(("test change: DONE", "shared test side"))]
@@ -245,6 +259,7 @@ def write_package(ctx, task, hist, found):
             _diff(ctx, base["commit"], l1["commit"], files), "```"]
     rel = "{}/{}.md".format(REVIEW_DIR, task["id"])
     paths.write_text(ctx.root, rel, "\n".join(out) + "\n")
+    paths.write_text(ctx.root, rel[:-3] + ".json", json.dumps({"triggers": found}) + "\n")
     return rel
 
 
