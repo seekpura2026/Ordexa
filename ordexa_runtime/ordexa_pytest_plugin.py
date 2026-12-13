@@ -1,11 +1,14 @@
 """pytest plugin loaded by Ordexa with ``-p ordexa_pytest_plugin`` (on the child's PYTHONPATH only).
 
 It writes a JSON report to the path in ``ORDEXA_REPORT``: collected items with markers and a test identity,
-a digest of each scenario test file outside its scenario test functions, per-test outcomes with exception
-facts, collection errors, the environment, the file of every imported module, and the result-changing code
-that came from project files (hook implementations, autouse fixtures, replaced pytest or project functions).
+an AST digest of each scenario test file outside its scenario test functions, per-test outcomes with exception
+facts, collection errors, the environment, ``sys.path``, the file of every imported module, and result-changing
+code not from the real stdlib or site-packages (hook implementations, autouse fixtures, replaced pytest
+functions, and names of project modules that no longer refer to what the module's own source defines).
 Ordexa reads this report; it never parses pytest's human output. Python 3.9+, standard library and pytest only.
 """
+import ast
+import functools
 import hashlib
 import importlib.util
 import inspect
@@ -13,27 +16,48 @@ import json
 import os
 import platform
 import re
+import site
 import sys
+import sysconfig
 import types
 
 import pytest
 
-REPORT = {"items": [], "results": {}, "errors": [], "pytest": pytest.__version__, "hooks": [], "files": {}}
+REPORT = {"items": [], "results": {}, "errors": [], "pytest": pytest.__version__, "hooks": [], "files": {},
+          "path": []}
 MODULE_ATTR = re.compile(r"module '([\w.]+)' has no attribute")
 TOKEN = re.compile(r"__SC_\d+$")
 ADDRESS = re.compile(r"0x[0-9a-fA-F]+")
 HERE = os.path.dirname(os.path.realpath(__file__))
 ROOT = []
+REAL = sorted({os.path.realpath(p) for p in [HERE, site.getusersitepackages()] + list(
+    getattr(site, "getsitepackages", lambda: [])()) + [sysconfig.get_paths()[k] for k in (
+        "stdlib", "platstdlib", "purelib", "platlib")]})
+
+
+def _under(full, folder):
+    return full == folder or full.startswith(folder.rstrip(os.sep) + os.sep)
 
 
 def _project(path):
-    """The path relative to the run root, or None for files outside it (stdlib, site-packages, this plugin)."""
+    """The path relative to the run root, or None for files outside it and for the real stdlib/site-packages."""
     if not ROOT or not path or not os.path.isabs(path):
         return None
     full = os.path.realpath(path)
-    if not full.startswith(ROOT[0] + os.sep) or "site-packages" in full or full.startswith(HERE):
+    if any(_under(full, real) for real in REAL) or not _under(full, ROOT[0]):
         return None
     return os.path.relpath(full, ROOT[0]).replace(os.sep, "/")
+
+
+def _origin(path):
+    """Where code comes from, for hooks and autouse fixtures: a project path, the path of a file outside the
+    project, '<string>' style names of code without a file, or None for the real stdlib and site-packages."""
+    if path is None:
+        return None
+    if not os.path.isabs(path) or not os.path.isfile(path):
+        return path
+    full = os.path.realpath(path)
+    return None if any(_under(full, real) for real in REAL) else (_project(full) or full)
 
 
 def describe(error, traceback_entries=()):
@@ -89,9 +113,39 @@ def _code(code, skip=0):
     return "|".join([code.co_code.hex(), repr(code.co_names)] + [_const(c) for c in code.co_consts[skip:]])
 
 
+def _unwrapped(obj):
+    function = getattr(obj, "__func__", obj)
+    try:
+        return inspect.unwrap(function)
+    except ValueError:
+        return function
+
+
+def _cells(function):
+    """Closure cell contents (functions by their code) and mock.patch patchings of every layer of a test."""
+    out, layer = [], getattr(function, "__func__", function)
+    for _depth in range(20):
+        for cell in getattr(layer, "__closure__", None) or ():
+            try:
+                value = cell.cell_contents
+            except ValueError:
+                continue
+            code = getattr(value, "__code__", None)
+            out.append(_code(code) if isinstance(code, types.CodeType) else repr(value))
+        for patch in getattr(layer, "patchings", None) or ():
+            out.append(repr((getattr(patch, "attribute", None), getattr(patch, "new", None), _cells(
+                getattr(patch, "getter", None)))))
+        if not hasattr(layer, "__wrapped__"):
+            break
+        layer = layer.__wrapped__
+    return out
+
+
 def identity(item):
-    """Hash of the test as collected: code object (without name and docstring), defaults, params, markers."""
-    function = getattr(getattr(item, "obj", None), "__func__", getattr(item, "obj", None))
+    """Hash of the test as collected, unwrapped (functools.wraps, mock.patch): code object (without name and
+    docstring), closure cells, patchings, defaults, params, markers."""
+    obj = getattr(item, "obj", None)
+    function = _unwrapped(obj)
     code = getattr(function, "__code__", None)
     if code is None:
         return None
@@ -99,28 +153,30 @@ def identity(item):
     skip = 1 if doc is not None and code.co_consts and code.co_consts[0] == doc else 0
     callspec = getattr(item, "callspec", None)
     marks = sorted((m.name, repr(m.args), repr(sorted(m.kwargs.items()))) for m in item.iter_markers())
-    text = "\n".join([_code(code, skip), repr(function.__defaults__), repr(function.__kwdefaults__),
-                      repr(sorted((callspec.params if callspec else {}).items())), repr(marks)])
+    text = "\n".join([_code(code, skip), repr(_cells(obj)), repr(function.__defaults__),
+                      repr(function.__kwdefaults__), repr(sorted((callspec.params if callspec else {}).items())),
+                      repr(marks)])
     return hashlib.sha256(ADDRESS.sub("0x", text).encode("utf-8")).hexdigest()[:16]
 
 
 def _file_digests(scenario):
-    """For each scenario test file: a digest of its source outside the collected scenario test functions."""
-    ranges = {}
-    for function in scenario:
-        try:
-            lines, start = inspect.getsourcelines(function)
-            path = inspect.getsourcefile(function)
-        except (OSError, TypeError):
-            continue
-        ranges.setdefault(path, set()).update(range(start, start + len(lines)))
-    for path, skip in ranges.items():
+    """For each file that holds collected scenario tests: a digest of its AST without positions (comments and
+    blank lines do not count), leaving out the definitions of those tests."""
+    names = {}
+    for path, name in scenario:
+        names.setdefault(path, set()).add(name)
+    for path, skip in names.items():
         rel = _project(path)
-        if rel is None:
+        try:
+            with open(path, encoding="utf-8") as handle:
+                tree = ast.parse(handle.read())
+        except (OSError, SyntaxError, ValueError):
             continue
-        with open(path, encoding="utf-8", errors="replace") as handle:
-            kept = [line for number, line in enumerate(handle, 1) if number not in skip]
-        REPORT["files"][rel] = hashlib.sha256("".join(kept).encode("utf-8")).hexdigest()[:16]
+        for node in [tree] + [n for n in tree.body if isinstance(n, ast.ClassDef)]:
+            node.body = [n for n in node.body if not (isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                                                      and n.name in skip)]
+        if rel:
+            REPORT["files"][rel] = hashlib.sha256(ast.dump(tree).encode("utf-8")).hexdigest()[:16]
 
 
 def _code_file(value):
@@ -131,39 +187,75 @@ def _code_file(value):
     return code.co_filename if isinstance(code, types.CodeType) else None
 
 
+def _defs(path):
+    """Names a module file defines with def or class at module level (also inside if/try/with blocks)."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            stack = list(ast.parse(handle.read()).body)
+    except (OSError, SyntaxError, ValueError):
+        return set()
+    found = set()
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            found.add(node.name)
+        elif isinstance(node, (ast.If, ast.Try, ast.With, ast.For, ast.While)):
+            stack += [n for field in ("body", "orelse", "finalbody") for n in getattr(node, field, [])]
+            stack += [n for handler in getattr(node, "handlers", []) for n in handler.body]
+    return found
+
+
+def _defined_in(value, module_name, path, depth=0):
+    """True when ``value`` is a class of the module, or a function whose (unwrapped) code is in ``path``; a
+    decorator object (click, numba and the like) counts when its callback/func is such a function."""
+    if isinstance(value, type):
+        return value.__module__ == module_name
+    code = getattr(_unwrapped(value), "__code__", None)
+    if isinstance(code, types.CodeType):
+        try:
+            return os.path.samefile(code.co_filename, path)
+        except OSError:
+            return False
+    return depth == 0 and not isinstance(value, (types.BuiltinFunctionType, functools.partial)) and any(
+        _defined_in(getattr(value, a), module_name, path, 1) for a in ("callback", "func", "fn", "function")
+        if hasattr(value, a))
+
+
 def _scan(session):
-    """Result-changing code from project files: hook implementations, conftest autouse fixtures, replaced pytest
-    functions and replaced functions of project modules (each reported as kind:name@file)."""
+    """Result-changing code, each reported as kind:name@origin: hook implementations and autouse fixtures not
+    from the real stdlib/site-packages, pytest functions replaced from project files, and names a project
+    module defines that now refer to anything else (another file's function, a builtin, a partial)."""
     found = set(REPORT["hooks"])
     hook = session.config.pluginmanager.hook
     for name in dir(hook):
         caller = getattr(hook, name)
         for impl in getattr(caller, "get_hookimpls", lambda: [])():
-            rel = _project(_code_file(impl.function))
-            if rel:
-                found.add("hook:{}@{}".format(name, rel))
+            origin = _origin(_code_file(impl.function))
+            if origin:
+                found.add("hook:{}@{}".format(name, origin))
     manager = getattr(session, "_fixturemanager", None)
     for names in getattr(manager, "_nodeid_autousenames", {}).values():
         for fixture in names:
             for definition in getattr(manager, "_arg2fixturedefs", {}).get(fixture, ()):
-                rel = _project(_code_file(definition.func))
-                if rel:
-                    found.add("autouse:{}@{}".format(fixture, rel))
+                origin = _origin(_code_file(definition.func))
+                if origin:
+                    found.add("autouse:{}@{}".format(fixture, origin))
     for module_name, module in list(sys.modules.items()):
-        top = module_name.split(".")[0]
-        own = _project(getattr(module, "__file__", None))
-        if top not in ("_pytest", "pytest", "pluggy") and own is None:
-            continue
-        for attr, value in list(vars(module).items()):
-            members = [(attr, value)]
-            if isinstance(value, type) and value.__module__ == module_name:
-                members += [("{}.{}".format(attr, k), v) for k, v in list(vars(value).items())]
-            for label, member in members:
-                rel = _project(_code_file(member))
-                if rel and own is None:
-                    found.add("patched:{}:{}@{}".format(module_name, label, rel))
-                elif rel and own and rel != own:
-                    found.add("replaced:{}:{}@{}".format(module_name, label, rel))
+        path = getattr(module, "__file__", None)
+        own = _project(path)
+        if module_name.split(".")[0] in ("_pytest", "pytest", "pluggy"):
+            for attr, value in list(vars(module).items()):
+                members = [(attr, value)]
+                if isinstance(value, type) and value.__module__ == module_name:
+                    members += [("{}.{}".format(attr, k), v) for k, v in list(vars(value).items())]
+                for label, member in members:
+                    rel = _project(_code_file(member))
+                    if rel:
+                        found.add("patched:{}:{}@{}".format(module_name, label, rel))
+        elif own and own.endswith(".py"):
+            for name in _defs(path):
+                if name in vars(module) and not _defined_in(vars(module)[name], module_name, path):
+                    found.add("replaced:{}:{}@{}".format(module_name, name, own))
     REPORT["hooks"] = sorted(found)
 
 
@@ -175,6 +267,7 @@ def pytest_configure(config):
 
 def pytest_collection_finish(session):
     scenario = []
+    REPORT["path"] = [os.path.realpath(entry or os.getcwd()) for entry in sys.path]
     for item in session.items:
         function = getattr(item, "originalname", None) or item.name.split("[")[0]
         sc = [str(mark.args[0]) for mark in item.iter_markers("sc") if mark.args]
@@ -182,8 +275,9 @@ def pytest_collection_finish(session):
             "nodeid": item.nodeid, "name": item.name, "function": function, "path": str(item.fspath),
             "markers": sorted({mark.name for mark in item.iter_markers()}), "sc": sc, "identity": identity(item)})
         if sc or TOKEN.search(function):
-            scenario.append(getattr(getattr(item, "obj", None), "__func__", getattr(item, "obj", None)))
-    _file_digests([f for f in scenario if f is not None])
+            scenario.append((str(item.fspath), getattr(_unwrapped(getattr(item, "obj", None)), "__name__", "")))
+            scenario.append((str(item.fspath), function))
+    _file_digests(scenario)
     _scan(session)
 
 
@@ -230,9 +324,11 @@ def pytest_runtest_makereport(item, call):
 
 def pytest_sessionfinish(session):
     _scan(session)
+    REPORT["path"] = [os.path.realpath(entry or os.getcwd()) for entry in sys.path]
     REPORT["env"] = {"python": os.path.realpath(sys.executable), "version": platform.python_version(),
                      "pytest": pytest.__version__,
                      "plugins": sorted(str(name) for name, _p in session.config.pluginmanager.list_name_plugin())}
+    REPORT["real"] = REAL
     REPORT["modules"] = {name: getattr(module, "__file__", None) for name, module in list(sys.modules.items())
                          if getattr(module, "__file__", None)}
     target = os.environ.get("ORDEXA_REPORT")

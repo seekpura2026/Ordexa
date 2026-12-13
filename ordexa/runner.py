@@ -134,27 +134,51 @@ def has_pytest(python):
     return done.returncode == 0
 
 
-def module_in_scope(module, scope):
-    """True when a missing module maps to a path inside the write scope (or is a package of one)."""
-    rel = module.replace(".", "/")
-    for base in ("", "src/"):
-        for candidate in (base + rel + ".py", base + rel + "/__init__.py"):
-            if in_scope(candidate, scope):
-                return True
-        if any(entry.startswith(base + rel + "/") for entry in scope):
-            return True
-    return False
+class Scope:
+    """Write-scope paths and the import roots that map module names to files (D-05): the run's ``sys.path``
+    entries inside the run root, then '' and 'src/'. ``src/``, ``lib/`` and root layouts work alike."""
+
+    def __init__(self, paths, roots=()):
+        self.paths = list(paths)
+        self.roots = list(dict.fromkeys(list(roots) + ["", "src/"]))
+
+    def candidates(self, module):
+        rel = module.replace(".", "/")
+        return [base + rel + end for base in self.roots for end in (".py", "/__init__.py")]
+
+    def missing(self, module):
+        """A missing module is in scope when its file would fall inside a write scope (or it is a package of one)."""
+        rel = module.replace(".", "/") + "/"
+        return any(in_scope(c, self.paths) for c in self.candidates(module)) or any(
+            entry.startswith(base + rel) for base in self.roots for entry in self.paths)
+
+    def files(self, module, folder):
+        """The write-scope files a loaded module must come from, as they exist in the checkout ``folder``."""
+        return [c for c in self.candidates(module) if in_scope(c, self.paths) and os.path.isfile(
+            os.path.join(folder, *c.split("/")))]
+
+
+def import_roots(report, root):
+    """The report's ``sys.path`` entries inside ``root``, relative with a trailing slash ('' for the root)."""
+    base, found = os.path.realpath(str(root)), []
+    for entry in report.get("path") or []:
+        rel = os.path.relpath(entry, base)
+        if rel == ".":
+            found.append("")
+        elif rel != ".." and not rel.startswith(".." + os.sep) and not os.path.isabs(rel):
+            found.append(rel.replace(os.sep, "/") + "/")
+    return found
 
 
 def project_frames(run_root, classifier):
-    """A function: absolute frame path -> file class, or None for frames outside the project (stdlib, site-packages)."""
+    """A function: absolute frame path -> file class, or None for frames outside the checkout."""
     base = os.path.realpath(str(run_root))
 
     def frame_class(path):
         if not os.path.isabs(path):
             return None
         full = os.path.realpath(path)
-        if not full.startswith(base + os.sep) or "site-packages" in full or "dist-packages" in full:
+        if not full.startswith(base + os.sep):
             return None
         return classifier.of(os.path.relpath(full, base).replace(os.sep, "/"))
     return frame_class
@@ -178,7 +202,7 @@ def classify(exc, scope, frame_class=None):
     if kind == "NotImplementedError":
         return "NOT_IMPLEMENTED"
     if kind in ("ImportError", "ModuleNotFoundError", "AttributeError") and exc.get("module"):
-        if module_in_scope(exc["module"], scope):
+        if scope.missing(exc["module"]):
             return "NOT_IMPLEMENTED"
         return "MISSING_DEPENDENCY" if kind != "AttributeError" else "ERROR"
     return "ERROR"
@@ -193,13 +217,14 @@ def tokens_of(name, sc_marks):
     return found
 
 
-def collect(run, root, scope, frame_class=None):
+def collect(run, root, paths, frame_class=None):
     """Collect the project's tests, one item per test function (parametrized cases are one test, F16).
 
-    Returns (items, report): items carry tokens, all node IDs, a combined identity and any collection error; the
-    report carries the file digests and the result-changing code the plugin found.
+    Returns (items, report, scope): items carry tokens, all node IDs, a combined identity and any collection error;
+    the report carries the file digests and the result-changing code the plugin found; the scope maps modules.
     """
     report, _argv = run.pytest(root, ["--collect-only"])
+    scope = Scope(paths, import_roots(report, root))
     functions = {}
     for item in report["items"]:
         base = item["nodeid"].split("[")[0]
@@ -219,7 +244,7 @@ def collect(run, root, scope, frame_class=None):
         for name, marks, scs, _check in static_tests(root, rel):
             items.append({"nodeid": "{}::{}".format(rel, name), "nodeids": [], "tokens": tokens_of(name, scs),
                           "skip": bool(SKIP_MARKS & marks), "error": failure, "identity": None})
-    return items, report
+    return items, report, scope
 
 
 def inventory(items, expected, known):
@@ -263,7 +288,7 @@ def execute(run, root, by_token, repeats):
             continue
         report, argv = run.pytest(root, [n for t in chosen for n in runnable[t]["nodeids"]])
         argvs.append(argv)
-        meta["env"] = report.get("env")
+        meta["env"], meta["real"] = report.get("env"), report.get("real")
         meta["modules"].update(report.get("modules") or {})
         meta["hooks"].update(report.get("hooks") or [])
         for token in chosen:
