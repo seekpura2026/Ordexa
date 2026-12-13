@@ -42,7 +42,8 @@ WORDS = {
         "all": "全部需求", "module": "模块 {} 的全部需求",
         "card_note": "进度与状态见 `ordexa next`（卡片不显示进度）。",
         "card_BLOCKED": "阻塞（来自台账）", "card_WAITING": "等待（依赖被阻塞）", "default_mark": "（默认）",
-        "order": "顺序", "depends": "依赖", "risk": "风险", "risk_from": "（来自 {}）", "risk_begin": "（开工时）",
+        "order": "顺序", "depends": "依赖", "risk": "风险", "risk_from": "（来自 {}）",
+        "risk_begin": "（开工时）", "risk_begin_of": "（{} 开工时）",
         "answered": "（已由 {} 回答）", "if_open": "（未完成时）", "wait_done": "（依赖已 DONE 时不算等待）",
         "if_done": "；已 DONE 的任务：依据变了只是标记，行为要变就撤回旧场景、写新场景和新任务",
         "write_scope": "写范围",
@@ -107,7 +108,7 @@ WORDS = {
         "answered": " (answered by {})", "if_open": "(while not DONE) ",
         "wait_done": " (a DONE dependency is no wait)", "if_done": "; a DONE task: a changed basis is only a mark; "
         "for new behaviour withdraw the old scenarios, then write new scenarios and a new task",
-        "risk_begin": " (at begin)",
+        "risk_begin": " (at begin)", "risk_begin_of": " (at {}'s begin)",
         "write_scope": "Write scope",
         "test_support": "Test support", "constrained": "Constrained by", "none": "none", "scenarios": "Scenarios",
         "sc_head": "| ID | Token | Requirement | Title | Negative | Layer | Env | Repeat |", "yes": "yes", "no": "no",

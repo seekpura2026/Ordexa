@@ -75,17 +75,21 @@ def corrected(ledger):
 
 
 def holds(ledger):
-    """Task ID (or "*" for the project) -> the process decision that holds it (D-07, S2-U8). A hold follows the
-    requirements: a task that is not DONE and holds live scenarios of a requirement a held task holds is held by the
-    same decision (v4.5)."""
+    """Task ID (or "*" for the project) -> the process decision that holds it, directly (D-07, S2-U8 v4.6)."""
     void = corrected(ledger)
-    found = {d.get("task") or ALL: d for d in ledger.of("decision") if d.get("hold") and d["id"] not in void}
-    for ident, decision in [(k, v) for k, v in found.items() if ledger.get("task", k)]:
-        reqs = ledger.live_requirements(ledger.get("task", ident))
-        found.update({t["id"]: dict(decision, task=t["id"]) for t in ledger.of("task") if t["id"] not in found
-                      and t["id"] not in (ledger.done or ()) and ledger.live_requirements(t) & reqs})
-    return found
+    return {d.get("task") or ALL: d for d in ledger.of("decision") if d.get("hold") and d["id"] not in void}
 
+
+LABELED = re.compile(r"^(?:MUST|SHOULD|COULD)?\s*(?:[A-Z]+\d+[\w.-]*)?\s*[：:]\s*")
+
+
+def work_of(req):
+    """What the tool records of a requirement for "the same work" (D-11 v4.6): its blocks and its statement without
+    the label, whitespace and punctuation."""
+    text = req.get("statement") or ""
+    label = LABELED.match(text)
+    text = text[label.end():] if label and label.group(0).strip(" ：:") else text
+    return {"blocks": req.get("blocks", []), "statement": re.sub(r"[\W_]+", "", text)}
 
 def kind_of(entry):
     """Batch kind of a stored entry: the entity name, or the item type."""
@@ -200,22 +204,30 @@ class Ledger:
         it had at begin (``risk_floor``, source "begin", v4.5); ``risk`` on the task may only raise it (source None)."""
         found = [((self.get("requirement", r) or {}).get("risk", "normal"), r) for r in sorted(self.live_requirements(
             task))] or [("normal", None)]
-        found = max(found + ([(task["risk_floor"], "begin")] if task.get("risk_floor") else []),
+        found = max(found + ([(task["risk_floor"], "begin " + task.get("risk_floor_from", task["id"]))] if task.get(
+            "risk_floor") else []),
                     key=lambda p: RISKS.index(p[0]))
         return (task["risk"], None) if RISKS.index(task.get("risk") or "low") > RISKS.index(found[0]) else found
 
+    def same_work(self, req_id, work):
+        """True when a requirement is the same work as a recorded one ({ID: work_of}): the same ID, or it cites one
+        of its blocks and one statement contains the other (D-11 v4.6)."""
+        mine = work_of(self.by_id.get(req_id) or {})
+        return req_id in work or any(set(mine["blocks"]) & set(w["blocks"]) and mine["statement"] and w["statement"]
+                                     and (mine["statement"] in w["statement"] or w["statement"] in mine["statement"])
+                                     for w in work.values())
+
     def successors(self, gone):
-        """The tasks that took over a withdrawn task (D-11 v4.5): created after its withdrawal, or got after it, a
-        live scenario that it held, of a requirement it held, or of a requirement citing those requirements' blocks."""
+        """The tasks that took over a withdrawn task (D-11 v4.6): created after its withdrawal, or got after it, a
+        live scenario that is the same work as what it held (a scenario it held, or a same-work requirement)."""
         scope = gone.get("withdrawn_scope") or {"requirements": [], "others": {}}
         reqs = set(scope["requirements"]) or {(self.get("scenario", s, withdrawn=True) or {}).get("requirement")
                                               for s in gone.get("scenarios", [])}
-        blocks = set(scope.get("blocks") or [b for r in reqs for b in (self.by_id.get(r) or {}).get("blocks", [])])
+        work = scope.get("work") or {r: work_of(self.by_id.get(r) or {}) for r in reqs}
         held, found = set(scope.get("scenarios") or gone.get("scenarios", [])), []
         for task in self.of("task"):
             live = {s for s in task.get("scenarios", []) if self.get("scenario", s) and (
-                s in held or self.get("scenario", s).get("requirement") in reqs or blocks & set(
-                    (self.get("requirement", self.get("scenario", s).get("requirement")) or {}).get("blocks", [])))}
+                s in held or self.same_work(self.get("scenario", s).get("requirement"), work))}
             if live and (task["id"] not in scope["others"] or live - set(scope["others"][task["id"]])):
                 found.append(task["id"])
         return found
@@ -419,14 +431,40 @@ class _Batch:
                 raise OrdexaError("I02", location, "a withdrawal line sets only withdrawn and withdrawn_reason")
             reqs = sorted(self.ledger.live_requirements(old))
             fields["withdrawn_scope"] = {"scenarios": old.get("scenarios", []), "requirements": reqs, "others": {
-                t["id"]: t.get("scenarios", []) for t in self.ledger.of("task") if t["id"] != ident}, "blocks": sorted(
-                    {b for r in reqs for b in (self.ledger.by_id.get(r) or {}).get("blocks", [])})}
+                t["id"]: t.get("scenarios", []) for t in self.ledger.of("task") if t["id"] != ident}, "work": {
+                    r: work_of(self.ledger.by_id.get(r) or {}) for r in reqs}}
 
     def hold_check(self, rows):
-        """S2-U8 v4.5, on the batch's result (a release in the same batch counts): a held task cannot be withdrawn,
-        lose scenarios or narrow its write scope; gaining scenarios is fine. A project HOLD refuses withdrawals."""
+        """S2-U8 v4.6, on the batch's result (a release in the same batch counts). A new hold records its scope
+        (``held_scope``). A held task cannot be withdrawn, lose scenarios or narrow its write scope, and its scenarios
+        change only by being withdrawn with their requirement; gaining scenarios is fine. No other unfinished task
+        may come to hold a live scenario of the same work, unless it held that requirement when the hold was made.
+        A project HOLD refuses withdrawals."""
         merged = Ledger(self.entries)
         merged.done, held = self.done, holds(merged)
+        created = {i for i, _a in self.created}
+        for d in [d for d in merged.of("decision") if d["id"] in created and d.get("hold") and merged.get(
+                "task", d.get("task"))]:
+            reqs = merged.live_requirements(merged.get("task", d["task"]))
+            d["held_scope"] = {"work": {r: work_of(merged.by_id[r]) for r in sorted(reqs)}, "others": {
+                t["id"]: sorted(merged.live_requirements(t) & reqs) for t in merged.of("task")}}
+        gone = {r["id"] for _l, r in rows if r.get("withdrawn") and r.get("kind") == "requirement"}
+        for ident, hold in [(k, v) for k, v in held.items() if k != ALL and v.get("held_scope")]:
+            scope, task = hold["held_scope"], merged.by_id.get(ident, {})
+            for location, row in [(loc, r) for loc, r in rows if r.get("kind") == "scenario" and not r.get("_new")
+                                  and r["id"] in task.get("scenarios", [])]:
+                if set(row) - {"id", "kind", "withdrawn"} or self.by_id[row["id"]].get("requirement") not in gone:
+                    self.errors.append(Finding("I02", location, "{} is held by {} on HOLD by {} (“{}”): read-only, "
+                                               "except withdrawing it with its requirement".format(
+                                                   row["id"], ident, hold["id"], hold.get("quote"))))
+            for other in [t for t in merged.of("task") if t["id"] not in (ident, *self.done)]:
+                for sid in [s for s in other.get("scenarios", []) if merged.get("scenario", s)]:
+                    req = merged.get("scenario", sid).get("requirement")
+                    if req not in scope["others"].get(other["id"], []) and merged.same_work(req, scope["work"]):
+                        self.errors.append(Finding("I02", self.name, "{} would hold {} ({}), the same work as {} "
+                                                   "holds on HOLD by {} (“{}”): wait for the release, or give the "
+                                                   "scenario to {}".format(other["id"], sid, req, ident, hold["id"],
+                                                                           hold.get("quote"), ident)))
         for location, row in [(loc, r) for loc, r in rows if r.get("kind") == "task" and not r.get("_new")]:
             old, new, hold = self.ledger.by_id.get(row["id"], {}), self.by_id[row["id"]], held.get(ALL) if row.get(
                 "withdrawn") else None
@@ -458,9 +496,11 @@ class _Batch:
         """The tool writes each task's basis at creation and at replan; a task's own changes (its scenarios, its
         constraints) update only those elements. Editing a task whose basis changed needs ``replan`` (I02)."""
         ledger, created = Ledger(self.entries), {ident for ident, _alias in self.created}
-        for task in [t for t in ledger.of("task") if t["id"] in self.begun and t["id"] not in self.done]:
-            if RISKS.index(self.begun[task["id"]] or "low") > RISKS.index(ledger.risk(task)[0]):
-                task["risk_floor"] = self.begun[task["id"]]  # risk only rises after begin (D-11 trigger 1)
+        for task in [t for t in ledger.of("task") if t["id"] not in self.done]:  # risk only rises after begin
+            floors = [(self.begun.get(t["id"]) or "low", t["id"]) for t in [task] + ledger.predecessors(task)]
+            floor, source = max(floors, key=lambda f: RISKS.index(f[0]))  # a successor's from its predecessors (V04)
+            if RISKS.index(floor) > RISKS.index(ledger.risk(task)[0]):
+                task.update({"risk_floor": floor, "risk_floor_from": source})
         closing = {d["id"] for d in ledger.of("decision") if d["id"] in created and d.get("closes") and not any(
             d.get(f) for f in ("overturns", "amends", "on", "corrects"))}
         for task in [t for t in ledger.of("task") if t.get("basis") is not None]:

@@ -166,12 +166,9 @@ class P1f3Tests(StateCase):
         self.hold()
         self.add([{"kind": "scenario", "as": "s", "requirement": "R-0001", "title": "两数相加", "layer": "unit",
                    "given": "a=2, b=3", "when": "add", "then": "5"},
-                  {"kind": "task", "outcome": "加法 2", "scenarios": ["@s"], "write_scope": ["src/calc/add.py"]}])
-        self.rescope()
-        self.assertIn("“先停一下”", self.refused("begin", "T-0003", text="on HOLD"))
-        self.assertIn("先停一下", (self.root / "plan/tasks/T-0003.md").read_text("utf-8"), "the card shows the hold")
-        text = self.walk(("wait",))
-        self.assertIn("on HOLD by D-0001", text)
+                  {"kind": "task", "outcome": "加法 2", "scenarios": ["@s"], "write_scope": ["src/calc/add.py"]}],
+                 expect=1)  # v4.6: the held work is frozen, so the duplicate is refused at add (test_p1f4 V01/N05)
+        self.assertIn("State: HOLD", self.walk(("wait",)))
 
     def test_H2_05_held_task_may_gain_scenarios_and_a_release_in_the_batch_counts(self):
         self.use("TODO")

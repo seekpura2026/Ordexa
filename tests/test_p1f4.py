@@ -114,6 +114,110 @@ class P1f4Tests(StateCase):
             self.commit({"src/calc/add.py": ADD_SRC + "\n\ndef clear():\n    pass\n"}, "fixed")
             self.assertEqual(self.follow(text), "ok", mode)
 
+    # B. One definition of the same work
+
+    def scenario(self, req, title, alias="s", **more):
+        return dict({"kind": "scenario", "as": alias, "requirement": req, "title": title, "layer": "unit",
+                     "given": "a=2, b=3", "when": "add", "then": "5"}, **more)
+
+    def build(self, task, files_red, files_green):
+        """red, green and submit on the task in progress; returns close's output."""
+        self.commit(files_red, "red")
+        self.ordexa("run", "red", expect=0)
+        self.commit(files_green, "green")
+        self.ordexa("run", "green", expect=0)
+        self.ordexa("submit", task, expect=0)
+        return self.ordexa("close", task)[1]
+
+    def test_V04_successor_inherits_the_begin_risk(self):
+        self.use("TODO")
+        self.add([{"id": "R-0001", "risk": "high"}])
+        self.rescope()
+        self.ordexa("begin", "T-0001", expect=0)
+        self.add([{"id": "T-0001", "withdrawn": True, "withdrawn_reason": "redo"},
+                  {"kind": "task", "outcome": "加法", "scenarios": ["SC-0001"], "write_scope": ["src/calc/add.py"]},
+                  {"id": "R-0001", "risk": "normal"}])
+        self.rescope()
+        self.assertIn("风险: high（T-0001 开工时）", (self.root / "plan/tasks/T-0003.md").read_text("utf-8"))
+        self.ordexa("begin", "T-0003", expect=0)
+        self.assertIn("high risk", self.build("T-0003", {"tests/test_add.py": ADD_TEST}, {"src/calc/add.py": ADD_SRC}))
+
+    def test_V06_H3_03_another_requirement_on_the_block_is_no_successor(self):
+        self.use("GREEN_OK")
+        self.ordexa("submit", "T-0001", expect=0)
+        self.approve(verdict="reject")
+        block = self.ledger("requirement")[0]["blocks"][0]
+        self.add([{"id": "T-0001", "withdrawn": True, "withdrawn_reason": "redo"},
+                  {"kind": "task", "outcome": "加法", "scenarios": ["SC-0001"], "write_scope": ["src/calc/add.py"]}])
+        self.ordexa("plan", expect=0)
+        self.commit({}, "redo")
+        self.add([{"kind": "requirement", "as": "r", "priority": "MUST", "blocks": [block],
+                   "statement": "sub(a, b) 返回 a 与 b 的差。"}, self.scenario("@r", "两数相减", then="-1"),
+                  {"kind": "task", "outcome": "减法", "scenarios": ["@s"], "write_scope": ["src/calc/sub.py"]}])
+        self.rescope()
+        self.assertIn("(taken over by T-0003)", self.ordexa("verify")[1], "only the real successor")
+        self.ordexa("begin", "T-0004", expect=0)
+        sub = "def sub(a, b):\n    return a - b\n"
+        test = "from calc.sub import sub\n\n\ndef test_sub__SC_0003():\n    assert sub(2, 3) == -1\n"
+        self.assertIn("DONE", self.build("T-0004", {"tests/test_sub.py": test}, {"src/calc/sub.py": sub}))
+
+    def renamed_downgrade(self, same):
+        self.use("TODO")
+        self.add([{"id": "SC-0001", "env": "sandbox"}])
+        self.rescope()
+        self.ordexa("begin", "T-0001", expect=0)
+        old = self.ledger("requirement")[0]
+        rows = [self.scenario("@r" if same else "R-0001", "两数相加", env="fake"), {"id": "SC-0001", "withdrawn": True},
+                {"id": "T-0001", "scenarios": ["SC-0001", "@s"], "replan": "renamed"}]
+        if same:
+            rows = [{"kind": "requirement", "as": "r", "priority": "MUST", "blocks": old["blocks"],
+                     "statement": old["statement"]}, {"id": "R-0001", "withdrawn": True}] + rows
+        self.add(rows)
+        self.rescope()
+        test = ADD_TEST.replace("SC_0001", "SC_0003")
+        return self.build("T-0001", {"tests/test_add.py": test}, {"src/calc/add.py": ADD_SRC})
+
+    def test_V05_downgrade_under_a_renamed_requirement(self):
+        for same in (True, False):
+            self.assertIn("downgrade: SC-0003 env sandbox -> fake (from SC-0001)", self.renamed_downgrade(same), same)
+
+    def hold(self, task="T-0001", quote="先停一下"):
+        self.add([{"kind": "decision", "class": "process", "task": task, "hold": True, "channel": "chat",
+                   "text": "pause", "quote": quote}])
+
+    def test_V01_N05_the_held_work_is_frozen(self):
+        old = None
+        for mode in ("retarget", "split", "duplicate", "readd"):
+            self.use("TODO")
+            old = self.ledger("requirement")[0]
+            self.hold()
+            new = {"kind": "task", "outcome": "加法 2", "scenarios": ["@s"], "write_scope": ["src/calc/add.py"]}
+            rows = {"retarget": [{"id": "SC-0001", "requirement": "R-0002"}, self.scenario("R-0001", "两数相加"), new],
+                    "split": [{"kind": "requirement", "as": "r", "priority": "MUST", "blocks": old["blocks"],
+                               "statement": old["statement"]}, self.scenario("@r", "两数相加"), new],
+                    "duplicate": [self.scenario("R-0001", "两数相加"), new],
+                    "readd": [{"id": "SC-0001", "withdrawn": True}, self.scenario("R-0001", "两数相加"), new]}[mode]
+            out = self.add(rows, expect=1)[1]
+            self.assertIn("the same work as T-0001 holds on HOLD by D-0001 (“先停一下”): wait for the release, or "
+                          "give the scenario to T-0001", out, mode)
+            if mode in ("retarget", "readd"):
+                self.assertIn("SC-0001 is held by T-0001 on HOLD by D-0001", out, mode)
+            self.assertIn(self.follow(out), ("ok", "wait"), mode)
+
+    def test_V02_H3_02_a_task_that_already_shared_the_requirement_goes_on(self):
+        self.use("TODO")
+        self.add([self.scenario("R-0001", "零加零", given="a=0, b=0", then="0"),
+                  {"kind": "task", "outcome": "零", "scenarios": ["@s"], "write_scope": ["src/calc/zero.py"]}])
+        self.rescope()
+        self.hold()
+        self.add([self.scenario("R-0001", "零加一", given="a=0, b=1", then="1"),
+                  {"id": "T-0003", "scenarios": ["SC-0003", "@s"]}])
+        self.rescope()
+        self.assertNotIn("D-0001", (self.root / "plan/tasks/T-0003.md").read_text("utf-8"), "no spreading")
+        text = self.ordexa("next")[1]
+        self.assertIn("Begin T-0003", text)
+        self.assertEqual(self.follow(text), "ok")
+
 
 if __name__ == "__main__":
     unittest.main()

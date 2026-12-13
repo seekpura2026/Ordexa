@@ -13,6 +13,7 @@ import shlex
 
 from ordexa import evidence
 from ordexa.classes import TEST_SIDE, Classifier
+from ordexa.ledger import work_of
 
 STATE_OF = {"begin": "ACTIVE", "red": "RED_OK", "green": "GREEN_OK", "refactor": "REFACTOR_OK",
             "l1": "L1_OK", "close": "DONE"}
@@ -105,23 +106,26 @@ def begin_scenarios(ctx, commit, entity="scenario"):
 
 
 def downgrades(ctx, task, hist):
-    """Env or layer downgraded, or repeat lowered, after begin (D-11 trigger 5 v4.5). The earliest begin baseline of a
+    """Env or layer downgraded, or repeat lowered, after begin (D-11 trigger 5 v4.6). The earliest begin baseline of a
     scenario ID wins (a predecessor's, N09). A scenario added after begin is compared only with the scenarios it
-    replaces: those of the same requirement, the task's own or its predecessors', retired since begin (F11, N11)."""
+    replaces: the task's own or its predecessors', retired since begin, of the same work (F11, N11, V05)."""
     if not hist.begin:
         return []
     runs = evidence.read_runs(ctx.root)
     olds_held = set(begin_scenarios(ctx, hist.begin["commit"], "task").get(task["id"], {}).get("scenarios", []))
     commits = [r["commit"] for p in ctx.ledger.predecessors(task) for r in runs.get(p["id"], [])[:1]]
     olds_held |= {s for p in ctx.ledger.predecessors(task) for s in p.get("scenarios", [])}
-    before, found = {}, []
+    before, reqs, found = {}, {}, []
     for commit in commits + [hist.begin["commit"]]:
         for sid, entry in begin_scenarios(ctx, commit).items():
             before.setdefault(sid, entry)
+        for rid, entry in begin_scenarios(ctx, commit, "requirement").items():
+            reqs.setdefault(rid, work_of(entry))
     for sid in task.get("scenarios", []):
         new = ctx.ledger.get("scenario", sid) or {}
-        olds = [before[sid]] if sid in before else [o for o in before.values() if o.get("requirement") == new.get(
-            "requirement") and o.get("id") in olds_held and not ctx.ledger.get("scenario", o.get("id"))]
+        olds = [before[sid]] if sid in before else [o for o in before.values() if o.get("id") in olds_held and not (
+            ctx.ledger.get("scenario", o.get("id"))) and ctx.ledger.same_work(new.get("requirement"), {o.get(
+                "requirement"): reqs.get(o.get("requirement")) or work_of({})})]
         for old in olds:
             source = "" if old.get("id") == sid else " (from {})".format(old.get("id"))
             for field, order in RANK.items():
@@ -341,7 +345,8 @@ def triggers(ctx, task, hist, hists=None):
     """Review triggers (D-11 items 1-10): sorted list of 'kind: detail'."""
     hists = hists or all_histories(ctx)
     found = []
-    if "high" in (ctx.ledger.risk(task)[0], (hist.begin or {}).get("risk")):  # risk only rises after begin
+    begun = [(hists[t["id"]].begin or {}).get("risk") for t in ctx.ledger.predecessors(task) if t["id"] in hists]
+    if "high" in [ctx.ledger.risk(task)[0], (hist.begin or {}).get("risk")] + begun:  # risk only rises after begin
         found.append("high risk: task risk is high")
     for record in hist.on:
         if record["phase"] == "red" and record.get("ok"):

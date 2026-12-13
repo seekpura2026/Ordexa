@@ -259,10 +259,12 @@ def render_card(ctx, task, position, total, statuses):
     if state != "TODO":  # cards read the ledger only: a DONE task's lines are worded conditionally (H2-01, HF-07)
         reason = w["if_open"] + reason + w["if_done"] if state == "BLOCKED" and ledger.stale(task) else reason
         out.append("- {}: {}{}".format(w["card_" + state], reason, w["wait_done"] if state == "WAITING" else ""))
+    risk, source = ledger.risk(task)
+    source = (w["risk_begin"] if source == "begin " + task["id"] else w["risk_begin_of"].format(source[6:])) if (
+        source or "").startswith("begin ") else w["risk_from"].format(source) if source else ""
     out += ["- {}: {} / {}".format(w["order"], position, total),
            "- {}: {}".format(w["depends"], ", ".join(task.get("depends_on", [])) or w["none"]),
-           "- {}: {}{}".format(w["risk"], ledger.risk(task)[0], w["risk_begin"] if ledger.risk(task)[1] == "begin"
-                               else w["risk_from"].format(ledger.risk(task)[1]) if ledger.risk(task)[1] else ""),
+           "- {}: {}{}".format(w["risk"], risk, source),
            "- {}: {}".format(w["write_scope"], ", ".join("`{}`".format(p) for p in task["write_scope"])),
            "- {}: {}".format(w["test_support"],
                              ", ".join("`{}`".format(p) for p in task.get("test_support", [])) or w["none"])]
