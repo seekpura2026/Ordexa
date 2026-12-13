@@ -30,11 +30,13 @@ why; O05 requirements citing changed blocks; O06 tasks WAITING on a blocked depe
 rewritten statements. The last lines summarise "N blocked, M waiting on blocked".
 O09 (in `verify`, `next` and the review package): mandatory observations of a BUILDING task, each
 with a key for `review task --dispose <key>=<disposition>`:
-`hook:<hook>@<origin>` and `autouse:<fixture>@<origin>` (from a project file, a file outside the
-project, or code without a file such as `<string>`; the real stdlib and site-packages do not count),
+`hook:<hook>@<origin>` (from a project file, a file outside the project, or code without a file such
+as `<string>`; the real stdlib and site-packages do not count), `autouse:<fixture>@<origin>` (from a
+conftest or a plugin module; autouse fixtures in test modules and classes count like `setUp`),
 `patched:<module>:<name>@<file>` (a pytest function replaced from a project file),
-`replaced:<module>:<name>@<file>` (a name a write-scope module defines now refers to something else:
-another file's function, a builtin, a partial),
+`replaced:<module>:<name>@<file>` (a function or class a write-scope module defines now refers to
+something else: another file's function, a builtin, a partial; the module's own decorators,
+reassignments and imports do not count),
 `missing-test-function:<token>` and `two-tokens:<test>`. Hooks are found at run time and
 compared with the last passing close; hooks that cannot change results (`pytest_addoption`,
 `pytest_configure`, `pytest_report_header`, `pytest_terminal_summary`, `pytest_unconfigure`) are

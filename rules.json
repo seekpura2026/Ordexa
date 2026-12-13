@@ -177,7 +177,7 @@
    "title": "RED interval contains src changes",
    "check": "From the commit of the last written run (refused runs never count) to HEAD there are no counted src changes.",
    "fix": "If src has simply not been run yet: run green. If src and test-side changes are mixed: park the test side (git restore + commit), run green, git revert the park commit, run red.",
-   "help": "The error lists the exact commands that work now. Files that do not count (tool files, registered sources, docs) are ignored.",
+   "help": "The error lists the exact commands that work now. Files that do not count (tool files, registered sources) are ignored.",
    "negative_example": "GREEN 之后在同一个提交里改了 src 和测试，再 run red",
    "positive_example": "上一次运行之后只改了测试侧",
    "tests": [
@@ -370,7 +370,7 @@
    "status": "active",
    "title": "Close below the profile's level or review",
    "check": "DELIVERY: the task is at L1, and a task with any review trigger has a counting approval: by fresh-session, --commit differing from the L1 commit only in files that do not count, answering the last non-self rejection, and disposing every mandatory observation.",
-   "fix": "Submit to get L1; then ordexa next writes the review package and prints the review command.",
+   "fix": "Before L1: ordexa submit first. At L1_OK: run ordexa next to write the review package, then have a fresh session review it and record its words with the printed command.",
    "help": "Triggers: high risk, test change, counterexample, mandatory observations, downgrade, flaky, cross-task fix, non-self rejection, runs off HEAD's history. Self reviews never count.",
    "negative_example": "有改测的任务没有算数的批准就 close",
    "positive_example": "全新会话按评审包批准，--commit 指向 L1 提交",
@@ -470,7 +470,7 @@
    "status": "active",
    "title": "GREEN/REFACTOR tests did not pass",
    "check": "GREEN/REFACTOR tests did not pass",
-   "fix": "Fix the code inside the write scope, commit, run again."
+   "fix": "Fix the code inside the write scope, commit, run again. If the test itself is wrong: change the test, commit, run red (needs a review)."
   },
   {
    "id": "D01",

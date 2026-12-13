@@ -46,8 +46,8 @@ them for tasks begun later).
 | class | default patterns | may change in |
 |---|---|---|
 | config | `conftest.py`, `pytest.ini`, `pyproject.toml`, `setup.cfg`, `tox.ini`, `requirements*.txt`, lock files, `.gitignore`, `.gitattributes` | RED |
-| test | `tests/**/test_*.py`, `**/*_test.py` | RED |
-| test-support | other files under `tests/`, `fixtures/**`, `testdata/**`, `test_data/**` | RED |
+| test | `**/test_*.py`, `**/*_test.py` (also in packages) | RED |
+| test-support | other files under any `tests/`, `fixtures/**`, `testdata/**`, `test_data/**` | RED |
 | src | any task's write scope | GREEN / REFACTOR, own write scope only |
 | src | everything else | GREEN / REFACTOR, inside `write_scope` only |
 

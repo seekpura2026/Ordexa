@@ -34,8 +34,8 @@ per fingerprint, and submit refuses when the fingerprint differs from the run it
 1. HEAD must equal the last GREEN/REFACTOR commit up to files that do not count. **HEAD**'s raw blobs
    (`git ls-tree -r`, `git cat-file --batch`, with file modes) are written into a fresh temporary
    folder: `.gitattributes` eol, export rules and filters do not apply.
-2. Every file is hashed as a git blob and compared with the tree; a missing, extra or different file
-   (names that differ only in case on this file system) is E11.
+2. A path that cannot be written as in the tree (a submodule, a symlink leaving the repository, names
+   that differ only in case on this file system) is E11 with a hint.
 3. The task's tests are rerun there (same interpreter, plugin and repeats) and compared per token
    with the GREEN/REFACTOR run; any difference is E11, and so is a write-scope module imported from
    outside the checkout (for example through an editable install or an absolute pythonpath).

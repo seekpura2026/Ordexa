@@ -77,7 +77,7 @@ EN = {
             "If src has simply not been run yet: run green. If src and test-side changes are mixed: park the "
             "test side (git restore + commit), run green, git revert the park commit, run red.",
             "The error lists the exact commands that work now. Files that do not count (tool files, registered "
-            "sources, docs) are ignored."),
+            "sources) are ignored."),
     "E09": ("RED does not prove the tests can fail",
             "Every required test (new, or changed since the last ok RED) fails on HEAD with an accepted class "
             "(new: ASSERTION or NOT_IMPLEMENTED; changed: ASSERTION only) or is beaten by a qualifying counterexample; "
@@ -127,7 +127,8 @@ EN = {
             "DELIVERY: the task is at L1, and a task with any review trigger has a counting approval: by "
             "fresh-session, --commit differing from the L1 commit only in files that do not count, answering the "
             "last non-self rejection, and disposing every mandatory observation.",
-            "Submit to get L1; then ordexa next writes the review package and prints the review command.",
+            "Before L1: ordexa submit first. At L1_OK: run ordexa next to write the review package, then have a "
+            "fresh session review it and record its words with the printed command.",
             "Triggers: high risk, test change, counterexample, mandatory observations, downgrade, flaky, cross-task "
             "fix, non-self rejection, runs off HEAD's history. Self reviews never count."),
 }
@@ -139,7 +140,8 @@ OTHER = {
     "P01": ("input", "Path rejected", "Use a path inside the project that is not a symlink."),
     "S01": ("state", "Command not available in this state", "Run `ordexa next` and follow it."),
     "S02": ("state", "Project lock held", "Wait for the other command; if none runs, delete .ordexa/lock."),
-    "S03": ("state", "GREEN/REFACTOR tests did not pass", "Fix the code inside the write scope, commit, run again."),
+    "S03": ("state", "GREEN/REFACTOR tests did not pass", "Fix the code inside the write scope, commit, run "
+            "again. If the test itself is wrong: change the test, commit, run red (needs a review)."),
     "D01": ("state", "Runner canary failed or not yet recorded",
             "Run ordexa doctor. If an interpreter with pytest exists, point config python at it (ordexa init "
             "--python <path>); if installing is allowed, create .venv with pytest; otherwise ask the owner."),

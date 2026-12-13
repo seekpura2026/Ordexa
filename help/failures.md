@@ -26,7 +26,8 @@ A missing module `calc.add` maps to `calc/add.py`, `calc/add/__init__.py`, `src/
 
 S03 lists the tests that did not pass and how many of their repeats passed. Fix the code inside
 the write scope, commit, and run green again; if the code needs a new module outside the write
-scope, widen the scope (`ordexa help scope`). Changing tests now is E10: tests change only in RED.
+scope, widen the scope (`ordexa help scope`). If the test itself is wrong: change the test, commit,
+run red (needs a review); tests change only in RED (E10).
 
 ## Runner problems
 

@@ -24,8 +24,8 @@ checks, for every token of the task:
 - it actually executed.
 
 Only the task's tests are run, by node ID. A test with a token that is not in the ledger is an
-observation (O07): it is reported and not run. Parametrised tests count once per parameter, so
-give a parametrised scenario test one token only if it has one case.
+observation (O07): it is reported and not run. A parametrized test is one test, however many cases
+it has: give it one token.
 
 A test file that fails to import (for example the module under test does not exist yet) is read
 with Python's `ast` module, so its tokens are still found; see `ordexa help failures`.
