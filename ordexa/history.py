@@ -98,14 +98,9 @@ def all_histories(ctx):
 def begin_scenarios(ctx, commit):
     """Scenario entries as they were in the ledger of a commit (the baseline for downgrades)."""
     out = evidence.text(ctx.root, ["ls-tree", "-r", "--name-only", commit, ".ordexa/ledger/"]) or ""
-    found = {}
-    for path in out.splitlines():
-        if path.endswith("/scenario.jsonl"):
-            for line in (evidence.text(ctx.root, ["show", "{}:{}".format(commit, path)]) or "").splitlines():
-                if line.strip():
-                    entry = json.loads(line)
-                    found[entry.get("id")] = entry
-    return found
+    rows = [json.loads(line) for path in out.splitlines() if path.endswith("/scenario.jsonl") for line in (
+        evidence.text(ctx.root, ["show", "{}:{}".format(commit, path)]) or "").splitlines() if line.strip()]
+    return {entry.get("id"): entry for entry in rows}
 
 
 def downgrades(ctx, task, hist):
@@ -136,20 +131,14 @@ def open_rejection(ctx, ident):
     approval, F15)."""
     reviews = task_reviews(ctx, ident)
     rejections = [r for r in reviews if r.get("verdict") == "reject" and r.get("by") != "self"]
-    if not rejections:
-        return None
-    later = reviews[reviews.index(rejections[-1]) + 1:]
-    answered = any(r.get("verdict") == "approve" and r.get("by") == "fresh-session"
-                   and r.get("answers") == rejections[-1]["id"] for r in later)
-    return None if answered else rejections[-1]
+    answered = rejections and any(r.get("verdict") == "approve" and r.get("by") == "fresh-session" and r.get(
+        "answers") == rejections[-1]["id"] for r in reviews[reviews.index(rejections[-1]) + 1:])
+    return None if not rejections or answered else rejections[-1]
 
 
 def observations(hist):
     """Mandatory observations recorded on runs: {key: text}."""
-    found = {}
-    for record in hist.on:
-        found.update(record.get("observations") or {})
-    return found
+    return {k: v for record in hist.on for k, v in (record.get("observations") or {}).items()}
 
 
 def last_close(hists):

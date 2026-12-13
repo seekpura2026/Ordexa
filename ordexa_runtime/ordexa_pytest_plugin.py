@@ -10,6 +10,7 @@ Ordexa reads this report; it never parses pytest's human output. Python 3.9+, st
 import ast
 import functools
 import hashlib
+import importlib.machinery
 import importlib.util
 import inspect
 import json
@@ -187,6 +188,36 @@ def _code_file(value):
     return code.co_filename if isinstance(code, types.CodeType) else None
 
 
+SNAP = {}
+
+
+class _Snapshot:
+    """Import hook installed when the plugin loads (before any conftest): after a source module's body has run, keep
+    its top-level bindings, so a later replacement is told apart from the module's own decorators and imports."""
+
+    def find_spec(self, name, path=None, target=None):
+        for finder in sys.meta_path:
+            spec = finder.find_spec(name, path, target) if finder is not self and hasattr(finder, "find_spec") \
+                else None
+            if spec is not None:
+                break
+        else:
+            return None
+        loader = spec.loader
+        if isinstance(loader, importlib.machinery.SourceFileLoader) and spec.origin and not any(
+                _under(os.path.realpath(spec.origin), real) for real in REAL):
+            run = loader.exec_module
+
+            def exec_module(module, run=run):
+                run(module)
+                SNAP[module.__name__] = dict(vars(module))
+            loader.exec_module = exec_module
+        return spec
+
+
+sys.meta_path.insert(0, _Snapshot())
+
+
 def _defs(path):
     """Names a module file defines with an undecorated def or class at module level (also inside if/try/with
     blocks) and binds nowhere else: decorators, reassignments and imports are the module's own import-time
@@ -239,15 +270,11 @@ def _scan(session):
             if origin:
                 found.add("hook:{}@{}".format(name, origin))
     manager = getattr(session, "_fixturemanager", None)
-    plugins = {os.path.realpath(p.__file__) for p in session.config.pluginmanager.get_plugins()
-               if isinstance(getattr(p, "__file__", None), str)}
     for names in getattr(manager, "_nodeid_autousenames", {}).values():
         for fixture in names:
             for definition in getattr(manager, "_arg2fixturedefs", {}).get(fixture, ()):
-                path = _code_file(definition.func)
-                origin = _origin(path) if path and (not os.path.isabs(path) or os.path.realpath(path) in plugins) \
-                    else None
-                if origin:
+                origin = _origin(_code_file(definition.func))
+                if origin and ".py" not in (getattr(definition, "baseid", "") or ""):
                     found.add("autouse:{}@{}".format(fixture, origin))
     for module_name, module in list(sys.modules.items()):
         path = getattr(module, "__file__", None)
@@ -262,7 +289,10 @@ def _scan(session):
                     if rel:
                         found.add("patched:{}:{}@{}".format(module_name, label, rel))
         elif own and own.endswith(".py"):
-            for name in _defs(path):
+            snap = SNAP.get(module_name)
+            names = [n for n, v in vars(module).items() if n in snap and v is not snap[n] and callable(v)] \
+                if snap else _defs(path)
+            for name in names:
                 if name in vars(module) and not _defined_in(vars(module)[name], module_name, path):
                     found.add("replaced:{}:{}@{}".format(module_name, name, own))
     REPORT["hooks"] = sorted(found)

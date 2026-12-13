@@ -17,6 +17,7 @@ from ordexa.classes import DEFAULT_CLASSES, TEST_SIDE, in_scope
 from ordexa.errors import Finding, OrdexaError
 from ordexa.history import IN_PROGRESS, all_histories, approval, last_close, lost, observations, triggers
 
+looks_like_test = runner.looks_like_test
 RECORD_ONLY = ("pytest_addoption", "pytest_configure", "pytest_report_header", "pytest_terminal_summary",
                "pytest_unconfigure")
 
@@ -110,10 +111,7 @@ def active(ctx, hists):
 
 def begin(ctx, ident):
     """``begin <T>``: S1 row A. Records the base commit, the file classes, the branch and the environment."""
-    task = ctx.ledger.get("task", ident)
-    if task is None:
-        refuse("E01", ident, "no task " + ident, hint=["ordexa add --list task"])
-    hists = all_histories(ctx)
+    task, hists, _hist = _task(ctx, ident)
     busy = [t for t, h in hists.items() if h.state in IN_PROGRESS]
     if busy:
         refuse("S01", busy[0], "{} is in progress; one task at a time".format(busy[0]), hint=["ordexa next"])
@@ -158,8 +156,7 @@ def interval_rules(ctx, task, hist, classifier, phase, head):
             return
         tests = [p for p in changed if classifier.of(p) in TEST_SIDE]
         looks = [Finding("E08", p, "a test file the classes recorded at begin count as src; move it under tests/ "
-                         "(ordexa init --classes applies to tasks begun later)") for p in srcs
-                 if re.match(r"(test_.*|.*_test)\.py$", p.rpartition("/")[2])]
+                         "(ordexa init --classes applies to tasks begun later)") for p in srcs if looks_like_test(p)]
         if looks:
             _fail(looks, hint=["ordexa next"])
         if last_red:
@@ -186,9 +183,10 @@ def interval_rules(ctx, task, hist, classifier, phase, head):
     findings += [Finding("E10", p, "src outside the write scope {}; revert it, or widen the write scope (add, then "
                          "plan)".format(", ".join(task["write_scope"]))) for p in outside]
     srcs = [p for p in changed if p not in bad]
+    since_last = classifier.counted(evidence.changed_files(ctx.root, hist.last()["commit"], head))
     if outside:
         hint = [restore(base, outside), "git commit -m 'revert out-of-scope changes'", "ordexa run " + phase]
-    elif srcs:
+    elif srcs and not all(classifier.of(p) in TEST_SIDE for p in since_last):
         hint = _park_hint(base, tests, "green", "red")
     else:
         hint = ["ordexa run red"]
@@ -381,9 +379,11 @@ def _red_judgement(ctx, run, task, hist, classifier, result, against, unproven, 
         outcome = results.get(token, {})
         why = "passed on HEAD and no counterexample beat it (give one: run red --against <commit>)" \
             if outcome.get("outcome") == "passed" else "failed with {} ({}{}; {} accepted for a {} test)".format(
-                outcome.get("class"), outcome.get("type"), " at " + outcome["at"] if outcome.get("at") else "",
+                outcome.get("class"), outcome.get("type") or outcome.get("message"), " at " + outcome["at"] if
+                outcome.get("at") else "",
                 " or ".join(ACCEPTED[kind[token]]), kind[token])
-        if outcome.get("class") == "ERROR":
+        source = evidence.text(ctx.root, ["show", "HEAD:" + by_token[token]["nodeid"].partition("::")[0]]) or ""
+        if outcome.get("class") == "ERROR" and re.search(r"raises|Raises|expect\w*(error|raise)", source, re.I):
             why += "; a negative test: use pytest.raises or assertRaises (a wrong exception type is ASSERTION)"
         if kind[token] == "changed" and outcome.get("class") in ("ERROR", "NOT_IMPLEMENTED"):
             why += "; it needs a new interface: revert the test change, run green to build it, then bring the " \
@@ -399,7 +399,7 @@ def _red_judgement(ctx, run, task, hist, classifier, result, against, unproven, 
         for token in sorted(current):
             now, before = result["collected"][token], prior.get(token, {})
             path = now["nodeid"].partition("::")[0]
-            if before.get("file") and now.get("file") and now["file"] != before["file"] and lost(
+            if (not now.get("file") or (before.get("file") and now["file"] != before["file"])) and lost(
                     ctx, red, head, (before.get("nodeid") or path).partition("::")[0], path):
                 test_change.append("code outside the tests changed in " + path)
         for path in classifier.counted(evidence.changed_files(ctx.root, red, head)):
@@ -433,7 +433,8 @@ def _record(ctx, phase, head, run, result, hists, classifier):
             "failure_class": {t: r["class"] for t, r in result["results"].items() if r["class"]},
             "dropped_env": run.dropped, "env": run.fingerprint(), "foreign_modules": result["foreign"],
             "unsupported": result["unsupported"],
-            "uncommitted": result["uncommitted"], "plugins": (result["env"] or {}).get("plugins")}
+            "uncommitted": result["uncommitted"], "plugins": (result["env"] or {}).get("plugins"),
+            "branch": evidence.branch(ctx.root)}
 
 
 def run(ctx, phase, against=(), unproven=()):
@@ -487,36 +488,48 @@ def run(ctx, phase, against=(), unproven=()):
                 if gone and os.path.exists(os.path.join(str(ctx.root), gone[0])):
                     extra = "; {} is in the working tree but not committed (git-ignored?): git add -f it, commit, " \
                             "run red".format(gone[0])
+                    record["uncommitted"].append(gone[0])
+                side = [p for p in re.findall(r"\(([^()]+\.py)\)", outcome["message"]) if classifier.of(p) in TEST_SIDE]
+                if side and outcome["class"] == "MISSING_DEPENDENCY":
+                    extra = "; the missing name is on the test side ({}): fix it, commit, run red".format(side[0])
+                    record["test_side_missing"] = side
                 found.append(Finding("S03", result["by_token"][token]["nodeid"], "{}/{} runs passed: {}{}".format(
                     outcome["passed"], outcome["runs"], outcome["message"], extra)))
-    record.update({"ok": not found, "findings": sorted({f.code for f in found})})
-    evidence.write_run(ctx.root, task["id"], record)
-    if found:
-        _fail(found, hint=["ordexa next"])
+    _write(ctx, task["id"], record, found)
     return task, record
 
 
-def _unrun(ctx, classifier, base, head):
-    """Counted files that differ between base and HEAD, and the hint for them."""
-    files = classifier.counted(evidence.changed_files(ctx.root, base, head))
-    tests = [p for p in files if classifier.of(p) in TEST_SIDE]
-    return files, (["ordexa run red"] if tests else ["ordexa run green"])
+def _write(ctx, ident, record, found):
+    record.update({"ok": not found, "findings": sorted({f.code for f in found})})
+    evidence.write_run(ctx.root, ident, record)
+    if found:
+        _fail(found, hint=["ordexa next"])
+
+
+def _unrun(ctx, classifier, record, head):
+    """Counted files that differ between a run's commit and HEAD are refused (S01, with the run to take)."""
+    files = classifier.counted(evidence.changed_files(ctx.root, record["commit"], head))
+    if files:
+        refuse("S01", files[0], "HEAD has changes not run since {}: {}".format(
+            record["phase"].replace("l1", "L1"), ", ".join(files)),
+            hint=["ordexa run red" if any(classifier.of(p) in TEST_SIDE for p in files) else "ordexa run green"])
+
+
+def _task(ctx, ident):
+    task, hists = ctx.ledger.get("task", ident), all_histories(ctx)
+    if task is None or ident not in hists:
+        refuse("E01", ident, "no task " + ident, hint=["ordexa add --list task"])
+    return task, hists, hists[ident]
 
 
 def submit(ctx, ident):
     """``submit <T>``: L1 on a clean checkout of HEAD (§5.5.3 submit, S1 column 5)."""
-    task = ctx.ledger.get("task", ident)
-    hists = all_histories(ctx)
-    hist = hists.get(ident)
-    if task is None or hist is None:
-        refuse("E01", ident, "no task " + ident, hint=["ordexa add --list task"])
+    task, hists, hist = _task(ctx, ident)
     head = evidence.head(ctx.root) if evidence.is_repo(ctx.root) else None
     classifier = hist.classifier()
     if hist.state == "L1_OK":
-        files, hint = _unrun(ctx, classifier, hist.last("l1", ok=True)["commit"], head)
-        if not files:
-            return {"already": True, "commit": hist.last("l1", ok=True)["commit"]}
-        refuse("S01", files[0], "HEAD has changes not run since L1: " + ", ".join(files), hint=hint)
+        _unrun(ctx, classifier, hist.last("l1", ok=True), head)
+        return {"already": True, "commit": hist.last("l1", ok=True)["commit"]}
     if hist.state not in ("GREEN_OK", "REFACTOR_OK"):
         refuse("S01", ident, "{} is {}; submit needs GREEN_OK or REFACTOR_OK".format(ident, hist.state),
                hint=["ordexa next"])
@@ -527,10 +540,7 @@ def submit(ctx, ident):
     if untested:
         refuse("E07", untested[0], "scenario tokens without a test: {}; write a failing test, commit, run red".format(
             ", ".join(untested)), hint=["ordexa next"])
-    files, hint = _unrun(ctx, classifier, final["commit"], head)
-    if files:
-        refuse("S01", files[0], "HEAD has changes not run since {}: {}".format(final["phase"], ", ".join(files)),
-               hint=hint)
+    _unrun(ctx, classifier, final, head)
     run_ = runner.Runner(ctx.root, ctx.config)
     if run_.fingerprint() != final.get("env"):
         refuse("S01", run_.python, "the environment changed since {} ({} vs {}); run green in the new "
@@ -548,20 +558,13 @@ def submit(ctx, ident):
                 again.get("outcome"), again.get("passed"), again.get("runs"), final["phase"], outcome["outcome"],
                 again.get("message") or "no failure message")))
     record = dict(_record(ctx, "l1", head, run_, result, hists, classifier), level="L1", compared=final["seq"])
-    record.update({"ok": not found, "findings": sorted({f.code for f in found})})
-    evidence.write_run(ctx.root, ident, record)
-    if found:
-        _fail(found, hint=["ordexa next"])
+    _write(ctx, ident, record, found)
     return record
 
 
 def close(ctx, ident):
     """``close <T>``: S1 column 8 (§5.5.3 close)."""
-    task = ctx.ledger.get("task", ident)
-    if task is None:
-        refuse("E01", ident, "no task " + ident, hint=["ordexa add --list task"])
-    hists = all_histories(ctx)
-    hist = hists[ident]
+    task, hists, hist = _task(ctx, ident)
     if hist.state == "DONE":
         refuse("S01", ident, "{} is already DONE@L1".format(ident), hint=["ordexa next"])
     if hist.state == "TODO":
@@ -573,9 +576,7 @@ def close(ctx, ident):
     classifier = hist.classifier()
     clean(ctx, classifier, True, "ordexa close " + ident)
     head = evidence.head(ctx.root)
-    files, hint = _unrun(ctx, classifier, hist.last("l1", ok=True)["commit"], head)
-    if files:
-        refuse("S01", files[0], "HEAD has changes not run since L1: " + ", ".join(files), hint=hint)
+    _unrun(ctx, classifier, hist.last("l1", ok=True), head)
     hist.remember_off()
     found_triggers = triggers(ctx, task, hist, hists)
     approved, missing = approval(ctx, task, hist, found_triggers)
@@ -607,8 +608,5 @@ def close(ctx, ident):
                       "trigger now") for key in sorted(record["observations"]) if key not in observations(hist)]
     if not found:
         record["baseline"] = {t: v for t, v in result["collected"].items() if t in tokens}
-    record.update({"ok": not found, "findings": sorted({f.code for f in found})})
-    evidence.write_run(ctx.root, ident, record)
-    if found:
-        _fail(found, hint=["ordexa next"])
+    _write(ctx, ident, record, found)
     return record

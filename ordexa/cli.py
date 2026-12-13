@@ -106,25 +106,17 @@ def print_findings(findings, out, limit=SHOW_LIMIT, by_line=False):
     Default: grouped by code, at most ``limit`` per code. ``by_line``: one list sorted by
     location (batch errors), at most ``limit`` in total, then fix and help per code.
     """
-    if by_line:
-        ordered = sorted(findings, key=_line_key)
-        for finding in ordered[:limit]:
-            out.write("{} {} - {}\n".format(finding.code, finding.location, finding.message))
-        if len(ordered) > limit:
-            out.write("... and {} more error(s)\n".format(len(ordered) - limit))
-        for code in sorted({finding.code for finding in ordered}):
-            _fix_lines(code, out)
-        return
-    groups = {}
-    for finding in findings:
+    groups = {None: sorted(findings, key=_line_key)} if by_line else {}
+    for finding in [] if by_line else findings:
         groups.setdefault(finding.code, []).append(finding)
-    for code in sorted(groups):
-        items = groups[code]
-        for finding in items[:limit]:
-            out.write("{} {} - {}\n".format(code, finding.location, finding.message))
-        if len(items) > limit:
-            out.write("{} ... and {} more (ordexa verify --all)\n".format(code, len(items) - limit))
-        _fix_lines(code, out)
+    for code in sorted(groups, key=str):
+        for finding in groups[code][:limit]:
+            out.write("{} {} - {}\n".format(finding.code, finding.location, finding.message))
+        if len(groups[code]) > limit:
+            out.write("{}... and {} more{}\n".format(code + " " if code else "", len(groups[code]) - limit,
+                                                    " (ordexa verify --all)" if code else " error(s)"))
+        for each in sorted({f.code for f in groups[code]}):
+            _fix_lines(each, out)
 
 
 def load_classes(cwd, path):
@@ -139,26 +131,22 @@ def load_classes(cwd, path):
 
 
 def cmd_init(args, cwd):
-    if paths.find_root(cwd) == Path(os.path.abspath(cwd)):
+    existing = paths.find_root(cwd) == Path(os.path.abspath(cwd))
+    if existing:
         print("Already initialized: .ordexa/config.json exists.")
         config = load_config(cwd)
-        for key in ("python", "tmp"):
-            if getattr(args, key):
-                config[key] = getattr(args, key)
-                print("Set config {} to {} (commit .ordexa/config.json).".format(key, getattr(args, key)))
-        if args.classes:
-            config["classes"] = load_classes(cwd, args.classes)
-            print("Set config classes (tasks begun from now on use them; commit .ordexa/config.json, then plan).")
-        save_config(cwd, config)
     else:
         config = {"schema": "ordexa/config@1", "profile": "DELIVERY", "ordexa": compat_range(),
-                  "modules": [args.module], "lang": args.lang, "python": args.python or "python3",
-                  "classes": DEFAULT_CLASSES}
-        if args.tmp:
-            config["tmp"] = args.tmp
-        if args.classes:
-            config["classes"] = load_classes(cwd, args.classes)
-        save_config(cwd, config)
+                  "modules": [args.module], "lang": args.lang, "python": "python3", "classes": DEFAULT_CLASSES}
+    for key, value in (("python", args.python), ("tmp", args.tmp),
+                       ("classes", args.classes and load_classes(cwd, args.classes))):
+        if value:
+            config[key] = value
+            if existing:
+                print("Set config classes (tasks begun from now on use them; commit .ordexa/config.json, then plan)."
+                      if key == "classes" else "Set config {} to {} (commit .ordexa/config.json).".format(key, value))
+    save_config(cwd, config)
+    if not existing:
         print("Initialized .ordexa/ (profile DELIVERY, ordexa {}).".format(config["ordexa"]["series"]))
     ignore = paths.contained(cwd, ".gitignore")
     text = paths.read_text(cwd, ".gitignore") if ignore.is_file() else ""
@@ -255,6 +243,11 @@ def cmd_add(args, ctx):
         print("Added {}: {}".format(len(created), ", ".join(names) or "-"))
     if updated:
         print("Updated {}: {}".format(len(updated), ", ".join(updated)))
+    from ordexa.classes import TEST_SIDE, Classifier
+    side = [(t["id"], p) for t in merged.of("task") for p in t.get("write_scope", [])
+            if Classifier(ctx).of(p.rstrip("/") + ("/x.py" if p.endswith("/") else "")) in TEST_SIDE]
+    for ident, path in side:
+        print("WARNING {} write_scope lists {}: test-side files change only through run red".format(ident, path))
     return 0
 
 

@@ -5,6 +5,7 @@ binds to the ledger digest and to the hash of the SCOPE.md body the owner saw, a
 snapshot of requirements and items so the next scope page can show what changed since.
 """
 import json
+import shlex
 from pathlib import Path
 
 from ordexa import coord, plan, verify
@@ -89,7 +90,11 @@ def record_task(ctx, ident, verdict, channel, by, quote, commit, answers=None, d
                           "this approval would not count: no --dispose for " + ", ".join(undisposed) if shown == saw
                           else "the triggers changed since the review package was written (now: {}); run ordexa "
                           "next to write it again and have it reviewed again".format("; ".join(saw)),
-                          hint=["ordexa next"])
+                          hint=["ordexa next"] if shown != saw else [shlex.join(
+                              ["ordexa", "review", "task", ident, "--verdict", verdict, "--channel", channel, "--by",
+                               by, "--commit", commit, "--quote", quote] + (["--answers", answers] if answers else [])
+                              + [a for k, v in disposition.items() for a in ("--dispose", k + "=" + v)]
+                              + [a for k in undisposed for a in ("--dispose", k + "=<disposition>")])])
     review = {"id": ctx.ledger.next_id("review", set()), "scope": "task", "task": ident, "verdict": verdict,
               "channel": channel, "by": by, "source": SOURCES[by], "verified": False, "quote": quote,
               "commit": full, "answers": answers, "dispose": disposition, "saw": saw,

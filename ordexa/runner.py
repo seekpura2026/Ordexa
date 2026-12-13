@@ -87,9 +87,11 @@ class Runner:
                 with open(report_path, encoding="utf-8") as stream:
                     report = json.load(stream)
             except (OSError, ValueError):
+                report = conftest_failure(run_root, (done.stderr or "") + (done.stdout or ""))
                 tail = (done.stderr or done.stdout or "").strip().splitlines()
-                raise OrdexaError("D02", self.python, "pytest wrote no report ({})".format(
-                    tail[-1] if tail else "no output"))
+                if report is None:
+                    raise OrdexaError("D02", self.python, "pytest wrote no report ({})".format(
+                        tail[-1] if tail else "no output"))
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
         return report, argv
@@ -123,6 +125,24 @@ class Runner:
                     "detail": "failure reported" if ok else "the failing canary was not reported as failed"}
         finally:
             shutil.rmtree(folder, ignore_errors=True)
+
+
+def conftest_failure(root, text):
+    """A conftest that cannot be imported, as a collection error of every test below it (NF1), or None."""
+    broken = re.search(r"while loading conftest '([^']+)'", text)
+    if not broken:
+        return None
+    line = next((x[4:].strip() for x in text.splitlines() if x.startswith("E   ")), "the conftest failed")
+    named = re.search(r"No module named '([\w.]+)'|cannot import name '(\w+)' from '([\w.]+)'", line)
+    module = (named.group(1) or "{}.{}".format(named.group(3), named.group(2))) if named else None
+    rel = os.path.relpath(broken.group(1), str(root)).replace(os.sep, "/")
+    message = "{}: {} (import it inside the fixture, or fix the test side, commit, run red)".format(rel, line)
+    return {"items": [], "results": {}, "errors": [{"nodeid": rel, "path": broken.group(1), "exc": {
+        "type": line.partition(":")[0], "message": message, "module": module, "paths": [broken.group(1)]}}]}
+
+
+def looks_like_test(path):
+    return bool(re.match(r"(test_.*|.*_test)\.py$", path.rpartition("/")[2]))
 
 
 def has_pytest(python):
@@ -252,8 +272,11 @@ def collect(run, root, paths, frame_class=None):
     for error in report["errors"]:
         rel = os.path.relpath(error["path"], str(root)).replace(os.sep, "/") if error["path"] else error["nodeid"]
         failure = {"path": rel, "exc": error["exc"], "class": classify(error["exc"], scope, frame_class)}
-        for name, marks, scs, _check in static_tests(root, rel):
-            items.append({"nodeid": "{}::{}".format(rel, name), "nodeids": [], "tokens": tokens_of(name, scs),
+        below = os.path.dirname(os.path.join(str(root), rel))
+        files = [rel] if not rel.endswith("conftest.py") else sorted(os.path.relpath(os.path.join(d, f), str(
+            root)).replace(os.sep, "/") for d, _s, fs in os.walk(below) for f in fs if looks_like_test(f))
+        for path, (name, marks, scs, _check) in [(f, t) for f in files for t in static_tests(root, f)]:
+            items.append({"nodeid": "{}::{}".format(path, name), "nodeids": [], "tokens": tokens_of(name, scs),
                           "skip": bool(SKIP_MARKS & marks), "error": failure, "identity": None})
     return items, report, scope
 
