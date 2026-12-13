@@ -188,21 +188,26 @@ def _code_file(value):
 
 
 def _defs(path):
-    """Names a module file defines with def or class at module level (also inside if/try/with blocks)."""
+    """Names a module file defines with an undecorated def or class at module level (also inside if/try/with
+    blocks) and binds nowhere else: decorators, reassignments and imports are the module's own import-time
+    bindings, not replacements (D-05)."""
     try:
         with open(path, encoding="utf-8") as handle:
             stack = list(ast.parse(handle.read()).body)
     except (OSError, SyntaxError, ValueError):
         return set()
-    found = set()
+    found, bound = set(), set()
     while stack:
         node = stack.pop()
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            found.add(node.name)
+            (bound if node.decorator_list else found).add(node.name)
         elif isinstance(node, (ast.If, ast.Try, ast.With, ast.For, ast.While)):
             stack += [n for field in ("body", "orelse", "finalbody") for n in getattr(node, field, [])]
             stack += [n for handler in getattr(node, "handlers", []) for n in handler.body]
-    return found
+        else:
+            bound.update(n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store))
+            bound.update((a.asname or a.name).split(".")[0] for a in getattr(node, "names", []))
+    return found - bound
 
 
 def _defined_in(value, module_name, path, depth=0):
@@ -234,10 +239,14 @@ def _scan(session):
             if origin:
                 found.add("hook:{}@{}".format(name, origin))
     manager = getattr(session, "_fixturemanager", None)
+    plugins = {os.path.realpath(p.__file__) for p in session.config.pluginmanager.get_plugins()
+               if isinstance(getattr(p, "__file__", None), str)}
     for names in getattr(manager, "_nodeid_autousenames", {}).values():
         for fixture in names:
             for definition in getattr(manager, "_arg2fixturedefs", {}).get(fixture, ()):
-                origin = _origin(_code_file(definition.func))
+                path = _code_file(definition.func)
+                origin = _origin(path) if path and (not os.path.isabs(path) or os.path.realpath(path) in plugins) \
+                    else None
                 if origin:
                     found.add("autouse:{}@{}".format(fixture, origin))
     for module_name, module in list(sys.modules.items()):
