@@ -30,6 +30,13 @@ give a parametrised scenario test one token only if it has one case.
 A test file that fails to import (for example the module under test does not exist yet) is read
 with Python's `ast` module, so its tokens are still found; see `ordexa help failures`.
 
+## Test identity
+
+A test's identity is its own AST without its name and docstring, keyed by token. Renaming a test
+or rewording its docstring is not a change; editing its body is. RED records the identities; the
+next RED compares against them (`ordexa help rework`), and every passing close records those of all
+DONE tasks so a later task cannot change them unnoticed.
+
 ## What the runner proves
 
 Only this: each scenario has exactly one test, it ran, and it had the expected outcome (failed in

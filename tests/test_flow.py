@@ -231,7 +231,7 @@ class FlowTests(ProjectCase):
             code, out = self.ordexa("help", rule["id"], expect=0)
             self.assertIn(rule["id"], out)
         for topic in ("start", "intake", "ledger", "references", "scope", "open", "plan", "verify", "build",
-                      "tokens", "failures", "evidence"):
+                      "rework", "tokens", "failures", "evidence"):
             self.ordexa("help", topic, expect=0)
         code, out = self.ordexa("help", "nonsense", expect=1)
         self.assertIn("I02", out)

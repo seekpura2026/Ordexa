@@ -84,9 +84,12 @@ class StateCase(BuildCase):
         return [json.loads(self.git("cat-file", "blob", ref)) for ref in refs]
 
     def follow(self, out, max_steps=6):
-        """F3: execute the hint commands of a refusal, then ``next``'s, until ✓ or a designed wait."""
-        commands, seen = dollar_lines(out), set()
-        for _step in range(max_steps + 1):
+        """F3: execute the hint commands of a refusal, then ``next``'s, until ✓ or a designed wait.
+
+        A step is one ordexa command; the git commands a hint names belong to the step they lead into.
+        """
+        commands, seen, steps = dollar_lines(out), set(), 0
+        while steps <= max_steps:
             if not commands:
                 text = self.ordexa("next")[1]
                 writes = next((x for x in text.splitlines() if x.startswith("Write:")), "Write: nothing")
@@ -102,9 +105,10 @@ class StateCase(BuildCase):
                 continue
             if args[1] == "next":
                 continue
+            steps += 1
             code, out = self.ordexa(*args[1:])
             if code == 0:
-                if args[1] in BUILD:
+                if args[1] in BUILD and not commands:
                     return "ok"
                 continue
             reason = (self.state_line(), out.splitlines()[0] if out else "")

@@ -15,8 +15,13 @@ agent 只写语义；工具决定下一步、亲自跑测试、记录证据，�
 - 源文档切块（段落 / 列表项 / 表格行 / 代码块），块 ID 由标题文本路径 + 内容哈希组成；覆盖检查、排除、外部引用。
 - 台账（需求、场景、任务、OPEN / 假设 / 决定 / 冲突 / 外部依赖 / 外部引用、评审、排除），批量写入、别名、撤回。
 - 负责人语言（`lang`，默认 zh）的 SCOPE.md 与任务卡，范围确认绑定页面哈希，并显示自上次评审以来的变化。
-- 施工循环：RED / GREEN / REFACTOR 提交协议、pytest 插件（JSON 报告）、失败分类、令牌清册、repeat、金丝雀、
-  证据存在 `refs/ordexa/runs/*`、`submit` 在干净解包里复跑得 L1（自验证）、关闭时回归（E23）。
+- 施工循环：RED / GREEN / REFACTOR 提交协议（区间按开工时记下的文件分类，不计入的文件：工具文件、源文件、文档）、
+  pytest 插件（JSON 报告）、失败分类（ASSERTION 按最内层项目帧）、令牌清册、repeat、金丝雀（按环境指纹）、
+  证据存在 `refs/ordexa/runs/*`、进度只看 HEAD 历史上的运行、`submit` 在 HEAD 的干净检出里复跑得 L1（自验证）、
+  关闭时在干净检出里回归（E23）并记下测试身份基线。
+- 返工（第 4 版 S1 表）：GREEN 之后随时可以再跑 RED / GREEN；被拒的运行不写 Run，每个拒绝都给出现在走得通的命令；
+  反例（`run red --against`）、`--unproven`、改测、钩子检测、评审触发项、评审包（`.ordexa/local/review/`）和
+  算数的批准（`review task … --commit --answers --dispose`）。格子清单在 `docs/statemachine.p1.json`。
 - 17 条阻断规则（E01–E16、E23），观察项 O01–O07；每个代码都有 `ordexa help <code>`。
 - 只有 DELIVERY 一个 profile。L2、修订、交接、里程碑在 P2。
 
@@ -34,8 +39,9 @@ ORDEXA_TEST_PYTHON=<带 pytest 的 python> python3 -m unittest discover -s tests
 ```
 
 - 临时项目建在 `TMPDIR` 下（本机用 `~/.local/.sys/.v2/ws/ordexa/.work/tmp`）。
-- 不设 `ORDEXA_TEST_PYTHON` 时，施工类测试（tests/test_build.py、tests/test_tamper.py）带说明跳过。
-- 篡改语料的 P1 子集在 `tests/test_tamper.py`，按 `test_T04_…` 等命名。
+- 不设 `ORDEXA_TEST_PYTHON` 时，施工类测试（build、tamper、S1、路径、E09）带说明跳过。
+- 篡改语料的 P1 子集在 `tests/test_tamper.py` 和 `tests/test_tamper_v4.py`，按 `test_T04_…` 等命名；
+  S1 格子测试在 `tests/test_s1.py`（`test_S1_A1_…`），路径测试在 `tests/test_paths.py`（`test_S3_Q01_…`）。
 
 ## 预算（`python3 tools/check_budgets.py`，测试里也会跑）
 

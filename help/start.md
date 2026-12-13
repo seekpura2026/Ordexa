@@ -38,5 +38,5 @@ Read that help page; do not read the tool's source.
 
 ## Topics
 
-`intake`, `ledger`, `references`, `scope`, `open`, `plan`, `verify`, `build`, `tokens`,
+`intake`, `ledger`, `references`, `scope`, `open`, `plan`, `verify`, `build`, `rework`, `tokens`,
 `failures`, `evidence`.

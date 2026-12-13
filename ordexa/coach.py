@@ -117,6 +117,11 @@ def in_progress(ctx, task, hist, label):
         return act(label, "HEAD has src changes that RED cannot take: park them, run {}, then bring them back."
                    .format(first), "nothing", steps[0] + ", then the $ lines", "rework",
                    details + ["$ " + line for line in steps])
+    if last and not last.get("ok") and last["phase"] == "red" and not files:
+        return act(label, "{}: the last RED failed ({}); change the tests, or show they can fail.".format(
+            ident, ", ".join(last.get("findings") or [])), "a test that fails on HEAD, or a counterexample commit "
+            "on a side branch (only write-scope src changed)", "ordexa run red --against <commit>, or for a changed "
+            "test that is not provably stronger: ordexa run red --unproven <token>", "rework", details)
     if tests:
         return act(label, "{}: test-side changes are committed; run RED.".format(ident), "nothing", "ordexa run red",
                    "rework" if hist.green_attempted() else "tokens", details)

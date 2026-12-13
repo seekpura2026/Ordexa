@@ -235,7 +235,8 @@ class PathTests(StateCase):
                 "class TestAdd(unittest.TestCase):\n    def test_adds__SC_0001(self):\n"
                 "        self.assertEqual(add(2, 3), 5)\n")
         self.use("ACTIVE")
-        self.commit({"tests/__init__.py": "", "tests/helpers.py": "def assert_sum(got, want):\n    assert got == want\n",
+        self.commit({"tests/__init__.py": "",
+                     "tests/helpers.py": "def assert_sum(got, want):\n    assert got == want\n",
                      "tests/test_add.py": unit}, "red")
         self.next_step()
         self.commit({"src/calc/add.py": ADD_SRC}, "green")

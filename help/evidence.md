@@ -18,14 +18,24 @@ classes, level, runner version; RED also records each test's AST hash and file b
 are recorded too. Nothing is written to the working tree. `ordexa init` adds fetch and push refspecs
 for `refs/ordexa/*` to every remote, so `git push` and `git fetch` carry the evidence.
 
+## HEAD, history and environment
+
+Progress is the last passing run whose commit is on HEAD's history. Runs on commits that are not
+ancestors of HEAD (after amend, rebase, or a run on a side branch) are ignored and are a review
+trigger; `--against` commits are exempt. Each run records an environment fingerprint (interpreter
+path and version, pytest version; loaded plugins are recorded, not compared); the canary is kept
+per fingerprint, and submit refuses when the fingerprint differs from the run it compares against.
+
 ## L1 (`submit`)
 
-1. `git archive` of the task's last GREEN/REFACTOR commit, extracted with Python's `tarfile` into a
-   fresh temporary folder.
+1. HEAD must equal the last GREEN/REFACTOR commit up to files that do not count. `git archive` of
+   **HEAD**, extracted with Python's `tarfile` into a fresh temporary folder.
 2. Every extracted file is hashed as a git blob and compared with `git ls-tree -r`; a missing, extra
    or different file is E11 (for example a `.gitattributes` export rule).
 3. The task's tests are rerun there (same interpreter, plugin and repeats) and compared per token
-   with the GREEN/REFACTOR run; any difference is E11.
+   with the GREEN/REFACTOR run; any difference is E11, and so is a write-scope module imported from
+   outside the checkout (for example through an editable install or an absolute pythonpath).
+   Counterexample runs and close reruns use clean checkouts the same way.
 4. The folder is removed.
 
 L1 cannot catch a builder who rewrites `refs/ordexa/runs` or the tool itself; that needs L2 (P2).

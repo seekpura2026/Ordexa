@@ -70,6 +70,17 @@ Do it, run the command, then run `ordexa next` again. The path it drives:
 - **Src only:** implement inside the task's `write_scope`; commit only those files; then
   `ordexa run green`. Changing a test after RED is refused (E10).
 
+## Going back after GREEN (rework)
+
+Until a task is DONE you may run red or green again at any time; `next` and every refusal print the
+commands that work now. Changed tests: commit them, `ordexa run red`. A test that already passes on
+HEAD needs a counterexample (a wrong implementation on a side branch, `ordexa run red --against <commit>`)
+or, for a changed test that is not provably stronger, `--unproven <token>`. Test changes,
+counterexamples, flaky reruns, rewritten history and similar are review triggers: `next` writes the
+review package; record the fresh-session reviewer with `--commit <L1 commit>` (plus `--answers` after
+a rejection, `--dispose` for each mandatory observation). Never amend or rebase recorded commits.
+`ordexa help rework` has the details.
+
 ## Owner answers
 
 Everything the owner tells you is a decision with their exact words: `{"kind":"decision",
