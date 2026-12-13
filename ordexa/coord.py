@@ -4,7 +4,7 @@ Project state is derived, never stored:
 INTAKE -> (plan --scope) SCOPE_PENDING -> (review scope confirmed) SCOPED -> (plan) PLANNED.
 """
 from ordexa import intake, plan, verify
-from ordexa.ledger import Ledger, as_list
+from ordexa.ledger import Ledger, as_list, holds
 from ordexa.project import load_config
 from ordexa.util import paths
 from ordexa.words import WORDS
@@ -46,7 +46,9 @@ def affecting(ledger, task):
     asked = {item["id"] for item in items}
     assumptions = [a for a in ledger.of("assumption") if asked & set(as_list(a.get("covers")))]
     touched = asked | {a["id"] for a in assumptions}
+    hold = holds(ledger).get(task["id"], {}).get("id")  # a hold that follows the requirements (S2-U8 v4.5)
     decisions = [d for d in ledger.of("decision") if ledger.targets(d.get("on")) & reqs or d.get("task") == task["id"]
+                 or d["id"] == hold
                  or (d.get("class") == "process" and not d.get("task"))
                  or touched & set(as_list(d.get("closes")) + d.get("overturns", []) + d.get("amends", []))]
     return items + assumptions + decisions

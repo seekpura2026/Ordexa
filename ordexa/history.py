@@ -96,28 +96,32 @@ def all_histories(ctx):
     return {t["id"]: History(ctx, t["id"], runs.get(t["id"], []), head) for t in ctx.ledger.of("task")}
 
 
-def begin_scenarios(ctx, commit):
-    """Scenario entries as they were in the ledger of a commit (the baseline for downgrades)."""
+def begin_scenarios(ctx, commit, entity="scenario"):
+    """Scenario (or other) entries as they were in the ledger of a commit (the baseline for downgrades)."""
     out = evidence.text(ctx.root, ["ls-tree", "-r", "--name-only", commit, ".ordexa/ledger/"]) or ""
-    rows = [json.loads(line) for path in out.splitlines() if path.endswith("/scenario.jsonl") for line in (
+    rows = [json.loads(line) for path in out.splitlines() if path.endswith("/{}.jsonl".format(entity)) for line in (
         evidence.text(ctx.root, ["show", "{}:{}".format(commit, path)]) or "").splitlines() if line.strip()]
     return {entry.get("id"): entry for entry in rows}
 
 
 def downgrades(ctx, task, hist):
-    """Env or layer downgraded, or repeat lowered, after begin (D-11 trigger 5). A scenario added after begin is
-    compared with the begin-time scenarios of the same requirement, the task's own or its predecessors' (F11)."""
+    """Env or layer downgraded, or repeat lowered, after begin (D-11 trigger 5 v4.5). The earliest begin baseline of a
+    scenario ID wins (a predecessor's, N09). A scenario added after begin is compared only with the scenarios it
+    replaces: those of the same requirement, the task's own or its predecessors', retired since begin (F11, N11)."""
     if not hist.begin:
         return []
     runs = evidence.read_runs(ctx.root)
+    olds_held = set(begin_scenarios(ctx, hist.begin["commit"], "task").get(task["id"], {}).get("scenarios", []))
     commits = [r["commit"] for p in ctx.ledger.predecessors(task) for r in runs.get(p["id"], [])[:1]]
+    olds_held |= {s for p in ctx.ledger.predecessors(task) for s in p.get("scenarios", [])}
     before, found = {}, []
     for commit in commits + [hist.begin["commit"]]:
-        before.update(begin_scenarios(ctx, commit))
+        for sid, entry in begin_scenarios(ctx, commit).items():
+            before.setdefault(sid, entry)
     for sid in task.get("scenarios", []):
         new = ctx.ledger.get("scenario", sid) or {}
         olds = [before[sid]] if sid in before else [o for o in before.values() if o.get("requirement") == new.get(
-            "requirement")]
+            "requirement") and o.get("id") in olds_held and not ctx.ledger.get("scenario", o.get("id"))]
         for old in olds:
             source = "" if old.get("id") == sid else " (from {})".format(old.get("id"))
             for field, order in RANK.items():
@@ -303,7 +307,7 @@ def triggers(ctx, task, hist, hists=None):
     """Review triggers (D-11 items 1-10): sorted list of 'kind: detail'."""
     hists = hists or all_histories(ctx)
     found = []
-    if ctx.ledger.risk(task)[0] == "high":
+    if "high" in (ctx.ledger.risk(task)[0], (hist.begin or {}).get("risk")):  # risk only rises after begin
         found.append("high risk: task risk is high")
     for record in hist.on:
         if record["phase"] == "red" and record.get("ok"):

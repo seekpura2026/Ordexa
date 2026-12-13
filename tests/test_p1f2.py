@@ -137,7 +137,7 @@ class FindingTests(StateCase):
         self.add([{"kind": "decision", "class": "process", "task": "T-0001", "hold": True, "channel": "chat",
                    "text": "pause", "quote": "停"}])
         code, out = self.add([{"id": "T-0001", "scenarios": []}], expect=1)
-        self.assertIn("T-0001 is on HOLD: its scenarios and write scope cannot change", out)
+        self.assertIn("T-0001 is on HOLD by D-0001 (“停”): it cannot be withdrawn, lose scenarios", out)
 
     def test_F09_project_hold_refuses_withdrawals_and_shows_on_cards(self):
         self.use("TODO")

@@ -55,6 +55,12 @@ def done_tasks(ctx):
     return {t for t, h in all_histories(ctx).items() if h.state == "DONE"} if evidence.is_repo(ctx.root) else set()
 
 
+def begun_risks(ctx):
+    """Task ID -> its derived risk at begin, the floor of its risk (D-11 trigger 1 v4.5)."""
+    return {t: h.begin.get("risk") for t, h in all_histories(ctx).items() if h.begin} if evidence.is_repo(
+        ctx.root) else {}
+
+
 def withdraw_line(ctx, task):
     """The batch line that withdraws a task with no live scenario; the reason comes from the decision on the
     requirement that retired its scenarios, else a placeholder (JSON-escaped)."""
@@ -157,7 +163,7 @@ def begin(ctx, ident):
     return evidence.write_run(ctx.root, ident, {
         "phase": "begin", "ok": True, "commit": commit, "tree": evidence.tree_of(ctx.root, commit), "level": "L0",
         "classes": ctx.config.get("classes") or DEFAULT_CLASSES, "branch": evidence.branch(ctx.root),
-        "env": run.fingerprint()})
+        "env": run.fingerprint(), "risk": ctx.ledger.risk(task)[0]})
 
 
 def progress_checks(ctx, merged):

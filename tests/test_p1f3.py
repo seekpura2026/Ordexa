@@ -3,6 +3,7 @@ Each test is the finding's script on the calc fixture (T-0001 add, T-0002 div hi
 script's control case where it had one."""
 import unittest
 
+from build_support import DIV_SRC, DIV_TEST
 from state_support import ADD_SRC, ADD_TEST, StateCase
 
 
@@ -94,6 +95,121 @@ class P1f3Tests(StateCase):
             self.assertIn("implement until the tests pass", text, name)
             self.commit({"lib/calc/add.py": ADD_SRC}, "fixed")
             self.assertEqual(self.follow(text), "ok", name)
+
+    # B. Invariants
+
+    def build(self, task, files_red, files_green):
+        """red, green and submit on the task in progress; returns close's output."""
+        self.commit(files_red, "red")
+        self.ordexa("run", "red", expect=0)
+        self.commit(files_green, "green")
+        self.ordexa("run", "green", expect=0)
+        self.ordexa("submit", task, expect=0)
+        return self.ordexa("close", task)[1]
+
+    def test_B1_risk_floor_at_begin(self):
+        self.use("TODO")
+        self.add([{"id": "R-0001", "risk": "high"}])
+        self.rescope()
+        self.ordexa("begin", "T-0001", expect=0)
+        self.add([{"id": "R-0001", "risk": "normal"}])
+        self.rescope()
+        self.assertIn("风险: high（开工时）", (self.root / "plan/tasks/T-0001.md").read_text("utf-8"))
+        out = self.build("T-0001", {"tests/test_add.py": ADD_TEST}, {"src/calc/add.py": ADD_SRC})
+        self.assertIn("high risk", out)
+
+    def test_N08_H2_03_scenarios_of_a_DONE_task_are_read_only(self):
+        self.use("DONE")
+        for row in ({"id": "SC-0001", "requirement": "R-0002"}, {"id": "SC-0001", "then": "6"}):
+            out = self.add([row], expect=1)[1]
+            self.assertIn("SC-0001 is held by DONE T-0001: read-only (§5.5.4); to change the behaviour, withdraw it, "
+                          "then write new scenarios and a new task", out)
+        self.add([{"id": "SC-0001", "withdrawn": True},
+                  {"kind": "scenario", "as": "s", "requirement": "R-0001", "title": "两数相加（新）", "layer": "unit",
+                   "given": "a=2, b=3", "when": "add", "then": "5"},
+                  {"kind": "task", "outcome": "加法（新）", "scenarios": ["@s"], "write_scope": ["src/calc/add.py"]}])
+        self.rescope()
+        self.assertIn(self.follow(self.ordexa("next")[1]), ("ok", "wait"))
+
+    def test_N04_takeover_by_scenario_and_blocks(self):
+        self.use("RED_OK")
+        self.commit({"src/calc/add.py": "def add(a, b):\n    return a - b\n"}, "attempt")
+        self.ordexa("run", "green", expect=1)
+        self.commit({"tests/test_add.py": ADD_TEST + "    assert add(-1, 1) == 0\n"}, "stronger")
+        self.ordexa("run", "red", expect=0)
+        old = self.ledger("requirement")[0]
+        self.add([{"id": "T-0001", "withdrawn": True, "withdrawn_reason": "redo"},
+                  {"kind": "requirement", "as": "r", "priority": "MUST", "blocks": old["blocks"],
+                   "statement": old["statement"], "source_ids": old.get("source_ids", [])},
+                  {"id": "SC-0001", "requirement": "@r"},
+                  {"kind": "task", "outcome": "加法", "scenarios": ["SC-0001"], "write_scope": ["src/calc/add.py"]}])
+        self.add([{"id": "R-0001", "withdrawn": True}])
+        self.rescope()
+        self.ordexa("begin", "T-0003", expect=0)
+        self.assertIn("(on withdrawn T-0001)", self.ordexa("verify")[1])
+        self.ordexa("run", "red", expect=0)
+        self.commit({"src/calc/add.py": ADD_SRC}, "green")
+        self.ordexa("run", "green", expect=0)
+        self.ordexa("submit", "T-0003", expect=0)
+        self.assertIn("(on withdrawn T-0001)", self.ordexa("close", "T-0003", expect=1)[1])
+
+    def hold(self, quote="先停一下"):
+        self.add([{"kind": "decision", "class": "process", "task": "T-0001", "hold": True, "channel": "chat",
+                   "text": "pause", "quote": quote}])
+
+    def test_N05_hold_follows_the_requirement(self):
+        self.use("TODO")
+        self.hold()
+        self.add([{"kind": "scenario", "as": "s", "requirement": "R-0001", "title": "两数相加", "layer": "unit",
+                   "given": "a=2, b=3", "when": "add", "then": "5"},
+                  {"kind": "task", "outcome": "加法 2", "scenarios": ["@s"], "write_scope": ["src/calc/add.py"]}])
+        self.rescope()
+        self.assertIn("“先停一下”", self.refused("begin", "T-0003", text="on HOLD"))
+        self.assertIn("先停一下", (self.root / "plan/tasks/T-0003.md").read_text("utf-8"), "the card shows the hold")
+        text = self.walk(("wait",))
+        self.assertIn("on HOLD by D-0001", text)
+
+    def test_H2_05_held_task_may_gain_scenarios_and_a_release_in_the_batch_counts(self):
+        self.use("TODO")
+        self.hold()
+        self.add([{"kind": "scenario", "as": "s", "requirement": "R-0001", "title": "零加零", "layer": "unit",
+                   "given": "a=0, b=0", "when": "add", "then": "0"}, {"id": "T-0001", "scenarios": ["SC-0001", "@s"]}])
+        out = self.add([{"id": "T-0001", "scenarios": ["SC-0003"]}], expect=1)[1]
+        self.assertIn("T-0001 is on HOLD by D-0001 (“先停一下”): it cannot be withdrawn, lose scenarios", out)
+        self.add([{"kind": "decision", "class": "process", "task": "T-0001", "hold": False, "corrects": "D-0001",
+                   "channel": "chat", "text": "go on", "quote": "继续"}, {"id": "T-0001", "scenarios": ["SC-0003"]}])
+
+    def downgraded_successor(self):
+        self.use("TODO")
+        self.add([{"id": "SC-0001", "env": "sandbox"}])
+        self.rescope()
+        self.ordexa("begin", "T-0001", expect=0)
+        self.add([{"id": "SC-0001", "env": "fake"}])
+        self.rescope()
+        self.add([{"id": "T-0001", "withdrawn": True, "withdrawn_reason": "redo"},
+                  {"kind": "task", "outcome": "加法", "scenarios": ["SC-0001"], "write_scope": ["src/calc/add.py"]}])
+        self.ordexa("plan", expect=0)
+        self.commit({}, "take over")
+
+    def test_N09_the_earliest_baseline_wins(self):
+        self.downgraded_successor()
+        self.ordexa("begin", "T-0003", expect=0)
+        out = self.build("T-0003", {"tests/test_add.py": ADD_TEST}, {"src/calc/add.py": ADD_SRC})
+        self.assertIn("downgrade: SC-0001 env sandbox -> fake", out)
+
+    def test_N11_an_added_scenario_is_no_downgrade(self):
+        self.use("TODO")
+        self.add([{"id": "SC-0001", "env": "sandbox", "layer": "integration"}])
+        self.rescope()
+        self.ordexa("begin", "T-0001", expect=0)
+        self.add([{"kind": "scenario", "as": "s", "requirement": "R-0001", "title": "零加任何数", "layer": "unit",
+                   "env": "fake", "given": "a=0, b=4", "when": "add", "then": "4"},
+                  {"id": "T-0001", "scenarios": ["SC-0001", "@s"]}])
+        self.rescope()
+        test = ADD_TEST + "\n\ndef test_zero__SC_0003():\n    assert add(0, 4) == 4\n"
+        out = self.build("T-0001", {"tests/test_add.py": test}, {"src/calc/add.py": ADD_SRC})
+        self.assertNotIn("downgrade", out)
+        self.assertIn("DONE", out)
 
 
 if __name__ == "__main__":

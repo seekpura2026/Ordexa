@@ -10,6 +10,7 @@ batch line, and nothing is written unless the batch is clean.
 import json
 import re
 
+from ordexa.classes import in_scope
 from ordexa.errors import Finding, OrdexaError
 from ordexa.project import DEFAULT_MODULE, canonical, sha
 from ordexa.util import paths
@@ -74,9 +75,16 @@ def corrected(ledger):
 
 
 def holds(ledger):
-    """Task ID (or "*" for the project) -> the process decision that holds it (D-07, S2-U8)."""
+    """Task ID (or "*" for the project) -> the process decision that holds it (D-07, S2-U8). A hold follows the
+    requirements: a task that is not DONE and holds live scenarios of a requirement a held task holds is held by the
+    same decision (v4.5)."""
     void = corrected(ledger)
-    return {d.get("task") or ALL: d for d in ledger.of("decision") if d.get("hold") and d["id"] not in void}
+    found = {d.get("task") or ALL: d for d in ledger.of("decision") if d.get("hold") and d["id"] not in void}
+    for ident, decision in [(k, v) for k, v in found.items() if ledger.get("task", k)]:
+        reqs = ledger.live_requirements(ledger.get("task", ident))
+        found.update({t["id"]: dict(decision, task=t["id"]) for t in ledger.of("task") if t["id"] not in found
+                      and t["id"] not in (ledger.done or ()) and ledger.live_requirements(t) & reqs})
+    return found
 
 
 def kind_of(entry):
@@ -162,6 +170,9 @@ class Ledger:
         scenarios = [self.get("scenario", sid) for sid in task.get("scenarios", [])]
         return {sc.get("requirement") for sc in scenarios if sc} | set(task.get("constrained_by", []))
 
+    def live_requirements(self, task):
+        return {(self.get("scenario", s) or {}).get("requirement") for s in task.get("scenarios", [])} - {None}
+
     def basis(self, task):
         """What a task was planned on (§5.5.4), per element: its requirements (statement, deferral), its scenarios
         (title), assumptions on those requirements' items (text, overturned), and the scope decisions on those
@@ -185,22 +196,26 @@ class Ledger:
         return found
 
     def risk(self, task):
-        """(risk, source): the task's risk derived from the requirements of its scenarios (D-11); ``risk`` on the task
-        may only raise it (source None then)."""
-        reqs = sorted({(self.get("scenario", s) or {}).get("requirement") for s in task.get("scenarios", [])} - {None})
-        found = max([((self.get("requirement", r) or {}).get("risk", "normal"), r) for r in reqs] or [("normal", None)],
-                    key=lambda pair: RISKS.index(pair[0]))
+        """(risk, source): the task's risk derived from the requirements of its scenarios (D-11), never below the risk
+        it had at begin (``risk_floor``, source "begin", v4.5); ``risk`` on the task may only raise it (source None)."""
+        found = [((self.get("requirement", r) or {}).get("risk", "normal"), r) for r in sorted(self.live_requirements(
+            task))] or [("normal", None)]
+        found = max(found + ([(task["risk_floor"], "begin")] if task.get("risk_floor") else []),
+                    key=lambda p: RISKS.index(p[0]))
         return (task["risk"], None) if RISKS.index(task.get("risk") or "low") > RISKS.index(found[0]) else found
 
     def successors(self, gone):
-        """The tasks that took over a withdrawn task (D-11): they hold live scenarios of the requirements it held at
-        its withdrawal, and were created after it or got those scenarios after it."""
+        """The tasks that took over a withdrawn task (D-11 v4.5): created after its withdrawal, or got after it, a
+        live scenario that it held, of a requirement it held, or of a requirement citing those requirements' blocks."""
         scope = gone.get("withdrawn_scope") or {"requirements": [], "others": {}}
         reqs = set(scope["requirements"]) or {(self.get("scenario", s, withdrawn=True) or {}).get("requirement")
                                               for s in gone.get("scenarios", [])}
-        found = []
+        blocks = set(scope.get("blocks") or [b for r in reqs for b in (self.by_id.get(r) or {}).get("blocks", [])])
+        held, found = set(scope.get("scenarios") or gone.get("scenarios", [])), []
         for task in self.of("task"):
-            live = {s for s in task.get("scenarios", []) if (self.get("scenario", s) or {}).get("requirement") in reqs}
+            live = {s for s in task.get("scenarios", []) if self.get("scenario", s) and (
+                s in held or self.get("scenario", s).get("requirement") in reqs or blocks & set(
+                    (self.get("requirement", self.get("scenario", s).get("requirement")) or {}).get("blocks", [])))}
             if live and (task["id"] not in scope["others"] or live - set(scope["others"][task["id"]])):
                 found.append(task["id"])
         return found
@@ -284,8 +299,8 @@ def _resolve(value, aliases, location):
 class _Batch:
     """Working state of one batch: a copy of the entries plus the errors found so far."""
 
-    def __init__(self, ledger, config, name, done=()):
-        self.ledger, self.config, self.name, self.done = ledger, config, name, set(done)
+    def __init__(self, ledger, config, name, done=(), begun=None):
+        self.ledger, self.config, self.name, self.done, self.begun = ledger, config, name, set(done), begun or {}
         self.entries = [dict(entry) for entry in ledger.entries]
         self.by_id = {entry.get("id"): entry for entry in self.entries}
         self.aliases, self.taken, self.errors, self.failed = {}, set(), [], set()
@@ -354,6 +369,10 @@ class _Batch:
                 raise OrdexaError("I02", location, "hold and task belong to process decisions (\"class\": \"process\")")
         if kind == "task" and not row.get("_new"):
             self.task_guards(location, row["id"], fields)
+        holders = sorted(t for t in self.done if row["id"] in (self.by_id.get(t) or {}).get("scenarios", []))
+        if kind == "scenario" and holders and set(fields) != {"withdrawn"} and not row.get("_new"):
+            raise OrdexaError("I02", location, "{} is held by DONE {}: read-only (§5.5.4); to change the behaviour, "
+                              "withdraw it, then write new scenarios and a new task".format(row["id"], holders[0]))
         if not row.get("_new"):
             target = self.by_id[row["id"]]
             if row.get("module", target["_module"]) != target["_module"]:
@@ -387,26 +406,37 @@ class _Batch:
         self.created.append((row["id"], row.get("as")))
 
     def task_guards(self, location, ident, fields):
-        """§5.5.4, S2-U8: DONE and withdrawn tasks are read-only; a withdrawal line sets only withdrawn and
-        withdrawn_reason, needs no replan, and records what the task held; a held task keeps its scenarios and write
-        scope; a project HOLD refuses withdrawals."""
-        old, held = self.ledger.by_id.get(ident, {}), holds(self.ledger)
+        """§5.5.4: DONE and withdrawn tasks are read-only; a withdrawal line sets only withdrawn and withdrawn_reason,
+        needs no replan, and records what the task held (scenarios, requirements and their blocks)."""
+        old = self.ledger.by_id.get(ident, {})
         if ident in self.done or old.get("withdrawn"):
-            raise OrdexaError("I02", location, "{} is {}: read-only; new behaviour needs new scenarios and a new "
-                              "task".format(ident, "DONE" if ident in self.done else "withdrawn"))
+            raise OrdexaError("I02", location, "{} is {}: read-only; {}".format(
+                ident, "DONE" if ident in self.done else "withdrawn", "remove this line: DONE tasks take no replan"
+                if ident in self.done and set(fields) <= {"replan"} else "new behaviour: withdraw its old scenarios, "
+                "then write new scenarios and a new task"))
         if fields.get("withdrawn"):
             if set(fields) - {"withdrawn", "withdrawn_reason"}:
                 raise OrdexaError("I02", location, "a withdrawal line sets only withdrawn and withdrawn_reason")
-            if held.get(ident) or ALL in held:
-                raise OrdexaError("I02", location, "{} is on HOLD; the owner releases it first".format(
-                    "the project" if ALL in held else ident))
-            reqs = sorted({(self.ledger.get("scenario", s) or {}).get("requirement")
-                           for s in old.get("scenarios", [])} - {None})
+            reqs = sorted(self.ledger.live_requirements(old))
             fields["withdrawn_scope"] = {"scenarios": old.get("scenarios", []), "requirements": reqs, "others": {
-                t["id"]: t.get("scenarios", []) for t in self.ledger.of("task") if t["id"] != ident}}
-        elif held.get(ident) and any(f in fields and fields[f] != old.get(f) for f in ("scenarios", "write_scope")):
-            raise OrdexaError("I02", location, "{} is on HOLD: its scenarios and write scope cannot change".format(
-                ident))
+                t["id"]: t.get("scenarios", []) for t in self.ledger.of("task") if t["id"] != ident}, "blocks": sorted(
+                    {b for r in reqs for b in (self.ledger.by_id.get(r) or {}).get("blocks", [])})}
+
+    def hold_check(self, rows):
+        """S2-U8 v4.5, on the batch's result (a release in the same batch counts): a held task cannot be withdrawn,
+        lose scenarios or narrow its write scope; gaining scenarios is fine. A project HOLD refuses withdrawals."""
+        merged = Ledger(self.entries)
+        merged.done, held = self.done, holds(merged)
+        for location, row in [(loc, r) for loc, r in rows if r.get("kind") == "task" and not r.get("_new")]:
+            old, new, hold = self.ledger.by_id.get(row["id"], {}), self.by_id[row["id"]], held.get(ALL) if row.get(
+                "withdrawn") else None
+            hold = hold or held.get(row["id"])
+            if hold and (row.get("withdrawn") or set(old.get("scenarios", [])) - set(new.get("scenarios", [])) or any(
+                    not in_scope(p, new.get("write_scope", [])) for p in old.get("write_scope", []))):
+                self.errors.append(Finding("I02", location, "{} is on HOLD by {} (“{}”): it cannot be withdrawn, "
+                                           "lose scenarios or narrow its write scope; adding scenarios is fine".format(
+                                               "the project" if row.get("withdrawn") and ALL in held else row["id"],
+                                               hold["id"], hold.get("quote"))))
 
     def scenario_defaults(self, new_ids):
         """Token from the ID; ``repeat`` 3 for high-risk requirements; MUST scenarios need a layer (D-03)."""
@@ -428,6 +458,9 @@ class _Batch:
         """The tool writes each task's basis at creation and at replan; a task's own changes (its scenarios, its
         constraints) update only those elements. Editing a task whose basis changed needs ``replan`` (I02)."""
         ledger, created = Ledger(self.entries), {ident for ident, _alias in self.created}
+        for task in [t for t in ledger.of("task") if t["id"] in self.begun and t["id"] not in self.done]:
+            if RISKS.index(self.begun[task["id"]] or "low") > RISKS.index(ledger.risk(task)[0]):
+                task["risk_floor"] = self.begun[task["id"]]  # risk only rises after begin (D-11 trigger 1)
         closing = {d["id"] for d in ledger.of("decision") if d["id"] in created and d.get("closes") and not any(
             d.get(f) for f in ("overturns", "amends", "on", "corrects"))}
         for task in [t for t in ledger.of("task") if t.get("basis") is not None]:
@@ -488,10 +521,11 @@ class _Batch:
                 self.failed.add(entry["id"])
 
 
-def apply_batch(ledger, config, batch_name, text, done=()):
+def apply_batch(ledger, config, batch_name, text, done=(), begun=None):
     """Merge a batch into a copy of the ledger. Returns (new ledger, created, updated, errors, failed IDs).
-    ``done``: the DONE task IDs (from the run records), which are read-only (§5.5.4)."""
-    batch = _Batch(ledger, config, batch_name, done)
+    ``done``: the DONE task IDs (from the run records), which are read-only (§5.5.4); ``begun``: task ID -> its risk
+    at begin, the floor of its risk (D-11 trigger 1 v4.5)."""
+    batch = _Batch(ledger, config, batch_name, done, begun)
     rows = []
     for number, line in enumerate(text.splitlines(), 1):
         if not line.strip():
@@ -516,6 +550,7 @@ def apply_batch(ledger, config, batch_name, text, done=()):
     batch.scenario_defaults({ident for ident, _alias in batch.created})
     batch.deferral_check()
     batch.retire_check(rows)
+    batch.hold_check(rows)
     batch.bases(rows)
     return Ledger(batch.entries), batch.created, batch.updated, batch.errors, batch.failed
 

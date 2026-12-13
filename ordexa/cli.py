@@ -223,7 +223,8 @@ def cmd_add(args, ctx):
     rel = paths.display(ctx.root, Path(os.getcwd()) / args.source)
     text = paths.read_text(ctx.root, rel)
     done = build.done_tasks(ctx)
-    merged, created, updated, errors, failed = apply_batch(ctx.ledger, ctx.config, rel, text, done)
+    merged, created, updated, errors, failed = apply_batch(ctx.ledger, ctx.config, rel, text, done,
+                                                               build.begun_risks(ctx))
     merged.done = done
     integrity = verify.run(merged, ctx.sources, verify.INTEGRITY)
     found = errors + [f for f in integrity if not any(ident in f.message for ident in failed)]
