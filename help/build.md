@@ -23,8 +23,7 @@ TODO → ACTIVE → RED_OK → GREEN_OK → [REFACTOR_OK] → L1_OK → DONE@L1�
    every test passes; a scenario with `repeat: 3` must pass 3 times, each in a fresh process.
    Defaults: `repeat` is 3 for scenarios of high-risk requirements, otherwise 1; `env` is `fake`.
    Effective repeat = max(given, that default); lowering it or downgrading env/layer after begin
-   is a review trigger.
-   Cards show the effective values, marked （默认） when defaulted.
+   is a review trigger. Cards mark defaulted values （默认）.
 5. Optional: refactor `src`, commit, `ordexa run refactor` (same rules as green).
 6. Commit everything, then `ordexa submit T-0001`: HEAD may differ from the last GREEN/REFACTOR only
    in files that do not count, in the same environment; L1 reruns on a clean checkout of HEAD
@@ -41,13 +40,14 @@ TODO → ACTIVE → RED_OK → GREEN_OK → [REFACTOR_OK] → L1_OK → DONE@L1�
 ## File classes (config `classes`)
 
 Matched in this order; `begin` records them and the task is checked with what it recorded
-(`ordexa init --classes <file.json>` changes them for tasks begun later).
+(`ordexa init --classes <file.json>` with e.g. `{"test-support": ["tests/**", "data/**"]}` changes
+them for tasks begun later).
 
 | class | default patterns | may change in |
 |---|---|---|
 | config | `conftest.py`, `pytest.ini`, `pyproject.toml`, `setup.cfg`, `tox.ini`, `requirements*.txt`, lock files, `.gitignore`, `.gitattributes` | RED |
 | test | `tests/**/test_*.py`, `**/*_test.py` | RED |
-| test-support | other files under `tests/` | RED |
+| test-support | other files under `tests/`, `fixtures/**`, `testdata/**`, `test_data/**` | RED |
 | src | any task's write scope | GREEN / REFACTOR, own write scope only |
 | src | everything else | GREEN / REFACTOR, inside `write_scope` only |
 

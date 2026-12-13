@@ -33,10 +33,14 @@ still recorded as a test change.
 
 A task needs a counting approval before close when it has any of: high risk, a test change, a
 counterexample, a mandatory observation (a result-changing hook new since the last close, test function not
-found, one test with two tokens), a downgrade of env/layer/repeat after begin, a flaky L1 or close (复跑先败后过), a
-cross-task fix, a non-self rejection, runs off HEAD's history (amend, rebase, a run on a side
-branch), or a DONE task's test or the shared test side (test-support, config, other tasks' test
-files) changed since the last close. `next`, the package and `close` list the same triggers.
+found, one test with two tokens), a downgrade of env/layer/repeat after begin, a flaky L1 or close (复跑先败后过: an L1 that failed and
+later passed, a close that failed on the task's own tests), a cross-task fix, a non-self rejection,
+runs off HEAD's history, grafted history, or a DONE task's test or a shared test-side file
+(test-support, conftest and pytest config, other tasks' test files) with code deleted or changed
+since the last close (compared by AST; additions, `.gitignore` and dependency files do not count).
+`next`, the package and `close` list the same triggers; new result-changing code that only the close
+rerun shows stops close and becomes a trigger. An approval is refused when the triggers differ from
+the package's (run `ordexa next` again and have the new package reviewed).
 
 At that step `ordexa next` writes `.ordexa/local/review/<T>.md` (git-ignored): the L1 commit and its
 diff against begin, the triggers, test changes before and after, counterexample diffs, the

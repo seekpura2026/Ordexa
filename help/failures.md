@@ -13,9 +13,9 @@ never from pytest's text output.
 A changed accepted test accepts only ASSERTION (importing a new name proves nothing). A required
 test that passes in RED is E09 unless a counterexample beats it or it is a changed test declared
 `--unproven` (`ordexa help rework`). Each scenario test's own body also needs an assertion: `assert`,
-`pytest.raises`/`pytest.warns`, `self.fail`, a call named `assert*` (`self.assertEqual`,
-`assert_that`), a call to a helper defined in the test file or under `tests/` (`check_sum(...)`), or a
-fluent chain (`expect(x).to_be(5)`); otherwise one import error would make an empty test "fail".
+`pytest.raises`/`pytest.warns`/`pytest.fail`, `self.fail`, a library call named `assert*` or
+`expect*` (`self.assertEqual`, `assert_that(x)`, `expect(x).to_be(5)`), or a call to a project helper
+(in the test file or a test-side module) whose own body holds one of these (`check_sum(...)`); otherwise one import error would make an empty test "fail".
 A test function the tool cannot find statically (inherited, generated) is not blocked: it becomes
 a mandatory observation for the reviewer. Test strength beyond that remains a reviewer's job.
 
