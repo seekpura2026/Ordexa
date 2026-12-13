@@ -143,16 +143,20 @@ class FlowTests(ProjectCase):
         self.add([{"kind": "decision", "closes": "Q-0001", "overturns": ["A-0001"], "channel": "chat",
                    "text": "Use OIDC from day one", "quote": "用 OIDC"}])
         out = self.ordexa("verify")[1]
-        self.assertIn("T-0002 is BLOCKED: A-0001 was overturned by D-0001", out)
+        self.assertIn("T-0002 is BLOCKED: needs replan: its basis changed (A-0001, D-0001)", out)
         self.assertIn("T-0005 is BLOCKED", out)
-        self.add([{"kind": "task", "id": "T-0002", "replanned_for": ["D-0001"]},
-                  {"kind": "task", "id": "T-0005", "replanned_for": ["D-0001"]},
+        code, out = self.add([{"kind": "task", "id": "T-0002", "write_scope": ["src/auth/"]}], expect=1)
+        self.assertIn("T-0002: its basis changed (A-0001, D-0001); add \"replan\"", out)
+        self.add([{"kind": "task", "id": "T-0002", "replan": "OIDC login replaces the local accounts"},
+                  {"kind": "task", "id": "T-0005", "replan": "nothing to change: the audit log is the same"},
                   {"kind": "task", "id": "T-0003", "constrained_by": ["R-0013"]},
                   {"kind": "open", "on": ["R-0013"], "text": "Which OIDC provider?"}])
         out = self.ordexa("verify")[1]
         self.assertNotIn("T-0002 is BLOCKED", out)
         self.assertIn("T-0003 is BLOCKED: Q-0003", out)
-        self.assertIn("T-0003 is BLOCKED: A-0001 was overturned", out, "constrained_by also carries the overturn")
+        self.assertNotIn("T-0003 is BLOCKED: needs replan", out, "a task's own change takes the current elements")
+        self.assertIn("replan is accepted only when its basis changed", self.add(
+            [{"kind": "task", "id": "T-0002", "replan": "again"}], expect=1)[1])
 
     def test_add_batch_errors_name_the_line(self):
         self.start()

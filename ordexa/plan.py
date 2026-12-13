@@ -259,10 +259,15 @@ def render_card(ctx, task, position, total, statuses):
     if lines:
         out += [""] + lines
     out += ["", "## " + w["requirements"], ""]
-    for rid in sorted(coord.task_requirements(ledger, task)):
+    for rid in sorted(ledger.requirements_of(task)):
         req = ledger.get("requirement", rid) or {}
         out.append("- {} ({}, {}): {}".format(rid, ", ".join(req.get("source_ids", [])) or "-", req.get("priority"),
                                               _cell(req.get("statement", ""))))
+    if task.get("replan"):
+        before, now = task.get("basis_before") or {}, task.get("basis") or {}
+        out += ["", "## " + w["replan_head"], "", _cell(task["replan"]), "", w["basis_diff"] + ":"] + [
+            "- {}: {} → {}".format(k, _cell(before.get(k, "-")), _cell(now.get(k, "-")))
+            for k in sorted(set(before) | set(now)) if before.get(k) != now.get(k)]
     items = coord.affecting(ledger, task)
     if items:
         out += ["", "## " + w["affecting"], ""]

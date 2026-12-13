@@ -38,7 +38,7 @@ SPEC = {
     "task": {"outcome": ("str", True, None), "scenarios": ("refs:scenario", False, []),
              "write_scope": ("paths", True, None), "test_support": ("paths", False, []),
              "depends_on": ("refs:task", False, []), "risk": ("enum:low,normal,high", False, "normal"),
-             "constrained_by": ("refs:requirement", False, []), "replanned_for": ("refs:decision", False, [])},
+             "constrained_by": ("refs:requirement", False, []), "replan": ("str", False, None)},
     "open": {"on": ("targets", True, None), "text": ("str", True, None), "blocks": ("blocks", False, []),
              "blocking": ("bool", False, True), "status": ("enum:open,closed", False, "open")},
     "assumption": {"covers": ("refs:open|conflict|reference", True, None), "text": ("str", True, None)},
@@ -139,6 +139,40 @@ class Ledger:
                 if value in (ALL, req["_module"], req["id"]):
                     found.add(req["id"])
         return found
+
+    def requirements_of(self, task):
+        """Requirements a task serves (through its scenarios) or is constrained by."""
+        scenarios = [self.get("scenario", sid) for sid in task.get("scenarios", [])]
+        return {sc.get("requirement") for sc in scenarios if sc} | set(task.get("constrained_by", []))
+
+    def basis(self, task):
+        """What a task was planned on (§5.5.4), per element: its requirements (statement, deferral), its scenarios
+        (title), assumptions on those requirements' items (text, overturned), and the scope decisions on those
+        requirements or items with the decisions correcting them."""
+        reqs = self.requirements_of(task)
+        found = {r: "{} | {}".format(self.by_id[r].get("statement"), self.by_id[r].get("deferred") or "")
+                 for r in reqs if r in self.by_id}
+        found.update({s: (self.get("scenario", s) or {}).get("title") for s in task.get("scenarios", [])})
+        items = {i["id"] for kind in ("open", "conflict", "reference") for i in self.of(kind)
+                 if self.targets(i.get("on")) & reqs}
+        flipped = {a for d in self.of("decision") for a in as_list(d.get("overturns"))}
+        for item in self.of("assumption"):
+            if items & set(as_list(item.get("covers"))):
+                found[item["id"]] = item["text"] + (" | overturned" if item["id"] in flipped else "")
+        touched = items | {k for k in found if k.startswith("A-")}
+        decisions = {d["id"] for d in self.of("decision") if d.get("class", "scope") == "scope" and (
+            self.targets(d.get("on")) & reqs or touched & set(as_list(d.get("closes")) + as_list(
+                d.get("overturns")) + as_list(d.get("amends"))))}
+        found.update({d["id"]: d["text"] for d in self.of("decision") if d["id"] in decisions
+                      or d.get("corrects") in decisions})
+        return found
+
+    def stale(self, task):
+        """Basis elements that changed since the task was created or last replanned (S2-U3): a changed or removed
+        element, or a new decision touching it (a newly proposed assumption is no change); [] when current."""
+        before, now = task.get("basis"), self.basis(task)
+        return [] if before is None else sorted(k for k in set(before) | {k for k in now if k.startswith("D-")}
+                                                if before.get(k) != now.get(k))
 
     def digest(self, with_reviews=True):
         """sha256 over all entries (optionally without reviews), independent of file order."""
@@ -305,6 +339,34 @@ class _Batch:
             if entry.get("repeat") is None:
                 entry["repeat"] = 3 if requirement.get("risk") == "high" else 1
 
+    def bases(self, rows):
+        """The tool writes each task's basis at creation and at replan; a task's own changes (its scenarios, its
+        constraints) update only those elements. Editing a task whose basis changed needs ``replan`` (I02)."""
+        ledger, created = Ledger(self.entries), {ident for ident, _alias in self.created}
+        for location, row in rows:
+            task = self.by_id.get(row.get("id"))
+            if row.get("kind") != "task" or task is None or task["id"] in self.failed:
+                continue
+            before, now = task.get("basis"), ledger.basis(task)
+            if task["id"] in created or before is None:
+                task["basis"] = now
+            elif "replan" in row and now == before:
+                self.errors.append(Finding("I02", location, "{}: replan is accepted only when its basis changed; "
+                                           "nothing changed".format(task["id"])))
+            elif "replan" in row:
+                task["basis_before"], task["basis"] = before, now
+            else:
+                old = self.ledger.by_id.get(task["id"], {})
+                fresh = ledger.basis({"scenarios": sorted(set(task.get("scenarios", [])) - set(old.get(
+                    "scenarios", []))), "constrained_by": sorted(set(task.get("constrained_by", [])) - set(old.get(
+                        "constrained_by", [])))})
+                task["basis"] = dict({k: v for k, v in before.items() if k in now},
+                                     **{k: v for k, v in fresh.items() if k not in before})
+                if ledger.stale(task):
+                    self.errors.append(Finding("I02", location, "{}: its basis changed ({}); add \"replan\": "
+                                               "\"<what changed, or why nothing needs to>\" to this line".format(
+                                                   task["id"], ", ".join(ledger.stale(task)))))
+
     def deferral_check(self):
         """``deferred`` is allowed only on SHOULD/COULD requirements (a MUST changes priority first)."""
         for entry in self.entries:
@@ -342,6 +404,7 @@ def apply_batch(ledger, config, batch_name, text):
             batch.failed.add(row["id"])
     batch.scenario_defaults({ident for ident, _alias in batch.created})
     batch.deferral_check()
+    batch.bases(rows)
     return Ledger(batch.entries), batch.created, batch.updated, batch.errors, batch.failed
 
 

@@ -20,7 +20,7 @@ with its batch line (up to 50), so fix them all and run `add` again.
 |---|---|---|
 | requirement | R- | statement*, priority* (MUST/SHOULD/COULD), priority_source (prd/assumed/owner), source_ids, blocks, risk, deferred (reason; SHOULD/COULD only) |
 | scenario | SC- | requirement*, title*, layer (unit/integration/e2e; required for MUST), negative, env (default fake), repeat (default 3 for a high-risk requirement, else 1), given, when, then |
-| task | T- | outcome*, write_scope*, scenarios, depends_on, test_support, risk, constrained_by, replanned_for |
+| task | T- | outcome*, write_scope*, scenarios, depends_on, test_support, risk, constrained_by, replan |
 | open | Q- | on*, text*, blocks, blocking (default true) |
 | conflict | C- | on*, text*, blocking (default true) |
 | assumption | A- | covers* (OPEN, conflict or reference IDs), text* |

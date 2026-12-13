@@ -15,7 +15,7 @@
 |---|---|
 | a full answer to Q-0001 | decision `closes: "Q-0001"`, `quote`, `text` (your one-line summary) |
 | a partial answer | decision closing Q-0001, plus a new OPEN for what is still open |
-| your assumption A-0001 is wrong | decision `overturns: ["A-0001"]` (tasks become BLOCKED; replan them and add `replanned_for`) |
+| your assumption A-0001 is wrong | decision `overturns: ["A-0001"]` (affected tasks become BLOCKED until replanned: `ordexa help plan`) |
 | A-0001 is nearly right | update A-0001's text, and a decision `amends: ["A-0001"]` (shown 按 D-xxxx 修改) |
 | an extra detail for R-0002 | decision `on: ["R-0002"]` plus scenarios for it; the statement keeps the source text |
 | "R-0003 is MUST" | update `priority` and `priority_source: "owner"` (clear `deferred` with null), plus a decision `on` it |

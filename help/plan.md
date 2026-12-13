@@ -24,4 +24,21 @@ affect it, and why it is BLOCKED or WAITING when the ledger says so. Cards never
 config or a source changed since the last plan, or a view was edited by hand. Fix by running
 `ordexa plan` again (or `ordexa intake add` first for a changed source).
 
+## Replanning
+
+The tool writes each task's **basis** when the task is created and at each replan: its requirements
+(statement, deferral), its scenarios (titles), the assumptions on those requirements' items (text,
+overturned or not) and the scope decisions on them, with their corrections. When an element changes
+or a new decision touches it, the task is BLOCKED (needs replan) and the reason names what changed.
+Replan with a note on what changed, or why nothing needs to:
+
+```
+{"id":"T-0002","replan":"loans now need a librarian's approval; added SC-0007"}
+```
+
+`replan` is accepted only while the basis is stale; the card then shows the note and the basis
+before and after. A batch that edits a stale task (or changes its basis and edits it) needs `replan`
+on that line (I02). A task's own changes (its scenarios, constraints, write scope) update only those
+elements. Tasks written after a change are not blocked by it. Nobody reviews an ordinary replan in P1.
+
 When the project is PLANNED, `ordexa next` names the first ready task; see `ordexa help build`.

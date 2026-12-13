@@ -37,15 +37,9 @@ def overturned(ledger):
     return {a: d for d in ledger.of("decision") for a in d.get("overturns", [])}
 
 
-def task_requirements(ledger, task):
-    """Requirements a task serves (through its scenarios) or is constrained by."""
-    scenarios = [ledger.get("scenario", sid) for sid in task.get("scenarios", [])]
-    return {sc.get("requirement") for sc in scenarios if sc} | set(task.get("constrained_by", []))
-
-
 def affecting(ledger, task):
     """OPEN items, conflicts, references, assumptions and decisions that touch the task's requirements."""
-    reqs = task_requirements(ledger, task)
+    reqs = ledger.requirements_of(task)
     items = [i for kind in ("open", "conflict", "reference") for i in ledger.of(kind)
              if ledger.targets(i.get("on")) & reqs]
     asked = {item["id"] for item in items}
@@ -67,10 +61,10 @@ def blockers(ledger, task, w=None):
     """Why a task is BLOCKED (D-07, PLAN 5.5), worded by ``w``; an empty list means it is not blocked.
 
     Blocking: an open blocking OPEN or conflict, or a blocking MISSING reference, on the task's requirements,
-    unless a confirmed assumption in effect covers it; and an overturned assumption not yet replanned for.
+    unless a confirmed assumption in effect covers it; and a basis that changed since the task was planned (S2-U3).
     """
     w = w or WORDS["en"]
-    reqs = task_requirements(ledger, task)
+    reqs = ledger.requirements_of(task)
     closers = verify.closing_decisions(ledger)
     reasons = []
     for kind in ("open", "conflict", "reference"):
@@ -81,13 +75,8 @@ def blockers(ledger, task, w=None):
                 reasons.append(w["r_ref"].format(item["id"], item["target"]))
             elif kind != "reference" and item.get("blocking", True) and item["id"] not in closers:
                 reasons.append(w["r_open"].format(item["id"]))
-    for aid, decision in sorted(overturned(ledger).items()):
-        assumption = ledger.get("assumption", aid, withdrawn=True) or {}
-        questions = [ledger.get("open|conflict|reference", q, withdrawn=True) or {}
-                     for q in as_list(assumption.get("covers"))]
-        hit = any(reqs & ledger.targets(q.get("on")) for q in questions)
-        if hit and decision["id"] not in task.get("replanned_for", []):
-            reasons.append(w["r_flip"].format(aid, decision["id"], decision["id"]))
+    if ledger.stale(task):
+        reasons.append(w["r_replan"].format(", ".join(ledger.stale(task)), task["id"]))
     return reasons
 
 

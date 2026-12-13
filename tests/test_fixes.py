@@ -153,6 +153,10 @@ class FixTests(ProjectCase):
         self.assertIn("E15 ordexa.batch.jsonl:1 - C-0001 is marked closed without a decision", out)
         self.add([{"kind": "decision", "closes": "C-0001", "channel": "chat", "quote": "以 R10 为准",
                    "text": "以 R10 为准"}])
+        out = self.ordexa("verify")[1]
+        self.assertNotIn("T-0004 is BLOCKED: C-0001", out)
+        self.assertIn("T-0004 is BLOCKED: needs replan: its basis changed (D-0001)", out, "S2-U2 then S2-U3")
+        self.add([{"id": "T-0004", "replan": "R10 holds: admins see names; nothing to change"}])
         self.assertNotIn("T-0004 is BLOCKED", self.ordexa("verify")[1])
         self.ordexa("plan", "--scope", expect=0)
         self.assertIn("C-0001 [冲突, 阻塞, 已由 D-0001 关闭：以 R10 为准]", self.scope())

@@ -41,7 +41,8 @@ WORDS = {
         "next_text": "开工：`ordexa begin {}`（先运行 `ordexa next` 确认它已就绪）。",
         "short": {"BLOCKED": "阻塞", "WAITING": "等待"},
         "r_open": "{} 未关闭，且没有已确认的假设", "r_ref": "{} 指向缺失的内容：{}",
-        "r_flip": "{} 已被 {} 推翻；请重新规划该任务，并在 replanned_for 中列出 {}", "r_wait": "依赖 {}（{}）",
+        "r_replan": "需重新规划：依据变了（{}）；用 add 写 {{\"id\":\"{}\",\"replan\":\"改了什么，或为什么不用改\"}}",
+        "replan_head": "重新规划", "basis_diff": "依据的变化", "r_wait": "依赖 {}（{}）",
     },
     "en": {
         "scope": "Scope",
@@ -92,7 +93,9 @@ WORDS = {
         "next_text": "Start with `ordexa begin {}` (run `ordexa next` first to check it is ready).",
         "short": {"BLOCKED": "BLOCKED", "WAITING": "WAITING"},
         "r_open": "{} is open and has no confirmed assumption", "r_ref": "{} points to missing content: {}",
-        "r_flip": "{} was overturned by {}; replan the task and list {} in replanned_for",
+        "r_replan": "needs replan: its basis changed ({}); add {{\"id\":\"{}\",\"replan\":\"what changed, or why "
+                    "nothing needs to\"}}",
+        "replan_head": "Replanning", "basis_diff": "Basis changes",
         "r_wait": "depends on {} ({})",
     },
 }
