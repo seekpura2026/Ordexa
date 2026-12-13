@@ -367,6 +367,77 @@ class P1f3Tests(StateCase):
         self.commit({}, "review")
         self.ordexa("close", "T-0003", expect=0)
 
+    # E. Views and docs
+
+    def test_N07_answered_assumption_is_shown_with_the_answer(self):
+        self.use("TODO")
+        self.add([{"kind": "open", "on": ["R-0001"], "text": "负数怎么处理？"},
+                  {"kind": "assumption", "covers": "Q-0001", "text": "负数照常相加"}])
+        self.rescope()
+        self.add([{"kind": "decision", "closes": "Q-0001", "channel": "chat", "text": "负数要报错", "quote": "报错"}])
+        self.rescope()
+        page = (self.root / "plan/SCOPE.md").read_text("utf-8")
+        listed = page.split("## 假设（确认本页即确认这些假设）")[1].split("## ")[0]
+        self.assertNotIn("A-0001", listed, "no longer confirmed with the page")
+        self.assertIn("  - A-0001（已由 D-0001 回答）: 负数照常相加", page)
+        self.assertIn("A-0001（已由 D-0001 回答）", (self.root / "plan/tasks/T-0001.md").read_text("utf-8"))
+        self.assertIn("write `overturns` instead", self.ordexa("help", "open")[1])
+
+    def test_H2_01_HF07_cards_word_DONE_lines_conditionally(self):
+        self.use("DONE")
+        self.add([{"kind": "decision", "on": ["R-0001"], "channel": "chat", "text": "整数即可", "quote": "整数就行"}])
+        self.rescope()
+        card = (self.root / "plan/tasks/T-0001.md").read_text("utf-8")
+        self.assertIn("（未完成时）需重新规划", card)
+        self.assertIn("已 DONE 的任务：依据变了只是标记，行为要变就撤回旧场景、写新场景和新任务", card)
+        self.assertIn("（依赖已 DONE 时不算等待）", (self.root / "plan/tasks/T-0002.md").read_text("utf-8"))
+        self.ordexa("begin", "T-0002", expect=0)
+
+    def test_H2_07_replan_line_for_a_DONE_holder(self):
+        self.use("DONE")
+        out = self.add([{"id": "T-0001", "replan": "x"}], expect=1)[1]
+        self.assertIn("T-0001 is DONE: read-only; remove this line: DONE tasks take no replan", out)
+        self.assertIn("DONE holders take no `replan` line", self.ordexa("help", "open")[1])
+
+    def test_H2_06_verify_marks_for_DONE_tasks(self):
+        self.use("DONE")
+        self.add([{"id": "SC-0001", "withdrawn": True},
+                  {"kind": "scenario", "as": "s", "requirement": "R-0001", "title": "两数相加（新）", "layer": "unit",
+                   "given": "a=2, b=3", "when": "add", "then": "5"},
+                  {"kind": "task", "outcome": "加法（新）", "scenarios": ["@s"], "write_scope": ["src/calc/add.py"]}])
+        out = self.ordexa("verify")[1]
+        self.assertNotIn("T-0001 is DONE; requirement", out, "the requirement itself is still live")
+        self.assertNotIn("T-0001 is DONE; its basis changed", out, "a retirement alone is no basis change")
+        self.use("DONE")
+        self.add([{"id": "R-0001", "withdrawn": True}, {"id": "SC-0001", "withdrawn": True},
+                  {"kind": "exclusion", "block": self.ledger("requirement")[0]["blocks"][0], "reason": "out"}])
+        out = self.ordexa("verify")[1]
+        self.assertIn("T-0001 is DONE; requirement R-0001 withdrawn / deferred", out)
+        self.assertNotIn("T-0001 is DONE; its basis changed", out)
+
+    def test_H2_09_withdrawing_a_requirement_with_items_takes_one_round(self):
+        self.use("TODO")
+        self.add([{"kind": "open", "on": ["R-0002"], "text": "除数为负？", "blocking": False},
+                  {"kind": "assumption", "covers": "Q-0001", "text": "照常相除"}])
+        block = self.ledger("requirement")[1]["blocks"][0]
+        rows = [{"id": "R-0002", "withdrawn": True}, {"id": "SC-0002", "withdrawn": True},
+                {"id": "T-0002", "withdrawn": True, "withdrawn_reason": "out"},
+                {"kind": "exclusion", "block": block, "reason": "out"}]
+        out = self.add(rows, expect=1)[1]
+        self.assertIn("in the same batch, withdraw (or point elsewhere) its open items, conflicts, references and "
+                      "assumptions Q-0001, A-0001", out)
+        self.add(rows + [{"id": "Q-0001", "withdrawn": True}, {"id": "A-0001", "withdrawn": True}])
+
+    def test_H2_02_H2_03_H2_08_docs(self):
+        self.use("TODO")
+        opens, plans = self.ordexa("help", "open")[1], self.ordexa("help", "plan")[1]
+        example = next(x for x in opens.splitlines() if x.startswith('{"kind":"decision","closes"'))
+        self.assertNotIn('"on"', example)
+        self.assertIn("needs no replan (with `on` it does)", opens)
+        self.assertIn("To change its behaviour, withdraw its old\nscenarios, then write new scenarios and a new task",
+                      plans)
+        self.assertIn("a deferred one keeps its blocks and needs no\nexclusion", plans)
+
 
 if __name__ == "__main__":
     unittest.main()

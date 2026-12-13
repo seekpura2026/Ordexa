@@ -191,6 +191,7 @@ def render_scope(ctx):
         out.append("- {} `{}`{}: {}".format(item["id"], target, " ({})".format(headings[target]["title"]) if target
                                             in headings else "", _cell(item["reason"])))
     out += ["", "## " + w["opens"], ""]
+    answers = coord.answered(ledger)
     for item in ledger.of("open") + ledger.of("conflict"):
         closer = closers.get(item["id"])
         state = w["closed"].format(closer["id"], _cell(closer["text"])) if closer else w["open"]
@@ -199,9 +200,11 @@ def render_scope(ctx):
         cited = " ({} {})".format(w["covers_blocks"], _lines(ctx, item["blocks"], w)) if item.get("blocks") else ""
         out.append("- {} [{}] {} {}: {}{}".format(item["id"], ", ".join(tags + [state]), w["on"],
                                                  _targets(w, item["on"]), _cell(item["text"]), cited))
+        out += ["  - {}{}: {}".format(a["id"], w["answered"].format(answers[a["id"]]["id"]), _cell(a["text"]))
+                for a in ledger.of("assumption") if a["id"] in answers and item["id"] in as_list(a.get("covers"))]
     out += ["", "## " + w["assumptions"], ""]
     for item in ledger.of("assumption"):
-        if item["id"] not in flipped:
+        if item["id"] not in flipped and item["id"] not in answers:
             note = w["amended"].format(amended[item["id"]]["id"]) if item["id"] in amended else ""
             out.append("- {} {} {}{}: {}".format(item["id"], w["for"], ", ".join(as_list(item["covers"])), note,
                                                 _cell(item["text"])))
@@ -253,8 +256,9 @@ def render_card(ctx, task, position, total, statuses):
     ledger, w = ctx.ledger, words(ctx.config)
     state, reason = statuses[task["id"]]
     out = ["# {} {}".format(task["id"], _cell(task["outcome"])), "", w["card_note"], ""]
-    if state != "TODO":
-        out.append("- {}: {}".format(w["card_" + state], reason))
+    if state != "TODO":  # cards read the ledger only: a DONE task's lines are worded conditionally (H2-01, HF-07)
+        reason = w["if_open"] + reason + w["if_done"] if state == "BLOCKED" and ledger.stale(task) else reason
+        out.append("- {}: {}{}".format(w["card_" + state], reason, w["wait_done"] if state == "WAITING" else ""))
     out += ["- {}: {} / {}".format(w["order"], position, total),
            "- {}: {}".format(w["depends"], ", ".join(task.get("depends_on", [])) or w["none"]),
            "- {}: {}{}".format(w["risk"], ledger.risk(task)[0], w["risk_begin"] if ledger.risk(task)[1] == "begin"
@@ -300,6 +304,8 @@ def render_card(ctx, task, position, total, statuses):
                 state = " ({})".format(w["closed"].format(closers[item["id"]]["id"], "").rstrip("：: "))
             elif item["id"] in flipped:
                 state = " ({})".format(w["overturned"].format(flipped[item["id"]]["id"], "").rstrip("：: "))
+            elif item["id"] in coord.answered(ledger):
+                state = w["answered"].format(coord.answered(ledger)[item["id"]]["id"])
             else:
                 state = ""
             out.append("- {}{}: {}".format(item["id"], state, _cell(item["text"])))

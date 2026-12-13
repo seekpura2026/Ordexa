@@ -23,9 +23,10 @@
 | an interim answer for missing content | decision `on` the requirements; if the content is still missing, an assumption covering the reference |
 
 Write an answer, an overturn or an amendment in the same batch as the `replan` lines of the tasks it
-affects and any new scenarios it asks for: then the owner confirms the scope once. (A decision that
-only `closes` an item needs no replan.) Withdrawing a requirement takes its scenarios, the holders'
-`replan` lines and exclusions for its blocks in the same batch (`ordexa help plan`).
+affects and any new scenarios it asks for: then the owner confirms the scope once. A decision that
+only `closes` an item needs no replan (with `on` it does). An assumption that covered the item is then
+shown 已由 D-… 回答 beside the answer; when the answer differs from it, write `overturns` instead.
+Withdrawing a requirement: see `ordexa help plan` (DONE holders take no `replan` line).
 
 `quote` is required: the owner's exact words. Never put the owner's facts into an assumption as if
 they were your guess. Decisions are records: they cannot be withdrawn or edited, and they may name entries
@@ -33,7 +34,7 @@ withdrawn later. Chat and document decisions are recorded, not verified; SCOPE.m
 under 负责人的决定.
 
 ```
-{"kind":"decision","closes":"Q-0001","channel":"chat","quote":"教师可以借 10 本","text":"教师上限 10 本","on":["R-0001"]}
+{"kind":"decision","closes":"Q-0001","channel":"chat","quote":"教师可以借 10 本","text":"教师上限 10 本"}
 ```
 
 ## Two classes, append-only
@@ -43,8 +44,9 @@ new confirmation) or `class: process` (how or when to work: "use SQLite", "stop 
 decision has `task: "T-…"` or applies to the whole project, never `closes`, `overturns`, `amends`
 or `on`, and stays off SCOPE.md. With `hold: true` it puts the task or project on HOLD: begin,
 run, submit and close are refused and `next` shows the owner's words; add, plan and review still
-work, and a held task cannot be withdrawn. Decisions are never updated: a later decision of the same
-class with `corrects: "D-…"` replaces one (its closes, overturns, on and hold become void; the page
+work. A hold also holds unfinished tasks with live scenarios of the same requirements. A held task
+may gain scenarios, but cannot be withdrawn, lose scenarios or narrow its write scope (a release in
+the same batch counts). Decisions are never updated: a later decision of the same class with `corrects: "D-…"` replaces one (its closes, overturns, on and hold become void; the page
 marks it 已被 D-… 更正). Release a HOLD with a process decision that `corrects` it and has `hold: false`.
 To fix the wording of an OPEN item, update its `text`; to undo an answer, correct the decision.
 

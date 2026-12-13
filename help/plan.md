@@ -48,9 +48,15 @@ elements. Tasks written after a change are not blocked by it. Nobody reviews an 
 Withdraw a task that is not DONE with `{"id":"T-0003","withdrawn":true,"withdrawn_reason":"…"}`; it
 cannot be undone, and a WITHDRAWN task refuses every command. Give its scenarios to a new task: the
 old task's non-self rejections and test changes go with them. When a requirement is withdrawn or
-deferred, withdraw its scenarios in the same batch, add exclusions for its blocks (E05) and a `replan`
-line for every task that is not DONE and holds them (DONE tasks are read-only);
-withdrawn scenarios cannot be restored. Their tokens retire: not inventoried, not run, and a DONE task
-stays DONE. A task left without a live scenario cannot begin; `next` asks to withdraw it.
+deferred, withdraw its scenarios in the same batch and add a `replan` line for every task that is not
+DONE and holds them (DONE tasks take none). A withdrawn requirement also needs exclusions for its blocks
+(E05), and its OPEN items, conflicts and references, with the assumptions covering them, withdrawn or
+pointed at another requirement, in the same batch; a deferred one keeps its blocks and needs no
+exclusion. Withdrawn scenarios cannot be restored. Their tokens retire: not inventoried, not run, and a
+DONE task stays DONE. A task left without a live scenario cannot begin; `next` asks to withdraw it.
+
+A DONE task and the scenarios it holds are read-only (I02). To change its behaviour, withdraw its old
+scenarios, then write new scenarios and a new task. A task's risk never drops below its risk at begin
+(the card says 开工时).
 
 When the project is PLANNED, `ordexa next` names the first ready task; see `ordexa help build`.

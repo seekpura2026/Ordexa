@@ -38,6 +38,13 @@ def overturned(ledger):
     return {a: d for d in ledger.of("decision") for a in d.get("overturns", [])}
 
 
+def answered(ledger):
+    """Assumption in effect -> the decision that closed an item it covers (S2-U2 v4.5, N07)."""
+    closers, flipped = verify.closing_decisions(ledger), overturned(ledger)
+    return {a["id"]: closers[i] for a in ledger.of("assumption") if a["id"] not in flipped
+            for i in as_list(a.get("covers")) if i in closers}
+
+
 def affecting(ledger, task):
     """OPEN items, conflicts, references, assumptions and decisions that touch the task's requirements."""
     reqs = ledger.requirements_of(task)

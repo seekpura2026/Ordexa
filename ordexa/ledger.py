@@ -501,11 +501,16 @@ class _Batch:
             "deferred"))}
         replanned = {r["id"] for _loc, r in rows if r.get("kind") == "task" and ("replan" in r or r.get("withdrawn"))}
         for location, row in [(loc, r) for loc, r in rows if r["id"] in gone]:
+            items = [i["id"] for k in ("open", "conflict", "reference") for i in self.ledger.of(k) if row.get(
+                "withdrawn") and row["id"] in as_list(i.get("on")) and not self.by_id[i["id"]].get("withdrawn")]
+            items += [a["id"] for a in self.ledger.of("assumption") if set(items) & set(as_list(a.get(
+                "covers"))) and not self.by_id[a["id"]].get("withdrawn")]  # one round for all of them (H2-09)
             retiring = {s["id"] for s in self.ledger.of("scenario") if s.get("requirement") == row["id"]}
             live = sorted(s for s in retiring if not self.by_id[s].get("withdrawn"))
             holders = sorted({t["id"] for t in self.ledger.of("task") if set(t.get("scenarios", [])) & retiring}
                              - replanned - self.done)
-            for what, ids in (("withdraw its scenarios", live), ("add a replan line for", holders)):
+            for what, ids in (("withdraw its scenarios", live), ("add a replan line for", holders), (
+                    "withdraw (or point elsewhere) its open items, conflicts, references and assumptions", items)):
                 if ids:
                     self.errors.append(Finding("I02", location, "{} leaves scope: in the same batch, {} {}".format(
                         row["id"], what, ", ".join(ids))))

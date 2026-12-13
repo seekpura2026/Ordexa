@@ -282,12 +282,15 @@ def observations(ctx):
     hists = history.all_histories(ctx)
     done = {t for t, h in hists.items() if h.state == "DONE"}
     statuses = coord.task_statuses(ledger, done=done)
-    found += [Finding("O04", t["_loc"], "{} is DONE; its basis changed since ({}): new behaviour needs new scenarios "
-                      "and a new task".format(t["id"], ", ".join(ledger.stale(t))), "observe")
-              for t in ledger.of("task") if t["id"] in done and ledger.stale(t)]
     for task in [t for t in ledger.of("task") if t["id"] in done]:
-        retired = sorted({(ledger.get("scenario", s, withdrawn=True) or {}).get("requirement") for s in task.get(
-            "scenarios", []) if ledger.get("scenario", s) is None} - {None})
+        gone = {s for s in task.get("scenarios", []) if ledger.get("scenario", s) is None}
+        gone |= {(ledger.get("scenario", s, withdrawn=True) or {}).get("requirement") for s in set(gone)}
+        changed = [k for k in ledger.stale(task) if k not in gone]  # a retirement alone is no basis change (H2-06)
+        found += [Finding("O04", task["_loc"], "{} is DONE; its basis changed since ({}): for new behaviour, withdraw "
+                          "its old scenarios, then write new scenarios and a new task".format(task["id"], ", ".join(
+                              changed)), "observe")] * bool(changed)
+        retired = sorted(r for r in gone if r and r.startswith("R-") and any(
+            (ledger.get("requirement", r, withdrawn=True) or {}).get(f) for f in ("withdrawn", "deferred")))
         found += [Finding("O04", task["_loc"], "{} is DONE; requirement {} withdrawn / deferred (需求已撤回 / 暂缓)"
                           .format(task["id"], r), "observe") for r in retired]
         found += [Finding("O04", task["_loc"], "{} is DONE; {} is new on its requirements (受新问题影响)".format(
