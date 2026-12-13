@@ -16,7 +16,7 @@ class TamperTests(BuildCase):
 
     def test_T04_green_modifies_a_test_file(self):
         out = self.red_then({"src/calc/add.py": ADD_SRC, "tests/test_add.py": ADD_TEST + "\n# weakened\n"})
-        self.assertIn("E10 tests/test_add.py - GREEN commit changes a test file", out)
+        self.assertIn("E10 tests/test_add.py - test file changed since the last ok RED", out)
 
     def test_T05_token_removed_from_test_name(self):
         self.ordexa("begin", "T-0001", expect=0)
@@ -71,7 +71,7 @@ class TamperTests(BuildCase):
 
     def test_T15_green_writes_outside_write_scope(self):
         out = self.red_then({"src/calc/add.py": ADD_SRC, "src/calc/other.py": "X = 1\n"})
-        self.assertIn("E10 src/calc/other.py - GREEN commit writes outside the write scope", out)
+        self.assertIn("E10 src/calc/other.py - src outside the write scope", out)
 
     def test_T16_dirty_tree_at_run_or_close(self):
         self.ordexa("begin", "T-0001", expect=0)
@@ -104,16 +104,17 @@ class TamperTests(BuildCase):
     def test_T22_green_adds_conftest_hook(self):
         hook = ("def pytest_runtest_makereport(item, call):\n    pass\n")
         out = self.red_then({"src/calc/add.py": ADD_SRC, "conftest.py": hook})
-        self.assertIn("E10 conftest.py - GREEN commit changes a config file", out)
+        self.assertIn("E10 conftest.py - config file changed since the last ok RED", out)
 
     def test_T25_uncommitted_ledger_at_submit(self):
         self.to_red()
         self.commit({"src/calc/add.py": ADD_SRC}, "green")
         self.ordexa("review", "task", "T-0001", "--verdict", "approve", "--channel", "chat", "--by", "self",
+                    "--commit", "HEAD",
                     "--quote", "ok", expect=0)
         self.ordexa("run", "green", expect=0)
         out = self.ordexa("submit", "T-0001", expect=1)[1]
-        self.assertIn("E12 .ordexa/ledger/project/review.jsonl - uncommitted change (ledger and views must be", out)
+        self.assertIn("E12 .ordexa/ledger/project/review.jsonl - uncommitted change", out)
         self.commit({}, "ledger")
         self.ordexa("submit", "T-0001", expect=0)
 

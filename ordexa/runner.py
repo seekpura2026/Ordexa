@@ -2,7 +2,6 @@
 classifies failures, checks the inventory against the task's scenario tokens, runs repeats
 in fresh processes, and proves with a canary that the runner can report a failure.
 """
-import ast
 import json
 import os
 import re
@@ -12,7 +11,9 @@ import tempfile
 from pathlib import Path
 
 from ordexa.errors import Finding, OrdexaError
-from ordexa.project import TOOL_ROOT, sha
+from ordexa.classes import in_scope
+from ordexa.statics import static_tests
+from ordexa.project import TOOL_ROOT
 
 PLUGIN_DIR = TOOL_ROOT / "ordexa_runtime"
 TOKEN_NAME = re.compile(r"__(SC_\d+)$")
@@ -93,6 +94,20 @@ class Runner:
             shutil.rmtree(scratch, ignore_errors=True)
         return report, argv
 
+    def fingerprint(self):
+        """Environment fingerprint: interpreter path and version, pytest version (None when Python cannot run)."""
+        if not hasattr(self, "_fingerprint"):
+            code = ("import json, platform, sys\ntry:\n    import pytest\n    v = pytest.__version__\n"
+                    "except Exception:\n    v = None\n"
+                    "print(json.dumps([sys.executable, platform.python_version(), v]))")
+            try:
+                done = subprocess.run([self.python, "-c", code], capture_output=True, text=True, timeout=120)
+                path, version, pytest_version = json.loads(done.stdout)
+                self._fingerprint = {"python": path, "version": version, "pytest": pytest_version}
+            except (OSError, ValueError, subprocess.SubprocessError):
+                self._fingerprint = None
+        return self._fingerprint
+
     def canary(self):
         """Run a throwaway failing test; the runner is usable only if it reports an assertion failure."""
         folder = tempfile.mkdtemp(prefix="ordexa-canary-", dir=self.tmp)
@@ -104,7 +119,7 @@ class Runner:
                 return {"python": self.python, "ok": False, "detail": error.findings[0].message}
             result = report["results"].get("test_canary.py::test_canary", {})
             ok = result.get("outcome") == "failed" and (result.get("exc") or {}).get("type") == "AssertionError"
-            return {"python": self.python, "pytest": report.get("pytest"), "ok": ok,
+            return {"python": self.python, "pytest": report.get("pytest"), "ok": ok, "env": self.fingerprint(),
                     "detail": "failure reported" if ok else "the failing canary was not reported as failed"}
         finally:
             shutil.rmtree(folder, ignore_errors=True)
@@ -119,16 +134,6 @@ def has_pytest(python):
     return done.returncode == 0
 
 
-def in_scope(path, scope):
-    """True when ``path`` lies inside one of the write-scope entries."""
-    for entry in scope:
-        if entry.endswith("/") and path.startswith(entry):
-            return True
-        if path == entry or path.startswith(entry.rstrip("/") + "/"):
-            return True
-    return False
-
-
 def module_in_scope(module, scope):
     """True when a missing module maps to a path inside the write scope (or is a package of one)."""
     rel = module.replace(".", "/")
@@ -141,13 +146,30 @@ def module_in_scope(module, scope):
     return False
 
 
-def classify(exc, scope):
-    """Failure class of an exception record (D-05)."""
+def project_frames(run_root, classifier):
+    """A function: absolute frame path -> file class, or None for frames outside the project (stdlib, site-packages)."""
+    base = os.path.realpath(str(run_root))
+
+    def frame_class(path):
+        full = os.path.realpath(path)
+        if not full.startswith(base + os.sep) or "site-packages" in full or "dist-packages" in full:
+            return None
+        return classifier.of(os.path.relpath(full, base).replace(os.sep, "/"))
+    return frame_class
+
+
+def classify(exc, scope, frame_class=None):
+    """Failure class of an exception record (D-05).
+
+    ASSERTION: AssertionError or pytest's Failed (pytest.raises/warns not raised, pytest.fail), when the innermost
+    frame from a project file is not in a src file; an AssertionError raised in src is ERROR.
+    """
     if not exc:
         return "ERROR"
     kind = exc.get("type")
-    if kind == "AssertionError":
-        return "ASSERTION"
+    if kind in ("AssertionError", "Failed"):
+        classes = [c for c in (frame_class(p) for p in exc.get("paths", [])) if c] if frame_class else []
+        return "ERROR" if classes and classes[-1] == "src" else "ASSERTION"
     if kind == "NotImplementedError":
         return "NOT_IMPLEMENTED"
     if kind in ("ImportError", "ModuleNotFoundError", "AttributeError") and exc.get("module"):
@@ -166,62 +188,7 @@ def tokens_of(name, sc_marks):
     return found
 
 
-def _marks(decorators):
-    """Marker names and sc() arguments from decorator AST nodes."""
-    names, scs = set(), []
-    for node in decorators:
-        call = node.func if isinstance(node, ast.Call) else node
-        if isinstance(call, ast.Attribute):
-            names.add(call.attr)
-            if call.attr == "sc" and isinstance(node, ast.Call) and node.args:
-                if isinstance(node.args[0], ast.Constant):
-                    scs.append(str(node.args[0].value))
-    return names, scs
-
-
-def _own_nodes(function):
-    """AST nodes of a function body, not descending into nested functions, lambdas or classes."""
-    stack = list(function.body)
-    while stack:
-        node = stack.pop()
-        yield node
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
-            stack.extend(ast.iter_child_nodes(node))
-
-
-def checks(function):
-    """True when the test's own body can fail on its own: assert, pytest.raises/warns, self.assert*/self.fail."""
-    for node in _own_nodes(function):
-        if isinstance(node, ast.Assert):
-            return True
-        if isinstance(node, ast.Call):
-            func = node.func
-            name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
-            owner = getattr(func.value, "id", None) if isinstance(func, ast.Attribute) else None
-            if name in ("raises", "warns") and owner in ("pytest", None):
-                return True
-            if owner == "self" and (name.startswith("assert") or name == "fail"):
-                return True
-    return False
-
-
-def static_tests(root, rel):
-    """Tests found by reading a file's AST: [(qualified name, marker names, sc args, ast hash, has a check)]."""
-    try:
-        tree = ast.parse(Path(root, rel).read_text(encoding="utf-8"))
-    except (OSError, SyntaxError, UnicodeDecodeError):
-        return []
-    found = []
-    for node in tree.body:
-        members = [(node.name + "::", child) for child in node.body] if isinstance(node, ast.ClassDef) else [("", node)]
-        for prefix, child in members:
-            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and child.name.startswith("test"):
-                names, scs = _marks(child.decorator_list)
-                found.append((prefix + child.name, names, scs, sha(ast.dump(child))[:16], checks(child)))
-    return found
-
-
-def collect(run, root, scope):
+def collect(run, root, scope, frame_class=None):
     """Collect the project's tests. Returns (items, errors): items carry tokens; errors carry a class."""
     report, _argv = run.pytest(root, ["--collect-only"])
     items = []
@@ -231,7 +198,7 @@ def collect(run, root, scope):
     errors = []
     for error in report["errors"]:
         rel = os.path.relpath(error["path"], str(root)).replace(os.sep, "/") if error["path"] else error["nodeid"]
-        errors.append({"path": rel, "exc": error["exc"], "class": classify(error["exc"], scope)})
+        errors.append({"path": rel, "exc": error["exc"], "class": classify(error["exc"], scope, frame_class)})
         for name, marks, scs, _digest, _check in static_tests(root, rel):
             items.append({"nodeid": "{}::{}".format(rel, name), "tokens": tokens_of(name, scs),
                           "skip": bool(SKIP_MARKS & marks), "error": errors[-1]})
@@ -259,20 +226,23 @@ def inventory(items, expected, known):
 def execute(run, root, by_token, repeats):
     """Run the selected tests; tokens with ``repeat`` n run n times, each round in a fresh process.
 
-    Returns token -> list of result dicts (one per round). Tests with collection errors are not run.
+    Returns (token -> list of result dicts, one per round; argvs; meta with the environment and the files of all
+    imported modules). Tests with collection errors are not run.
     """
     runnable = {token: item for token, item in by_token.items() if not item["error"]}
     rounds = {token: [] for token in by_token}
-    argvs = []
+    argvs, meta = [], {"env": None, "modules": set()}
     for number in range(1, max([repeats.get(t, 1) for t in runnable] + [1]) + 1):
         chosen = sorted(t for t in runnable if repeats.get(t, 1) >= number)
         if not chosen:
             continue
         report, argv = run.pytest(root, [runnable[t]["nodeid"] for t in chosen])
         argvs.append(argv)
+        meta["env"] = report.get("env")
+        meta["modules"].update(report.get("modules", []))
         for token in chosen:
             rounds[token].append(report["results"].get(runnable[token]["nodeid"]))
-    return rounds, argvs
+    return rounds, argvs, meta
 
 
 def outcome_findings(by_token, rounds):
@@ -291,7 +261,7 @@ def outcome_findings(by_token, rounds):
     return found
 
 
-def summarize(by_token, rounds, scope):
+def summarize(by_token, rounds, scope, frame_class=None):
     """Per-token results for the run record: outcome, class, rounds and passes."""
     results = {}
     for token, item in sorted(by_token.items()):
@@ -303,7 +273,7 @@ def summarize(by_token, rounds, scope):
         passed = sum(1 for r in runs if r.get("outcome") == "passed" and not r.get("xfail"))
         failed = next((r for r in runs if r.get("outcome") == "failed"), None)
         results[token] = {"outcome": "passed" if runs and passed == len(runs) else "failed",
-                          "class": classify(failed.get("exc"), scope) if failed else None,
+                          "class": classify(failed.get("exc"), scope, frame_class) if failed else None,
                           "runs": len(runs), "passed": passed,
                           "message": ((failed or {}).get("exc") or {}).get("message", "")[:200]}
     return results

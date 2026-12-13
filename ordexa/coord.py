@@ -207,6 +207,6 @@ def next_action(ctx):
                            ["Task fields: outcome, scenarios, write_scope, depends_on (see help)."])
         return action(current, "Build the task plan and task cards.", "nothing (the tool writes plan/tasks/)",
                        "ordexa plan", "plan")
-    from ordexa import build
+    from ordexa import coach
 
-    return build.next_action(ctx)
+    return coach.next_action(ctx)

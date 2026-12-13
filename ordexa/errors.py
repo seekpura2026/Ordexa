@@ -20,8 +20,12 @@ class Finding:
 
 
 class OrdexaError(Exception):
-    """A command failed. Carries one or more findings; the CLI prints them with fix and help."""
+    """A command failed. Carries one or more findings; the CLI prints them with fix and help.
 
-    def __init__(self, code, location, message, findings=None):
+    ``hint``: commands that work now (D-15), printed as ``$ <command>`` lines in order.
+    """
+
+    def __init__(self, code, location, message, findings=None, hint=None):
         super().__init__(message)
         self.findings = findings or [Finding(code, location, message)]
+        self.hint = list(hint or [])

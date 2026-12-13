@@ -70,18 +70,32 @@ EN = {
             "SCOPE.md lists every deferral; confirming the page agrees to them. Un-defer with \"deferred\": null."),
     "E07": ("Executed set differs from inventory", "Run executes exactly the task's scenario tokens.",
             "Add missing tests or tokens, remove skip/xfail, remove duplicate tokens.", ""),
-    "E08": ("RED commit contains src", "RED commits contain only test, test-support or config files.",
-            "Move source changes to the GREEN commit.", ""),
-    "E09": ("RED does not prove a failure",
-            "RED accepts only ASSERTION or NOT_IMPLEMENTED failures, and each scenario test's own body contains an "
-            "assert, pytest.raises/warns, or self.assert*/self.fail.",
-            "Make the test fail on its target assertion, written in the test function itself; fix out-of-scope "
-            "dependencies first.", "Assertions inside helpers do not count. Test strength is still a reviewer's job."),
-    "E10": ("GREEN/REFACTOR changed files outside src or write scope",
-            "GREEN and REFACTOR commits change only src inside the task's write scope.",
-            "Move test/config changes back to RED; widening the write scope needs a new plan.", ""),
-    "E11": ("L1 reproduction failed", "A clean checkout of the commit reproduces the same results.",
-            "Find the difference locally (uncommitted changes, environment, flaky test), then submit again.", ""),
+    "E08": ("RED interval contains src changes",
+            "From the commit of the last written run (refused runs never count) to HEAD there are no counted src "
+            "changes.",
+            "If src has simply not been run yet: run green. If src and test-side changes are mixed: park the "
+            "test side (git restore + commit), run green, git revert the park commit, run red.",
+            "The error lists the exact commands that work now. Files that do not count (tool files, registered "
+            "sources, docs) are ignored."),
+    "E09": ("RED does not prove the tests can fail",
+            "Every required test (new, or changed since the last ok RED) fails on HEAD with an accepted class "
+            "(new: ASSERTION or NOT_IMPLEMENTED; changed: ASSERTION only) or is beaten by a qualifying counterexample; "
+            "and each scenario test's own body has an assertion. A changed test declared --unproven is not E09 "
+            "(it is a test change and goes to review).",
+            "Make the test fail on HEAD on its assertion. If the code already satisfies it, give a counterexample: "
+            "run red --against <commit>. A changed test that cannot be proven stronger: run red --unproven <token>.",
+            "ASSERTION and counterexamples: ordexa help failures, ordexa help rework."),
+    "E10": ("GREEN/REFACTOR changed counted files outside write-scope src",
+            "From the last ok RED to HEAD only write-scope src and files that do not count changed (classes as "
+            "recorded at begin).",
+            "Out-of-scope file: restore it (the error lists the commands), or widen the write scope (add, then "
+            "plan). Test-side changes go through run red.", ""),
+    "E11": ("L1 reproduction failed",
+            "submit reruns the task's scenarios in a clean checkout of HEAD and matches the last GREEN/REFACTOR; a "
+            "tree mismatch, or a write-scope module imported from outside the checkout, makes the reproduction "
+            "invalid.",
+            "Src fix: run green, then submit. Missing test-side files (e.g. git-ignored test data): commit them, run "
+            "red. A flaky pass on a retry is flagged 复跑先败后过 and needs a review.", ""),
     "E12": ("Working tree not clean where the step requires it",
             "begin, submit and close need a fully clean tree, including the ledger (.ordexa/) and views (plan/); "
             "run red/green/refactor allows those tool-owned folders uncommitted; review scope needs every "
@@ -103,12 +117,18 @@ EN = {
             "\"text\":\"...\",\"quote\":\"<owner's words>\"}.",
             "You never set the status yourself: a decision with \"closes\" closes it."),
     "E23": ("Regression at close",
-            "Close reruns the scenarios of every DONE task plus this task; any failure refuses the close.",
-            "Fix the regression, then run green, submit and close again.",
-            "This keeps earlier DONE tasks honest: a later task may not break them silently."),
+            "Close reruns, in a clean checkout of HEAD, the scenarios of every DONE task plus this task; any failure "
+            "refuses the close.",
+            "This task's token: run red or run green. Another DONE task's token: widen this task's write scope, fix "
+            "it here (a cross-task fix, needs a review). Looks like the environment: ordexa doctor.",
+            "The close run records the failing tokens and their tasks; ordexa next names the path."),
     "E16": ("Close below the profile's level or review",
-            "DELIVERY: a task is DONE at L1 or above; scope and high-risk tasks have reviews.",
-            "Submit to get L1; add the missing review as `ordexa next` says.", ""),
+            "DELIVERY: the task is at L1, and a task with any review trigger has a counting approval: by "
+            "fresh-session, --commit differing from the L1 commit only in files that do not count, answering the "
+            "last non-self rejection, and disposing every mandatory observation.",
+            "Submit to get L1; then ordexa next writes the review package and prints the review command.",
+            "Triggers: high risk, test change, counterexample, mandatory observations, downgrade, flaky, cross-task "
+            "fix, non-self rejection, runs off HEAD's history. Self reviews never count."),
 }
 OTHER = {
     "I01": ("input", "Line is not valid JSON", "Write one JSON object per line (no comments, no trailing commas)."),
@@ -129,6 +149,8 @@ OTHER = {
     "O04": ("observe", "Task BLOCKED", "Answer the OPEN item, or propose an assumption the owner confirms."),
     "O05": ("observe", "Requirement cites a changed block", "Point the requirement at the new block IDs."),
     "O06": ("observe", "Task waiting on a blocked dependency", "Unblock the dependency named in the message."),
+    "O09": ("observe", "Review trigger from the build history",
+            "Listed for the reviewer; mandatory ones (hook, missing-test-function, two-tokens) need --dispose."),
     "O08": ("observe", "Requirement statement is rewritten",
             "The owner sees the statement beside the source text on SCOPE.md; keep the source's words when you can."),
     "O07": ("observe", "Test carries a token that is not in the ledger",

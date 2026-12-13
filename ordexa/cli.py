@@ -4,12 +4,14 @@ Every error prints code, location and a one-line message, then the fix and
 ``ordexa help <code>``. Exit codes: 0 ok, 1 findings or errors.
 """
 import argparse
+import json
 import os
 import sys
 from pathlib import Path
 
 from ordexa import VERSION, build, coord, doctor, evidence, help as helppages, intake, plan, review, verify
 from ordexa.errors import OrdexaError
+from ordexa.classes import DEFAULT_CLASSES
 from ordexa.ledger import apply_batch
 from ordexa.project import (DEFAULT_MODULE, WriteLock, compat_range, compatible, load_config, require_root, rules,
                             save_config)
@@ -36,6 +38,7 @@ def build_parser():
     sub = parser.add_subparsers(dest="command", parser_class=Parser)
     init = sub.add_parser("init", help="create .ordexa/ in the current directory")
     init.add_argument("--module", default=DEFAULT_MODULE)
+    init.add_argument("--classes", help="a JSON file with file-class patterns (config, test, test-support, docs)")
     init.add_argument("--lang", choices=("zh", "en"), default="zh")
     init.add_argument("--python", help="the project's interpreter with pytest (default python3); "
                                        "on an existing project, sets config python")
@@ -65,10 +68,15 @@ def build_parser():
     rev.add_argument("--channel", choices=("chat", "document"), required=True)
     rev.add_argument("--by", choices=("self", "fresh-session"))
     rev.add_argument("--quote", required=True)
+    rev.add_argument("--commit", help="task reviews: the commit the reviewer looked at")
+    rev.add_argument("--answers", help="task reviews: the rejection (RV-…) this review answers")
+    rev.add_argument("--dispose", action="append", default=[], help="task reviews: <observation>=<disposition>")
     for name in ("begin", "submit", "close"):
         sub.add_parser(name, help="{} a task".format(name)).add_argument("task")
     run = sub.add_parser("run", help="run the active task's tests")
     run.add_argument("phase", choices=("red", "green", "refactor"))
+    run.add_argument("--against", action="append", default=[], help="run red: a counterexample commit")
+    run.add_argument("--unproven", action="append", default=[], help="run red: a changed test not proven stronger")
     sub.add_parser("next", help="print the one next action")
     ver = sub.add_parser("verify", help="blocking rules and observations")
     ver.add_argument("--quick", action="store_true")
@@ -119,6 +127,17 @@ def print_findings(findings, out, limit=SHOW_LIMIT, by_line=False):
         _fix_lines(code, out)
 
 
+def load_classes(cwd, path):
+    """File-class patterns from a JSON file: {"config": [...], "test": [...], "test-support": [...], "docs": [...]}."""
+    try:
+        data = json.loads(paths.read_text(cwd, paths.display(cwd, Path(os.getcwd()) / path)))
+    except ValueError as exc:
+        raise OrdexaError("I01", path, "classes file is not valid JSON: {}".format(exc))
+    if not isinstance(data, dict) or not all(k in DEFAULT_CLASSES and isinstance(v, list) for k, v in data.items()):
+        raise OrdexaError("I02", path, "classes must map config/test/test-support/docs to lists of patterns")
+    return dict(DEFAULT_CLASSES, **data)
+
+
 def cmd_init(args, cwd):
     if paths.find_root(cwd) == Path(os.path.abspath(cwd)):
         print("Already initialized: .ordexa/config.json exists.")
@@ -127,13 +146,18 @@ def cmd_init(args, cwd):
             if getattr(args, key):
                 config[key] = getattr(args, key)
                 print("Set config {} to {} (commit .ordexa/config.json).".format(key, getattr(args, key)))
+        if args.classes:
+            config["classes"] = load_classes(cwd, args.classes)
+            print("Set config classes (tasks begun from now on use them; commit .ordexa/config.json, then plan).")
         save_config(cwd, config)
     else:
         config = {"schema": "ordexa/config@1", "profile": "DELIVERY", "ordexa": compat_range(),
                   "modules": [args.module], "lang": args.lang, "python": args.python or "python3",
-                  "classes": build.DEFAULT_CLASSES}
+                  "classes": DEFAULT_CLASSES}
         if args.tmp:
             config["tmp"] = args.tmp
+        if args.classes:
+            config["classes"] = load_classes(cwd, args.classes)
         save_config(cwd, config)
         print("Initialized .ordexa/ (profile DELIVERY, ordexa {}).".format(config["ordexa"]["series"]))
     ignore = paths.contained(cwd, ".gitignore")
@@ -256,14 +280,16 @@ def cmd_review(args, ctx):
     scope_verdicts = ("confirmed", "rejected")
     if (args.target == "scope") != (args.verdict in scope_verdicts):
         raise OrdexaError("I03", "--verdict", "scope takes confirmed|rejected; task takes approve|reject")
-    if args.target == "task" and (not args.task or not args.by):
+    if args.target == "task" and (not args.task or not args.by or not args.commit):
         raise OrdexaError("I03", "review task", "use: ordexa review task <T> --verdict approve|reject "
-                                                "--channel chat|document --by self|fresh-session --quote \"...\"")
+                                                "--channel chat|document --by self|fresh-session --commit <sha> "
+                                                "--quote \"...\" [--answers RV-…] [--dispose <key>=<text>]")
     with WriteLock(ctx.root):
         if args.target == "scope":
             ident = review.record_scope(ctx, args.verdict, args.channel, args.quote)
         else:
-            ident = review.record_task(ctx, args.task, args.verdict, args.channel, args.by, args.quote)
+            ident = review.record_task(ctx, args.task, args.verdict, args.channel, args.by, args.quote, args.commit,
+                                       args.answers, args.dispose)
     print("Recorded {} ({}, channel {}: recorded, not verified).".format(ident, args.verdict, args.channel))
     return 0
 
@@ -281,7 +307,7 @@ def cmd_build(args, ctx):
             record = build.begin(ctx, args.task)
             print("{} is ACTIVE; base commit {}.".format(args.task, record["commit"][:12]))
         elif args.command == "run":
-            task, record = build.run(ctx, args.phase)
+            task, record = build.run(ctx, args.phase, args.against, args.unproven)
             print_results(record)
             if record["unknown_tokens"]:
                 print("O07 (observation) tokens not in the ledger, not run: " + ", ".join(record["unknown_tokens"]))
@@ -289,6 +315,9 @@ def cmd_build(args, ctx):
                                                        record["commit"][:12]))
         elif args.command == "submit":
             record = build.submit(ctx, args.task)
+            if record.get("already"):
+                print("{} is already L1_OK (commit {}); nothing to run.".format(args.task, record["commit"][:12]))
+                return 0
             print_results(record)
             print("{} L1_OK: clean checkout reproduced the results, {}.".format(args.task, build.LEVEL["L1"]))
         else:
@@ -332,7 +361,7 @@ def dispatch(args, cwd):
     ctx = coord.Context(require_root(cwd))
     if args.command == "next":
         lines = coord.next_action(ctx)
-        if not build.canary_ok(ctx):
+        if paths.find_root(ctx.root) and not build.canary_ok(ctx):
             lines.insert(0, "WARNING D01: no passing runner canary recorded for {} on this machine; run ordexa "
                             "doctor (planning works, begin needs it)".format(build.runner.interpreter(ctx.root,
                                                                                                     ctx.config)))
@@ -368,4 +397,7 @@ def main(argv):
     except OrdexaError as error:
         by_line = getattr(error, "by_line", False)
         print_findings(error.findings, sys.stdout, BATCH_LIMIT if by_line else SHOW_LIMIT, by_line)
+        if getattr(error, "hint", None):
+            print("Path that works now:")
+            print("\n".join("  $ " + step for step in error.hint))
         return 1

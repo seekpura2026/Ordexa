@@ -174,22 +174,22 @@
    "level": "block",
    "phase": "P1",
    "status": "active",
-   "title": "RED commit contains src",
-   "check": "RED commits contain only test, test-support or config files.",
-   "fix": "Move source changes to the GREEN commit.",
-   "help": "",
-   "negative_example": "RED 提交改了 src/",
-   "positive_example": "RED 只改测试",
+   "title": "RED interval contains src changes",
+   "check": "From the commit of the last written run (refused runs never count) to HEAD there are no counted src changes.",
+   "fix": "If src has simply not been run yet: run green. If src and test-side changes are mixed: park the test side (git restore + commit), run green, git revert the park commit, run red.",
+   "help": "The error lists the exact commands that work now. Files that do not count (tool files, registered sources, docs) are ignored.",
+   "negative_example": "GREEN 之后在同一个提交里改了 src 和测试，再 run red",
+   "positive_example": "上一次运行之后只改了测试侧",
    "tests": [
     "test_E08_red_commit_with_src",
     "test_D05_full_loop_two_tasks"
    ],
    "zh": {
-    "title": "RED 提交含 src",
-    "check": "RED 提交只能包含 test、test-support、config 类文件",
-    "negative_example": "RED 提交改了 src/",
-    "positive_example": "RED 只改测试",
-    "fix": "把源码改动挪到 GREEN 提交"
+    "title": "RED 的区间含 src 变化",
+    "check": "从上一次写下的运行（被拒的运行不算）到 HEAD，不许有计入的 src 变化",
+    "negative_example": "GREEN 之后在同一个提交里改了 src 和测试，再 run red",
+    "positive_example": "上一次运行之后只改了测试侧",
+    "fix": "只是 src 没跑过就先 run green；src 和测试侧混在一起时，先把测试侧停放（git restore + commit）→ run green → git revert 那次停放 → run red"
    }
   },
   {
@@ -197,12 +197,12 @@
    "level": "block",
    "phase": "P1",
    "status": "active",
-   "title": "RED does not prove a failure",
-   "check": "RED accepts only ASSERTION or NOT_IMPLEMENTED failures, and each scenario test's own body contains an assert, pytest.raises/warns, or self.assert*/self.fail.",
-   "fix": "Make the test fail on its target assertion, written in the test function itself; fix out-of-scope dependencies first.",
-   "help": "Assertions inside helpers do not count. Test strength is still a reviewer's job.",
-   "negative_example": "RED 因范围外依赖缺失而失败，或测试函数体里没有任何断言",
-   "positive_example": "RED 因断言失败",
+   "title": "RED does not prove the tests can fail",
+   "check": "Every required test (new, or changed since the last ok RED) fails on HEAD with an accepted class (new: ASSERTION or NOT_IMPLEMENTED; changed: ASSERTION only) or is beaten by a qualifying counterexample; and each scenario test's own body has an assertion. A changed test declared --unproven is not E09 (it is a test change and goes to review).",
+   "fix": "Make the test fail on HEAD on its assertion. If the code already satisfies it, give a counterexample: run red --against <commit>. A changed test that cannot be proven stronger: run red --unproven <token>.",
+   "help": "ASSERTION and counterexamples: ordexa help failures, ordexa help rework.",
+   "negative_example": "新测试在 HEAD 上直接通过，又没给反例",
+   "positive_example": "新测试以 ASSERTION 失败，或被反例打败",
    "tests": [
     "test_D05_missing_dependency_red_rejected",
     "test_D05_red_passing_test_rejected",
@@ -210,11 +210,11 @@
     "test_F13_red_test_without_assertion_rejected"
    ],
    "zh": {
-    "title": "RED 不能证明失败",
-    "check": "RED 只接受 ASSERTION 或 NOT_IMPLEMENTED（写范围内模块缺失 / 未实现，含由此导致的收集期错误），且每个场景测试的函数体里自己有断言（assert、pytest.raises / warns、self.assert* / self.fail）",
-    "negative_example": "RED 因范围外依赖缺失而失败，或测试函数体里没有任何断言",
-    "positive_example": "RED 因断言失败",
-    "fix": "让测试因目标断言失败，并把断言写在测试函数体里；范围外依赖缺失请先处理环境"
+    "title": "RED 不能证明测试会失败",
+    "check": "要求失败的测试（相对上一次通过的 RED 新增或改动的）既没在 HEAD 上以可接受的类别失败（新测试 ASSERTION 或 NOT_IMPLEMENTED；改动过的已接受测试只接受 ASSERTION），也没被合格的反例打败；或测试函数体里没有自己的断言。改动过的测试用 --unproven 明说的不报 E09，记改测、交评审",
+    "negative_example": "新测试在 HEAD 上直接通过，又没给反例",
+    "positive_example": "新测试以 ASSERTION 失败，或被反例打败",
+    "fix": "让测试在 HEAD 上以断言失败；代码已经满足它时，用 run red --against <反例提交>；改动过的测试证明不了变强时用 --unproven"
    }
   },
   {
@@ -222,9 +222,9 @@
    "level": "block",
    "phase": "P1",
    "status": "active",
-   "title": "GREEN/REFACTOR changed files outside src or write scope",
-   "check": "GREEN and REFACTOR commits change only src inside the task's write scope.",
-   "fix": "Move test/config changes back to RED; widening the write scope needs a new plan.",
+   "title": "GREEN/REFACTOR changed counted files outside write-scope src",
+   "check": "From the last ok RED to HEAD only write-scope src and files that do not count changed (classes as recorded at begin).",
+   "fix": "Out-of-scope file: restore it (the error lists the commands), or widen the write scope (add, then plan). Test-side changes go through run red.",
    "help": "",
    "negative_example": "GREEN 新增 conftest 钩子",
    "positive_example": "GREEN 只改写范围内源码",
@@ -235,11 +235,11 @@
     "test_D05_full_loop_two_tasks"
    ],
    "zh": {
-    "title": "GREEN / REFACTOR 改了 src 以外的文件或越出写范围",
-    "check": "GREEN / REFACTOR 提交只能改任务写范围内的 src",
+    "title": "GREEN / REFACTOR 改了写范围内 src 以外的计入文件",
+    "check": "从上一次通过的 RED 到 HEAD，只许有写范围内的 src 和不计入的文件变化（按开工时记下的文件分类）",
     "negative_example": "GREEN 新增 conftest 钩子",
     "positive_example": "GREEN 只改写范围内源码",
-    "fix": "把测试 / 配置改动放回 RED（需要时开新任务）；扩大写范围要重新规划"
+    "fix": "写范围外的文件：恢复它，或扩大写范围（add + plan）再跑；测试侧的改动走 run red"
    }
   },
   {
@@ -248,8 +248,8 @@
    "phase": "P1",
    "status": "active",
    "title": "L1 reproduction failed",
-   "check": "A clean checkout of the commit reproduces the same results.",
-   "fix": "Find the difference locally (uncommitted changes, environment, flaky test), then submit again.",
+   "check": "submit reruns the task's scenarios in a clean checkout of HEAD and matches the last GREEN/REFACTOR; a tree mismatch, or a write-scope module imported from outside the checkout, makes the reproduction invalid.",
+   "fix": "Src fix: run green, then submit. Missing test-side files (e.g. git-ignored test data): commit them, run red. A flaky pass on a retry is flagged 复跑先败后过 and needs a review.",
    "help": "",
    "negative_example": "复跑有场景失败",
    "positive_example": "复跑结果一致",
@@ -259,10 +259,10 @@
    ],
    "zh": {
     "title": "L1 复现失败",
-    "check": "submit 时在干净检出里按提交重跑，结果必须一致；检出文件树哈希不符即复现无效",
+    "check": "submit 在 HEAD 的干净检出里重跑，结果必须与最近一次 GREEN / REFACTOR 一致；检出的文件树不符，或写范围内被导入的模块不来自检出目录时，复现本身无效",
     "negative_example": "复跑有场景失败",
     "positive_example": "复跑结果一致",
-    "fix": "先在本地找到差异（未提交改动、依赖环境、偶发失败），修好后重新 submit"
+    "fix": "只需改 src 就 run green 再 submit；要补测试侧（例如被忽略的测试数据）就 run red；偶发失败可以再 submit（会标“复跑先败后过”，要评审）"
    }
   },
   {
@@ -284,7 +284,7 @@
    ],
    "zh": {
     "title": "在需要干净工作树的步骤上工作树不干净",
-    "check": "begin、submit、close 要求工作树完全干净（含 .ordexa/ 台账和 plan/ 视图）；run 允许工具目录未提交；review scope 要求登记的源文件已提交且与 HEAD 一致",
+    "check": "begin、submit、close 要求工作树完全干净（含 .ordexa/ 台账和 plan/ 视图）；run 允许不计入的文件未提交；review scope 要求登记的源文件已提交且与 HEAD 一致",
     "negative_example": "有未提交改动时 run，或源文件未提交就确认范围",
     "positive_example": "提交后再 run",
     "fix": "提交或丢弃改动后重试（台账与视图：git add .ordexa plan，再 git commit）"
@@ -368,21 +368,21 @@
    "phase": "P1",
    "status": "active",
    "title": "Close below the profile's level or review",
-   "check": "DELIVERY: a task is DONE at L1 or above; scope and high-risk tasks have reviews.",
-   "fix": "Submit to get L1; add the missing review as `ordexa next` says.",
-   "help": "",
-   "negative_example": "没有 L1 就 close",
-   "positive_example": "L1 通过、评审齐全",
+   "check": "DELIVERY: the task is at L1, and a task with any review trigger has a counting approval: by fresh-session, --commit differing from the L1 commit only in files that do not count, answering the last non-self rejection, and disposing every mandatory observation.",
+   "fix": "Submit to get L1; then ordexa next writes the review package and prints the review command.",
+   "help": "Triggers: high risk, test change, counterexample, mandatory observations, downgrade, flaky, cross-task fix, non-self rejection, runs off HEAD's history. Self reviews never count.",
+   "negative_example": "有改测的任务没有算数的批准就 close",
+   "positive_example": "全新会话按评审包批准，--commit 指向 L1 提交",
    "tests": [
     "test_E16_high_risk_close_needs_approving_review",
     "test_D05_full_loop_two_tasks"
    ],
    "zh": {
-    "title": "关闭时等级或评审低于 profile 要求",
-    "check": "DELIVERY：任务 DONE 至少 L1；范围确认和高风险任务需要评审记录",
-    "negative_example": "没有 L1 就 close",
-    "positive_example": "L1 通过、评审齐全",
-    "fix": "先 submit 取得 L1；按 next 提示补评审"
+    "title": "关闭时等级或评审低于要求",
+    "check": "DELIVERY：任务要到 L1；有评审触发项（高风险、改测、反例、强制观察项、降级、复跑先败后过、跨任务修复、非自评驳回、不在当前历史上的运行）的任务，要有一次算数的批准：全新会话、--commit 与 L1 提交只差不计入的文件、回应最后一次非自评驳回、逐条处置强制观察项",
+    "negative_example": "有改测的任务没有算数的批准就 close",
+    "positive_example": "全新会话按评审包批准，--commit 指向 L1 提交",
+    "fix": "先 submit 取得 L1；按 next 生成的评审包请全新会话评审，用 review task 记下原话、--commit、--answers、--dispose"
    }
   },
   {
@@ -391,9 +391,9 @@
    "phase": "P1",
    "status": "active",
    "title": "Regression at close",
-   "check": "Close reruns the scenarios of every DONE task plus this task; any failure refuses the close.",
-   "fix": "Fix the regression, then run green, submit and close again.",
-   "help": "This keeps earlier DONE tasks honest: a later task may not break them silently.",
+   "check": "Close reruns, in a clean checkout of HEAD, the scenarios of every DONE task plus this task; any failure refuses the close.",
+   "fix": "This task's token: run red or run green. Another DONE task's token: widen this task's write scope, fix it here (a cross-task fix, needs a review). Looks like the environment: ordexa doctor.",
+   "help": "The close run records the failing tokens and their tasks; ordexa next names the path.",
    "negative_example": "本任务的改动让已完成任务的场景测试失败",
    "positive_example": "所有已完成场景和本任务场景重跑全部通过",
    "tests": [
@@ -402,10 +402,10 @@
    ],
    "zh": {
     "title": "关闭时回归失败",
-    "check": "关闭任务时重跑所有已完成任务的场景（含本任务），任一失败即拒绝关闭",
+    "check": "关闭任务时在 HEAD 的干净检出里重跑所有已完成任务的场景（含本任务），任一失败即拒绝关闭",
     "negative_example": "本任务的改动让已完成任务的场景测试失败",
     "positive_example": "所有已完成场景和本任务场景重跑全部通过",
-    "fix": "修复回归后重新 run green、submit，再 close"
+    "fix": "属于本任务的令牌：run red 或 run green；属于已完成任务的：扩大本任务的写范围、在本任务里修（跨任务修复，要评审）；像是环境变化：先 ordexa doctor"
    }
   },
   {
@@ -533,6 +533,15 @@
    "title": "Task waiting on a blocked dependency",
    "check": "Task waiting on a blocked dependency",
    "fix": "Unblock the dependency named in the message."
+  },
+  {
+   "id": "O09",
+   "level": "observe",
+   "phase": "P1",
+   "status": "active",
+   "title": "Review trigger from the build history",
+   "check": "Review trigger from the build history",
+   "fix": "Listed for the reviewer; mandatory ones (hook, missing-test-function, two-tokens) need --dispose."
   },
   {
    "id": "O08",

@@ -54,14 +54,29 @@ def record_scope(ctx, verdict, channel, quote):
 SOURCES = {"self": "self", "fresh-session": "fresh-session (self-reported)"}
 
 
-def record_task(ctx, ident, verdict, channel, by, quote):
-    """Append a task Review (D-13): verdict, channel, source label, quote; bound to HEAD and the ledger."""
+def record_task(ctx, ident, verdict, channel, by, quote, commit, answers=None, dispose=()):
+    """Append a task Review (D-13): verdict, channel, source label, quote, the commit the reviewer looked at,
+    the rejection it answers and the disposition of each mandatory observation; recorded, not verified."""
     if ctx.ledger.get("task", ident) is None:
         raise OrdexaError("E01", ident, "no task " + ident)
     if not quote.strip():
         raise OrdexaError("I02", "--quote", "the reviewer's exact words are required")
+    full = git(ctx.root, "rev-parse", "--verify", "--quiet", "{}^{{commit}}".format(commit))
+    if not full:
+        raise OrdexaError("I02", "--commit", "{} is not a commit; give the commit the reviewer looked at".format(
+            commit))
+    if answers and not any(r["id"] == answers and r.get("task") == ident and r.get("verdict") == "reject"
+                           for r in ctx.ledger.of("review")):
+        raise OrdexaError("I02", "--answers", "{} is not a rejection of {}".format(answers, ident))
+    disposition = {}
+    for item in dispose:
+        key, sep, value = item.partition("=")
+        if not sep or not value.strip():
+            raise OrdexaError("I02", "--dispose", "use --dispose <observation>=<disposition>")
+        disposition[key] = value
     review = {"id": ctx.ledger.next_id("review", set()), "scope": "task", "task": ident, "verdict": verdict,
               "channel": channel, "by": by, "source": SOURCES[by], "verified": False, "quote": quote,
+              "commit": full, "answers": answers, "dispose": disposition,
               "bound": {"ledger": "sha256:" + ctx.ledger.digest(), "commit": git(ctx.root, "rev-parse", "HEAD")},
               "_module": (ctx.config.get("modules") or [DEFAULT_MODULE])[0], "_entity": "review", "_loc": "new"}
     Ledger(ctx.ledger.entries + [review]).save(ctx.root)

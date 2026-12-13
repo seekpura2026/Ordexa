@@ -31,8 +31,9 @@ class BuildTests(BuildCase):
         self.ordexa("submit", "T-0002", expect=0)
         self.assertIn("ordexa review task T-0002", self.ordexa("next")[1])
         self.ordexa("review", "task", "T-0002", "--verdict", "approve", "--channel", "chat", "--by", "fresh-session",
+                    "--commit", "HEAD",
                     "--quote", "看过了，可以", expect=0)
-        self.assertIn("Commit the ledger and views first (E12), then: ordexa close T-0002", self.ordexa("next")[1])
+        self.assertIn("Commit everything first (E12), then: ordexa close T-0002", self.ordexa("next")[1])
         self.assertIn("E12 .ordexa/ledger/project/review.jsonl", self.ordexa("close", "T-0002", expect=1)[1])
         self.commit({}, "review")
         self.ordexa("close", "T-0002", expect=0)
@@ -80,7 +81,7 @@ class BuildTests(BuildCase):
     def test_E08_red_commit_with_src(self):
         self.ordexa("begin", "T-0001", expect=0)
         self.commit({"tests/test_add.py": ADD_TEST, "src/calc/add.py": "def add(a, b):\n    return 0\n"}, "red")
-        self.assertIn("E08 src/calc/add.py - RED commit changes a src file", self.ordexa("run", "red", expect=1)[1])
+        self.assertIn("E08 src/calc/add.py - src changed since the last run", self.ordexa("run", "red", expect=1)[1])
 
     def test_D05_missing_dependency_red_rejected(self):
         self.ordexa("begin", "T-0001", expect=0)
@@ -94,7 +95,7 @@ class BuildTests(BuildCase):
     def test_D05_red_passing_test_rejected(self):
         self.ordexa("begin", "T-0001", expect=0)
         self.commit({"tests/test_add.py": "def test_adds__SC_0001():\n    assert True\n"}, "red")
-        self.assertIn("test passed in RED", self.ordexa("run", "red", expect=1)[1])
+        self.assertIn("passed on HEAD and no counterexample beat it", self.ordexa("run", "red", expect=1)[1])
 
     def test_D05_marker_token_and_unknown_token(self):
         self.ordexa("begin", "T-0001", expect=0)
@@ -135,12 +136,14 @@ class BuildTests(BuildCase):
         code, out = self.ordexa("close", "T-0002", expect=1)
         self.assertIn("E16", out)
         self.ordexa("submit", "T-0002", expect=0)
-        self.assertIn("approving review", self.ordexa("close", "T-0002", expect=1)[1])
+        self.assertIn("missing: an approval with --by fresh-session", self.ordexa("close", "T-0002", expect=1)[1])
         self.ordexa("review", "task", "T-0002", "--verdict", "reject", "--channel", "chat", "--by", "self",
+                    "--commit", "HEAD",
                     "--quote", "不行", expect=0)
         self.commit({}, "review")
         self.assertIn("E16", self.ordexa("close", "T-0002", expect=1)[1])
-        self.ordexa("review", "task", "T-0002", "--verdict", "approve", "--channel", "document", "--by", "self",
+        self.ordexa("review", "task", "T-0002", "--verdict", "approve", "--channel", "document",
+                    "--by", "fresh-session", "--commit", "HEAD",
                     "--quote", "可以", expect=0)
         self.commit({}, "review")
         self.ordexa("close", "T-0002", expect=0)
@@ -157,7 +160,8 @@ class BuildTests(BuildCase):
         self.commit({"src/calc/div.py": DIV_SRC, "src/calc/add.py": "def add(a, b):\n    return a - b\n"}, "green")
         self.ordexa("run", "green", expect=0)
         self.ordexa("submit", "T-0002", expect=0)
-        self.ordexa("review", "task", "T-0002", "--verdict", "approve", "--channel", "chat", "--by", "self",
+        self.ordexa("review", "task", "T-0002", "--verdict", "approve", "--channel", "chat", "--by", "fresh-session",
+                    "--commit", "HEAD",
                     "--quote", "ok", expect=0)
         self.commit({}, "review")
         code, out = self.ordexa("close", "T-0002", expect=1)

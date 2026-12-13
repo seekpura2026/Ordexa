@@ -231,6 +231,21 @@ def observations(ctx):
         if statuses[task["id"]][0] == "WAITING":
             found.append(Finding("O06", task["_loc"], "{} is waiting: {}".format(task["id"], statuses[task["id"]][1]),
                                  "observe"))
+    from ordexa import history
+
+    hists = history.all_histories(ctx)
+    for task in ledger.of("task"):
+        hist = hists[task["id"]]
+        if not hist.records:
+            continue
+        for kind, detail in history.triggers(ctx, task, hist):
+            if kind != "high risk":
+                found.append(Finding("O09", task["_loc"], "{} review trigger: {}: {}".format(task["id"], kind, detail),
+                                     "observe"))
+        if hist.state == "DONE" and any(r.get("verdict") == "reject" and r.get("by") != "self"
+                                        for r in history.task_reviews(ctx, task["id"])):
+            found.append(Finding("O09", task["_loc"], "{} is DONE but was rejected (已完成的任务被驳回)".format(
+                task["id"]), "observe"))
     index = intake.block_index(ctx.sources)
     for req in ledger.of("requirement"):
         for ref in req.get("blocks", []):

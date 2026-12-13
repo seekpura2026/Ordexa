@@ -1,14 +1,17 @@
 """pytest plugin loaded by Ordexa with ``-p ordexa_pytest_plugin`` (on the child's PYTHONPATH only).
 
 It writes a JSON report to the path in ``ORDEXA_REPORT``: collected items with markers,
-per-test outcomes with exception type, message, missing module and traceback paths, and
-collection errors. Ordexa reads this report; it never parses pytest's human output.
+per-test outcomes with exception type, message, missing module and traceback paths,
+collection errors, the environment (interpreter, versions, loaded plugins) and the file of every
+imported module. Ordexa reads this report; it never parses pytest's human output.
 Python 3.9+, standard library and pytest only.
 """
 import importlib.util
 import json
 import os
+import platform
 import re
+import sys
 
 import pytest
 
@@ -83,6 +86,10 @@ def pytest_runtest_makereport(item, call):
 
 
 def pytest_sessionfinish(session):
+    REPORT["env"] = {"python": sys.executable, "version": platform.python_version(), "pytest": pytest.__version__,
+                     "plugins": sorted(str(name) for name, _p in session.config.pluginmanager.list_name_plugin())}
+    REPORT["modules"] = sorted({getattr(module, "__file__", None) or "" for module in list(sys.modules.values())}
+                               - {""})
     target = os.environ.get("ORDEXA_REPORT")
     if target:
         with open(target, "w", encoding="utf-8") as handle:

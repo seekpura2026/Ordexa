@@ -73,10 +73,47 @@ def dirty(root, ignored=()):
     return found
 
 
-def changed_files(root, old, new):
-    """Paths that differ between two commits (renames as delete + add)."""
-    out = git(root, ["diff", "--name-only", "--no-renames", "-z", old, new]).decode("utf-8", "replace")
-    return [path for path in out.split("\0") if path]
+def changed_files(root, old, new, check=True):
+    """Paths that differ between two commits (renames as delete + add); None when ``check`` is off and git fails."""
+    out = git(root, ["diff", "--name-only", "--no-renames", "-z", old, new], check=check)
+    if out is None:
+        return None
+    return [path for path in out.decode("utf-8", "replace").split("\0") if path]
+
+
+def is_ancestor(root, commit, head):
+    """True when ``commit`` is on ``head``'s history."""
+    try:
+        done = subprocess.run(["git", "merge-base", "--is-ancestor", commit, head], cwd=str(root),
+                              capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
+
+
+def branch(root):
+    """The current branch name, or None when HEAD is detached."""
+    return text(root, ["symbolic-ref", "--quiet", "--short", "HEAD"])
+
+
+def commits_touching(root, old, new, paths):
+    """Commits in old..new that change any of the paths, oldest first."""
+    if not paths:
+        return []
+    out = text(root, ["log", "--reverse", "--format=%H", "{}..{}".format(old, new), "--"] + list(paths)) or ""
+    return out.split()
+
+
+def counted_tree(root, commit, counts):
+    """Hash of the commit's tree restricted to the files that count (the 'same tree' of the flaky flag)."""
+    out = git(root, ["ls-tree", "-r", "-z", commit]).decode("utf-8", "replace")
+    rows = sorted(item for item in out.split("\0") if item and counts(item.split("\t", 1)[1]))
+    return hashlib.sha256("\n".join(rows).encode("utf-8")).hexdigest()
+
+
+def pin(root, task, commit):
+    """Keep a counterexample commit reachable under refs/ordexa/against/ so gc never drops it."""
+    git(root, ["update-ref", "refs/ordexa/against/{}/{}".format(task, commit), commit])
 
 
 def read_runs(root):
