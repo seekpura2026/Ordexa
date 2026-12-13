@@ -299,6 +299,8 @@ def print_results(record):
     for token, result in sorted(record.get("results", {}).items()):
         detail = " {}".format(result["class"]) if result.get("class") else ""
         print("  {} {} {}/{} passed{}".format(token, result["outcome"], result["passed"], result["runs"], detail))
+    for key in sorted(record.get("observations") or {}):
+        print("O09 (mandatory observation) {}: this will need a review (ordexa help O09)".format(key))
 
 
 def cmd_build(args, ctx):

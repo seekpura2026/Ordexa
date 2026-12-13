@@ -4,7 +4,6 @@
 E23 paths, the counterexample-branch warning, and the review step with its package and command.
 """
 import json
-import os
 import shlex
 
 from ordexa import coord, evidence, plan
@@ -81,6 +80,10 @@ def _regression(ctx, task, record, label, details):
                    "(test fix), then submit and close", "rework", details + [
                        "If they fail only sometimes (flaky), close needs a review first: ordexa close {} "
                        "lists the triggers (复跑先败后过).".format(task["id"])])
+    if foreign and all(in_scope(p, task["write_scope"]) for o in set(failing.values()) - {task["id"]}
+                       for p in (ctx.ledger.get("task", o) or {}).get("write_scope", ["?"])):
+        return act(label, "close broke DONE tests {}: a cross-task fix inside this write scope (needs a review)."
+                   .format(", ".join(foreign)), "the fix, committed", "ordexa run green", "rework", details)
     if foreign:
         return act(label, "close broke DONE tests {}: a cross-task fix, done here (needs a review).".format(
             ", ".join(foreign)), "widen {}'s write_scope to the files involved ({} with {{\"id\":\"{}\","
@@ -98,10 +101,10 @@ def in_progress(ctx, task, hist, label):
     classifier = hist.classifier()
     details = ["Card: plan/tasks/{}.md (scenarios, write scope)".format(ident)]
     begin, last = hist.begin, hist.last()
-    if begin and begin.get("branch") and evidence.branch(ctx.root) != begin["branch"]:
-        tip = evidence.text(ctx.root, ["rev-parse", "--verify", "--quiet", begin["branch"]])
-        diff = classifier.counted(evidence.changed_files(ctx.root, tip, head, check=False) or []) if tip else []
-        if diff and evidence.is_ancestor(ctx.root, tip, head) and all(
+    if begin and begin.get("branch") and evidence.branch(ctx.root) != begin["branch"] and hist.records:
+        latest = hist.records[-1]["commit"]
+        diff = classifier.counted(evidence.changed_files(ctx.root, latest, head, check=False) or [])
+        if diff and not evidence.is_ancestor(ctx.root, latest, head) and all(
                 classifier.of(p) == "src" and in_scope(p, task["write_scope"]) for p in diff):
             return act(label, "You seem to be on a counterexample branch; switch back to {} (if you switched "
                        "branches on purpose, ignore this).".format(begin["branch"]), "nothing",
@@ -122,24 +125,20 @@ def in_progress(ctx, task, hist, label):
         return act(label, "{}: {} loaded {} from outside the checkout; fix the test config (e.g. pythonpath).".format(
             ident, last["phase"], ", ".join(last["foreign_modules"])), "the config fix, committed", "ordexa run red",
             "evidence", details)
-    if last and not last.get("ok") and last.get("unsupported") and not files:
-        return act(label, "{}: P1 cannot check out {} (ordexa help evidence).".format(ident, ", ".join(
-            last["unsupported"])), "the files themselves, committed (vendor a submodule's code, replace a symlink "
-            "that leaves the repository with the data)", "ordexa run red (test side) or ordexa run green (src)",
-            "evidence", details)
-    if last and not last.get("ok") and last.get("uncommitted") and not files:
-        return act(label, "{}: {} exist only in the working tree; runs use committed files only.".format(
-            ident, ", ".join(last["uncommitted"])), "those files committed (a generated file too; widen the write "
-            "scope first if it is src outside it), or a committed conftest that generates them",
-            "ordexa run red (test side) or ordexa run green (src)", "evidence", details)
-    if last and not last.get("ok") and last.get("mismatched") and not files:
-        return act(label, "{}: the checkout of {} differs from its tree in {} (file names that differ only in case "
-                   "on this file system?).".format(ident, last["phase"], ", ".join(last["mismatched"])),
-                   "the files renamed apart, committed", "ordexa run red (test side) or ordexa run green (src)",
-                   "evidence", details)
-    tests = [p for p in files if classifier.of(p) in TEST_SIDE]
-    srcs = [p for p in files if classifier.of(p) == "src"]
+    for key, do, write in (
+            ("unsupported", "P1 cannot check out {} (ordexa help evidence)", "the files themselves, committed (vendor "
+             "a submodule's code, replace a symlink that leaves the repository with the data)"),
+            ("uncommitted", "{} exist only in the working tree; runs use committed files only", "those files "
+             "committed (widen the write scope first if they are src outside it), or a committed conftest that "
+             "generates them")):
+        if last and not last.get("ok") and last.get(key) and not files:
+            return act(label, "{}: {}.".format(ident, do.format(", ".join(last[key]))), write,
+                       "ordexa run red (test side) or ordexa run green (src)", "evidence", details)
     last_red = hist.last("red", ok=True)
+    since_red = classifier.counted(evidence.changed_files(ctx.root, last_red["commit"], head)) \
+        if last_red and files else files
+    tests = [p for p in since_red if classifier.of(p) in TEST_SIDE]
+    srcs = [p for p in files if classifier.of(p) == "src"]
     if srcs and (tests or not last_red):
         park, base = (tests, last_red["commit"]) if last_red else (srcs, last["commit"])
         first, then = ("green", "red") if last_red else ("red", "green")
@@ -159,20 +158,28 @@ def in_progress(ctx, task, hist, label):
     if tests:
         return act(label, "{}: test-side changes are committed; run RED.".format(ident), "nothing", "ordexa run red",
                    "rework" if hist.green_attempted() else "tokens", details)
+    outside = [p for p in srcs if not in_scope(p, task["write_scope"])]
+    if outside:
+        return act(label, "{}: src outside the write scope: {} (E10); widen the scope, or revert it.".format(
+            ident, ", ".join(outside)), "{} with {{\"id\":\"{}\",\"write_scope\":[...]}} (or: {}, commit)".format(
+            coord.BATCH, ident, restore(last_red["commit"] if last_red else last["commit"], outside)),
+            "ordexa add --from {}, then ordexa plan, then ordexa run green".format(coord.BATCH), "rework", details)
     if srcs:
-        return act(label, "{}: src changes are committed; run GREEN.".format(ident), "nothing", "ordexa run green",
-                   "build", details)
+        return step(ctx, label, "{}: src changes are committed; run GREEN.".format(ident), "ordexa run green",
+                    "build", details)
     if last and last["phase"] != "red" and not last.get("ok") and any(r.get("class") == "MISSING_DEPENDENCY" for r in
                                            (last.get("results") or {}).values()):
         return act(label, "{}: the code needs a module outside the write scope; widen the scope.".format(ident),
                    "{} with {{\"id\":\"{}\",\"write_scope\":[...]}}".format(coord.BATCH, ident),
                    "ordexa add --from {}, then ordexa plan, then ordexa run green".format(coord.BATCH), "rework",
                    details)
-    if hist.state == "ACTIVE":
-        tokens = ", ".join(sorted(expected(ctx, task)))
-        return act(label, "{}: write one failing test per scenario token: {}.".format(ident, tokens),
-                   "tests/test_*.py, names ending __SC_0001 (or @pytest.mark.sc(\"SC-0001\")); commit tests only",
-                   "ordexa run red", "tokens", details)
+    tokens = sorted(expected(ctx, task))
+    final = hist.last("green", "refactor", ok=True)
+    untested = [t for t in tokens if final and t not in (final.get("inventory") or {})]
+    if hist.state == "ACTIVE" or untested:
+        return act(label, "{}: write one failing test per scenario token: {}.".format(ident, ", ".join(
+            untested or tokens)), "tests/test_*.py, names ending __{} (or @pytest.mark.sc(\"{}\")); commit tests "
+            "only".format(tokens[0], tokens[0].replace("_", "-")), "ordexa run red", "tokens", details)
     if hist.state == "RED_OK":
         return act(label, "{}: implement until the tests pass, inside the write scope only.".format(ident),
                    "src in {}; commit src only".format(", ".join(task["write_scope"])), "ordexa run green", "build",
@@ -224,6 +231,10 @@ def write_package(ctx, task, hist, found):
     out += ["", "## Diff against the begin commit {}".format(begin["commit"][:12]), "", "```diff",
             _diff(ctx, begin["commit"], l1["commit"], counted), "```"]
     reds = [r for r in hist.on if r["phase"] == "red" and r.get("ok")]
+    for red in reds:
+        for commit in red.get("against") or []:
+            out += ["", "## Counterexample {}".format(commit[:12]), "", "```diff", _diff(ctx, red["commit"], commit),
+                    "```"]
     for before, after in zip(reds, reds[1:]):
         if after.get("test_change") or after.get("changed"):
             sides = [p for p in classifier.counted(evidence.changed_files(ctx.root, before["commit"],
@@ -232,9 +243,6 @@ def write_package(ctx, task, hist, found):
             out += ["", "## Test change at RED {} (before → after)".format(after["commit"][:12]), "",
                     "\n".join("- " + c for c in after.get("test_change") or []), "", "```diff",
                     _diff(ctx, before["commit"], after["commit"], sides), "```"]
-        for commit in after.get("against") or []:
-            out += ["", "## Counterexample {}".format(commit[:12]), "", "```diff", _diff(ctx, after["commit"], commit),
-                    "```"]
     unproven = sorted({t for r in reds for t in r.get("unproven") or []})
     out += ["", "## --unproven", ""] + (["- " + t for t in unproven] or ["- none"])
     before = begin_scenarios(ctx, begin["commit"])
@@ -262,6 +270,3 @@ def write_package(ctx, task, hist, found):
     paths.write_text(ctx.root, rel[:-3] + ".json", json.dumps({"triggers": found}) + "\n")
     return rel
 
-
-def package_exists(ctx, ident):
-    return os.path.exists(os.path.join(str(ctx.root), REVIEW_DIR, ident + ".md"))

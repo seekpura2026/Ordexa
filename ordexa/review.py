@@ -83,9 +83,12 @@ def record_task(ctx, ident, verdict, channel, by, quote, commit, answers=None, d
     saw = history.triggers(ctx, ctx.ledger.get("task", ident), hists[ident], hists)
     package = Path(ctx.root, ".ordexa", "local", "review", ident + ".json")
     shown = json.loads(package.read_text(encoding="utf-8")).get("triggers") if package.is_file() else None
-    if verdict == "approve" and saw and shown != saw:
-        raise OrdexaError("E16", ident, "the triggers changed since the review package was written (now: {}); "
-                          "run ordexa next to write it again and have it reviewed again".format("; ".join(saw)),
+    undisposed = sorted(k for k in history.observations(hists[ident]) if k not in disposition)
+    if verdict == "approve" and saw and (shown != saw or undisposed):
+        raise OrdexaError("E16", ident, "no review package yet: run ordexa next" if shown is None else
+                          "this approval would not count: no --dispose for " + ", ".join(undisposed) if shown == saw
+                          else "the triggers changed since the review package was written (now: {}); run ordexa "
+                          "next to write it again and have it reviewed again".format("; ".join(saw)),
                           hint=["ordexa next"])
     review = {"id": ctx.ledger.next_id("review", set()), "scope": "task", "task": ident, "verdict": verdict,
               "channel": channel, "by": by, "source": SOURCES[by], "verified": False, "quote": quote,

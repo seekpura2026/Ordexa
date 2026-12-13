@@ -236,9 +236,7 @@ def observations(ctx):
     hists = history.all_histories(ctx)
     for task in ledger.of("task"):
         hist = hists[task["id"]]
-        if not hist.records:
-            continue
-        for trigger in history.triggers(ctx, task, hist, hists):
+        for trigger in history.triggers(ctx, task, hist, hists) if hist.state in history.IN_PROGRESS else []:
             if not trigger.startswith("high risk"):
                 found.append(Finding("O09", task["_loc"], "{} review trigger: {}".format(task["id"], trigger),
                                      "observe"))

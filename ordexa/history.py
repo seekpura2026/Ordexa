@@ -162,9 +162,10 @@ NOT_SHARED = ("requirements", ".gitignore")
 
 
 def _parts(text, path):
-    """What a shared file holds, for 'deleted or changed?' (D-11 trigger 10): for Python, definitions and
-    assignments by name (the last one wins, so a same-name redefinition is a change; class members too) and the
-    other statements, as ast.dump without positions; for other files, the stripped non-empty lines."""
+    """What a shared file holds, for 'deleted or changed?' (D-11 trigger 10, 改测): for Python, definitions (without
+    docstrings), assignments and imported names by the name they bind (the last one wins, so a same-name
+    redefinition is a change; class members too) and the other statements, as ast.dump without positions; for
+    other files, the stripped non-empty lines."""
     if not path.endswith(".py"):
         return {}, collections.Counter(line.strip() for line in text.splitlines() if line.strip())
     try:
@@ -179,7 +180,12 @@ def _parts(text, path):
                 named[prefix + node.name] = ast.dump(ast.Tuple(elts=node.bases + node.decorator_list, ctx=ast.Load()))
                 visit(node.body, prefix + node.name + ".")
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if ast.get_docstring(node) is not None:
+                    node.body = node.body[1:] or [ast.Pass()]
                 named[prefix + node.name] = ast.dump(node)
+            elif isinstance(node, (ast.Import, ast.ImportFrom)):
+                named.update({"{}import {}".format(prefix, a.asname or a.name): "{}:{}:{}".format(
+                    getattr(node, "module", ""), getattr(node, "level", 0), a.name) for a in node.names})
             elif isinstance(node, ast.Assign) and all(isinstance(t, ast.Name) for t in node.targets):
                 named.update({prefix + t.id: ast.dump(node.value) for t in node.targets})
             else:
@@ -194,6 +200,13 @@ def weakened(old, new, path):
         return True
     (old_named, old_rest), (new_named, new_rest) = _parts(old, path), _parts(new, path)
     return any(new_named.get(k) != v for k, v in old_named.items()) or bool(old_rest - new_rest)
+
+
+def lost(ctx, old, new, path, new_path=None):
+    """True when ``path`` existed at commit ``old`` and lost or changed code by ``new`` (additions do not count)."""
+    before = evidence.text(ctx.root, ["show", "{}:{}".format(old, path)])
+    return before is not None and weakened(before, evidence.text(ctx.root, ["show", "{}:{}".format(
+        new, new_path or path)]), path)
 
 
 def baseline_changes(ctx, task, hists):
@@ -221,9 +234,7 @@ def baseline_changes(ctx, task, hists):
             continue
         if classifier.of(path) == "test" and owner_files.get(path, {"?"}) <= own:
             continue
-        before, after = (evidence.text(ctx.root, ["cat-file", "blob", b]) if b else None for b in (old[path],
-                                                                                                    new.get(path)))
-        if weakened(before or "", after, path):
+        if lost(ctx, base["commit"], evidence.head(ctx.root), path):
             found.append("shared test side: {} changed or lost code since the last close".format(path))
     return found
 
@@ -262,9 +273,10 @@ def triggers(ctx, task, hist, hists=None):
 
 def flaky(hist):
     """复跑先败后过 (D-05, v4.2): every run is in a clean checkout, so an L1 that failed and later passed is always a
-    trigger, and so is a close that failed on this task's own tokens (failures on DONE tokens are a cross-task fix)."""
+    trigger, and so is a close that failed on this task's own tokens (failures on DONE tokens are a cross-task fix).
+    An L1 that failed only on the inventory (a token without a test) is not flaky."""
     found, l1 = [], [r for r in hist.on if r["phase"] == "l1"]
-    failed = [r for r in l1 if not r.get("ok")]
+    failed = [r for r in l1 if not r.get("ok") and any(v.get("outcome") != "passed" for v in r["results"].values())]
     if failed and any(r.get("ok") and r["seq"] > failed[0]["seq"] for r in l1):
         found.append("l1 failed at {}, then passed".format(failed[0]["commit"][:12]))
     own = [r for r in hist.on if r["phase"] == "close" and not r.get("ok")
