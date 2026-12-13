@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 
 from ordexa.errors import Finding, OrdexaError
-from ordexa.classes import in_scope
+from ordexa.classes import TEST_SIDE, in_scope
 from ordexa.statics import static_tests
 from ordexa.project import TOOL_ROOT, sha
 
@@ -158,7 +158,20 @@ def conftest_failure(root, text):
         if frames else None
     return {"items": [], "results": {}, "path": entries, "errors": [{"nodeid": rel, "path": path, "exc": {
         "type": line.partition(":")[0], "message": message, "module": module, "paths": frames or [path],
-        "inner": inner, "src_message": "{}: {}: fix the code, commit, run green".format(inner, line)}}]}
+        "inner": inner, "line": line}}]}
+
+
+def import_home(text, scope, root):
+    """The project file where the module or name an ImportError misses lives or would live, from the message
+    (D-05 v4.6); None when it lies outside the project."""
+    named = re.search(r"cannot import name '\w+' from '[\w.]+' \(([^()]+\.py)\)", text)
+    if named:
+        path = os.path.relpath(named.group(1), str(root)) if os.path.isabs(named.group(1)) else named.group(1)
+        return None if path.startswith("..") else path.replace(os.sep, "/")
+    module = (re.findall(r"No module named '([\w.]+)'", text) or [""])[0]
+    parent = module.rpartition(".")[0].replace(".", "/")
+    return next((base + module.replace(".", "/") + ".py" for base in scope.roots if parent and os.path.isdir(
+        os.path.join(str(root), *(base + parent).split("/")))), None)
 
 
 def looks_like_test(path):
@@ -290,9 +303,13 @@ def collect(run, root, paths, frame_class=None):
         entry["identity"] = sha("".join(sorted(entry.pop("parts"))))[:16]
         items.append(entry)
     for error in report["errors"]:
-        inner, src_message = error["exc"].pop("inner", None), error["exc"].pop("src_message", None)
-        if inner and in_scope(inner, scope.paths):  # raised in the write scope while a conftest loaded (H2-11)
-            error["exc"]["message"] = src_message
+        exc, line = error["exc"], error["exc"].pop("line", None)  # a conftest or plugin did not load
+        inner, home = exc.pop("inner", None), import_home(line or "", scope, root)
+        if line and home and (in_scope(home, scope.paths) or not frame_class or frame_class(os.path.join(
+                str(root), home)) not in TEST_SIDE):  # judged by where the missing name lives (V03, H3-01)
+            exc["message"] = "{}: {}".format(home, line)
+        elif line and not home and inner and in_scope(inner, scope.paths):  # other errors: the innermost frame
+            exc["message"] = "{}: {}: fix the code in the write scope".format(inner, line)
         rel = os.path.relpath(error["path"], str(root)).replace(os.sep, "/") if error["path"] else error["nodeid"]
         failure = {"path": rel, "exc": error["exc"], "class": classify(error["exc"], scope, frame_class)}
         below = os.path.dirname(os.path.join(str(root), rel))

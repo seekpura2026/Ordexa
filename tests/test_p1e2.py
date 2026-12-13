@@ -306,7 +306,7 @@ class P1e2Tests(StateCase):
         self.use("RED_OK")
         self.commit({"src/calc/add.py": "from calc.util import plus\n\n\ndef add(a, b):\n    return plus(a, b)\n"},
                     "needs util")
-        self.assertIn("widen the write scope", self.ordexa("run", "green", expect=1)[1])
+        self.assertIn("is outside the write scope: widen it", self.ordexa("run", "green", expect=1)[1])
         self.assertIn("widen the scope", self.ordexa("next")[1])
 
     def test_F20_reverted_test_change_is_not_a_test_change(self):

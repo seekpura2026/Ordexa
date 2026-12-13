@@ -70,6 +70,50 @@ class P1f4Tests(StateCase):
             self.assertEqual(self.rework({"tests/conftest.py": CONFTEST, "tests/test_add.py": TOL_TEST},
                                          {"tests/test_add.py": text}), [], name)
 
+    # A2. Import-time errors by where the missing module or name lives
+
+    def test_V03_missing_module_outside_the_write_scope(self):
+        src = "from calc.settings import PRECISION\n\n\ndef add(a, b):\n    return round(a + b, PRECISION)\n"
+        conftest = "import pytest\nimport calc.add\n\n\n@pytest.fixture\ndef adder():\n    return calc.add.add\n"
+        line = '{"id":"T-0001","write_scope":["src/calc/add.py","src/calc/settings.py"]}'
+        for mode, files in (("direct", {"tests/test_add.py": ADD_TEST}), ("conftest", {
+                "tests/conftest.py": conftest, "tests/test_add.py": "def test_adds__SC_0001(adder):\n"
+                                                                     "    assert adder(2, 3) == 5\n"})):
+            self.use("TODO")
+            self.commit({"src/calc/add.py": src}, "skeleton")
+            self.ordexa("begin", "T-0001", expect=0)
+            self.commit(files, "red")
+            out = self.ordexa("run", "red", expect=1)[1]
+            self.assertIn("src/calc/settings.py is outside the write scope: widen it", out, mode)
+            self.assertIn(line, out, mode)
+            self.assertNotIn("run green", out, mode)
+            text = self.ordexa("next")[1]
+            self.assertIn(line, text, mode)
+            self.assertIn("then ordexa run red", text, mode)
+            self.add([{"id": "T-0001", "write_scope": ["src/calc/add.py", "src/calc/settings.py"]}])
+            self.ordexa("plan", expect=0)
+            self.commit({}, "widen")
+            self.assertIn("RED_OK", self.ordexa("run", "red", expect=0)[1], mode)
+            self.commit({"src/calc/settings.py": "PRECISION = 6\n"}, "settings")
+            self.assertEqual(self.follow(self.ordexa("next")[1]), "ok", mode)
+
+    def test_H3_01_missing_src_name_through_conftest_or_plugin(self):
+        fixture = "import pytest\n\nfrom calc.add import clear\n\n\n@pytest.fixture(autouse=True)\ndef _r():\n" \
+                  "    yield\n    clear()\n"
+        for mode, files in (("conftest", {"tests/conftest.py": fixture}), ("plugin", {
+                "tests/fx.py": fixture, "tests/conftest.py": "pytest_plugins = ['fx']\n"})):
+            self.use("ACTIVE")
+            self.commit(dict(files, **{"tests/test_add.py": ADD_TEST}), "red")
+            self.assertIn("RED_OK", self.ordexa("run", "red", expect=0)[1], mode)
+            self.commit({"src/calc/add.py": ADD_SRC + "\n\ndef clear_all():\n    pass\n"}, "a misnamed function")
+            out = self.ordexa("run", "green", expect=1)[1]
+            self.assertIn("cannot import name 'clear'", out, mode)
+            self.assertIn("implement it in src/calc/add.py, commit, run green", out, mode)
+            text = self.ordexa("next")[1]
+            self.assertIn("implement until the tests pass", text, mode)
+            self.commit({"src/calc/add.py": ADD_SRC + "\n\ndef clear():\n    pass\n"}, "fixed")
+            self.assertEqual(self.follow(text), "ok", mode)
+
 
 if __name__ == "__main__":
     unittest.main()
