@@ -191,6 +191,27 @@ def _code_file(value):
 SNAP = {}
 
 
+def _own_classes(module):
+    """(dotted name, class) for the classes a module defines, nested ones too (N03)."""
+    name = module.__name__
+    stack, seen = [(n, v) for n, v in vars(module).items() if isinstance(v, type) and v.__module__ == name], set()
+    while stack:
+        label, cls = stack.pop()
+        if id(cls) not in seen:
+            seen.add(id(cls))
+            yield label, cls
+            stack += [(label + "." + n, v) for n, v in vars(cls).items()
+                      if isinstance(v, type) and v.__module__ == name]
+
+
+def _runs(member):
+    """The functions a class member runs: a staticmethod's or classmethod's __func__, a property's fget, fset and
+    fdel, else the member itself (N03: these descriptors are not callable on 3.9)."""
+    if isinstance(member, (staticmethod, classmethod)):
+        return [member.__func__]
+    return [f for f in (member.fget, member.fset, member.fdel) if f] if isinstance(member, property) else [member]
+
+
 class _Snapshot:
     """Import hook installed when the plugin loads (before any conftest): after a source module's body has run, keep
     its top-level bindings, so a later replacement is told apart from the module's own decorators and imports."""
@@ -211,8 +232,7 @@ class _Snapshot:
             def exec_module(module, run=run):
                 run(module)
                 SNAP[module.__name__] = dict(vars(module))
-                SNAP.update({"{}:{}".format(module.__name__, n): dict(vars(v)) for n, v in vars(module).items()
-                             if isinstance(v, type) and v.__module__ == module.__name__})
+                SNAP.update({"{}:{}".format(module.__name__, n): dict(vars(v)) for n, v in _own_classes(module)})
             loader.exec_module = exec_module
         return spec
 
@@ -297,11 +317,11 @@ def _scan(session):
             for name in names:
                 if name in vars(module) and not _defined_in(vars(module)[name], module_name, path):
                     found.add("replaced:{}:{}@{}".format(module_name, name, own))
-            for cls, value in list(vars(module).items()):  # members of the module's own classes (F20)
+            for cls, value in list(_own_classes(module)):  # members of the module's own classes (F20, N03)
                 members = SNAP.get("{}:{}".format(module_name, cls))
-                for name, member in (list(vars(value).items()) if members and isinstance(value, type) else []):
-                    if name in members and member is not members[name] and callable(member) and not _defined_in(
-                            member, module_name, path):
+                for name, member in (list(vars(value).items()) if members else []):
+                    if name in members and member is not members[name] and any(
+                            callable(f) and not _defined_in(f, module_name, path) for f in _runs(member)):
                         found.add("replaced:{}:{}.{}@{}".format(module_name, cls, name, own))
     REPORT["hooks"] = sorted(found)
 

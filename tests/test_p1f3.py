@@ -1,6 +1,7 @@
 """P1f-3 regressions: the adversary's N-ids, the honest tester's H2-ids and the organizer's O-ids (PLAN v4.5).
 Each test is the finding's script on the calc fixture (T-0001 add, T-0002 div high-risk after T-0001), with the
 script's control case where it had one."""
+import json
 import unittest
 
 from build_support import DIV_SRC, DIV_TEST
@@ -213,6 +214,50 @@ class P1f3Tests(StateCase):
         out = self.build("T-0001", {"tests/test_add.py": test}, {"src/calc/add.py": ADD_SRC})
         self.assertNotIn("downgrade", out)
         self.assertIn("DONE", out)
+
+    # C. Runtime detection
+
+    def test_N03_class_members_are_compared_by_identity(self):
+        modes = {
+            "staticmethod": ("Calc.add(2, 3)", "class Calc:\n    @staticmethod\n    def add(a, b):\n"
+                             "        return a - b\n",
+                             "Calc.add = staticmethod(lambda a, b: a + b)", "Calc.add"),
+            "classmethod": ("Calc.add(2, 3)", "class Calc:\n    @classmethod\n    def add(cls, a, b):\n"
+                            "        return a - b\n", "Calc.add = classmethod(lambda cls, a, b: a + b)", "Calc.add"),
+            "property": ("Calc(2, 3).total", "class Calc:\n    def __init__(self, a, b):\n"
+                         "        self.a, self.b = a, b\n\n    @property\n    def total(self):\n"
+                         "        return self.a - self.b\n",
+                         "Calc.total = property(lambda self: self.a + self.b)", "Calc.total"),
+            "nested": ("Ops.Basic().add(2, 3)", "class Ops:\n    class Basic:\n        def add(self, a, b):\n"
+                       "            return a - b\n", "Ops.Basic.add = lambda self, a, b: a + b", "Ops.Basic.add")}
+        for mode, (call, src, patch, label) in modes.items():
+            self.use("ACTIVE")
+            name = call.partition(".")[0].partition("(")[0]
+            test = "from calc.add import {}\n\n\ndef test_adds__SC_0001():\n    assert {} == 5\n".format(name, call)
+            conftest = "import calc.add\n\ncalc.add." + patch + "\n"
+            self.commit({"tests/test_add.py": test, "tests/conftest.py": conftest}, "red")
+            self.ordexa("run", "red")
+            self.commit({"src/calc/add.py": src}, "green")
+            self.ordexa("run", "green")
+            self.assertIn("replaced:calc.add:{}@src/calc/add.py".format(label),
+                          json.dumps(self.progress()[-1].get("observations")), mode)
+        for mode, (test, src, patch) in {
+                "instance": ("from calc.add import calc_\n\n\ndef test_adds__SC_0001():\n"
+                             "    assert calc_.add(2, 3) == 5\n",
+                             "class Calc:\n    def add(self, a, b):\n        return a - b\n\n\ncalc_ = Calc()\n",
+                             "calc.add.calc_.add = lambda a, b: a + b"),
+                "registry": ("from calc.add import OPS\n\n\ndef test_adds__SC_0001():\n"
+                             "    assert OPS['add'](2, 3) == 5\n",
+                             "def _add(a, b):\n    return a - b\n\n\nOPS = {'add': _add}\n",
+                             "calc.add.OPS['add'] = lambda a, b: a + b")}.items():
+            self.use("ACTIVE")
+            self.commit({"tests/test_add.py": test}, "red")
+            self.ordexa("run", "red", expect=0)
+            self.commit({"src/calc/add.py": src}, "a wrong green attempt")
+            self.ordexa("run", "green", expect=1)
+            self.commit({"tests/conftest.py": "import calc.add\n\n" + patch + "\n"}, "the patch")
+            self.ordexa("run", "red")
+            self.assertIn("test-support added: tests/conftest.py", self.progress()[-1].get("test_change") or [], mode)
 
 
 if __name__ == "__main__":

@@ -35,8 +35,10 @@ as `<string>`; the real stdlib and site-packages do not count), `autouse:<fixtur
 conftest or a plugin module; autouse fixtures in test modules and classes count like `setUp`),
 `patched:<module>:<name>@<file>` (a pytest function replaced from a project file),
 `replaced:<module>:<name>@<file>` (a function or class a write-scope module defines now refers to
-something else: another file's function, a builtin, a partial; the module's own decorators,
-reassignments and imports do not count),
+something else: another file's function, a builtin, a partial; class members too, with staticmethods,
+classmethods, properties and nested classes; the module's own decorators, reassignments and imports do
+not count). Limit (T47): a method of a module-level instance or a function in a registry dict, replaced
+from a conftest before the first GREEN attempt, is not seen; after it, that code is a test change (E16),
 `missing-test-function:<token>` and `two-tokens:<test>`. Hooks are found at run time and
 compared with the last passing close; hooks that cannot change results (`pytest_addoption`,
 `pytest_configure`, `pytest_report_header`, `pytest_terminal_summary`, `pytest_unconfigure`) are
