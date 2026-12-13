@@ -224,6 +224,9 @@ def in_progress(ctx, task, hist, label):
         return step(ctx, label, do, "ordexa submit " + ident, "evidence", details)
     found = triggers(ctx, task, hist)
     approved, missing = approval(ctx, task, hist, found)
+    if found and not approved and getattr(ctx, "read_only", False):
+        return act(label, "{} needs a review: run ordexa next to write the review package.".format(ident), "nothing",
+                   "ordexa next", "rework", details)
     if found and not approved:
         package = write_package(ctx, task, hist, found)
         l1 = hist.last("l1", ok=True)["commit"]

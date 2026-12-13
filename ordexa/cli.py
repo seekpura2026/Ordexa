@@ -375,7 +375,9 @@ def dispatch(args, cwd):
     quiet = getattr(args, "action", "") == "blocks" or getattr(args, "list", None) or getattr(args, "check", False)
     if args.command in ("intake", "add", "plan", "review", "begin", "run", "submit", "close") and code == 0 \
             and not quiet:
-        print("\n".join(coord.next_action(coord.Context(ctx.root))))
+        after = coord.Context(ctx.root)
+        after.read_only = True  # the step only: the review package is written by ``next`` itself
+        print("\n".join(coord.next_action(after)))
     return code
 
 
