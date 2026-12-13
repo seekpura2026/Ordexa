@@ -6,6 +6,7 @@ not meet the bar (failed tests, E07, E09, E11, E23) are written as failed Runs.
 TODO -> ACTIVE -> RED_OK -> GREEN_OK -> [REFACTOR_OK] -> L1_OK -> DONE (DONE@L1, self-verified); after the first
 GREEN attempt a task can run red or green again at any time (rework, §5.5.2).
 """
+import json
 import os
 import re
 import shlex
@@ -15,7 +16,7 @@ import tempfile
 from ordexa import coord, evidence, plan, runner, statics, verify
 from ordexa.classes import DEFAULT_CLASSES, TEST_SIDE, in_scope
 from ordexa.errors import Finding, OrdexaError
-from ordexa.ledger import ALL, holds
+from ordexa.ledger import ALL, as_list, holds
 from ordexa.history import IN_PROGRESS, all_histories, approval, last_close, lost, observations, triggers
 
 looks_like_test = runner.looks_like_test
@@ -49,6 +50,20 @@ def expected(ctx, task, hist=None):
     return found
 
 
+def done_tasks(ctx):
+    """IDs of the DONE tasks, from the run records (empty without a repository)."""
+    return {t for t, h in all_histories(ctx).items() if h.state == "DONE"} if evidence.is_repo(ctx.root) else set()
+
+
+def withdraw_line(ctx, task):
+    """The batch line that withdraws a task with no live scenario; the reason comes from the decision on the
+    requirement that retired its scenarios, else a placeholder (JSON-escaped)."""
+    reqs = {(ctx.ledger.get("scenario", s, withdrawn=True) or {}).get("requirement") for s in task.get("scenarios", [])}
+    why = next((d["text"] for d in reversed(ctx.ledger.of("decision")) if reqs & set(as_list(d.get("on")))),
+               "<reason>")
+    return json.dumps({"id": task["id"], "withdrawn": True, "withdrawn_reason": why}, ensure_ascii=False)
+
+
 def missing_details(ctx, task):
     """Scenario IDs of the task that lack given/when/then."""
     return [sid for sid in task.get("scenarios", [])
@@ -60,6 +75,7 @@ def overlays(ctx, task):
     if not evidence.is_repo(ctx.root):
         refuse("S01", str(ctx.root), "building needs a git repository with at least one commit",
                hint=["git init", "git add -A", "git commit -m project"])
+    ctx.ledger.done = done = done_tasks(ctx)
     broken = verify.run(ctx.ledger, ctx.sources, verify.INTEGRITY)
     if broken:
         _fail(broken)
@@ -68,11 +84,13 @@ def overlays(ctx, task):
     if hold:
         refuse("S01", hold["id"], "{} is on HOLD by the owner's decision {}: “{}”; add, plan and review still work"
                .format("the project" if ALL in held else task["id"], hold["id"], hold["quote"]), hint=["ordexa next"])
-    done = {t for t, h in all_histories(ctx).items() if h.state == "DONE"}
     status, reason = coord.task_statuses(ctx.ledger, done=done)[task["id"]]
+    if not expected(ctx, task):
+        refuse("S01", task["id"], "{} has no live scenario (all retired): withdraw it with this batch line: {}".format(
+            task["id"], withdraw_line(ctx, task)), hint=["ordexa add --from " + coord.BATCH])
     if status != "TODO":
         refuse("S01", task["id"], "{} is {}: {} (blocked tasks cannot begin, run, submit or close)".format(
-            task["id"], status, reason), hint=["ordexa verify"])
+            task["id"], status, reason), hint=["ordexa next"])
     found = verify.run(ctx.ledger, ctx.sources, ("E04", "E05", "E06")) + plan.check(ctx)
     if found:
         _fail(found, hint=["ordexa next"])
@@ -128,8 +146,6 @@ def begin(ctx, ident):
     waiting = [d for d in task.get("depends_on", []) if hists.get(d) and hists[d].state != "DONE"]
     if waiting:
         refuse("S01", ident, "dependencies are not DONE: " + ", ".join(waiting), hint=["ordexa next"])
-    if not expected(ctx, task):
-        refuse("S01", ident, "{} has no live scenario (all retired): withdraw it".format(ident), hint=["ordexa next"])
     lacking = missing_details(ctx, task)
     if lacking:
         refuse("S01", ident, "scenarios need given/when/then first: " + ", ".join(lacking), hint=["ordexa next"])

@@ -321,7 +321,7 @@
    "status": "active",
    "title": "Plan views out of date",
    "check": "Ledger, config or sources changed after the last plan: a view differs from its recomputation.",
-   "fix": "Run `ordexa plan` (or `ordexa plan --scope` before scope confirmation); a changed source needs `ordexa intake add` first and a new scope confirmation.",
+   "fix": "Run `ordexa plan` (or `ordexa plan --scope` before scope confirmation); a changed source needs `ordexa intake add` first and a new scope confirmation. While the scope page waits for the owner's confirmation, building is frozen: `ordexa next` names the step.",
    "help": "Views end with an inputs stamp; `ordexa plan --check` recomputes them. Do not edit plan/ by hand.",
    "negative_example": "改了需求文本但没重新 plan",
    "positive_example": "plan --check 通过",
@@ -515,7 +515,7 @@
    "status": "active",
    "title": "Task BLOCKED",
    "check": "Task BLOCKED",
-   "fix": "Answer the OPEN item, or propose an assumption the owner confirms."
+   "fix": "Follow the reason: an open item waits for the owner's answer (or a confirmed assumption); a stale basis takes the replan line it gives; ordexa next names the step."
   },
   {
    "id": "O05",

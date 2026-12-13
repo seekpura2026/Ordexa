@@ -45,6 +45,7 @@ WORDS = {
         "short": {"BLOCKED": "阻塞", "WAITING": "等待"},
         "r_open": "{} 未关闭，且没有已确认的假设", "r_ref": "{} 指向缺失的内容：{}",
         "r_replan": "需重新规划：依据变了（{}）；用 add 写 {{\"id\":\"{}\",\"replan\":\"改了什么，或为什么不用改\"}}",
+        "r_gone": "依赖的 {} 已撤下（接手：{}）；把 depends_on 改成接手的任务",
         "replan_head": "重新规划", "basis_diff": "依据的变化", "corrected": "已被 {} 更正", "holds": "叫停（HOLD）",
         "releases": "解除叫停", "r_wait": "依赖 {}（{}）",
     },
@@ -105,6 +106,7 @@ WORDS = {
         "r_open": "{} is open and has no confirmed assumption", "r_ref": "{} points to missing content: {}",
         "r_replan": "needs replan: its basis changed ({}); add {{\"id\":\"{}\",\"replan\":\"what changed, or why "
                     "nothing needs to\"}}",
+        "r_gone": "depends on withdrawn {} (taken over by {}); point depends_on at the task that took over",
         "replan_head": "Replanning", "basis_diff": "Basis changes", "corrected": "corrected by {}",
         "holds": "HOLD", "releases": "releases the HOLD",
         "r_wait": "depends on {} ({})",

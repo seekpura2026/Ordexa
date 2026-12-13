@@ -2,7 +2,7 @@
 
 One rule checks one thing. Each check returns a list of ``Finding``.
 """
-from ordexa import intake
+from ordexa import evidence, intake
 from ordexa.errors import Finding
 import re
 import unicodedata
@@ -26,8 +26,9 @@ def check_e01(ledger, sources):
     for entry in ledger.active:
         kind = entry.get("type") if entry["_entity"] == "item" else entry["_entity"]
         for field, (ftype, _req, _default) in SPEC.get(kind, {}).items():
-            history = (kind == "decision" and field in HISTORY) or (kind == "task" and field in (
-                "scenarios", "depends_on"))
+            history = (kind == "decision" and field in HISTORY) or (kind == "task" and (field in (
+                "scenarios", "depends_on") or (field == "constrained_by" and (ledger.done is None or entry.get(
+                    "id") in ledger.done))))
             for ref in as_list(entry.get(field)):
                 if ftype.startswith("ref"):
                     ok = ledger.get(ftype.split(":")[1], ref, withdrawn=history) is not None
@@ -42,7 +43,10 @@ def check_e01(ledger, sources):
                 if not ok:
                     target = ftype.split(":")[-1] if ":" in ftype else ftype.rstrip("s")
                     message = "{} {}.{} refers to unknown {} {}".format(entry.get("id"), kind, field, target, ref)
-                    if ledger.by_id.get(ref, {}).get("withdrawn"):
+                    if ledger.by_id.get(ref, {}).get("withdrawn") and field == "constrained_by":
+                        message = "{} constrained_by refers to withdrawn {}; remove it from constrained_by".format(
+                            entry.get("id"), ref)
+                    elif ledger.by_id.get(ref, {}).get("withdrawn"):
                         message = "{} {}.{} refers to withdrawn {}; withdraw {} too or move it to another {}".format(
                             entry.get("id"), kind, field, ref, entry.get("id"), target.split("|")[0])
                     found.append(location_finding("E01", entry, message))
@@ -257,6 +261,17 @@ def observations(ctx):
     found += [Finding("O04", t["_loc"], "{} is DONE; its basis changed since ({}): new behaviour needs new scenarios "
                       "and a new task".format(t["id"], ", ".join(ledger.stale(t))), "observe")
               for t in ledger.of("task") if t["id"] in done and ledger.stale(t)]
+    for task in [t for t in ledger.of("task") if t["id"] in done]:
+        retired = sorted({(ledger.get("scenario", s, withdrawn=True) or {}).get("requirement") for s in task.get(
+            "scenarios", []) if ledger.get("scenario", s) is None} - {None})
+        found += [Finding("O04", task["_loc"], "{} is DONE; requirement {} withdrawn / deferred (需求已撤回 / 暂缓)"
+                          .format(task["id"], r), "observe") for r in retired]
+        found += [Finding("O04", task["_loc"], "{} is DONE; {} is new on its requirements (受新问题影响)".format(
+            task["id"], i["id"]), "observe") for i in coord.blocking_items(ledger, task)]
+    runs = evidence.read_runs(ctx.root) if evidence.is_repo(ctx.root) else {}
+    for task in [t for t in ledger.entries if t["_entity"] == "task" and t.get("withdrawn") and runs.get(t["id"])]:
+        found.append(Finding("O04", task["_loc"], "{} is WITHDRAWN and has runs ({}); they stay in the evidence"
+                             .format(task["id"], task.get("withdrawn_reason")), "observe"))
     for task in [t for t in ledger.of("task") if t["id"] not in done]:
         for reason in coord.blockers(ledger, task):
             found.append(Finding("O04", task["_loc"], "{} is BLOCKED: {}".format(task["id"], reason), "observe"))

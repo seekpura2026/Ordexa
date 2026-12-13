@@ -110,7 +110,8 @@ EN = {
     "E14": ("Plan views out of date",
             "Ledger, config or sources changed after the last plan: a view differs from its recomputation.",
             "Run `ordexa plan` (or `ordexa plan --scope` before scope confirmation); a changed source needs "
-            "`ordexa intake add` first and a new scope confirmation.",
+            "`ordexa intake add` first and a new scope confirmation. While the scope page waits for the owner's "
+            "confirmation, building is frozen: `ordexa next` names the step.",
             "Views end with an inputs stamp; `ordexa plan --check` recomputes them. Do not edit plan/ by hand."),
     "E15": ("OPEN or conflict closed without a decision",
             "An OPEN item or conflict marked closed has a decision whose \"closes\" names it.",
@@ -149,7 +150,8 @@ OTHER = {
             "Check that `<python> -m pytest --version` works; see `ordexa help failures`."),
     "O01": ("observe", "Requirement counts by priority", "Check that the priorities match the source."),
     "O03": ("observe", "Exclusion", "Make sure the reason is true; exclusions are shown to the owner."),
-    "O04": ("observe", "Task BLOCKED", "Answer the OPEN item, or propose an assumption the owner confirms."),
+    "O04": ("observe", "Task BLOCKED", "Follow the reason: an open item waits for the owner's answer (or a "
+            "confirmed assumption); a stale basis takes the replan line it gives; ordexa next names the step."),
     "O05": ("observe", "Requirement cites a changed block", "Point the requirement at the new block IDs."),
     "O06": ("observe", "Task waiting on a blocked dependency", "Unblock the dependency named in the message."),
     "O09": ("observe", "Review trigger from the build history",

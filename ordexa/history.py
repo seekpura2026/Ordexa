@@ -105,21 +105,28 @@ def begin_scenarios(ctx, commit):
 
 
 def downgrades(ctx, task, hist):
-    """Env or layer downgraded, or repeat lowered, after begin (D-11 trigger 5)."""
+    """Env or layer downgraded, or repeat lowered, after begin (D-11 trigger 5). A scenario added after begin is
+    compared with the begin-time scenarios of the same requirement, the task's own or its predecessors' (F11)."""
     if not hist.begin:
         return []
-    before, found = begin_scenarios(ctx, hist.begin["commit"]), []
+    runs = evidence.read_runs(ctx.root)
+    commits = [r["commit"] for p in ctx.ledger.predecessors(task) for r in runs.get(p["id"], [])[:1]]
+    before, found = {}, []
+    for commit in commits + [hist.begin["commit"]]:
+        before.update(begin_scenarios(ctx, commit))
     for sid in task.get("scenarios", []):
-        old, new = before.get(sid), ctx.ledger.get("scenario", sid)
-        if not old or not new:
-            continue
-        for field, order in RANK.items():
-            if old.get(field) in order and new.get(field) in order and \
-                    order.index(new[field]) < order.index(old[field]):
-                found.append("{} {} {} -> {}".format(sid, field, old[field], new[field]))
-        if (new.get("repeat") or 1) < (old.get("repeat") or 1):
-            found.append("{} repeat {} -> {}".format(sid, old.get("repeat"), new.get("repeat")))
-    return found
+        new = ctx.ledger.get("scenario", sid) or {}
+        olds = [before[sid]] if sid in before else [o for o in before.values() if o.get("requirement") == new.get(
+            "requirement")]
+        for old in olds:
+            source = "" if old.get("id") == sid else " (from {})".format(old.get("id"))
+            for field, order in RANK.items():
+                if old.get(field) in order and new.get(field) in order and \
+                        order.index(new[field]) < order.index(old[field]):
+                    found.append("{} {} {} -> {}{}".format(sid, field, old[field], new[field], source))
+            if (new.get("repeat") or 1) < (old.get("repeat") or 1):
+                found.append("{} repeat {} -> {}{}".format(sid, old.get("repeat"), new.get("repeat"), source))
+    return sorted(set(found))
 
 
 def task_reviews(ctx, ident):
@@ -257,8 +264,7 @@ def triggers(ctx, task, hist, hists=None):
         found.append("history grafted: .git/info/grafts or replace refs are present")
     found += ["rejection: {} by {}".format(r["id"], r.get("by")) for r in task_reviews(ctx, task["id"])
               if r.get("verdict") == "reject" and r.get("by") != "self"]
-    for old in [t for t in ctx.ledger.entries if t["_entity"] == "task" and t.get("withdrawn")
-                and set(t.get("scenarios", [])) & set(task.get("scenarios", []))]:
+    for old in ctx.ledger.predecessors(task):
         found += ["rejection: {} by {} (on withdrawn {})".format(r["id"], r.get("by"), old["id"]) for r in
                   task_reviews(ctx, old["id"]) if r.get("verdict") == "reject" and r.get("by") != "self"]
         found += ["test change: {} (on withdrawn {})".format(item, old["id"]) for r in (evidence.read_runs(

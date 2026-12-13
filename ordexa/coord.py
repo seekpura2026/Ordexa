@@ -58,6 +58,16 @@ def covered(ledger, ident):
                for a in ledger.of("assumption"))
 
 
+def blocking_items(ledger, task):
+    """Open blocking OPEN items and conflicts, and blocking MISSING references, on the task's requirements that no
+    confirmed assumption in effect covers."""
+    reqs, closers = ledger.requirements_of(task), verify.closing_decisions(ledger)
+    return [i for kind in ("open", "conflict", "reference") for i in ledger.of(kind)
+            if reqs & ledger.targets(i.get("on")) and not covered(ledger, i["id"]) and (
+                i.get("blocking") and i.get("status") == "MISSING" if kind == "reference"
+                else i.get("blocking", True) and i["id"] not in closers)]
+
+
 def blockers(ledger, task, w=None):
     """Why a task is BLOCKED (D-07, PLAN 5.5), worded by ``w``; an empty list means it is not blocked.
 
@@ -65,20 +75,18 @@ def blockers(ledger, task, w=None):
     unless a confirmed assumption in effect covers it; and a basis that changed since the task was planned (S2-U3).
     """
     w = w or WORDS["en"]
-    reqs = ledger.requirements_of(task)
-    closers = verify.closing_decisions(ledger)
-    reasons = []
-    for kind in ("open", "conflict", "reference"):
-        for item in ledger.of(kind):
-            if not reqs & ledger.targets(item.get("on")) or covered(ledger, item["id"]):
-                continue
-            if kind == "reference" and item.get("blocking") and item.get("status") == "MISSING":
-                reasons.append(w["r_ref"].format(item["id"], item["target"]))
-            elif kind != "reference" and item.get("blocking", True) and item["id"] not in closers:
-                reasons.append(w["r_open"].format(item["id"]))
+    reasons = [w["r_ref"].format(i["id"], i["target"]) if i["type"] == "reference" else w["r_open"].format(i["id"])
+               for i in blocking_items(ledger, task)]
+    for gone in withdrawn_dependencies(ledger, task):
+        reasons.append(w["r_gone"].format(gone["id"], ", ".join(ledger.successors(gone)) or "-"))
     if ledger.stale(task):
         reasons.append(w["r_replan"].format(", ".join(ledger.stale(task)), task["id"]))
     return reasons
+
+
+def withdrawn_dependencies(ledger, task):
+    return [t for t in (ledger.get("task", d, withdrawn=True) for d in task.get("depends_on", [])) if t and
+            t.get("withdrawn")]
 
 
 def task_statuses(ledger, w=None, done=()):
@@ -105,9 +113,9 @@ def task_statuses(ledger, w=None, done=()):
     return result
 
 
-def summary(ledger):
-    """'N blocked, M waiting on blocked'."""
-    values = [state for state, _reason in task_statuses(ledger).values()]
+def summary(ledger, done=()):
+    """'N blocked, M waiting on blocked'; DONE tasks are neither."""
+    values = [state for t, (state, _reason) in task_statuses(ledger, done=done).items() if t not in done]
     return "{} blocked, {} waiting on blocked".format(values.count("BLOCKED"), values.count("WAITING"))
 
 

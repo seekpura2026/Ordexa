@@ -222,7 +222,9 @@ def cmd_add(args, ctx):
         return 0
     rel = paths.display(ctx.root, Path(os.getcwd()) / args.source)
     text = paths.read_text(ctx.root, rel)
-    merged, created, updated, errors, failed = apply_batch(ctx.ledger, ctx.config, rel, text)
+    done = build.done_tasks(ctx)
+    merged, created, updated, errors, failed = apply_batch(ctx.ledger, ctx.config, rel, text, done)
+    merged.done = done
     integrity = verify.run(merged, ctx.sources, verify.INTEGRITY)
     found = errors + [f for f in integrity if not any(ident in f.message for ident in failed)]
     found += [] if errors else build.progress_checks(ctx, merged)
@@ -326,6 +328,7 @@ def cmd_build(args, ctx):
 def cmd_verify(args, ctx):
     codes = ("E01", "E02", "E03", "E04", "E06", "E15") if args.quick else \
         ("E01", "E02", "E03", "E04", "E05", "E06", "E15")
+    ctx.ledger.done = build.done_tasks(ctx)
     found = verify.run(ctx.ledger, ctx.sources, codes)
     if not args.quick:
         found += plan.check(ctx)
@@ -335,7 +338,7 @@ def cmd_verify(args, ctx):
     if not args.quick:
         print("Observations (not blocking):")
         print_findings(verify.observations(ctx), sys.stdout, limit)
-        print("Tasks: {}.".format(coord.summary(ctx.ledger)))
+        print("Tasks: {}.".format(coord.summary(ctx.ledger, ctx.ledger.done or ())))
     print("{} blocking finding(s).".format(len(found)))
     return 1 if found else 0
 

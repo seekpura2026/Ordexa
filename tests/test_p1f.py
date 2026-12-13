@@ -185,8 +185,8 @@ class P1fPlanTests(ProjectCase):
 
     def test_D07_corrects_voids_the_old_decision(self):
         self.meeting_planned()
-        self.add([{"kind": "decision", "closes": "Q-0002", "channel": "chat", "text": "15 minutes", "quote": "15 分钟"},
-                  {"kind": "decision", "corrects": "D-0001", "channel": "chat", "text": "not decided yet",
+        self.add([{"kind": "decision", "closes": "Q-0002", "channel": "chat", "text": "15 minutes", "quote": "15 分钟"}])
+        self.add([{"kind": "decision", "corrects": "D-0001", "channel": "chat", "text": "not decided yet",
                    "quote": "还没定"}])
         self.ordexa("plan", "--scope", expect=0)
         page = (self.root / "plan" / "SCOPE.md").read_text("utf-8")
