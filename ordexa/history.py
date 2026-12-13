@@ -158,11 +158,38 @@ def last_close(hists):
 NOT_SHARED = ("requirements", ".gitignore")
 
 
+def _names(node):
+    """The names an assignment binds when its targets are names or tuples of names (O4), else None."""
+    targets = [e for t in getattr(node, "targets", [])
+               for e in (t.elts if isinstance(t, (ast.Tuple, ast.List)) else [t])]
+    return [t.id for t in targets] if targets and all(isinstance(t, ast.Name) for t in targets) else None
+
+
+def _binds(nodes):
+    """The names a try / if block binds when it binds names only (N10), else None."""
+    found = []
+    for node in nodes:
+        inner = [n for f in ("body", "orelse", "finalbody") for n in getattr(node, f, [])] + [
+            n for h in getattr(node, "handlers", []) for n in h.body]
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            found.append(node.name)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)) and all(a.name != "*" for a in node.names):
+            found += [a.asname or a.name.split(".")[0] for a in node.names]
+        elif isinstance(node, (ast.If, ast.Try)) and _binds(inner) is not None:
+            found += _binds(inner)
+        elif _names(node) is not None:
+            found += _names(node)
+        elif not isinstance(node, ast.Pass):
+            return None
+    return found
+
+
 def _parts(text, path):
-    """What a shared file holds, for 'deleted or changed?' (D-11 trigger 10, 改测, D-05 v4.4): for Python, each name
-    bound at the top level or in a class body, by def, class, import or a plain or annotated assignment (the last one
-    wins; docstrings stripped), every other statement as ast.dump without positions, and where each name is used;
-    for other files, the stripped non-empty lines."""
+    """What a shared file holds, for 'deleted or changed?' (D-11 trigger 10, 改测, D-05 v4.5): for Python, each name
+    bound at the top level or in a class body, by def, class, import, a plain, tuple or annotated assignment, or a
+    try / if block that binds names only (the last one wins; docstrings stripped), every other statement as ast.dump
+    without positions (star imports, autouse fixtures and ``global`` names in functions too), and where each name is
+    used; for other files, the stripped non-empty lines."""
     if not path.endswith(".py"):
         return {}, collections.Counter(line.strip() for line in text.splitlines() if line.strip()), {}
     try:
@@ -185,14 +212,21 @@ def _parts(text, path):
                 if ast.get_docstring(node) is not None:
                     node.body = node.body[1:] or [ast.Pass()]
                 named[prefix + node.name] = ast.dump(node)
-            elif isinstance(node, (ast.Import, ast.ImportFrom)):
+                rest.update("global " + n for g in ast.walk(node) if isinstance(g, (ast.Global, ast.Nonlocal))
+                            for n in g.names)
+                rest.update("autouse " + prefix + node.name for d in node.decorator_list for k in getattr(
+                    d, "keywords", []) if k.arg == "autouse" and getattr(k.value, "value", True) is not False)
+            elif isinstance(node, (ast.Import, ast.ImportFrom)) and all(a.name != "*" for a in node.names):
                 for alias in node.names:  # ``import a.b`` binds a, like ``import a``
                     what = alias.name if alias.asname else alias.name.split(".")[0]
                     named[prefix + (alias.asname or what)] = "import {}:{}:{}".format(
                         getattr(node, "module", ""), getattr(node, "level", 0), what)
-            elif isinstance(node, ast.Assign) and all(isinstance(t, ast.Name) for t in node.targets):
+            elif isinstance(node, (ast.If, ast.Try)) and _binds([node]):
+                used(node, "")
+                named.update({prefix + n: ast.dump(node) for n in _binds([node])})
+            elif _names(node) is not None:
                 used(node.value, "")
-                named.update({prefix + t.id: ast.dump(node.value) for t in node.targets})
+                named.update({prefix + n: ast.dump(node.value) for n in _names(node)})
             elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
                 used(node.value, "")
                 named[prefix + node.target.id] = ast.dump(node.value)
@@ -215,13 +249,17 @@ def weakened(old, new, path, retired=()):
     def exempt(key):
         return key in retired or (bool(retired) and old_named[key].startswith("import ") and key not in new_named
                                   and key not in new_uses and old_uses.get(key, {""}) <= set(retired))
+    new_rest = collections.Counter({k: n for k, n in new_rest.items() if not k.startswith("global ") or k in old_rest
+                                    or k[7:] in old_named})  # ``global`` of a new name binds nothing old (N02)
     return any(new_named.get(k) != v for k, v in old_named.items() if not exempt(k)) or old_rest != new_rest
 
 
-def lost(ctx, old, new, path, new_path=None, retired=()):
+def lost(ctx, old, new, path, new_path=None, retired=(), fresh=False):
     """True when ``path`` existed at commit ``old`` and lost or changed code by ``new`` (additions do not count).
-    With ``retired`` test names, removing those tests and imports is no loss (S2-U5)."""
+    With ``retired`` test names, removing those tests and imports is no loss (S2-U5). With ``fresh``, a file new
+    since ``old`` is judged as if it had been empty (D-05 v4.5)."""
     before = evidence.text(ctx.root, ["show", "{}:{}".format(old, path)])
+    before = "" if before is None and fresh else before
     return before is not None and weakened(before, evidence.text(ctx.root, ["show", "{}:{}".format(
         new, new_path or path)]), path, set(retired))
 

@@ -39,6 +39,33 @@ class P1f3Tests(StateCase):
         for n in (7, 8):
             self.assertNotIn("R-000{} statement".format(n), out, "the verbatim controls stay unmarked")
 
+    def red_after_green(self, files):
+        """Commit test-side ``files`` at GREEN_OK (after a GREEN attempt), run red; the recorded test changes."""
+        self.use("GREEN_OK")
+        self.commit(files, "rework")
+        out = self.ordexa("run", "red")[1]
+        last = self.progress()[-1]
+        return last.get("test_change") or [] if last["phase"] == "red" and last.get("ok") else out
+
+    def test_N02_O4_N10_pure_additions(self):
+        fixture = "\n\nimport pytest\n\n\n@pytest.fixture(autouse=True)\ndef _reset():\n    yield\n"
+        changes = {"global": "\n\ndef _t():\n    global add\n    add = lambda a, b: 5\n", "autouse": fixture}
+        for name, extra in changes.items():
+            self.assertTrue(self.red_after_green({"tests/test_add.py": ADD_TEST + extra}), name)
+        star = {"tests/helpers.py": "def add(a, b):\n    return 5\n", "tests/test_add.py": ADD_TEST + "from helpers import *\n"}
+        self.assertTrue(self.red_after_green(star), "N02: a star import")
+        pure = {"N10 try": "try:\n    import numpy\nexcept ImportError:\n    numpy = None\n",
+                "N10 typing": "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from os import PathLike\n",
+                "O4 tuple": "LOW, HIGH = 1, 2\n", "a global of a new name": "\n\ndef _c():\n    global SEEN\n    SEEN = 1\n"}
+        for name, extra in pure.items():
+            self.assertEqual(self.red_after_green({"tests/test_add.py": ADD_TEST + extra}), [], name)
+
+    def test_N02_F20_N03_new_test_side_file_is_judged_statement_by_statement(self):
+        patch = "import calc.add\n\ncalc.add.LIMIT = 10\n"
+        self.assertIn("test-support added: tests/conftest.py", self.red_after_green({"tests/conftest.py": patch}))
+        plain = "import pytest\n\n\n@pytest.fixture\ndef two():\n    return 2\n"
+        self.assertEqual(self.red_after_green({"tests/conftest.py": plain}), [], "control: a new plain fixture")
+
 
 if __name__ == "__main__":
     unittest.main()

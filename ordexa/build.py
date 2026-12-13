@@ -455,8 +455,10 @@ def _red_judgement(ctx, run, task, hist, classifier, result, against, unproven, 
                     ctx, red, head, (before.get("nodeid") or path).partition("::")[0], path, retired):
                 test_change.append("code outside the tests changed in " + path)
         for path in classifier.counted(evidence.changed_files(ctx.root, red, head)):
-            if classifier.of(path) in ("test-support", "config") and lost(ctx, red, head, path):
-                test_change.append("{} changed: {}".format(classifier.of(path), path))
+            new = evidence.text(ctx.root, ["show", "{}:{}".format(red, path)]) is None
+            if (classifier.of(path) in ("test-support", "config") or new and classifier.of(path) == "test") and lost(
+                    ctx, red, head, path, fresh=True):
+                test_change.append("{} {}: {}".format(classifier.of(path), "added" if new else "changed", path))
     return found, {"required": required, "changed": changed, "against": list(against),
                    "beaten": {t: c for t, c in beaten.items() if c}, "unproven": sorted(unproven),
                    "test_change": test_change, "observations": observations, "notes": notes}
