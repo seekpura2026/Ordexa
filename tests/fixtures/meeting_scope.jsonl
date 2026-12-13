@@ -4,19 +4,19 @@
 {"kind": "exclusion", "heading": "prd#1a92765b", "reason": "待定问题，已记为 OPEN 条目"}
 {"kind": "requirement", "as": "r1", "source_ids": ["R1"], "blocks": ["prd#2e8e1507@9dc7bee2"], "priority": "MUST", "statement": "管理员可以新建、编辑、停用会议室；会议室字段：名称（同办公区内唯一）、办公区、容量（1–50）、设备（投影/视频会议/白板，多选）。"}
 {"kind": "requirement", "as": "r2", "source_ids": ["R2"], "blocks": ["prd#2e8e1507@3577ddfc"], "priority": "MUST", "statement": "停用的会议室不能被新预订；已有的未来预订保留，并在列表上标“会议室已停用”。"}
-{"kind": "requirement", "as": "r3", "source_ids": ["R3"], "blocks": ["prd#2e8e1507@93e3275f"], "priority": "SHOULD", "statement": "员工可以按办公区、容量下限、设备筛选会议室。"}
+{"kind": "requirement", "as": "r3", "source_ids": ["R3"], "blocks": ["prd#2e8e1507@93e3275f"], "priority": "SHOULD", "statement": "员工可以按办公区、容量下限、设备筛选会议室。", "deferred": "第一期不做筛选"}
 {"kind": "requirement", "as": "r4", "source_ids": ["R4"], "blocks": ["prd#6e8f3aac@2dd1bd53"], "priority": "MUST", "statement": "员工可以预订某会议室的一个时间段；时间段以 15 分钟为粒度，最短 15 分钟，最长 4 小时，只能预订未来 30 天内、工作日 08:00–20:00。"}
 {"kind": "requirement", "as": "r5", "source_ids": ["R5"], "blocks": ["prd#6e8f3aac@3db8bf3a"], "priority": "MUST", "statement": "同一会议室的预订时间不能重叠（含边界：10:00–11:00 与 11:00–12:00 不算重叠）。并发提交时也必须保证不重叠。", "risk": "high"}
 {"kind": "requirement", "as": "r6", "source_ids": ["R6"], "blocks": ["prd#6e8f3aac@c5e8619a"], "priority": "MUST", "statement": "同一员工同一时刻最多持有 1 个预订（不能同时占两个会议室）。"}
 {"kind": "requirement", "as": "r7", "source_ids": ["R7"], "blocks": ["prd#6e8f3aac@0470e975"], "priority": "MUST", "statement": "员工可以取消自己的、尚未开始的预订；管理员可以取消任何未结束的预订，必须填写原因。"}
 {"kind": "requirement", "as": "r8", "source_ids": ["R8"], "blocks": ["prd#6e8f3aac@3106b1ed"], "priority": "MUST", "statement": "预订成功、被管理员取消时，给预订人发邮件通知（使用公司 SMTP 服务；发送失败不影响预订结果，但要记录并可重试）。"}
-{"kind": "requirement", "as": "r9", "source_ids": ["R9"], "blocks": ["prd#6e8f3aac@33a56fbe"], "priority": "SHOULD", "statement": "会议开始 15 分钟后仍未签到（员工在页面点“签到”），系统自动释放该预订，并通知预订人。"}
+{"kind": "requirement", "as": "r9", "source_ids": ["R9"], "blocks": ["prd#6e8f3aac@33a56fbe"], "priority": "SHOULD", "statement": "会议开始 15 分钟后仍未签到（员工在页面点“签到”），系统自动释放该预订，并通知预订人。", "deferred": "签到与自动释放放到第二期"}
 {"kind": "requirement", "as": "r10", "source_ids": ["R10"], "blocks": ["prd#ea9aab98@5a017015"], "priority": "MUST", "statement": "员工可以看到某会议室某一天的占用时间轴（只显示“已占用”，不显示他人姓名和主题）。"}
 {"kind": "requirement", "as": "r11", "source_ids": ["R11"], "blocks": ["prd#ea9aab98@627b2488"], "priority": "MUST", "statement": "员工可以看到自己的预订列表（未来的、历史的）。"}
-{"kind": "requirement", "as": "r12", "source_ids": ["R12"], "blocks": ["prd#ea9aab98@637e2e44"], "priority": "COULD", "statement": "导出某办公区某月的会议室使用率报表（CSV）。"}
+{"kind": "requirement", "as": "r12", "source_ids": ["R12"], "blocks": ["prd#ea9aab98@637e2e44"], "priority": "COULD", "statement": "导出某办公区某月的会议室使用率报表（CSV）。", "deferred": "报表放到第二期"}
 {"kind": "requirement", "as": "n1", "source_ids": ["N1"], "blocks": ["prd#61a66853@c76cffb3"], "priority": "MUST", "statement": "所有接口需要登录；员工只能操作自己的预订（服务端校验）。"}
 {"kind": "requirement", "as": "n2", "source_ids": ["N2"], "blocks": ["prd#61a66853@b6a385fe"], "priority": "MUST", "statement": "P95 预订接口响应 < 500ms（20 间会议室、500 名员工规模）。"}
-{"kind": "requirement", "as": "n3", "source_ids": ["N3"], "blocks": ["prd#61a66853@0fabeb37"], "priority": "SHOULD", "statement": "界面支持桌面和手机浏览器；满足 WCAG 2.1 AA 的基本要求（可键盘操作、对比度）。"}
+{"kind": "requirement", "as": "n3", "source_ids": ["N3"], "blocks": ["prd#61a66853@0fabeb37"], "priority": "SHOULD", "statement": "界面支持桌面和手机浏览器；满足 WCAG 2.1 AA 的基本要求（可键盘操作、对比度）。", "deferred": "无障碍细项放到第二期"}
 {"kind": "scenario", "as": "s1", "requirement": "@r1", "title": "管理员新建会议室；同办公区重名被拒绝", "layer": "unit"}
 {"kind": "scenario", "as": "s2", "requirement": "@r2", "title": "预订已停用的会议室被拒绝", "layer": "unit", "negative": true}
 {"kind": "scenario", "as": "s4", "requirement": "@r4", "title": "超出粒度或时段的预订被拒绝", "layer": "unit", "negative": true}

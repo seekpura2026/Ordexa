@@ -5,7 +5,6 @@ A planned template project is built once per test class and copied for each test
 """
 import os
 import shutil
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,8 +13,6 @@ from support import FIXTURES, ProjectCase
 
 PYTHON = os.environ.get("ORDEXA_TEST_PYTHON")
 CALC = FIXTURES / "calc"
-GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t",
-           "GIT_COMMITTER_EMAIL": "t@example.invalid", "GIT_CONFIG_NOSYSTEM": "1"}
 ADD_TEST = "from calc.add import add\n\n\ndef test_adds__SC_0001():\n    assert add(2, 3) == 5\n"
 ADD_SRC = "def add(a, b):\n    return a + b\n"
 DIV_TEST = ("import pytest\nfrom calc.div import div\n\n\ndef test_div_by_zero__SC_0002():\n"
@@ -44,22 +41,10 @@ class BuildCase(ProjectCase):
         shutil.rmtree(str(self.root))
         shutil.copytree(str(self.template), str(self.root), symlinks=True)
 
-    def git(self, *args):
-        env = dict(os.environ, **GIT_ENV)
-        done = subprocess.run(["git"] + list(args), cwd=str(self.root), env=env, capture_output=True, text=True)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        return done.stdout
-
-    def commit(self, files, message="change"):
-        """Write files ({path: text}) and commit them."""
-        for rel, text in files.items():
-            self.write(rel, text)
-        self.git("add", "-A")
-        self.git("commit", "-q", "-m", message)
-
     def make_planned(self):
         self.ordexa("init", "--python", PYTHON, expect=0)
         self.ordexa("intake", "add", "PRD.md", "--kind", "prd", expect=0)
+        self.commit({}, "source")
         lines = {b["line"]: b["id"] for b in self.blocks()}
         self.add([{"kind": "requirement", "as": "c1", "source_ids": ["C1"], "blocks": [lines[4]], "priority": "MUST",
                    "statement": "add(a, b) 返回 a 与 b 的和。"},
@@ -76,7 +61,6 @@ class BuildCase(ProjectCase):
                   {"kind": "task", "outcome": "除法", "scenarios": ["SC-0002"], "write_scope": ["src/calc/div.py"],
                    "depends_on": ["@t1"], "risk": "high"}])
         self.ordexa("plan", expect=0)
-        self.git("init", "-q")
         self.commit({}, "project")
 
     def to_red(self):

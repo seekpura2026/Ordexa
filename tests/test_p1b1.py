@@ -70,7 +70,7 @@ class FixTests(ProjectCase):
         self.write(".gitignore", "node_modules/")
         self.ordexa("init", expect=0)
         self.ordexa("init", expect=0)
-        self.assertEqual(read(self.root / ".gitignore"), "node_modules/\nordexa.batch.jsonl\n.venv/\n")
+        self.assertEqual(read(self.root / ".gitignore"), "node_modules/\nordexa.batch.jsonl\n.venv/\n.ordexa/local/\n")
         self.write("docs/PRD.md", read(MEETING_PRD))
         self.ordexa("intake", "add", "docs/PRD.md", "--kind", "prd", expect=0)
         out = self.ordexa("next")[1]
@@ -97,13 +97,13 @@ class FixTests(ProjectCase):
                    "on": ["R-0004"], "blocking": True}])
         self.confirm()
         scope = self.scope()
-        self.assertIn("## 外部引用（不是需求；只有它引用的块计入覆盖）", scope)
+        self.assertIn("## 外部引用（不是需求）", scope)
         self.assertIn("RF-0001 [MISSING, 阻塞] 指向 第 10.1 节（SSO 方案）", scope)
         self.assertIn("覆盖：共 21 个块", scope)
         self.add(self.fixture("meeting_tasks.jsonl"))
         self.ordexa("plan", expect=0)
         card = self.card("T-0002")
-        self.assertIn("阻塞: RF-0001 指向缺失的内容", card)
+        self.assertIn("- 阻塞（来自台账）: RF-0001 指向缺失的内容", card)
         self.assertIn("- RF-0001: 详见第 10.1 节", card)
         self.assertIn("- Q-0001: SSO", card)
         self.assertIn("- A-0001: 先用账号密码", card)
@@ -133,8 +133,8 @@ class FixTests(ProjectCase):
         self.ordexa("plan", expect=0)
         out = self.ordexa("next")[1]
         self.assertIn("1 blocked, 4 waiting on blocked", out)
-        self.assertIn("First ready task: T-0005", out)
-        self.assertIn("状态: 等待（依赖被阻塞）: 依赖 T-0001（阻塞）", self.card("T-0002"))
+        self.assertIn("T-0005 is next", out)
+        self.assertIn("- 等待（依赖被阻塞）: 依赖 T-0001（阻塞）", self.card("T-0002"))
 
     def test_A9_scope_provenance_and_change_section(self):
         self.start()
@@ -142,21 +142,21 @@ class FixTests(ProjectCase):
         self.ordexa("plan", "--scope", expect=0)
         scope = self.scope()
         self.assertIn("| R-0005 | R5 | MUST | high | prd:19 | 1 |", scope)
-        self.assertIn("| R-0003 | R3 | SHOULD | normal | prd:15 | 0 |", scope)
+        self.assertIn("| R-0003 | R3 | SHOULD | normal | prd:15 | 暂缓 |", scope)
         self.assertIn("- R-0005: SC-0004 重叠预订被拒绝", scope)
         self.assertIn("还没有评审记录。", scope)
         self.ordexa("review", "scope", "--verdict", "rejected", "--channel", "chat", "--quote", "R9 要改成 MUST",
                     expect=0)
-        self.add([{"id": "R-0009", "priority": "MUST"},
+        self.add([{"id": "R-0009", "priority": "MUST", "deferred": None},
                   {"kind": "scenario", "requirement": "R-0009", "title": "自动释放", "layer": "unit"},
-                  {"kind": "requirement", "statement": "新增需求", "priority": "COULD"},
+                  {"kind": "requirement", "statement": "新增需求", "priority": "COULD", "deferred": "以后再说"},
                   {"id": "Q-0002", "withdrawn": True}])
         self.ordexa("plan", "--scope", expect=0)
         scope = self.scope()
         self.assertIn("上次评审：RV-0001 结论 rejected（chat），原话：“R9 要改成 MUST”", scope)
-        self.assertIn("- 新增: R-0016", scope)
-        self.assertIn("- 移除: Q-0002", scope)
-        self.assertIn("- 变化: R-0009", scope)
+        self.assertIn("- 新增 R-0016：新增需求", scope)
+        self.assertIn("- 移除 Q-0002：自动释放（R9）", scope)
+        self.assertIn("- 变化 R-0009：deferred：签到与自动释放放到第二期 → -；priority：SHOULD → MUST", scope)
         self.ordexa("review", "scope", "--verdict", "confirmed", "--channel", "chat", "--quote", "可以", expect=0)
         self.assertIn("没有变化。", self.scope())
         self.ordexa("plan", "--check", expect=0)
@@ -206,7 +206,7 @@ class FixTests(ProjectCase):
         self.assertTrue(self.state().startswith("State: INTAKE"))
         self.ordexa("plan", "--scope", expect=0)
         self.assertNotIn("R-0012", self.scope().split("<!-- ordexa:meta")[0])
-        self.assertIn("- 移除: R-0012", self.scope())
+        self.assertIn("- 移除 R-0012：导出某办公区", self.scope())
         self.assertNotIn("R-0012", self.ordexa("add", "--list", "requirement")[1])
 
 

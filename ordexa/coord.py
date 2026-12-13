@@ -37,12 +37,6 @@ def overturned(ledger):
     return {a: d for d in ledger.of("decision") for a in d.get("overturns", [])}
 
 
-def uncovered_optional(ledger):
-    """SHOULD / COULD requirements without any scenario."""
-    covered = {sc.get("requirement") for sc in ledger.of("scenario")}
-    return [r for r in ledger.of("requirement") if r.get("priority") in ("SHOULD", "COULD") and r["id"] not in covered]
-
-
 def task_requirements(ledger, task):
     """Requirements a task serves (through its scenarios) or is constrained by."""
     scenarios = [ledger.get("scenario", sid) for sid in task.get("scenarios", [])]
@@ -50,33 +44,47 @@ def task_requirements(ledger, task):
 
 
 def affecting(ledger, task):
-    """OPEN items, references and assumptions whose targets meet the task's requirements."""
+    """OPEN items, conflicts, references, assumptions and decisions that touch the task's requirements."""
     reqs = task_requirements(ledger, task)
-    items = [i for kind in ("open", "reference") for i in ledger.of(kind) if ledger.targets(i.get("on")) & reqs]
+    items = [i for kind in ("open", "conflict", "reference") for i in ledger.of(kind)
+             if ledger.targets(i.get("on")) & reqs]
     asked = {item["id"] for item in items}
-    return items + [a for a in ledger.of("assumption") if asked & set(as_list(a.get("covers")))]
+    assumptions = [a for a in ledger.of("assumption") if asked & set(as_list(a.get("covers")))]
+    touched = asked | {a["id"] for a in assumptions}
+    decisions = [d for d in ledger.of("decision") if ledger.targets(d.get("on")) & reqs
+                 or touched & set(as_list(d.get("closes")) + d.get("overturns", []) + d.get("amends", []))]
+    return items + assumptions + decisions
+
+
+def covered(ledger, ident):
+    """True when a confirmed assumption that is in effect covers this OPEN, conflict or reference."""
+    confirmed, flipped = confirmed_assumptions(ledger), overturned(ledger)
+    return any(ident in as_list(a.get("covers")) and a["id"] in confirmed and a["id"] not in flipped
+               for a in ledger.of("assumption"))
 
 
 def blockers(ledger, task, w=None):
-    """Why a task is BLOCKED (D-07, PLAN 5.5), worded by ``w``; an empty list means it is not blocked."""
+    """Why a task is BLOCKED (D-07, PLAN 5.5), worded by ``w``; an empty list means it is not blocked.
+
+    Blocking: an open blocking OPEN or conflict, or a blocking MISSING reference, on the task's requirements,
+    unless a confirmed assumption in effect covers it; and an overturned assumption not yet replanned for.
+    """
     w = w or WORDS["en"]
     reqs = task_requirements(ledger, task)
-    confirmed, flipped = confirmed_assumptions(ledger), overturned(ledger)
     closers = verify.closing_decisions(ledger)
     reasons = []
-    for item in ledger.of("open"):
-        if not item.get("blocking", True) or item["id"] in closers or not reqs & ledger.targets(item.get("on")):
-            continue
-        cover = [a for a in ledger.of("assumption")
-                 if item["id"] in as_list(a.get("covers")) and a["id"] in confirmed and a["id"] not in flipped]
-        if not cover:
-            reasons.append(w["r_open"].format(item["id"]))
-    for item in ledger.of("reference"):
-        if item.get("blocking") and item.get("status") == "MISSING" and reqs & ledger.targets(item.get("on")):
-            reasons.append(w["r_ref"].format(item["id"], item["target"]))
-    for aid, decision in sorted(flipped.items()):
-        assumption = ledger.get("assumption", aid) or {}
-        questions = [ledger.get("open", q) or {} for q in as_list(assumption.get("covers"))]
+    for kind in ("open", "conflict", "reference"):
+        for item in ledger.of(kind):
+            if not reqs & ledger.targets(item.get("on")) or covered(ledger, item["id"]):
+                continue
+            if kind == "reference" and item.get("blocking") and item.get("status") == "MISSING":
+                reasons.append(w["r_ref"].format(item["id"], item["target"]))
+            elif kind != "reference" and item.get("blocking", True) and item["id"] not in closers:
+                reasons.append(w["r_open"].format(item["id"]))
+    for aid, decision in sorted(overturned(ledger).items()):
+        assumption = ledger.get("assumption", aid, withdrawn=True) or {}
+        questions = [ledger.get("open|conflict|reference", q, withdrawn=True) or {}
+                     for q in as_list(assumption.get("covers"))]
         hit = any(reqs & ledger.targets(q.get("on")) for q in questions)
         if hit and decision["id"] not in task.get("replanned_for", []):
             reasons.append(w["r_flip"].format(aid, decision["id"], decision["id"]))
@@ -180,6 +188,13 @@ def next_action(ctx):
         return action(current, "Generate the scope page for the owner.", "nothing (the tool writes plan/SCOPE.md)",
                        "ordexa plan --scope", "scope")
     if current == "SCOPE_PENDING":
+        from ordexa import review as reviews
+
+        pending = reviews.uncommitted_sources(ctx)
+        if pending:
+            return action(current, "Commit the registered sources first (E12); then ask the owner.", "nothing",
+                          "git add {} .ordexa plan, git commit (git init first if needed)".format(" ".join(pending)),
+                          "intake", ["review scope refuses while a source is uncommitted."])
         return action(current, "Show plan/SCOPE.md to the owner; ask them to confirm or reject it.", "nothing",
                        "ordexa review scope --verdict confirmed|rejected --channel chat --quote \"<their words>\"",
                        "scope", ["Record their words verbatim; do not paraphrase."])

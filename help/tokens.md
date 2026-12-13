@@ -4,11 +4,11 @@ Every scenario has a token: SC-0012 has `SC_0012` (see the task card). A test ca
 of two ways:
 
 ```python
-def test_overlap_rejected__SC_0012():          # name ends with __SC_0012
+def test_sixth_loan_rejected__SC_0012():          # name ends with __SC_0012
     ...
 
 @pytest.mark.sc("SC-0012")                      # or the marker
-def test_overlap_rejected():
+def test_sixth_loan_rejected():
     ...
 ```
 
@@ -29,3 +29,9 @@ give a parametrised scenario test one token only if it has one case.
 
 A test file that fails to import (for example the module under test does not exist yet) is read
 with Python's `ast` module, so its tokens are still found; see `ordexa help failures`.
+
+## What the runner proves
+
+Only this: each scenario has exactly one test, it ran, and it had the expected outcome (failed in
+RED with an accepted class and its own assertion; passed in GREEN, every repeat). It does not
+judge whether the test is strong. High-risk tasks need a review that checks test strength.

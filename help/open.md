@@ -1,20 +1,34 @@
-# OPEN items, assumptions and decisions (D-07)
+# OPEN items, conflicts, assumptions and owner answers (D-07)
 
-- An OPEN (`"kind":"open"`) hangs on requirements (`on`: IDs, a module name, or `"*"` for the
-  whole project; SCOPE.md shows `"*"` as 全部需求). A blocking OPEN (the default)
-  blocks every task that owns a scenario of those requirements, or lists one of them in
-  `constrained_by` (use that for cross-cutting requirements such as "all endpoints need login").
-- To move on without an answer, propose an assumption: `{"kind":"assumption","covers":"Q-0001","text":"..."}`
-  (`covers` may be a list when one assumption answers several OPEN items).
-  It appears on SCOPE.md; when the owner confirms the scope, the assumption is confirmed
-  and the tasks are no longer blocked.
-- To close an OPEN, write a decision: `{"kind":"decision","closes":"Q-0001","channel":"chat",
-  "text":"...","quote":"<owner's words>"}`. Do not set an OPEN's status yourself (E15).
-  Chat decisions are recorded, not verified.
-- If the answer contradicts an assumption, add `"overturns":["A-0001"]` to the decision.
-  The affected tasks become BLOCKED. Replan them (update scenarios or tasks as needed), then
-  update each task with `"replanned_for":["D-0002"]`.
-- BLOCKED is automatic: `ordexa verify` lists blocked tasks (O04) and task cards show why.
-  A task whose dependency is blocked (directly or further up) is WAITING (O06).
-- A blocking `reference` with status MISSING blocks like an OPEN (see `ordexa help references`).
-- Non-blocking OPEN items (`"blocking": false`) are listed but block nothing.
+- An OPEN (`"kind":"open"`) or conflict (`"kind":"conflict"`) hangs on requirements (`on`: IDs, a
+  module name, or `"*"`, shown as 全部需求). Cite the source text that raises it with `blocks`.
+  A source's own open-questions section becomes one OPEN per question, each citing its block.
+- A blocking OPEN or conflict (the default) blocks every task with a scenario of those
+  requirements, or that lists one of them in `constrained_by`.
+- To move on without an answer, propose an assumption that `covers` it (an OPEN, a conflict or a
+  reference). It is listed on SCOPE.md; when the owner confirms the page it is confirmed and stops
+  blocking. You never set an OPEN's or conflict's status yourself (E15).
+
+## Owner answers: always a decision with the owner's words
+
+| The owner says… | Write |
+|---|---|
+| a full answer to Q-0001 | decision `closes: "Q-0001"`, `quote`, `text` (your one-line summary) |
+| a partial answer | decision closing Q-0001, plus a new OPEN for what is still open |
+| your assumption A-0001 is wrong | decision `overturns: ["A-0001"]` (tasks become BLOCKED; replan them and add `replanned_for`) |
+| A-0001 is nearly right | update A-0001's text, and a decision `amends: ["A-0001"]` (shown 按 D-xxxx 修改) |
+| an extra detail for R-0002 | decision `on: ["R-0002"]` plus scenarios for it; the statement keeps the source text |
+| "R-0003 is MUST" | update `priority` and `priority_source: "owner"` (clear `deferred` with null), plus a decision `on` it |
+| "skip R-0004 for now" / "do it after all" | set or clear `deferred` (SHOULD/COULD), plus a decision `on` it |
+| an interim answer for missing content | decision `on` the requirements; if the content is still missing, an assumption covering the reference |
+
+`quote` is required: the owner's exact words. Never put the owner's facts into an assumption as if
+they were your guess. Decisions are records: they cannot be withdrawn, and they may name entries
+withdrawn later. Chat and document decisions are recorded, not verified; SCOPE.md lists them all
+under 负责人的决定.
+
+```
+{"kind":"decision","closes":"Q-0001","channel":"chat","quote":"教师可以借 10 本","text":"教师上限 10 本","on":["R-0001"]}
+```
+
+BLOCKED is automatic: `ordexa verify` lists blocked tasks (O04) and waiting ones (O06).

@@ -100,11 +100,11 @@ class RuleTests(ProjectCase):
         self.assertNotIn("E05 ", out)
         self.ordexa("plan", "--scope", expect=0)
         scope = (self.root / "plan" / "SCOPE.md").read_text("utf-8")
-        self.assertIn("覆盖：共 21 个块，15 个被需求或外部引用引用，6 个排除，0 个未覆盖。", scope)
+        self.assertIn("覆盖：共 21 个块：需求引用 15，外部引用引用 0，待定问题引用 0，排除 6，未覆盖 0。", scope)
 
     def test_E06_negative(self):
         self.small_covered()
-        self.add([{"kind": "requirement", "id": "R-0002", "priority": "MUST"}])
+        self.add([{"kind": "requirement", "id": "R-0002", "priority": "MUST", "deferred": None}])
         code, out = self.ordexa("verify", "--quick", expect=1)
         self.assertIn("MUST requirement R-0002 has no scenario", out)
 
@@ -112,7 +112,9 @@ class RuleTests(ProjectCase):
         self.small_covered()
         code, out = self.ordexa("verify", expect=0)
         self.assertNotIn("E06", out)
-        self.assertIn("O02", out)
+        self.ordexa("plan", "--scope", expect=0)
+        self.assertIn("R-0002 (SHOULD)：Users can tag notes.；理由：not in the first release",
+                      (self.root / "plan" / "SCOPE.md").read_text("utf-8"))
 
     def test_E14_negative(self):
         self.meeting_planned()

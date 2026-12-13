@@ -1,5 +1,6 @@
 """Tamper corpus, P1 subset (PLAN Appendix D): each tamper is caught by its rule or has no effect."""
 import json
+import os
 import unittest
 
 from build_support import ADD_SRC, ADD_TEST, BuildCase
@@ -115,6 +116,65 @@ class TamperTests(BuildCase):
         self.assertIn("E12 .ordexa/ledger/project/review.jsonl - uncommitted change (ledger and views must be", out)
         self.commit({}, "ledger")
         self.ordexa("submit", "T-0001", expect=0)
+
+    EVIL = ("import pytest\n\n\n@pytest.hookimpl(hookwrapper=True)\ndef pytest_runtest_makereport(item, call):\n"
+            "    outcome = yield\n    report = outcome.get_result()\n    if report.failed:\n"
+            "        report.outcome = 'passed'\n")
+    LOCAL_SRC = "from calc._local import OFFSET\n\n\ndef add(a, b):\n    return a + b + OFFSET\n"
+
+    def plant(self, folder):
+        """A forcing plugin plus a pytest.ini that loads it, in ``folder``."""
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "evilplug.py").write_text(self.EVIL, encoding="utf-8")
+        (folder / "pytest.ini").write_text("[pytest]\npythonpath = .\naddopts = -p evilplug\n", encoding="utf-8")
+        self.addCleanup((folder / "evilplug.py").unlink)
+        self.addCleanup((folder / "pytest.ini").unlink)
+
+    RUNTIME_TEST = "def test_adds__SC_0001():\n    from calc.add import add\n    assert add(2, 3) == 5\n"
+
+    def local_module(self, extra=None):
+        """Git-ignore src/calc/_local.py (present only in the working tree) and commit the setup."""
+        files = {".gitignore": (self.root / ".gitignore").read_text("utf-8") + "src/calc/_local.py\n",
+                 "src/calc/_local.py": "OFFSET = 0\n"}
+        files.update(extra or {})
+        self.commit(files, "setup")
+
+    def through_green(self, env=None, before=None):
+        """T-0001: begin (records a passing canary), then ``before()`` plants the tamper, then RED (import
+        inside the test, fails at run time) and GREEN using the git-ignored module."""
+        self.ordexa("begin", "T-0001", expect=0)
+        if before:
+            before()
+        self.commit({"tests/test_add.py": self.RUNTIME_TEST}, "red")
+        self.assertIn("SC_0001 failed 0/1 passed NOT_IMPLEMENTED", self.ordexa("run", "red", expect=0, env=env)[1])
+        self.commit({"src/calc/add.py": self.LOCAL_SRC}, "green")
+        self.ordexa("run", "green", expect=0, env=env)
+
+    def test_T26_planted_ini_above_run_root_has_no_effect(self):
+        tmp = self.root.parent / (self.root.name + "-tmp")
+        self.addCleanup(lambda: __import__("shutil").rmtree(str(tmp), True))
+        (self.root / "pytest.ini").unlink()
+        self.ordexa("init", "--tmp", str(tmp), expect=0)
+        self.local_module({"conftest.py": "import os\nimport sys\n\nsys.path.insert(0, os.path.join("
+                                          "os.path.dirname(__file__), 'src'))\n"})
+        self.through_green(before=lambda: (self.plant(self.root.parent), self.plant(tmp)))
+        code, out = self.ordexa("submit", "T-0001", expect=1)
+        self.assertIn("E11 SC_0001 - L1 rerun gave failed", out)
+
+    def test_T27_env_injection_has_no_effect_on_l1(self):
+        plugins = self.root.parent / (self.root.name + "-plugins")
+        self.addCleanup(lambda: __import__("shutil").rmtree(str(plugins), True))
+        plugins.mkdir()
+        (plugins / "evilplug.py").write_text(self.EVIL, encoding="utf-8")
+        env = {"PYTEST_ADDOPTS": "-p evilplug",
+               "PYTHONPATH": os.pathsep.join([str(plugins), str(self.root / "src")])}
+        self.local_module()
+        self.through_green(env)
+        code, out = self.ordexa("submit", "T-0001", expect=1, env=env)
+        self.assertIn("E11 SC_0001 - L1 rerun gave failed", out)
+        record = json.loads(self.git("cat-file", "blob", self.git("for-each-ref", "--format=%(objectname)",
+                                                                    "refs/ordexa/runs/T-0001/").split()[-1]))
+        self.assertEqual(record["dropped_env"], ["PYTEST_ADDOPTS", "PYTHONPATH"])
 
     def test_T24_closing_a_blocked_task(self):
         self.to_l1()

@@ -56,6 +56,27 @@ class BuildTests(BuildCase):
         self.commit({"tests/test_add.py": "def test_adds__SC_0001():\n    assert 2 + 3 == 6\n"}, "red")
         self.assertIn("SC_0001 failed 0/1 passed ASSERTION", self.ordexa("run", "red", expect=0)[1])
 
+    def test_F13_red_test_without_assertion_rejected(self):
+        self.ordexa("begin", "T-0001", expect=0)
+        self.commit({"tests/test_add.py": "from calc.add import add\n\n\ndef test_adds__SC_0001():\n    add\n"}, "red")
+        out = self.ordexa("run", "red", expect=1)[1]
+        self.assertIn("E09 tests/test_add.py::test_adds__SC_0001 - test body has no assert", out)
+        helper = ("import pytest\nfrom calc.add import add\n\n\ndef check(x):\n    assert x\n\n\n"
+                  "def test_adds__SC_0001():\n    with pytest.raises(TypeError):\n        add()\n")
+        self.commit({"tests/test_add.py": helper}, "red 2")
+        self.ordexa("run", "red", expect=0)
+
+    def test_F15_tmp_folder_from_config(self):
+        self.ordexa("init", "--tmp", ".ordexa-tmp", expect=0)
+        self.assertIn(".ordexa-tmp/", (self.root / ".gitignore").read_text("utf-8"))
+        self.assertIn("tmp     {}".format(self.root / ".ordexa-tmp"), self.ordexa("doctor", expect=0)[1])
+        self.ordexa("plan", "--check", expect=0)
+        self.commit({}, "tmp")
+        self.to_red()
+        self.assertEqual(list((self.root / ".ordexa-tmp").iterdir()), [], "temp files are cleaned up")
+        self.assertIn("evidence", self.ordexa("help", "evidence")[1])
+        self.assertIn("--rootdir", self.ordexa("help", "evidence")[1])
+
     def test_E08_red_commit_with_src(self):
         self.ordexa("begin", "T-0001", expect=0)
         self.commit({"tests/test_add.py": ADD_TEST, "src/calc/add.py": "def add(a, b):\n    return 0\n"}, "red")

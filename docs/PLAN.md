@@ -631,6 +631,16 @@ worker 按阶段实现，一个阶段一个分支；我负责阶段审计、组�
 
 - E23 关闭时回归失败（P1b-2 增设，关闭前重跑已完成场景需要一条独立规则）
 - L1 失败不退回 ACTIVE：任务留在 GREEN_OK（或 REFACTOR_OK），修复后重新 run green 再 submit（P1c 定）
+- E05 定义（P1d）：块被需求、外部引用或待定问题的 blocks 引用，或被排除，即算覆盖；SCOPE.md 按这三类分开计数
+- E06 定义（P1d）：每条生效需求都有场景，除非是带 deferred 理由的 SHOULD / COULD；暂缓的需求不能有场景；O02 取消
+- E09 定义（P1d）：除失败类别外，RED 时每个场景测试的函数体里必须有自己的断言（assert、pytest.raises / warns、self.assert* / self.fail）
+- E12 定义（P1d）：review scope 也要求登记的源文件已提交且与 HEAD 一致；仍是一条规则：“需要干净工作树的步骤上不干净”
+- E15 定义（P1d）：覆盖 OPEN 和冲突
+- 决定新增 on（适用的需求）和 amends（修改仍生效的假设）字段，quote（负责人原话）改为必填；决定是记录，不能撤回（P1d）
+- 需求和外部依赖新增 deferred（暂缓理由），只用于 SHOULD / COULD；SCOPE.md 单列“暂缓”，确认本页即同意暂缓（P1d）
+- 冲突新增 status（open / closed）和 blocking（默认阻塞），只能由决定的 closes 关闭；假设可以覆盖冲突和外部引用（P1d）
+- 任务卡不再显示状态：进度只由 ordexa next 给出，卡片只保留来自台账的阻塞原因（P1d）
+- pytest 隔离（P1d）：每次运行都传 --rootdir、--confcutdir 和 -c（运行根自己的配置文件，或工具临时目录里的空配置），子进程去掉 PYTEST_ADDOPTS、PYTEST_PLUGINS 和继承的 PYTHONPATH；临时文件放在 config tmp
 
 ## 附录 A　数据模型草案（JSONL，一行一条；为了好读这里换了行）
 
@@ -728,21 +738,21 @@ worker 按阶段实现，一个阶段一个分支；我负责阶段审计、组�
 
 | 规则 | 内容 | 阶段 |
 |---|---|---|
-| E01 | 引用的 ID 不存在 | P1 |
+| E01 | 引用的 ID 不存在，或一般引用指向已撤回的条目（决定的 closes / overturns / amends / on 是历史记录，可指向已撤回条目） | P1 |
 | E02 | ID 或令牌重复 | P1 |
 | E03 | 任务依赖成环 | P1 |
 | E04 | 场景没有归属任务，或归属多个任务 | P1 |
-| E05 | 源段落既没被引用也没被排除（DELIVERY） | P1 |
-| E06 | MUST 需求没有场景占位 | P1 |
+| E05 | 源段落既没被需求、外部引用或待定问题引用，也没被排除（DELIVERY） | P1 |
+| E06 | 需求范围未明确：没有场景且不是带理由暂缓的 SHOULD / COULD，或暂缓了却有场景 | P1 |
 | E07 | 执行集合与清册不符（缺、跳过、重复、意外；收集期错误先分类） | P1 |
 | E08 | RED 提交含 src | P1 |
-| E09 | RED 的失败类别不被接受（只接受 ASSERTION、NOT_IMPLEMENTED） | P1 |
+| E09 | RED 不能证明失败：失败类别不被接受（只接受 ASSERTION、NOT_IMPLEMENTED），或测试函数体里没有自己的断言 | P1 |
 | E10 | GREEN / REFACTOR 提交改了 src 以外的文件，或越出写范围 | P1 |
 | E11 | L1 复现失败：重跑结果不一致（检出的文件树哈希不符时，复现本身无效，按同一条处理） | P1 |
-| E12 | 工作树不干净时 run / close | P1 |
+| E12 | 在需要干净工作树的步骤上不干净：begin / submit / close 要求含台账与视图在内全部提交；run 允许工具目录未提交；review scope 要求登记的源文件已提交 | P1 |
 | E13 | 工具版本不在兼容范围内时写入 | P1 |
 | E14 | 计划视图过期：台账、配置或源在上次 plan 后变化 | P1 |
-| E15 | 关闭 OPEN 时没有决定记录 | P1 |
+| E15 | 关闭 OPEN 或冲突时没有决定记录 | P1 |
 | E16 | 关闭时等级或评审低于 profile 要求 | P1 |
 | E23 | 关闭时回归失败：重跑所有已完成任务的场景（含本任务），任一失败即拒绝关闭 | P1 |
 | E17 | 已接受的测试 / conftest / config 被改而没有测试修订 | P2 |

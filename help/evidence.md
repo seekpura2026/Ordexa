@@ -29,3 +29,16 @@ for `refs/ordexa/*` to every remote, so `git push` and `git fetch` carry the evi
 4. The folder is removed.
 
 L1 cannot catch a builder who rewrites `refs/ordexa/runs` or the tool itself; that needs L2 (P2).
+
+## Temp folder and isolation
+
+Every temp file goes to config `tmp` (`ordexa init --tmp <dir>`; relative to the project root;
+default the system temp folder): the canary, run reports, and L1 extracts. `ordexa doctor` prints
+it. The canary result is kept in `.ordexa/local/` (git-ignored, per machine).
+
+Every pytest run (in place, L1, canary) passes `--rootdir` and `--confcutdir` set to the run root
+and `-c` with the run root's own config file (pytest.ini, .pytest.ini, pyproject.toml with
+`[tool.pytest.ini_options]`, tox.ini with `[pytest]`, setup.cfg with `[tool:pytest]`) or an empty
+one in the temp folder. Config files, conftests and plugins above the run root take no part. The
+child drops PYTEST_ADDOPTS, PYTEST_PLUGINS and PYTHONPATH (recorded as `dropped_env` in the run
+record); set import paths with pytest's `pythonpath` ini option.

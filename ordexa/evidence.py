@@ -15,9 +15,11 @@ import time
 from ordexa import VERSION
 from ordexa.errors import OrdexaError
 from ordexa.project import canonical
+from ordexa.util import paths
 
 RUNS = "refs/ordexa/runs/"
-CANARY = "refs/ordexa/canary"
+CANARY = ".ordexa/local/canary.json"
+LOCAL = (".ordexa/lock", ".ordexa/local/")
 
 
 def git(root, args, data=None, check=True):
@@ -61,12 +63,12 @@ def tree_of(root, commit):
 
 
 def dirty(root, ignored=()):
-    """Changed or untracked paths except ``ignored`` prefixes. The project lock file is never counted."""
+    """Changed or untracked paths except ``ignored`` prefixes. The lock file and ``.ordexa/local/`` never count."""
     out = git(root, ["status", "--porcelain", "-z", "--untracked-files=all"]).decode("utf-8", "replace")
     found = []
     for item in out.split("\0"):
         path = item[3:]
-        if item and path != ".ordexa/lock" and not any(path.startswith(prefix) for prefix in ignored):
+        if item and not path.startswith(LOCAL) and not any(path.startswith(prefix) for prefix in ignored):
             found.append(path)
     return found
 
@@ -100,15 +102,14 @@ def write_run(root, task, record):
 
 
 def read_canary(root):
-    """The recorded canary result, or None."""
-    obj = text(root, ["rev-parse", "--verify", "--quiet", CANARY])
-    return json.loads(git(root, ["cat-file", "blob", obj]).decode("utf-8")) if obj else None
+    """The canary result recorded on this machine (``.ordexa/local/canary.json``, git-ignored), or None."""
+    path = paths.contained(root, CANARY)
+    return json.loads(paths.read_text(root, CANARY)) if path.is_file() else None
 
 
 def write_canary(root, record):
-    """Record the canary result under ``refs/ordexa/canary``."""
-    obj = git(root, ["hash-object", "-w", "--stdin"], canonical(record).encode("utf-8")).decode().strip()
-    git(root, ["update-ref", CANARY, obj])
+    """Record the canary result for this machine; it is local and never committed."""
+    paths.write_text(root, CANARY, json.dumps(record, ensure_ascii=False) + "\n")
 
 
 def blob_hash(data):

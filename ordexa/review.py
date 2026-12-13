@@ -5,10 +5,20 @@ binds to the ledger digest and to the hash of the SCOPE.md body the owner saw, a
 snapshot of requirements and items so the next scope page can show what changed since.
 """
 from ordexa import coord, plan, verify
-from ordexa.errors import OrdexaError
+from ordexa import evidence
+from ordexa.errors import Finding, OrdexaError
 from ordexa.ledger import Ledger
 from ordexa.project import DEFAULT_MODULE, git
 from ordexa.util import paths
+
+
+def uncommitted_sources(ctx):
+    """Registered sources that are untracked, ignored, or differ from HEAD (E12 for review scope)."""
+    if not evidence.is_repo(ctx.root):
+        return [source["path"] for source in ctx.sources]
+    changed = set(evidence.dirty(ctx.root))
+    tracked = set((evidence.text(ctx.root, ["ls-files", "-z"]) or "").split("\0"))
+    return [s["path"] for s in ctx.sources if s["path"] in changed or s["path"] not in tracked]
 
 
 def record_scope(ctx, verdict, channel, quote):
@@ -20,6 +30,11 @@ def record_scope(ctx, verdict, channel, quote):
     _text, body = plan.render_scope(ctx)
     if plan.body_hash(paths.read_text(ctx.root, plan.SCOPE)) != body:
         raise OrdexaError("E14", plan.SCOPE, "the scope page is out of date; the owner must see the current one")
+    uncommitted = uncommitted_sources(ctx)
+    if uncommitted:
+        raise OrdexaError("E12", uncommitted[0], "registered source is not committed", findings=[
+            Finding("E12", path, "registered source is not committed (git add it, git commit, then review)")
+            for path in uncommitted])
     codes = verify.INTEGRITY + (("E05", "E06") if verdict == "confirmed" else ())
     found = verify.run(ctx.ledger, ctx.sources, codes)
     if found:

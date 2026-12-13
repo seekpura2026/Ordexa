@@ -38,6 +38,10 @@ People lose notes.
 """
 
 
+GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t",
+           "GIT_COMMITTER_EMAIL": "t@example.invalid", "GIT_CONFIG_NOSYSTEM": "1"}
+
+
 class ProjectCase(unittest.TestCase):
     """A test case with a fresh temporary project per test."""
 
@@ -45,14 +49,30 @@ class ProjectCase(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp(prefix="ordexa-test-"))
         self.addCleanup(shutil.rmtree, str(self.root), True)
 
-    def ordexa(self, *args, expect=None):
+    def ordexa(self, *args, expect=None, env=None):
         """Run ``python3 -I bin/ordexa <args>`` in the project; return (exit code, output)."""
         done = subprocess.run([sys.executable, "-I", str(LAUNCHER)] + list(args), cwd=str(self.root),
-                              capture_output=True, text=True, encoding="utf-8", timeout=120)
+                              capture_output=True, text=True, encoding="utf-8", timeout=300,
+                              env=dict(os.environ, **(env or {})))
         output = done.stdout + done.stderr
         if expect is not None:
             self.assertEqual(done.returncode, expect, output)
         return done.returncode, output
+
+    def git(self, *args):
+        env = dict(os.environ, **GIT_ENV)
+        done = subprocess.run(["git"] + list(args), cwd=str(self.root), env=env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout
+
+    def commit(self, files, message="change"):
+        """Write files ({path: text}) and commit everything (git init on first use)."""
+        for rel, text in files.items():
+            self.write(rel, text)
+        if not (self.root / ".git").exists():
+            self.git("init", "-q")
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", message)
 
     def write(self, rel, text):
         path = self.root / rel
@@ -74,6 +94,7 @@ class ProjectCase(unittest.TestCase):
         text = prd_text if prd_text is not None else MEETING_PRD.read_text(encoding="utf-8")
         self.write("docs/PRD.md", text)
         self.ordexa("intake", "add", "docs/PRD.md", "--kind", "prd", expect=0)
+        self.commit({}, "source")
 
     def blocks(self):
         """Current blocks of the registered source 'prd'."""
@@ -106,7 +127,7 @@ class ProjectCase(unittest.TestCase):
         self.ordexa("plan", expect=0)
 
     def state(self):
-        return self.ordexa("next")[1].splitlines()[0]
+        return next(x for x in self.ordexa("next")[1].splitlines() if x.startswith("State:"))
 
     def small_covered(self):
         """Small PRD with every block covered; returns {line: block id}."""
@@ -116,11 +137,11 @@ class ProjectCase(unittest.TestCase):
             {"kind": "exclusion", "heading": self.heading("1. Background"), "reason": "background"},
             {"kind": "exclusion", "heading": self.heading("3. Open"), "reason": "tracked as Q item"},
             {"kind": "requirement", "as": "n1", "source_ids": ["N1"], "blocks": [ids[7]], "priority": "MUST",
-             "statement": "create note"},
+             "statement": "Users can create a note with a title."},
             {"kind": "requirement", "as": "n2", "source_ids": ["N2"], "blocks": [ids[8]], "priority": "SHOULD",
-             "statement": "tag notes"},
+             "statement": "Users can tag notes.", "deferred": "not in the first release"},
             {"kind": "requirement", "as": "n3", "source_ids": ["N3"], "blocks": [ids[12], ids[14]],
-             "priority": "MUST", "statement": "title <= 80"},
+             "priority": "MUST", "statement": "titles are at most 80 characters"},
             {"kind": "scenario", "requirement": "@n1", "title": "create", "layer": "unit"},
             {"kind": "scenario", "requirement": "@n3", "title": "81 chars rejected", "negative": True, "layer": "unit"},
             {"kind": "open", "on": ["@n1"], "text": "sync?"},

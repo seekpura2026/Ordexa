@@ -6,44 +6,49 @@ Never edit `.ordexa/` or `plan/` by hand. The batch is all-or-nothing; every err
 with its batch line (up to 50), so fix them all and run `add` again.
 
 - New entries need `"kind"`. The tool assigns IDs; do not invent them.
-- `"as": "name"` gives an entry a local alias; other lines use `"@name"` as a reference.
-- `"id": "R-0003"` updates the listed fields of that entry; the kind follows from the ID.
-- `{"id": "R-0003", "withdrawn": true}` withdraws an entry: it leaves coverage and views.
-  After the scope is confirmed this changes the scope page and needs a new confirmation.
-- `"module": "booking"` files the entry under `.ordexa/ledger/booking/` (default: first module).
-- `ordexa add --list requirement` (or scenario, task, open, reference, external, …) prints IDs
-  with a one-line summary. Use it instead of remembering IDs.
+- `"as": "name"` gives an entry an alias that later lines of **the same batch file** use as
+  `"@name"`. Aliases do not survive the batch: in a later batch use the IDs printed by `add`
+  or `ordexa add --list <kind>`.
+- `"id": "R-0003"` updates the listed fields; the kind follows from the ID. `null` clears an
+  optional field (`{"id":"R-0003","deferred":null}`).
+- `{"id": "R-0003", "withdrawn": true}` withdraws an entry. Decisions cannot be withdrawn.
+- `"module": "loans"` files the entry under `.ordexa/ledger/loans/` (default: first module).
 
 ## Kinds and fields (* = required)
 
 | kind | ID | fields |
 |---|---|---|
-| requirement | R- | statement*, priority* (MUST/SHOULD/COULD), priority_source (prd/assumed), source_ids, blocks, risk (low/normal/high) |
-| scenario | SC- | requirement*, title*, layer (unit/integration/e2e; required for MUST), negative, env (fake/sandbox/live), repeat |
+| requirement | R- | statement*, priority* (MUST/SHOULD/COULD), priority_source (prd/assumed/owner), source_ids, blocks, risk, deferred (reason; SHOULD/COULD only) |
+| scenario | SC- | requirement*, title*, layer (unit/integration/e2e; required for MUST), negative, env (default fake), repeat (default 3 for a high-risk requirement, else 1), given, when, then |
 | task | T- | outcome*, write_scope*, scenarios, depends_on, test_support, risk, constrained_by, replanned_for |
-| open | Q- | on*, text*, blocking (default true) |
-| assumption | A- | covers* (one OPEN or a list), text* |
-| decision | D- | text*, channel* (chat/document), closes, overturns, quote |
-| reference | RF- | text*, target*, on, blocking (default false), status (MISSING/PROVIDED) |
-| conflict | C- | on*, text* |
-| external | X- | text*, for, status (NOT_CONFIGURED/SANDBOX/LIVE_VERIFIED) |
+| open | Q- | on*, text*, blocks, blocking (default true) |
+| conflict | C- | on*, text*, blocking (default true) |
+| assumption | A- | covers* (OPEN, conflict or reference IDs), text* |
+| decision | D- | text*, channel* (chat/document), quote* (owner's words), closes, overturns, amends, on |
+| reference | RF- | text*, target*, on, blocks, blocking (default false), status (MISSING/PROVIDED) |
+| external | X- | text*, for, status (NOT_CONFIGURED/SANDBOX/LIVE_VERIFIED), deferred |
 | exclusion | EX- | reason*, and heading (ID from `intake blocks`) or block |
 
-`on` takes requirement IDs, a module name, or `"*"` (the whole project).
+`on` takes requirement IDs, a module name, or `"*"` (the whole project). Defaults are shown on
+the task cards, marked （默认）.
 
 ## Writing requirements
 
-- Write `statement` in the source document's language. Copy the PRD's words; never translate.
-- `source_ids`: the PRD's own numbers (e.g. `["R5"]`). `blocks`: the block IDs it comes from.
-- `priority_source`: `prd` (default) when the source states the priority; `assumed` when it gives
-  none and you chose one. Never present a chosen priority as the source's. `risk` is your
-  judgement. SCOPE.md shows both to the owner.
+- `statement`: copy the source's words, in its language; never translate. A rewritten statement
+  is marked （改写） on SCOPE.md next to the original text.
+- `source_ids`: the labels the source gives its requirements (`R5`, `LIB-07`). If it gives none,
+  use the section number of the heading the text sits under (`3.2`). Never invent labels.
+- `priority_source`: `prd` when the source states the priority, `assumed` when you chose one,
+  `owner` when the owner set it in a review. `risk` is your judgement.
+- Every requirement gets a scenario, unless it is a SHOULD/COULD the owner should defer: then
+  write `deferred` with a reason. The owner decides on the scope page.
 
-## Example
+## Example (library book loans)
 
 ```
-{"kind":"requirement","as":"r5","source_ids":["R5"],"blocks":["prd#6e8f3aac@3db8bf3a"],"priority":"MUST","risk":"high","statement":"同一会议室的预订时间不能重叠"}
-{"kind":"scenario","requirement":"@r5","title":"重叠预订被拒绝","negative":true,"layer":"integration"}
-{"kind":"open","as":"q1","on":["@r5"],"text":"是否支持周期性预订？"}
-{"kind":"assumption","covers":"@q1","text":"第一期不支持周期性预订"}
+{"kind":"requirement","as":"r1","source_ids":["L3"],"blocks":["prd#5b1c0a2e@9f3d4c21"],"priority":"MUST","statement":"每位读者最多同时借阅 5 本书。"}
+{"kind":"scenario","requirement":"@r1","title":"借第 6 本时被拒绝","negative":true,"layer":"unit"}
+{"kind":"requirement","source_ids":["L9"],"blocks":["prd#5b1c0a2e@0c7e11a8"],"priority":"COULD","statement":"读者可以导出借阅历史。","deferred":"第一期不做导出"}
+{"kind":"open","as":"q1","on":["@r1"],"blocks":["prd#7a42d9e0@41b2f6c3"],"text":"教师读者的上限是否不同？"}
+{"kind":"assumption","covers":"@q1","text":"第一期所有读者上限相同"}
 ```

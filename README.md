@@ -5,7 +5,7 @@ agent 只写语义；工具决定下一步、亲自跑测试、记录证据，�
 
 - 状态：规划已批准（2026-12-12）；P1 实现完成，等待阶段门试跑。
 - 规划：`docs/PLAN.md`（唯一依据）。初版规则目录：`docs/rules.p1.json`。
-- 开发示例：`examples/meeting-room/PRD.md`。
+- 测试数据：`examples/` 下的示例 PRD（只用于测试，不是文档示例）。
 - 约束：Python 3.9+ 标准库，零依赖；不使用 POSIX 专用 API；单行 ≤ 120 字符。
 
 ## P1 包含什么

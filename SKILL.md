@@ -32,17 +32,24 @@ means that command.
 It prints exactly one action: what to do, which file to write, the command to run, and the help topic.
 Do it, run the command, then run `ordexa next` again. The path it drives:
 
-1. **Set up.** `ordexa init`, then `ordexa doctor`. The tool runs `<python> -m pytest`, so config
-   `python` must be an interpreter with pytest. If doctor prints a `fix`, run exactly those commands
-   (they create `.venv`, install pytest, and run `ordexa init --python .venv/bin/python`).
+1. **Set up.** `ordexa init` (optionally `--tmp <dir>`: all of Ordexa's temp files go there; default
+   the system temp folder), then `ordexa doctor`. The tool runs `<python> -m pytest`, so config
+   `python` must be an interpreter with pytest; `next` warns until doctor has proven it. If doctor
+   lists options, take the first that applies: an interpreter with pytest that already exists
+   (`ordexa init --python <path>`); a venv with pytest, only if installing is allowed; otherwise ask
+   the owner. Never install what the owner has not allowed.
 2. **Intake.** `ordexa intake add docs/PRD.md --kind prd`; `ordexa intake blocks` shows every block ID.
-3. **Ledger.** In `ordexa.batch.jsonl` write requirements (cite `blocks`, keep the PRD's own numbers
-   in `source_ids`, copy statements in the PRD's language, mark a priority you chose with
-   `"priority_source":"assumed"`), a scenario placeholder with `layer` for every MUST, OPEN items,
+   Commit the source with your next ledger commit.
+3. **Ledger.** In `ordexa.batch.jsonl` write requirements (cite `blocks`; `source_ids` are the labels
+   the source gives, else the section number; copy statements in the source's language; mark a
+   priority you chose `"priority_source":"assumed"`), OPEN items (citing their blocks), conflicts,
    assumptions, references for text pointing elsewhere ("详见第…节"), and exclusions with reasons.
-   `ordexa add --from ordexa.batch.jsonl`; repeat until `next` stops asking. `ordexa add --list <kind>`
-   shows IDs.
-4. **Scope.** `ordexa plan --scope` writes `plan/SCOPE.md`. Show it to the owner and record their verdict:
+   Scope split: write scenarios for every requirement you include (`layer` is required for MUST).
+   Mark a SHOULD/COULD `"deferred": "<reason>"` only with a reason; the owner decides on the page.
+   `ordexa add --from ordexa.batch.jsonl`; repeat until `next` stops asking. Aliases (`"as"`) work
+   inside one batch file only; later, use IDs from `ordexa add --list <kind>`.
+4. **Scope.** Commit the source, ledger and views, then `ordexa plan --scope` writes `plan/SCOPE.md`.
+   Show it to the owner and record their verdict:
    `ordexa review scope --verdict confirmed|rejected --channel chat --quote "<their exact words>"`.
 5. **Plan.** Write tasks (outcome, scenarios, write_scope, depends_on, risk), add them, `ordexa plan`.
 6. **Details.** Add `given`/`when`/`then` to the scenarios of the next task, `ordexa plan`.
@@ -54,19 +61,29 @@ Do it, run the command, then run `ordexa next` again. The path it drives:
 
 ## Commit rhythm
 
-- **Ledger and views:** after `add`, `plan` and `review`, commit `.ordexa/` and `plan/`
-  (`git add .ordexa plan`, `git commit`). `begin`, `submit` and `close` refuse otherwise (E12).
-- **Tests only:** one failing test per scenario token, named `test_<what>__SC_0001`; commit only test,
-  test-support and config files; then `ordexa run red`.
+- **Sources, ledger and views:** commit the source when you register it, and commit `.ordexa/` and
+  `plan/` after `add`, `plan` and `review` (`git add docs/PRD.md .ordexa plan`, `git commit`).
+  `review scope` refuses while a source is uncommitted; `begin`, `submit` and `close` refuse while
+  the ledger or views are (E12).
+- **Tests only:** one failing test per scenario token, named `test_<what>__SC_0001`, with its own
+  assert; commit only test, test-support and config files; then `ordexa run red`.
 - **Src only:** implement inside the task's `write_scope`; commit only those files; then
   `ordexa run green`. Changing a test after RED is refused (E10).
+
+## Owner answers
+
+Everything the owner tells you is a decision with their exact words: `{"kind":"decision",
+"channel":"chat","quote":"<their words>","text":"<one line>", ...}` with `closes` (the OPEN or conflict
+it answers), `overturns` or `amends` (assumptions it contradicts or corrects) and `on` (requirements it
+applies to). A partial answer closes the OPEN and opens a new one for the rest. Never write the owner's
+facts into an assumption as if they were your guess. `ordexa help open` has the full table.
 
 ## When the owner says no
 
 Record the rejection verbatim with `ordexa review scope --verdict rejected --quote "<their words>"`.
-`ordexa next` shows their words; change only what they asked (a priority they set gets
-`"priority_source":"owner"`), run `ordexa plan --scope`, and ask again. Never argue the PRD into
-saying something else, and never record a confirmation they did not give.
+`ordexa next` shows their words; record what they said as decisions, change only what they asked (a
+priority they set gets `"priority_source":"owner"`), run `ordexa plan --scope`, and ask again. Never
+argue the PRD into saying something else, and never record a confirmation they did not give.
 
 ## Help
 

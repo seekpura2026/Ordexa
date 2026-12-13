@@ -7,22 +7,23 @@
    "level": "block",
    "phase": "P1",
    "status": "active",
-   "title": "Referenced ID does not exist",
-   "check": "Every reference (requirement->block, scenario->requirement, task->scenario/dependency, item->target, exclusion->heading/block) points to an existing entry of the right kind.",
-   "fix": "Check the spelling of the ID, or add the referenced entry first (same batch: use \"@alias\").",
-   "help": "Typed: a scenario's requirement must be a requirement ID; a block must be a current or changed block from `ordexa intake blocks`; an exclusion heading is `<alias>#<heading path>` (e.g. prd#1.1).",
+   "title": "Referenced ID does not exist or is withdrawn",
+   "check": "Every reference points to an entry of the right kind. Ordinary references must point to an active entry; a decision's closes, overturns, amends and on are history and may point to withdrawn entries.",
+   "fix": "Check the spelling, or add the referenced entry first (same batch: \"@alias\"). If the target was withdrawn, withdraw or re-point the entry that refers to it; never withdraw or re-point a decision.",
+   "help": "Typed: a scenario's requirement must be a requirement ID; a block must be a current or changed block from `ordexa intake blocks`; an exclusion heading is a heading ID such as prd#3f2a9c1e.",
    "negative_example": "引用一个不存在的 SC-xxxx",
    "positive_example": "全部引用都存在",
    "tests": [
     "test_E01_negative",
-    "test_E01_positive"
+    "test_E01_positive",
+    "test_F03_withdrawn_overturned_assumption_keeps_history"
    ],
    "zh": {
     "title": "引用的 ID 不存在",
-    "check": "台账里任何引用（需求→块、场景→需求、任务→场景 / 依赖、条目→挂载）都必须指向存在的条目",
+    "check": "台账里的引用都必须指向存在的条目：一般引用必须指向生效中的条目；决定的 closes / overturns / amends / on 是历史记录，可以指向已撤回的条目",
     "negative_example": "引用一个不存在的 SC-xxxx",
     "positive_example": "全部引用都存在",
-    "fix": "检查引用的 ID 是否拼错，或先用 add 写入被引用的条目"
+    "fix": "检查 ID 是否拼错，或先用 add 写入被引用的条目；被引用的条目已撤回时，撤回或改指向引用它的条目（决定除外，决定是记录，不要撤回或改指向）"
    }
   },
   {
@@ -99,22 +100,24 @@
    "level": "block",
    "phase": "P1",
    "status": "active",
-   "title": "Source block neither referenced nor excluded",
-   "check": "Every current source block is cited by a requirement's \"blocks\" or lies in an exclusion.",
-   "fix": "Write a requirement that cites the block, or add an exclusion (heading range or block) with a reason; exclusions are listed on SCOPE.md.",
-   "help": "List uncovered blocks with `ordexa intake blocks --uncovered`. Under DELIVERY this blocks scope confirmation and planning.",
+   "title": "Source block neither cited nor excluded",
+   "check": "Every current source block is cited by the \"blocks\" of a requirement, a reference or an OPEN item, or lies in an exclusion.",
+   "fix": "Cite the block from the requirement, reference or OPEN it belongs to, or add an exclusion (heading range or block) with a reason; exclusions are listed on SCOPE.md.",
+   "help": "List uncovered blocks with `ordexa intake blocks --uncovered`. SCOPE.md splits the count: cited by requirements / references / OPEN items, excluded, uncovered. Under DELIVERY this blocks scope confirmation and planning.",
    "negative_example": "一个规范性段落没人引用",
    "positive_example": "全部段落被引用或按范围排除",
    "tests": [
     "test_E05_negative",
-    "test_E05_positive"
+    "test_E05_positive",
+    "test_F10_coverage_split_and_texts",
+    "test_F08_open_cites_blocks"
    ],
    "zh": {
-    "title": "源段落未被引用也未被排除（DELIVERY）",
-    "check": "每个源块要么被某条需求引用，要么位于带理由的排除标题范围内",
+    "title": "源段落既没被需求、外部引用或待定问题引用，也没被排除（DELIVERY）",
+    "check": "每个源块要么被某条需求、外部引用或待定问题（OPEN）的 blocks 引用，要么位于带理由的排除范围内",
     "negative_example": "一个规范性段落没人引用",
     "positive_example": "全部段落被引用或按范围排除",
-    "fix": "为该段落写需求，或在 exclusion 里按标题范围写理由排除（排除会显示在 SCOPE.md 上）"
+    "fix": "为该段落写需求、外部引用或 OPEN 并引用它，或在 exclusion 里按标题范围写理由排除（排除会显示在 SCOPE.md 上）"
    }
   },
   {
@@ -122,23 +125,24 @@
    "level": "block",
    "phase": "P1",
    "status": "active",
-   "title": "MUST requirement without scenario placeholder",
-   "check": "Every MUST requirement has at least one scenario.",
-   "fix": "Add a scenario placeholder: {\"kind\":\"scenario\",\"requirement\":\"R-0001\",\"title\":\"...\",\"layer\":\"unit\"}.",
-   "help": "Details (given/when/then) come when the task begins.",
-   "negative_example": "MUST 需求没有任何场景",
-   "positive_example": "每条 MUST 都有至少一个占位",
+   "title": "Requirement scope not explicit",
+   "check": "Every active requirement has a scenario, unless it is SHOULD/COULD with \"deferred\" (a reason); a deferred requirement has no scenarios.",
+   "fix": "Add a scenario placeholder ({\"kind\":\"scenario\",\"requirement\":\"R-0001\",\"title\":\"...\",\"layer\":\"unit\"}), or, for a SHOULD/COULD not in this delivery, {\"id\":\"R-0003\",\"deferred\":\"<reason>\"}. A MUST cannot be deferred until the owner changes its priority.",
+   "help": "SCOPE.md lists every deferral; confirming the page agrees to them. Un-defer with \"deferred\": null.",
+   "negative_example": "SHOULD 需求既没有场景也没标暂缓",
+   "positive_example": "每条需求要么有场景，要么是带理由暂缓的 SHOULD / COULD",
    "tests": [
     "test_E06_negative",
     "test_E06_positive",
-    "test_T18_must_scenario_removed"
+    "test_T18_must_scenario_removed",
+    "test_F04_should_could_in_scope_or_deferred"
    ],
    "zh": {
-    "title": "MUST 需求没有场景占位",
-    "check": "每条 MUST 需求在规划时至少有一个场景占位",
-    "negative_example": "MUST 需求没有任何场景",
-    "positive_example": "每条 MUST 都有至少一个占位",
-    "fix": "为该需求加一条场景占位（一行标题即可，细节开工时补）"
+    "title": "需求的范围未明确：没有场景且未暂缓，或暂缓了却有场景",
+    "check": "每条生效需求至少有一个场景，除非它是 SHOULD / COULD 且标了 deferred（暂缓）；暂缓的需求不能有场景",
+    "negative_example": "SHOULD 需求既没有场景也没标暂缓",
+    "positive_example": "每条需求要么有场景，要么是带理由暂缓的 SHOULD / COULD",
+    "fix": "为需求写场景占位；SHOULD / COULD 本次不做时写 deferred 理由，由负责人在 SCOPE.md 上确认；MUST 不能暂缓"
    }
   },
   {
@@ -193,23 +197,24 @@
    "level": "block",
    "phase": "P1",
    "status": "active",
-   "title": "RED failure class not accepted",
-   "check": "RED accepts only ASSERTION or NOT_IMPLEMENTED failures.",
-   "fix": "Make the test fail on its target assertion; fix out-of-scope dependencies first.",
-   "help": "",
-   "negative_example": "RED 因范围外依赖缺失而失败",
+   "title": "RED does not prove a failure",
+   "check": "RED accepts only ASSERTION or NOT_IMPLEMENTED failures, and each scenario test's own body contains an assert, pytest.raises/warns, or self.assert*/self.fail.",
+   "fix": "Make the test fail on its target assertion, written in the test function itself; fix out-of-scope dependencies first.",
+   "help": "Assertions inside helpers do not count. Test strength is still a reviewer's job.",
+   "negative_example": "RED 因范围外依赖缺失而失败，或测试函数体里没有任何断言",
    "positive_example": "RED 因断言失败",
    "tests": [
     "test_D05_missing_dependency_red_rejected",
     "test_D05_red_passing_test_rejected",
-    "test_D05_red_assertion_failure_accepted"
+    "test_D05_red_assertion_failure_accepted",
+    "test_F13_red_test_without_assertion_rejected"
    ],
    "zh": {
-    "title": "RED 的失败类别不被接受",
-    "check": "RED 只接受 ASSERTION 或 NOT_IMPLEMENTED（写范围内模块缺失 / 未实现，含由此导致的收集期错误）",
-    "negative_example": "RED 因范围外依赖缺失而失败",
+    "title": "RED 不能证明失败",
+    "check": "RED 只接受 ASSERTION 或 NOT_IMPLEMENTED（写范围内模块缺失 / 未实现，含由此导致的收集期错误），且每个场景测试的函数体里自己有断言（assert、pytest.raises / warns、self.assert* / self.fail）",
+    "negative_example": "RED 因范围外依赖缺失而失败，或测试函数体里没有任何断言",
     "positive_example": "RED 因断言失败",
-    "fix": "修测试让它因目标断言失败；范围外依赖缺失请先处理环境"
+    "fix": "让测试因目标断言失败，并把断言写在测试函数体里；范围外依赖缺失请先处理环境"
    }
   },
   {
@@ -266,21 +271,23 @@
    "phase": "P1",
    "status": "active",
    "title": "Working tree not clean where the step requires it",
-   "check": "begin, submit and close need a fully clean tree, including the ledger (.ordexa/) and views (plan/); run red/green/refactor needs a clean tree except those tool-owned folders.",
-   "fix": "Commit or discard the changes (for the ledger and views: git add .ordexa plan, then git commit), then retry.",
+   "check": "begin, submit and close need a fully clean tree, including the ledger (.ordexa/) and views (plan/); run red/green/refactor allows those tool-owned folders uncommitted; review scope needs every registered source committed and unchanged from HEAD.",
+   "fix": "Commit or discard the changes (for sources, ledger and views: git add <source> .ordexa plan, then git commit), then retry.",
    "help": "Evidence binds to commits, so the commit must hold what the step relies on.",
-   "negative_example": "有未提交改动时 run",
+   "negative_example": "有未提交改动时 run，或源文件未提交就确认范围",
    "positive_example": "提交后再 run",
    "tests": [
     "test_T16_dirty_tree_at_run_or_close",
-    "test_D05_full_loop_two_tasks"
+    "test_D05_full_loop_two_tasks",
+    "test_F12_review_scope_needs_committed_source",
+    "test_T25_uncommitted_ledger_at_submit"
    ],
    "zh": {
-    "title": "工作树不干净时 run / close",
-    "check": "run、close 前工作树必须干净（证据存放在 refs/ordexa，不在工作树里）",
-    "negative_example": "有未提交改动时 run",
+    "title": "在需要干净工作树的步骤上工作树不干净",
+    "check": "begin、submit、close 要求工作树完全干净（含 .ordexa/ 台账和 plan/ 视图）；run 允许工具目录未提交；review scope 要求登记的源文件已提交且与 HEAD 一致",
+    "negative_example": "有未提交改动时 run，或源文件未提交就确认范围",
     "positive_example": "提交后再 run",
-    "fix": "提交或丢弃改动后重试"
+    "fix": "提交或丢弃改动后重试（台账与视图：git add .ordexa plan，再 git commit）"
    }
   },
   {
@@ -335,23 +342,24 @@
    "level": "block",
    "phase": "P1",
    "status": "active",
-   "title": "OPEN closed without a decision",
-   "check": "An OPEN marked closed has a decision that closes it.",
-   "fix": "Add {\"kind\":\"decision\",\"closes\":\"Q-0001\",\"channel\":\"chat\",\"text\":\"...\",\"quote\":\"...\"}.",
-   "help": "You never need to set an OPEN's status: a decision with \"closes\" closes it.",
-   "negative_example": "把 OPEN 状态直接改成 closed",
+   "title": "OPEN or conflict closed without a decision",
+   "check": "An OPEN item or conflict marked closed has a decision whose \"closes\" names it.",
+   "fix": "Add {\"kind\":\"decision\",\"closes\":\"Q-0001\",\"channel\":\"chat\",\"text\":\"...\",\"quote\":\"<owner's words>\"}.",
+   "help": "You never set the status yourself: a decision with \"closes\" closes it.",
+   "negative_example": "把 OPEN 或冲突的状态直接改成 closed",
    "positive_example": "有决定条目并注明渠道",
    "tests": [
     "test_E15_negative",
     "test_E15_positive",
-    "test_T11_open_closed_without_decision"
+    "test_T11_open_closed_without_decision",
+    "test_F07_conflicts_close_by_decision_and_block"
    ],
    "zh": {
-    "title": "关闭 OPEN 没有决定记录",
-    "check": "关闭 OPEN 必须有决定条目，写明渠道（聊天 = 已记录、未验证）",
-    "negative_example": "把 OPEN 状态直接改成 closed",
+    "title": "关闭 OPEN 或冲突时没有决定记录",
+    "check": "OPEN 或冲突标为 closed 时，必须有一条 closes 指向它的决定，写明渠道和负责人原话",
+    "negative_example": "把 OPEN 或冲突的状态直接改成 closed",
     "positive_example": "有决定条目并注明渠道",
-    "fix": "用 add 写一条 decision 条目，写明来源和原话"
+    "fix": "用 add 写一条 decision：closes 指向该条目，写明 channel 和 quote"
    }
   },
   {
@@ -468,9 +476,9 @@
    "level": "state",
    "phase": "P1",
    "status": "active",
-   "title": "Runner canary failed",
-   "check": "Runner canary failed",
-   "fix": "Run ordexa doctor: it prints the exact commands to create .venv with pytest and set config python."
+   "title": "Runner canary failed or not yet recorded",
+   "check": "Runner canary failed or not yet recorded",
+   "fix": "Run ordexa doctor. If an interpreter with pytest exists, point config python at it (ordexa init --python <path>); if installing is allowed, create .venv with pytest; otherwise ask the owner."
   },
   {
    "id": "D02",
@@ -489,15 +497,6 @@
    "title": "Requirement counts by priority",
    "check": "Requirement counts by priority",
    "fix": "Check that the priorities match the source."
-  },
-  {
-   "id": "O02",
-   "level": "observe",
-   "phase": "P1",
-   "status": "active",
-   "title": "SHOULD/COULD without scenarios",
-   "check": "SHOULD/COULD without scenarios",
-   "fix": "Add scenarios, or leave them listed as not covered."
   },
   {
    "id": "O03",
@@ -534,6 +533,15 @@
    "title": "Task waiting on a blocked dependency",
    "check": "Task waiting on a blocked dependency",
    "fix": "Unblock the dependency named in the message."
+  },
+  {
+   "id": "O08",
+   "level": "observe",
+   "phase": "P1",
+   "status": "active",
+   "title": "Requirement statement is rewritten",
+   "check": "Requirement statement is rewritten",
+   "fix": "The owner sees the statement beside the source text on SCOPE.md; keep the source's words when you can."
   },
   {
    "id": "O07",

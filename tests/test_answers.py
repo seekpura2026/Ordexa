@@ -17,7 +17,7 @@ class AnswerTests(ProjectCase):
     def test_A1_owner_priority_source_is_shown(self):
         self.scoped()
         self.ordexa("review", "scope", "--verdict", "rejected", "--channel", "chat", "--quote", "R9 改成 MUST", expect=0)
-        self.add([{"id": "R-0009", "priority": "MUST", "priority_source": "owner"},
+        self.add([{"id": "R-0009", "priority": "MUST", "priority_source": "owner", "deferred": None},
                   {"kind": "scenario", "requirement": "R-0009", "title": "自动释放", "layer": "unit"}])
         self.ordexa("plan", "--scope", expect=0)
         self.assertIn("| R-0009 | R9 | MUST（负责人定） |", self.scope())
@@ -32,20 +32,21 @@ class AnswerTests(ProjectCase):
         code, out = self.ordexa("verify")
         self.assertNotIn("E05", out)
         self.ordexa("plan", "--scope", expect=0)
-        self.assertIn("(覆盖块 prd:39, prd:40)", self.scope())
-        self.assertIn("覆盖：共 21 个块，17 个被需求或外部引用引用", self.scope())
+        self.assertIn("(引用块 prd:39, prd:40)", self.scope())
+        self.assertIn("覆盖：共 21 个块：需求引用 15，外部引用引用 2，待定问题引用 0，排除 4，未覆盖 0。", self.scope())
 
     def test_A3_change_section_lists_exclusions_and_scenario_counts(self):
         self.scoped()
         self.ordexa("review", "scope", "--verdict", "rejected", "--channel", "chat", "--quote", "再看看", expect=0)
         self.add([{"id": "EX-0001", "reason": "背景"},
+                  {"id": "R-0003", "deferred": None},
                   {"kind": "scenario", "requirement": "R-0003", "title": "按容量筛选", "layer": "unit"},
                   {"kind": "scenario", "requirement": "R-0001", "title": "停用会议室", "layer": "unit"}])
         self.ordexa("plan", "--scope", expect=0)
         changes = self.scope().split("自上次评审以来的变化")[1]
-        self.assertIn("- 变化: EX-0001", changes)
+        self.assertIn("- 变化 EX-0001：reason：背景说明，非需求 → 背景", changes)
         self.assertIn("- 场景数变化: R-0001 1→2, R-0003 0→1", changes)
-        self.assertNotIn("按容量筛选", changes)
+        self.assertIn("- 新增 SC-0012：按容量筛选", changes)
 
     def test_A4_withdrawn_target_message(self):
         self.scoped()
@@ -56,6 +57,7 @@ class AnswerTests(ProjectCase):
         self.ordexa("init", "--lang", "en", expect=0)
         self.write("docs/PRD.md", MEETING_PRD.read_text("utf-8"))
         self.ordexa("intake", "add", "docs/PRD.md", "--kind", "prd", expect=0)
+        self.commit({}, "source")
         rows = [r.replace('{"kind": "assumption"', '{"kind": "conflict", "on": ["R-0001"]').replace(
             '"covers": "@q1", ', '') for r in self.fixture("meeting_scope.jsonl")]
         self.add(rows)
@@ -64,7 +66,7 @@ class AnswerTests(ProjectCase):
         self.add(self.fixture("meeting_tasks.jsonl"))
         self.ordexa("plan", expect=0)
         card = (self.root / "plan" / "tasks" / "T-0005.md").read_text("utf-8")
-        self.assertIn("Status: BLOCKED: Q-0001 is open and has no confirmed assumption", card)
+        self.assertIn("Blocked (from the ledger): Q-0001 is open and has no confirmed assumption", card)
 
 
 if __name__ == "__main__":

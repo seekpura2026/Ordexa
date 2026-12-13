@@ -20,6 +20,11 @@ ACCEPTED_RED = ("ASSERTION", "NOT_IMPLEMENTED")
 SKIP_MARKS = {"skip", "skipif", "xfail"}
 
 
+DROPPED_ENV = ("PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTHONPATH")
+INI_ORDER = (("pytest.ini", None), (".pytest.ini", None), ("pyproject.toml", "[tool.pytest.ini_options]"),
+             ("tox.ini", "[pytest]"), ("setup.cfg", "[tool:pytest]"))
+
+
 def interpreter(root, config):
     """The project's Python (config ``python``); a relative path with a separator is taken from the root."""
     python = config.get("python", "python3")
@@ -28,30 +33,81 @@ def interpreter(root, config):
     return python
 
 
-def pytest(python, cwd, args):
-    """Run ``<python> -m pytest`` with the Ordexa plugin; return (report, argv)."""
-    handle, report_path = tempfile.mkstemp(prefix="ordexa-report-", suffix=".json")
-    os.close(handle)
-    os.unlink(report_path)
-    env = dict(os.environ)
-    env["PYTHONPATH"] = str(PLUGIN_DIR) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
-    env.update({"PYTHONDONTWRITEBYTECODE": "1", "ORDEXA_REPORT": report_path})
-    argv = [python, "-m", "pytest", "-p", "ordexa_pytest_plugin", "-p", "no:cacheprovider", "-q", "--color=no"]
-    argv += list(args)
-    try:
-        done = subprocess.run(argv, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=1800)
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise OrdexaError("D02", python, "cannot run pytest: {}".format(exc))
-    try:
-        with open(report_path, encoding="utf-8") as stream:
-            report = json.load(stream)
-    except (OSError, ValueError):
-        tail = (done.stderr or done.stdout or "").strip().splitlines()
-        raise OrdexaError("D02", python, "pytest wrote no report ({})".format(tail[-1] if tail else "no output"))
-    finally:
-        if os.path.exists(report_path):
-            os.unlink(report_path)
-    return report, argv
+def temp_root(root, config):
+    """The folder for every tool temp file (config ``tmp``; relative to the project root; default system temp)."""
+    folder = config.get("tmp") or tempfile.gettempdir()
+    folder = Path(folder) if os.path.isabs(folder) else Path(root) / folder
+    folder.mkdir(parents=True, exist_ok=True)
+    return str(folder)
+
+
+def root_ini(run_root):
+    """The run root's own pytest config file, in pytest's order, or None."""
+    for name, section in INI_ORDER:
+        path = Path(run_root) / name
+        if path.is_file() and (section is None or section in path.read_text(encoding="utf-8", errors="replace")):
+            return str(path)
+    return None
+
+
+class Runner:
+    """Runs ``<python> -m pytest`` isolated to one run root.
+
+    Every run passes ``--rootdir``, ``--confcutdir`` and ``-c`` (the run root's own config file, or an
+    empty one in the temp folder), so no config, conftest or plugin above the run root can take part.
+    The child drops PYTEST_ADDOPTS, PYTEST_PLUGINS and any inherited PYTHONPATH; PYTHONPATH holds only
+    the Ordexa plugin. Import paths for the project belong in pytest's ``pythonpath`` ini option.
+    """
+
+    def __init__(self, root, config):
+        self.python = interpreter(root, config)
+        self.tmp = temp_root(root, config)
+        self.dropped = sorted(name for name in DROPPED_ENV if name in os.environ)
+
+    def pytest(self, run_root, args):
+        """Run pytest in ``run_root``; return (report, argv)."""
+        scratch = tempfile.mkdtemp(prefix="ordexa-run-", dir=self.tmp)
+        report_path = os.path.join(scratch, "report.json")
+        ini = root_ini(run_root)
+        if ini is None:
+            ini = os.path.join(scratch, "pytest.ini")
+            Path(ini).write_text("[pytest]\n", encoding="utf-8")
+        env = {key: value for key, value in os.environ.items() if key not in DROPPED_ENV}
+        env.update({"PYTHONPATH": str(PLUGIN_DIR), "PYTHONDONTWRITEBYTECODE": "1", "ORDEXA_REPORT": report_path})
+        argv = [self.python, "-m", "pytest", "-p", "ordexa_pytest_plugin", "-p", "no:cacheprovider", "-q",
+                "--color=no", "--rootdir", str(run_root), "--confcutdir", str(run_root), "-c", ini] + list(args)
+        try:
+            try:
+                done = subprocess.run(argv, cwd=str(run_root), env=env, capture_output=True, text=True,
+                                      timeout=1800)
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise OrdexaError("D02", self.python, "cannot run pytest: {}".format(exc))
+            try:
+                with open(report_path, encoding="utf-8") as stream:
+                    report = json.load(stream)
+            except (OSError, ValueError):
+                tail = (done.stderr or done.stdout or "").strip().splitlines()
+                raise OrdexaError("D02", self.python, "pytest wrote no report ({})".format(
+                    tail[-1] if tail else "no output"))
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        return report, argv
+
+    def canary(self):
+        """Run a throwaway failing test; the runner is usable only if it reports an assertion failure."""
+        folder = tempfile.mkdtemp(prefix="ordexa-canary-", dir=self.tmp)
+        try:
+            Path(folder, "test_canary.py").write_text("def test_canary():\n    assert 1 == 2\n", encoding="utf-8")
+            try:
+                report, _argv = self.pytest(folder, ["test_canary.py"])
+            except OrdexaError as error:
+                return {"python": self.python, "ok": False, "detail": error.findings[0].message}
+            result = report["results"].get("test_canary.py::test_canary", {})
+            ok = result.get("outcome") == "failed" and (result.get("exc") or {}).get("type") == "AssertionError"
+            return {"python": self.python, "pytest": report.get("pytest"), "ok": ok,
+                    "detail": "failure reported" if ok else "the failing canary was not reported as failed"}
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 def has_pytest(python):
@@ -61,23 +117,6 @@ def has_pytest(python):
     except (OSError, subprocess.SubprocessError):
         return False
     return done.returncode == 0
-
-
-def canary(python):
-    """Run a throwaway failing test; the runner is usable only if it is reported as an assertion failure."""
-    folder = tempfile.mkdtemp(prefix="ordexa-canary-")
-    try:
-        Path(folder, "test_canary.py").write_text("def test_canary():\n    assert 1 == 2\n", encoding="utf-8")
-        try:
-            report, _argv = pytest(python, folder, ["test_canary.py"])
-        except OrdexaError as error:
-            return {"python": python, "ok": False, "detail": error.findings[0].message}
-        result = report["results"].get("test_canary.py::test_canary", {})
-        ok = result.get("outcome") == "failed" and (result.get("exc") or {}).get("type") == "AssertionError"
-        return {"python": python, "pytest": report.get("pytest"), "ok": ok,
-                "detail": "failure reported" if ok else "the failing canary was not reported as failed"}
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
 
 
 def in_scope(path, scope):
@@ -140,8 +179,34 @@ def _marks(decorators):
     return names, scs
 
 
+def _own_nodes(function):
+    """AST nodes of a function body, not descending into nested functions, lambdas or classes."""
+    stack = list(function.body)
+    while stack:
+        node = stack.pop()
+        yield node
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            stack.extend(ast.iter_child_nodes(node))
+
+
+def checks(function):
+    """True when the test's own body can fail on its own: assert, pytest.raises/warns, self.assert*/self.fail."""
+    for node in _own_nodes(function):
+        if isinstance(node, ast.Assert):
+            return True
+        if isinstance(node, ast.Call):
+            func = node.func
+            name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+            owner = getattr(func.value, "id", None) if isinstance(func, ast.Attribute) else None
+            if name in ("raises", "warns") and owner in ("pytest", None):
+                return True
+            if owner == "self" and (name.startswith("assert") or name == "fail"):
+                return True
+    return False
+
+
 def static_tests(root, rel):
-    """Tests found by reading a file's AST: [(qualified name, marker names, sc args, ast hash)]."""
+    """Tests found by reading a file's AST: [(qualified name, marker names, sc args, ast hash, has a check)]."""
     try:
         tree = ast.parse(Path(root, rel).read_text(encoding="utf-8"))
     except (OSError, SyntaxError, UnicodeDecodeError):
@@ -152,13 +217,13 @@ def static_tests(root, rel):
         for prefix, child in members:
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and child.name.startswith("test"):
                 names, scs = _marks(child.decorator_list)
-                found.append((prefix + child.name, names, scs, sha(ast.dump(child))[:16]))
+                found.append((prefix + child.name, names, scs, sha(ast.dump(child))[:16], checks(child)))
     return found
 
 
-def collect(python, root, scope):
+def collect(run, root, scope):
     """Collect the project's tests. Returns (items, errors): items carry tokens; errors carry a class."""
-    report, _argv = pytest(python, root, ["--collect-only"])
+    report, _argv = run.pytest(root, ["--collect-only"])
     items = []
     for item in report["items"]:
         items.append({"nodeid": item["nodeid"], "tokens": tokens_of(item["function"], item["sc"]),
@@ -167,7 +232,7 @@ def collect(python, root, scope):
     for error in report["errors"]:
         rel = os.path.relpath(error["path"], str(root)).replace(os.sep, "/") if error["path"] else error["nodeid"]
         errors.append({"path": rel, "exc": error["exc"], "class": classify(error["exc"], scope)})
-        for name, marks, scs, _digest in static_tests(root, rel):
+        for name, marks, scs, _digest, _check in static_tests(root, rel):
             items.append({"nodeid": "{}::{}".format(rel, name), "tokens": tokens_of(name, scs),
                           "skip": bool(SKIP_MARKS & marks), "error": errors[-1]})
     return items, errors
@@ -191,7 +256,7 @@ def inventory(items, expected, known):
     return by_token, found, unknown
 
 
-def execute(python, root, by_token, repeats):
+def execute(run, root, by_token, repeats):
     """Run the selected tests; tokens with ``repeat`` n run n times, each round in a fresh process.
 
     Returns token -> list of result dicts (one per round). Tests with collection errors are not run.
@@ -203,7 +268,7 @@ def execute(python, root, by_token, repeats):
         chosen = sorted(t for t in runnable if repeats.get(t, 1) >= number)
         if not chosen:
             continue
-        report, argv = pytest(python, root, [runnable[t]["nodeid"] for t in chosen])
+        report, argv = run.pytest(root, [runnable[t]["nodeid"] for t in chosen])
         argvs.append(argv)
         for token in chosen:
             rounds[token].append(report["results"].get(runnable[token]["nodeid"]))

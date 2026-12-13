@@ -118,17 +118,22 @@ def active(ctx, table):
     return tasks[0]
 
 
-def ensure_canary(ctx, python):
-    """Run the canary once per interpreter; refuse with D01 when the runner cannot report a failure."""
+def canary_ok(ctx):
+    """True when a passing canary is recorded on this machine for the configured interpreter."""
     recorded = evidence.read_canary(ctx.root)
-    if recorded and recorded.get("python") == python and recorded.get("ok"):
-        return recorded
-    result = runner.canary(python)
+    python = runner.interpreter(ctx.root, ctx.config)
+    return bool(recorded and recorded.get("ok") and recorded.get("python") == python)
+
+
+def ensure_canary(ctx, run):
+    """Run the canary once per interpreter; refuse with D01 when the runner cannot report a failure."""
+    if canary_ok(ctx):
+        return
+    result = run.canary()
     evidence.write_canary(ctx.root, result)
     if not result["ok"]:
-        raise OrdexaError("D01", python, "runner canary failed: {}; run ordexa doctor for the fix".format(
+        raise OrdexaError("D01", run.python, "runner canary failed: {}; run ordexa doctor".format(
             result["detail"]))
-    return result
 
 
 def begin(ctx, ident):
@@ -149,6 +154,7 @@ def begin(ctx, ident):
     lacking = missing_details(ctx, task)
     if lacking:
         raise OrdexaError("S01", ident, "scenarios need given/when/then first: " + ", ".join(lacking))
+    ensure_canary(ctx, runner.Runner(ctx.root, ctx.config))
     commit = evidence.head(ctx.root)
     return evidence.write_run(ctx.root, ident, {"phase": "begin", "ok": True, "commit": commit,
                                                 "tree": evidence.tree_of(ctx.root, commit), "level": "L0"})
@@ -170,12 +176,12 @@ def _diff_rule(ctx, task, phase, base, commit):
     return found
 
 
-def run_tests(ctx, python, cwd, expected, scope):
+def run_tests(ctx, run, cwd, expected, scope):
     """Collect, check the inventory, execute with repeats. Returns (by_token, results, argvs, findings, unknown)."""
-    items, _errors = runner.collect(python, cwd, scope)
+    items, _errors = runner.collect(run, cwd, scope)
     known = {sc["token"] for sc in ctx.ledger.of("scenario")}
     by_token, found, unknown = runner.inventory(items, expected, known)
-    rounds, argvs = runner.execute(python, cwd, by_token, expected)
+    rounds, argvs = runner.execute(run, cwd, by_token, expected)
     found += runner.outcome_findings(by_token, rounds)
     return by_token, runner.summarize(by_token, rounds, scope), argvs, found, unknown
 
@@ -192,12 +198,14 @@ def run(ctx, phase):
     commit = evidence.head(ctx.root)
     if phase == "red" and commit == base["commit"]:
         raise OrdexaError("S01", "HEAD", "commit the failing tests first (HEAD is still the base commit)")
-    python = runner.interpreter(ctx.root, ctx.config)
-    ensure_canary(ctx, python)
+    run = runner.Runner(ctx.root, ctx.config)
+    ensure_canary(ctx, run)
     found = _diff_rule(ctx, task, phase, base["commit"], commit)
-    by_token, results, argvs, more, unknown = run_tests(ctx, python, ctx.root, _expected(ctx, task),
+    by_token, results, argvs, more, unknown = run_tests(ctx, run, ctx.root, _expected(ctx, task),
                                                         task["write_scope"])
     found += more
+    if phase == "red":
+        found += weak_tests(ctx, by_token)
     for token, result in sorted(results.items()):
         if phase == "red" and result["outcome"] == "passed":
             found.append(Finding("E09", by_token[token]["nodeid"], "test passed in RED; it must fail first"))
@@ -211,7 +219,7 @@ def run(ctx, phase):
               "base": base["commit"], "argv": argvs, "level": "L0", "results": results,
               "inventory": {t: item["nodeid"] for t, item in by_token.items()}, "unknown_tokens": unknown,
               "failure_class": {t: r["class"] for t, r in results.items() if r["class"]},
-              "findings": sorted({f.code for f in found})}
+              "dropped_env": run.dropped, "findings": sorted({f.code for f in found})}
     if phase == "red":
         record["identities"] = identities(ctx, by_token, commit)
     evidence.write_run(ctx.root, task["id"], record)
@@ -220,13 +228,26 @@ def run(ctx, phase):
     return task, record
 
 
+def weak_tests(ctx, by_token):
+    """E09: a RED test must be able to fail on its own (assert, pytest.raises/warns, self.assert*/fail in its body)."""
+    found = []
+    for item in by_token.values():
+        rel, _sep, name = item["nodeid"].partition("::")
+        name = name.split("[")[0]
+        check = next((c for qual, _m, _s, _d, c in runner.static_tests(ctx.root, rel) if qual == name), True)
+        if not check:
+            found.append(Finding("E09", item["nodeid"], "test body has no assert, pytest.raises/warns or "
+                                                       "self.assert*; it cannot fail on its own"))
+    return found
+
+
 def identities(ctx, by_token, commit):
     """Per test: AST hash of the test function and the git blob of its file (kept for P2)."""
     found = {}
     for token, item in by_token.items():
         rel, _sep, name = item["nodeid"].partition("::")
         name = name.split("[")[0]
-        digest = next((d for qual, _m, _s, d in runner.static_tests(ctx.root, rel) if qual == name), None)
+        digest = next((d for qual, _m, _s, d, _c in runner.static_tests(ctx.root, rel) if qual == name), None)
         found[token] = {"nodeid": item["nodeid"], "ast": digest,
                         "blob": evidence.text(ctx.root, ["rev-parse", "{}:{}".format(commit, rel)])}
     return found
@@ -241,15 +262,15 @@ def submit(ctx, ident):
     gate(ctx, task, whole_tree=True)
     last = table[ident][1]
     final = max((last[p] for p in ("green", "refactor") if p in last), key=lambda r: r["seq"])
-    python = runner.interpreter(ctx.root, ctx.config)
-    folder = tempfile.mkdtemp(prefix="ordexa-l1-")
+    run = runner.Runner(ctx.root, ctx.config)
+    folder = tempfile.mkdtemp(prefix="ordexa-l1-", dir=run.tmp)
     try:
         evidence.extract(ctx.root, final["commit"], folder)
         found = [Finding("E11", path, "checkout differs from the commit's tree")
                  for path in evidence.tree_mismatches(ctx.root, final["commit"], folder)]
         results = {}
         if not found:
-            _by, results, _argvs, more, _unknown = run_tests(ctx, python, folder, _expected(ctx, task),
+            _by, results, _argvs, more, _unknown = run_tests(ctx, run, folder, _expected(ctx, task),
                                                              task["write_scope"])
             found += [Finding("E11", f.location, "L1 rerun: " + f.message) for f in more]
             for token, result in sorted(final["results"].items()):
@@ -261,7 +282,7 @@ def submit(ctx, ident):
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     record = {"phase": "l1", "ok": not found, "commit": final["commit"], "tree": final["tree"], "level": "L1",
-              "results": results, "findings": sorted({f.code for f in found})}
+              "results": results, "dropped_env": run.dropped, "findings": sorted({f.code for f in found})}
     evidence.write_run(ctx.root, ident, record)
     if found:
         _fail(found)
@@ -301,8 +322,8 @@ def close(ctx, ident):
     for item in done:
         expected.update(_expected(ctx, item))
     scope = [path for item in done for path in item["write_scope"]]
-    python = runner.interpreter(ctx.root, ctx.config)
-    by_token, results, argvs, found, _unknown = run_tests(ctx, python, ctx.root, expected, scope)
+    run = runner.Runner(ctx.root, ctx.config)
+    by_token, results, argvs, found, _unknown = run_tests(ctx, run, ctx.root, expected, scope)
     found = [Finding("E23", f.location, f.message) for f in found]
     for token, result in sorted(results.items()):
         if result["outcome"] != "passed":
@@ -310,7 +331,8 @@ def close(ctx, ident):
                 result["passed"], result["runs"], result["message"])))
     commit = evidence.head(ctx.root)
     record = {"phase": "close", "ok": not found, "commit": commit, "tree": evidence.tree_of(ctx.root, commit),
-              "level": "L1", "argv": argvs, "results": results, "findings": sorted({f.code for f in found})}
+              "level": "L1", "argv": argvs, "results": results, "dropped_env": run.dropped,
+              "findings": sorted({f.code for f in found})}
     evidence.write_run(ctx.root, ident, record)
     if found:
         _fail(found)

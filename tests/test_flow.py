@@ -12,7 +12,7 @@ class FlowTests(ProjectCase):
 
     def assert_one_action(self, expected_state):
         code, out = self.ordexa("next", expect=0)
-        lines = out.strip().splitlines()
+        lines = [x for x in out.strip().splitlines() if not x.startswith("WARNING")]
         self.assertLessEqual(len(lines), 15, out)
         self.assertTrue(lines[0].startswith("State: " + expected_state), out)
         self.assertTrue(any(x.startswith("Then:  ") for x in lines), out)
@@ -29,6 +29,8 @@ class FlowTests(ProjectCase):
         self.add(self.fixture("meeting_scope.jsonl"))
         self.assertIn("ordexa plan --scope", self.assert_one_action("INTAKE"))
         self.ordexa("plan", "--scope", expect=0)
+        self.assertIn("Commit the registered sources first", self.assert_one_action("SCOPE_PENDING"))
+        self.commit({}, "sources and ledger")
         self.assertIn("ordexa review scope", self.assert_one_action("SCOPE_PENDING"))
         self.ordexa("review", "scope", "--verdict", "confirmed", "--channel", "chat", "--quote", "确认", expect=0)
         self.assertIn("Group scenarios into tasks (11", self.assert_one_action("SCOPED"))
@@ -36,8 +38,8 @@ class FlowTests(ProjectCase):
         self.assertIn("Then:  ordexa plan", self.assert_one_action("SCOPED"))
         self.ordexa("plan", expect=0)
         out = self.assert_one_action("PLANNED")
-        self.assertIn("First ready task: T-0001", out)
-        self.assertIn("Building needs git", out)
+        self.assertIn("T-0001 is next", out)
+        self.assertIn("T-0001 is next; add given/when/then", out)
 
     def test_D13_review_scope_recorded_not_verified(self):
         self.meeting_scoped()
@@ -57,7 +59,7 @@ class FlowTests(ProjectCase):
                     expect=0)
         out = self.assert_one_action("SCOPE_PENDING")
         self.assertIn("R9 必须是 MUST", out)
-        self.add([{"kind": "requirement", "id": "R-0009", "priority": "MUST"},
+        self.add([{"kind": "requirement", "id": "R-0009", "priority": "MUST", "deferred": None},
                   {"kind": "scenario", "requirement": "R-0009", "title": "auto release", "layer": "unit"}])
         self.assert_one_action("INTAKE")
         self.ordexa("plan", "--scope", expect=0)
@@ -117,15 +119,15 @@ class FlowTests(ProjectCase):
                   {"kind": "task", "outcome": "limits", "scenarios": ["SC-0002"], "write_scope": ["src/limit.py"]}])
         self.ordexa("plan", expect=0)
         card = (self.root / "plan" / "tasks" / "T-0001.md").read_text("utf-8")
-        self.assertIn("状态: 阻塞: Q-0001 未关闭，且没有已确认的假设", card)
-        self.assertIn("状态: 待办", (self.root / "plan" / "tasks" / "T-0002.md").read_text("utf-8"))
+        self.assertIn("- 阻塞（来自台账）: Q-0001 未关闭，且没有已确认的假设", card)
+        self.assertNotIn("阻塞（来自台账）", (self.root / "plan" / "tasks" / "T-0002.md").read_text("utf-8"))
         self.assertIn("O04 .ordexa/ledger/project/task.jsonl:1 - T-0001 is BLOCKED", self.ordexa("verify")[1])
         self.add([{"kind": "assumption", "covers": "Q-0001", "text": "no sync in v1"}])
         self.assertIn("is BLOCKED", self.ordexa("verify")[1], "a proposed assumption does not unblock")
         self.ordexa("plan", "--scope", expect=0)
         self.ordexa("review", "scope", "--verdict", "confirmed", "--channel", "chat", "--quote", "yes", expect=0)
         self.ordexa("plan", expect=0)
-        self.assertIn("状态: 待办", (self.root / "plan" / "tasks" / "T-0001.md").read_text("utf-8"))
+        self.assertNotIn("阻塞（来自台账）", (self.root / "plan" / "tasks" / "T-0001.md").read_text("utf-8"))
 
     def test_D07_new_blocking_open_blocks_planned_task(self):
         self.meeting_planned()

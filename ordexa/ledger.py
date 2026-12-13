@@ -29,7 +29,7 @@ SPEC = {
     "requirement": {"statement": ("str", True, None), "priority": ("enum:MUST,SHOULD,COULD", True, None),
                     "priority_source": ("enum:prd,assumed,owner", False, "prd"),
                     "source_ids": ("strs", False, []), "blocks": ("blocks", False, []),
-                    "risk": ("enum:low,normal,high", False, "normal")},
+                    "risk": ("enum:low,normal,high", False, "normal"), "deferred": ("str", False, None)},
     "scenario": {"requirement": ("ref:requirement", True, None), "title": ("str", True, None),
                  "negative": ("bool", False, False), "layer": ("enum:unit,integration,e2e", False, None),
                  "env": ("enum:fake,sandbox,live", False, "fake"), "repeat": ("int", False, None),
@@ -39,15 +39,18 @@ SPEC = {
              "write_scope": ("paths", True, None), "test_support": ("paths", False, []),
              "depends_on": ("refs:task", False, []), "risk": ("enum:low,normal,high", False, "normal"),
              "constrained_by": ("refs:requirement", False, []), "replanned_for": ("refs:decision", False, [])},
-    "open": {"on": ("targets", True, None), "text": ("str", True, None),
+    "open": {"on": ("targets", True, None), "text": ("str", True, None), "blocks": ("blocks", False, []),
              "blocking": ("bool", False, True), "status": ("enum:open,closed", False, "open")},
-    "assumption": {"covers": ("refs:open", True, None), "text": ("str", True, None)},
+    "assumption": {"covers": ("refs:open|conflict|reference", True, None), "text": ("str", True, None)},
     "decision": {"text": ("str", True, None), "channel": ("enum:chat,document", True, None),
-                 "closes": ("ref:open", False, None), "overturns": ("refs:assumption", False, []),
-                 "quote": ("str", False, None)},
-    "conflict": {"on": ("targets", True, None), "text": ("str", True, None)},
+                 "quote": ("str", True, None), "closes": ("ref:open|conflict", False, None),
+                 "overturns": ("refs:assumption", False, []), "amends": ("refs:assumption", False, []),
+                 "on": ("targets", False, [])},
+    "conflict": {"on": ("targets", True, None), "text": ("str", True, None),
+                 "blocking": ("bool", False, True), "status": ("enum:open,closed", False, "open")},
     "external": {"text": ("str", True, None), "for": ("refs:requirement", False, []),
-                 "status": ("enum:NOT_CONFIGURED,SANDBOX,LIVE_VERIFIED", False, "NOT_CONFIGURED")},
+                 "status": ("enum:NOT_CONFIGURED,SANDBOX,LIVE_VERIFIED", False, "NOT_CONFIGURED"),
+                 "deferred": ("str", False, None)},
     "reference": {"text": ("str", True, None), "target": ("str", True, None), "on": ("targets", False, []),
                   "blocks": ("blocks", False, []),
                   "blocking": ("bool", False, False), "status": ("enum:MISSING,PROVIDED", False, "MISSING")},
@@ -55,6 +58,8 @@ SPEC = {
                   "reason": ("str", True, None)},
 }
 COMMON = ("kind", "id", "as", "module", "withdrawn")
+HISTORY = ("closes", "overturns", "amends", "on")  # decision fields: records, may name withdrawn entries
+DEFAULTED = ("layer", "env", "repeat")
 LIST_TYPES = ("strs", "paths", "blocks", "targets")
 
 
@@ -120,10 +125,10 @@ class Ledger:
         """Active entries of one batch kind, in file order."""
         return [entry for entry in self.active if kind_of(entry) == kind]
 
-    def get(self, kind, ident):
-        """The active entry with this ID if it has this kind, else None."""
+    def get(self, kind, ident, withdrawn=False):
+        """The entry with this ID if it has one of the kinds (``a|b``); withdrawn entries only on request."""
         entry = self.by_id.get(ident)
-        if entry is None or entry.get("withdrawn") or kind_of(entry) != kind:
+        if entry is None or (entry.get("withdrawn") and not withdrawn) or kind_of(entry) not in kind.split("|"):
             return None
         return entry
 
@@ -244,19 +249,28 @@ class _Batch:
     def second_pass(self, location, row):
         """Validate fields and merge one line."""
         kind = row["kind"]
-        fields = {}
+        fields, cleared = {}, []
         for field, value in row.items():
-            if field in SPEC[kind]:
+            if field in SPEC[kind] and value is None and not row.get("_new") and not SPEC[kind][field][1]:
+                cleared.append(field)
+            elif field in SPEC[kind]:
                 fields[field] = _check_value(kind, field, _resolve(value, self.aliases, location), location)
         if "withdrawn" in row:
             if row.get("_new") or not isinstance(row["withdrawn"], bool):
                 raise OrdexaError("I02", location, "\"withdrawn\": true is only valid in an update")
+            if kind == "decision":
+                raise OrdexaError("I02", location, "decisions are records and cannot be withdrawn; "
+                                                   "record a new decision that corrects it")
             fields["withdrawn"] = row["withdrawn"]
         if not row.get("_new"):
             target = self.by_id[row["id"]]
             if row.get("module", target["_module"]) != target["_module"]:
                 raise OrdexaError("I02", location, "the module of an entry cannot change")
+            if "defaulted" in target:
+                target["defaulted"] = [f for f in target["defaulted"] if f not in fields]
             target.update(fields)
+            for field in cleared:
+                target.pop(field, None)
             target["_loc"] = location
             self.updated.append(row["id"])
             return
@@ -273,6 +287,8 @@ class _Batch:
                 raise OrdexaError("I02", location, "{} needs the field \"{}\"".format(kind, field))
             elif default is not None:
                 entry[field] = default
+        if kind == "scenario":
+            entry["defaulted"] = [f for f in DEFAULTED if f not in fields]
         entry.update({"_module": module, "_entity": entity_of(kind), "_loc": location})
         self.entries.append(entry)
         self.by_id[entry["id"]] = entry
@@ -293,6 +309,16 @@ class _Batch:
             entry.setdefault("token", entry["id"].replace("-", "_"))
             if entry.get("repeat") is None:
                 entry["repeat"] = 3 if requirement.get("risk") == "high" else 1
+
+    def deferral_check(self):
+        """``deferred`` is allowed only on SHOULD/COULD requirements (a MUST changes priority first)."""
+        for entry in self.entries:
+            if entry["_entity"] == "requirement" and not entry.get("withdrawn") and entry.get("deferred") \
+                    and entry.get("priority") == "MUST" and entry["_loc"].startswith(self.name + ":"):
+                self.errors.append(Finding("I02", entry["_loc"], "{} is MUST and cannot be deferred; the owner "
+                                           "changes its priority first (priority_source owner + a decision)".format(
+                                               entry["id"])))
+                self.failed.add(entry["id"])
 
 
 def apply_batch(ledger, config, batch_name, text):
@@ -320,6 +346,7 @@ def apply_batch(ledger, config, batch_name, text):
             batch.errors.extend(error.findings)
             batch.failed.add(row["id"])
     batch.scenario_defaults({ident for ident, _alias in batch.created})
+    batch.deferral_check()
     return Ledger(batch.entries), batch.created, batch.updated, batch.errors, batch.failed
 
 

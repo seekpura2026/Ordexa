@@ -11,7 +11,7 @@ You write meaning (the ledger); the tool decides the next step and writes the vi
 3. Repeat. Never guess the next step; never edit `.ordexa/` or `plan/` by hand.
    Your only file is the batch, `ordexa.batch.jsonl` at the project root.
 
-## Project states (P1a)
+## Project states
 
 | State | Meaning | Leaves with |
 |---|---|---|
@@ -21,12 +21,13 @@ You write meaning (the ledger); the tool decides the next step and writes the vi
 | PLANNED | task DAG and task cards are current | `ordexa begin <T>` |
 | BUILDING | tasks are being built (`ordexa help build`) | every task DONE@L1（自验证） |
 
-Any change that alters the scope page (requirements, exclusions, OPEN items, assumptions,
-external items, sources) sends the project back to INTAKE and needs a new confirmation.
+Any change that alters the scope page (requirements, deferrals, exclusions, OPEN items, conflicts,
+assumptions, decisions, references, external items, sources) sends the project back to INTAKE and
+needs a new confirmation. When every task is DONE, `next` says so.
 
 ## Commands in this version
 
-`init [--lang zh|en]`, `intake add|blocks`, `add --from|--list`, `plan [--scope|--check]`,
+`init [--lang zh|en] [--python <path>] [--tmp <dir>]`, `intake add|blocks`, `add --from|--list`, `plan [--scope|--check]`,
 `review scope|task`, `next`, `verify [--quick] [--all]`, `help <code|topic>`, `doctor`,
 `begin <T>`, `run red|green|refactor`, `submit <T>`, `close <T>`.
 

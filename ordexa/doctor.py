@@ -2,6 +2,7 @@
 evidence refspecs."""
 import os
 import platform
+import shutil
 import sys
 
 from ordexa import VERSION, evidence, runner
@@ -10,7 +11,7 @@ from ordexa.util import paths
 
 
 def report(cwd, canary=True):
-    """Return (lines, ok). With ``canary``, run the runner canary and record it when in a git repo."""
+    """Return (lines, ok). With ``canary``, run the runner canary and record it for this machine."""
     ok = sys.version_info >= (3, 9)
     lines = ["python  {} {}".format(platform.python_version(), "ok" if ok else "TOO OLD (need 3.9+)")]
     git_version = git(cwd, "--version")
@@ -36,22 +37,49 @@ def report(cwd, canary=True):
         if evidence.refspecs_missing(root, remote):
             lines.append("refspec WARNING remote {} lacks refs/ordexa/* fetch/push refspecs "
                          "(ordexa init adds them)".format(remote))
+    run = runner.Runner(root, config)
+    lines.append("tmp     {} (canary, run reports, L1 extracts; ordexa init --tmp <dir>)".format(run.tmp))
     if canary:
-        python = runner.interpreter(root, config)
-        result = runner.canary(python)
-        if repo:
-            evidence.write_canary(root, result)
+        result = run.canary()
+        evidence.write_canary(root, result)
         ok = ok and result["ok"]
-        lines.append("runner  {} pytest {}".format(python, result.get("pytest") or "?"))
+        lines.append("runner  {} pytest {}".format(run.python, result.get("pytest") or "?"))
         lines.append("canary  " + ("ok: " if result["ok"] else "D01 FAILED: ") + result["detail"])
-        if not runner.has_pytest(python):
-            lines += ["fix     {} has no pytest. In the project folder run:".format(python)] + \
-                     ["          " + step for step in venv_steps()]
+        if not runner.has_pytest(run.python):
+            lines += fix_lines(root, run.python)
     return lines, ok
 
 
-def venv_steps():
-    """The exact commands that give the project a venv with pytest and point Ordexa at it."""
-    venv_python = ".venv\\Scripts\\python.exe" if os.name == "nt" else ".venv/bin/python"
-    return [("py" if os.name == "nt" else "python3") + " -m venv .venv", venv_python + " -m pip install pytest",
-            "ordexa init --python " + venv_python + "   (sets config python; .venv/ is git-ignored)"]
+def candidates(root):
+    """Interpreters that might already have pytest: project venvs, python3/python on PATH, then Ordexa's own."""
+    found = []
+    for folder in (".venv", "venv"):
+        for rel in (("bin", "python"), ("Scripts", "python.exe")):
+            path = os.path.join(str(root), folder, *rel)
+            if os.path.isfile(path):
+                found.append(path)
+    found += [shutil.which(name) for name in ("python3", "python")]
+    found.append(sys.executable)
+    unique = []
+    for path in found:
+        if path and path not in unique:
+            unique.append(path)
+    return unique
+
+
+def fix_lines(root, python):
+    """What to do when the configured interpreter lacks pytest, in order of preference (F16)."""
+    have = [path for path in candidates(root) if path != python and runner.has_pytest(path)]
+    lines = ["fix     {} has no pytest. Choose the first option that applies:".format(python)]
+    if have:
+        lines.append("  1. An interpreter with pytest already exists: ordexa init --python {}".format(have[0]))
+    else:
+        venv_python = ".venv\\Scripts\\python.exe" if os.name == "nt" else ".venv/bin/python"
+        lines += ["  1. No interpreter with pytest was found on this machine.",
+                  "  2. If installing packages is allowed, in the project folder:",
+                  "       {} -m venv .venv".format("py" if os.name == "nt" else "python3"),
+                  "       {} -m pip install pytest".format(venv_python),
+                  "       ordexa init --python {}   (.venv/ is git-ignored)".format(venv_python)]
+    lines.append("  {}. Otherwise ask the owner which interpreter to use; never install what they have not "
+                 "allowed.".format(2 if have else 3))
+    return lines

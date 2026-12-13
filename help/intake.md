@@ -12,14 +12,14 @@ The source must be a UTF-8 Markdown file inside the project (no symlinks).
 A source is split into blocks: one per paragraph, list item, table row and code fence.
 Table header and separator rows, HTML comments and horizontal rules are not blocks.
 
-Block ID: `<alias>#<heading>@<content>`, for example `prd#6e8f3aac@3db8bf3a`.
+Block ID: `<alias>#<heading>@<content>`, for example `prd#5b1c0a2e@9f3d4c21`.
 - `<heading>` hashes the heading texts from the top down to the block's heading, with leading
   section numbers ("3.2 ", "04 ", "一、") removed. Inserting or renumbering sections does not
   change other blocks' IDs. A single first-level title heading is left out (it often has a version).
 - `<content>` hashes the block text, so the ID changes when the text changes. The same text twice
   under one heading gets `-2`.
 
-`ordexa intake blocks` prints each heading as `[prd#6e8f3aac] 3.2 预订 (line 17)` followed by its
+`ordexa intake blocks` prints each heading as `[prd#5b1c0a2e] 3.2 借阅规则 (line 17)` followed by its
 blocks with ID, file:line and a preview. Use block IDs in requirements, and heading IDs in exclusions.
 
 ## When a source changes
@@ -31,8 +31,13 @@ If you edit a source without re-running intake, views are stale (E14).
 
 ## Coverage (E05)
 
-Every block must be cited by a requirement (`"blocks": [...]`) or excluded with a reason:
-`{"kind":"exclusion","heading":"prd#f4b669c5","reason":"背景"}` covers a heading and
-everything under it; `{"kind":"exclusion","block":"prd#f4b669c5@0f762e8d","reason":"..."}`
+Every block must be cited by a requirement, a reference or an OPEN item (`"blocks": [...]`), or
+excluded with a reason: `{"kind":"exclusion","heading":"prd#2d0e6b51","reason":"背景"}` covers a
+heading and everything under it; `{"kind":"exclusion","block":"prd#2d0e6b51@8c1f9a07","reason":"..."}`
 covers one block. All exclusions appear on SCOPE.md for the owner.
 Text that points outside the sources ("详见第…节"): see `ordexa help references`.
+
+## Commit the source
+
+`review scope` refuses (E12) while a registered source is untracked or differs from HEAD.
+Commit the source with the next ledger commit: `git add docs/PRD.md .ordexa plan`, `git commit`.

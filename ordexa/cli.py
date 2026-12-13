@@ -39,6 +39,8 @@ def build_parser():
     init.add_argument("--lang", choices=("zh", "en"), default="zh")
     init.add_argument("--python", help="the project's interpreter with pytest (default python3); "
                                        "on an existing project, sets config python")
+    init.add_argument("--tmp", help="folder for Ordexa's temp files (default: the system temp folder); "
+                                    "relative paths are taken from the project root")
     take = sub.add_parser("intake", help="register sources and list their blocks")
     take_sub = take.add_subparsers(dest="action", parser_class=Parser)
     take_add = take_sub.add_parser("add")
@@ -120,20 +122,27 @@ def print_findings(findings, out, limit=SHOW_LIMIT, by_line=False):
 def cmd_init(args, cwd):
     if paths.find_root(cwd) == Path(os.path.abspath(cwd)):
         print("Already initialized: .ordexa/config.json exists.")
-        if args.python:
-            config = load_config(cwd)
-            config["python"] = args.python
-            save_config(cwd, config)
-            print("Set config python to {} (commit .ordexa/config.json).".format(args.python))
+        config = load_config(cwd)
+        for key in ("python", "tmp"):
+            if getattr(args, key):
+                config[key] = getattr(args, key)
+                print("Set config {} to {} (commit .ordexa/config.json).".format(key, getattr(args, key)))
+        save_config(cwd, config)
     else:
         config = {"schema": "ordexa/config@1", "profile": "DELIVERY", "ordexa": compat_range(),
                   "modules": [args.module], "lang": args.lang, "python": args.python or "python3",
                   "classes": build.DEFAULT_CLASSES}
+        if args.tmp:
+            config["tmp"] = args.tmp
         save_config(cwd, config)
         print("Initialized .ordexa/ (profile DELIVERY, ordexa {}).".format(config["ordexa"]["series"]))
     ignore = paths.contained(cwd, ".gitignore")
     text = paths.read_text(cwd, ".gitignore") if ignore.is_file() else ""
-    missing = [line for line in (coord.BATCH, ".venv/") if line not in text.splitlines()]
+    wanted = [coord.BATCH, ".venv/", ".ordexa/local/"]
+    tmp = config.get("tmp")
+    if tmp and not os.path.isabs(tmp) and not tmp.replace("\\", "/").startswith("../"):
+        wanted.append(tmp.replace("\\", "/").rstrip("/") + "/")
+    missing = [line for line in wanted if line not in text.splitlines()]
     if missing:
         paths.write_text(cwd, ".gitignore", text + ("" if not text or text.endswith("\n") else "\n")
                          + "".join(line + "\n" for line in missing))
@@ -147,7 +156,7 @@ def cmd_init(args, cwd):
 
 def cmd_intake(args, ctx):
     if args.action == "blocks":
-        _used, _excluded, uncovered = verify.coverage(ctx.ledger, ctx.sources)
+        uncovered = verify.coverage(ctx.ledger, ctx.sources)[2]
         wanted = {block["id"] for block, _source in uncovered}
         headings = intake.heading_index(ctx.sources)
         for source in ctx.sources:
@@ -171,6 +180,8 @@ def cmd_intake(args, ctx):
         done = intake.register(ctx.root, Path(os.getcwd()) / args.path, args.kind, args.alias)
     print("Registered {path} as '{alias}': {blocks} blocks ({new} new, {changed} changed), "
           "{under_headings} under headings, {seconds:.3f}s.".format(**done))
+    print("Commit {} with the next ledger commit: review scope needs every registered source committed.".format(
+        done["path"]))
     return 0
 
 
@@ -320,7 +331,12 @@ def dispatch(args, cwd):
         return 0
     ctx = coord.Context(require_root(cwd))
     if args.command == "next":
-        print("\n".join(coord.next_action(ctx)))
+        lines = coord.next_action(ctx)
+        if not build.canary_ok(ctx):
+            lines.insert(0, "WARNING D01: no passing runner canary recorded for {} on this machine; run ordexa "
+                            "doctor (planning works, begin needs it)".format(build.runner.interpreter(ctx.root,
+                                                                                                    ctx.config)))
+        print("\n".join(lines))
         return 0
     writes = args.command in ("intake", "review", "begin", "run", "submit", "close") or \
         (args.command == "add" and args.source) or (args.command == "plan" and not args.check)

@@ -1,16 +1,23 @@
-"""Rule engine: blocking rules E01-E06, E14, E15 (P1a) and the observation report.
+"""Rule engine: the ledger rules E01-E06 and E15 and the observation report (E14 lives in plan.py).
 
 One rule checks one thing. Each check returns a list of ``Finding``.
 """
 from ordexa import intake
 from ordexa.errors import Finding
-from ordexa.ledger import ALL, SPEC, as_list, location_finding
+import re
+import unicodedata
+
+from ordexa.ledger import ALL, HISTORY, SPEC, as_list, location_finding
 
 INTEGRITY = ("E01", "E02", "E03", "E15")
 
 
 def check_e01(ledger, sources):
-    """E01: every reference points to an existing entry of the right kind (or block/heading)."""
+    """E01: every reference points to an existing entry of the right kind (or block/heading).
+
+    Decision fields closes/overturns/amends/on are history: they may name withdrawn entries.
+    Every other reference must name an active entry.
+    """
     blocks = intake.block_index(sources)
     headings = intake.heading_index(sources)
     modules = ledger.modules()
@@ -18,11 +25,12 @@ def check_e01(ledger, sources):
     for entry in ledger.active:
         kind = entry.get("type") if entry["_entity"] == "item" else entry["_entity"]
         for field, (ftype, _req, _default) in SPEC.get(kind, {}).items():
+            history = kind == "decision" and field in HISTORY
             for ref in as_list(entry.get(field)):
                 if ftype.startswith("ref"):
-                    ok = ledger.get(ftype.split(":")[1], ref) is not None
+                    ok = ledger.get(ftype.split(":")[1], ref, withdrawn=history) is not None
                 elif ftype == "targets":
-                    ok = ref == ALL or ref in modules or ledger.get("requirement", ref) is not None
+                    ok = ref == ALL or ref in modules or ledger.get("requirement", ref, withdrawn=history) is not None
                 elif ftype in ("blocks", "block"):
                     ok = ref in blocks
                 elif ftype == "heading":
@@ -34,7 +42,7 @@ def check_e01(ledger, sources):
                     message = "{} {}.{} refers to unknown {} {}".format(entry.get("id"), kind, field, target, ref)
                     if ledger.by_id.get(ref, {}).get("withdrawn"):
                         message = "{} {}.{} refers to withdrawn {}; withdraw {} too or move it to another {}".format(
-                            entry.get("id"), kind, field, ref, entry.get("id"), target)
+                            entry.get("id"), kind, field, ref, entry.get("id"), target.split("|")[0])
                     found.append(location_finding("E01", entry, message))
     return found
 
@@ -89,10 +97,17 @@ def check_e04(ledger, _sources):
     return found
 
 
+CITERS = ("requirement", "reference", "open")
+
+
 def coverage(ledger, sources):
-    """Split current blocks into (referenced IDs, excluded IDs, uncovered (block, source) pairs)."""
-    referenced = {ref for kind in ("requirement", "reference") for item in ledger.of(kind)
-                  for ref in item.get("blocks", [])}
+    """Account for every current block: cited by a requirement, a reference or an OPEN, or excluded.
+
+    Returns (cited IDs, excluded IDs, uncovered (block, source) pairs, {citer kind: count}); a block
+    counts once, in the first category of requirement, reference, OPEN.
+    """
+    cited = {kind: {ref for item in ledger.of(kind) for ref in item.get("blocks", [])} for kind in CITERS}
+    referenced = set().union(*cited.values())
     index = intake.heading_index(sources)
     heads = [index[x["heading"]] for x in ledger.of("exclusion") if x.get("heading") in index]
     single = {x["block"] for x in ledger.of("exclusion") if x.get("block")}
@@ -111,37 +126,73 @@ def coverage(ledger, sources):
                 excluded.add(block["id"])
             else:
                 uncovered.append((block, source))
-    return used, excluded, uncovered
+    split, seen = {}, set()
+    for kind in CITERS:
+        split[kind] = len((cited[kind] & used) - seen)
+        seen |= cited[kind]
+    return used, excluded, uncovered, split
 
 
 def check_e05(ledger, sources):
-    """E05 (DELIVERY): every current source block is referenced by a requirement or excluded."""
-    _used, _excluded, uncovered = coverage(ledger, sources)
+    """E05 (DELIVERY): every current block is cited by a requirement, a reference or an OPEN, or excluded."""
+    uncovered = coverage(ledger, sources)[2]
     found = []
     for block, source in uncovered:
         location = "{}:{}".format(source["path"], block["line"])
-        message = "{} not referenced or excluded: \"{}\"".format(block["id"], intake.preview(block["text"]))
+        message = "{} not cited (requirement, reference, OPEN) or excluded: \"{}\"".format(
+            block["id"], intake.preview(block["text"]))
         found.append(Finding("E05", location, message, entry=block["id"]))
     return found
 
 
 def check_e06(ledger, _sources):
-    """E06: every MUST requirement has at least one scenario placeholder."""
-    covered = {scenario.get("requirement") for scenario in ledger.of("scenario")}
-    return [location_finding("E06", req, "MUST requirement {} has no scenario".format(req["id"]))
-            for req in ledger.of("requirement") if req.get("priority") == "MUST" and req["id"] not in covered]
+    """E06: each requirement's scope is explicit: it has a scenario, unless it is a deferred SHOULD/COULD,
+    and a deferred requirement has none."""
+    counts = {}
+    for scenario in ledger.of("scenario"):
+        counts[scenario.get("requirement")] = counts.get(scenario.get("requirement"), 0) + 1
+    found = []
+    for req in ledger.of("requirement"):
+        deferred = req.get("deferred") and req.get("priority") in ("SHOULD", "COULD")
+        if deferred and counts.get(req["id"]):
+            found.append(location_finding("E06", req, "{} is deferred but has {} scenario(s)".format(
+                req["id"], counts[req["id"]])))
+        elif not deferred and not counts.get(req["id"]):
+            found.append(location_finding("E06", req, "{} requirement {} has no scenario and is not deferred".format(
+                req.get("priority"), req["id"])))
+    return found
 
 
 def closing_decisions(ledger):
-    """Map OPEN ID -> the decision that closes it (decisions must name a channel)."""
+    """Map OPEN or conflict ID -> the decision that closes it."""
     return {d["closes"]: d for d in ledger.of("decision") if d.get("closes") and d.get("channel")}
 
 
 def check_e15(ledger, _sources):
-    """E15: an OPEN marked closed has a decision record that closes it."""
+    """E15: an OPEN or conflict marked closed has a decision record that closes it."""
     closers = closing_decisions(ledger)
     return [location_finding("E15", item, "{} is marked closed without a decision".format(item["id"]))
-            for item in ledger.of("open") if item.get("status") == "closed" and item["id"] not in closers]
+            for kind in ("open", "conflict") for item in ledger.of(kind)
+            if item.get("status") == "closed" and item["id"] not in closers]
+
+
+PUNCT = str.maketrans({"。": ".", "、": ",", "“": '"', "”": '"', "‘": "'", "’": "'", "《": "<", "》": ">"})
+
+
+def _plain(text):
+    """Text for the rewrite comparison: NFKC (full-width forms), CJK punctuation unified, whitespace ignored."""
+    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text).translate(PUNCT))
+
+
+def rewritten(ledger, sources):
+    """Requirements whose statement is not a substring of the text of the blocks they cite (F11)."""
+    index = intake.block_index(sources)
+    found = []
+    for req in ledger.of("requirement"):
+        texts = [index[b][0]["text"] for b in req.get("blocks", []) if b in index]
+        if texts and _plain(req.get("statement", "")) not in _plain(" ".join(texts)):
+            found.append((req, texts))
+    return found
 
 
 CHECKS = {"E01": check_e01, "E02": check_e02, "E03": check_e03, "E04": check_e04,
@@ -157,7 +208,7 @@ def run(ledger, sources, codes):
 
 
 def observations(ctx):
-    """Non-blocking report: priority counts, uncovered SHOULD/COULD, exclusions, blocked tasks."""
+    """Non-blocking report: priority counts, exclusions, blocked and waiting tasks, changed blocks, rewrites."""
     from ordexa import coord
 
     ledger, found = ctx.ledger, []
@@ -166,8 +217,9 @@ def observations(ctx):
         counts[req.get("priority")] = counts.get(req.get("priority"), 0) + 1
     summary = ", ".join("{} {}".format(k, v) for k, v in counts.items())
     found.append(Finding("O01", "ledger", "requirements by priority: " + summary, "observe"))
-    for req in coord.uncovered_optional(ledger):
-        found.append(Finding("O02", req["_loc"], "{} {} has no scenario".format(req["priority"], req["id"]), "observe"))
+    for req, _texts in rewritten(ledger, ctx.sources):
+        message = "{} statement is rewritten (not the cited source text verbatim)".format(req["id"])
+        found.append(Finding("O08", req["_loc"], message, "observe"))
     for item in ledger.of("exclusion"):
         target = item.get("heading") or item.get("block")
         found.append(Finding("O03", item["_loc"], "{} excludes {}: {}".format(item["id"], target, item["reason"]),
