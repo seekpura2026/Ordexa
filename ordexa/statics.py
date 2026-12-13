@@ -3,6 +3,7 @@ body holds an assertion. Test identity and result-changing hooks come from the p
 Nothing here imports or runs project code.
 """
 import ast
+import subprocess
 from pathlib import Path
 
 TEST_SIDE_PREFIXES = ("tests", "test", "conftest")
@@ -134,6 +135,22 @@ def static_tests(root, rel):
                 found[prefix + child.name] = (prefix + child.name, tags, scs,
                                               checks(child, names, asserting) if own else None)
     return list(found.values())
+
+
+def edited(root, commit, nodeid):
+    """For a test that cannot be collected now: whether its own definition differs from the one at ``commit``
+    (ast.dump without positions; a sibling or an import change alone is no edit, RED 6)."""
+    rel, _sep, qual = nodeid.partition("::")
+    found = []
+    for args in (["show", "{}:{}".format(commit, rel)], ["show", "HEAD:" + rel]):
+        done = subprocess.run(["git"] + args, cwd=str(root), capture_output=True, text=True)
+        try:
+            tree = ast.parse(done.stdout if done.returncode == 0 else "")
+        except SyntaxError:
+            tree = ast.parse("")
+        nodes = [n for c in tree.body for n in ([c] + (c.body if isinstance(c, ast.ClassDef) else []))]
+        found.append([ast.dump(n) for n in nodes if getattr(n, "name", None) == qual.split("::")[-1]][-1:])
+    return found[0] != found[1]
 
 
 def find(root, nodeid):

@@ -11,8 +11,8 @@ DEFAULT_CLASSES = {
     "config": ["**/conftest.py", "**/pytest.ini", "**/.pytest.ini", "**/pyproject.toml", "**/setup.cfg",
                "**/tox.ini", "**/requirements*.txt", "**/*.lock", "**/Pipfile.lock", "**/poetry.lock",
                "**/.gitignore", "**/.gitattributes"],
-    "test": ["tests/**/test_*.py", "**/*_test.py"],
-    "test-support": ["tests/**", "fixtures/**", "testdata/**", "test_data/**"],
+    "test": ["**/tests/**/test_*.py", "**/test_*.py", "**/*_test.py"],
+    "test-support": ["**/tests/**", "fixtures/**", "testdata/**", "test_data/**"],
 }
 TEST_SIDE = ("test", "test-support", "config")
 _CACHE = {}

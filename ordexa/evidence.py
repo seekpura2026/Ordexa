@@ -1,10 +1,9 @@
 """Evidence in git (D-09): run records as blobs under ``refs/ordexa/runs/<task>/<seq>``.
 
 Nothing is written to the working tree. Records are JSON objects written by the tool only;
-task status is derived from them. Also: clean checkouts written from a commit's raw blobs, and git blob hashes
-computed in Python to check the checkout against the tree.
+task status is derived from them. Also: clean checkouts written from a commit's raw blobs; a path that cannot be
+written as in the tree (a symlink leaving the checkout, a case collision, a submodule) is reported.
 """
-import hashlib
 import json
 import os
 import subprocess
@@ -156,11 +155,6 @@ def write_canary(root, record):
     paths.write_text(root, CANARY, json.dumps(record, ensure_ascii=False) + "\n")
 
 
-def blob_hash(data):
-    """git's blob ID of some bytes."""
-    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
-
-
 def entries(root, commit):
     """(mode, type, object, path) of every entry in a commit's tree."""
     out = git(root, ["ls-tree", "-r", "-z", commit]).decode("utf-8", "replace")
@@ -182,8 +176,8 @@ def extract(root, commit, target):
         size = int(data[at:header_end].split()[2])
         content, at = data[header_end + 1:header_end + 1 + size], header_end + 2 + size
         full = os.path.join(base, *path.split("/"))
-        if not os.path.realpath(full).startswith(base + os.sep):
-            problems.append((path, "a path through a symlink"))
+        if not os.path.realpath(full).startswith(base + os.sep) or os.path.lexists(full):
+            problems.append((path, "a path through a symlink, or one that collides with another path here (case)"))
             continue
         os.makedirs(os.path.dirname(full), exist_ok=True)
         if mode == "120000":
@@ -197,27 +191,6 @@ def extract(root, commit, target):
             handle.write(content)
         if mode == "100755":
             os.chmod(full, 0o755)
-    return problems
-
-
-def tree_mismatches(root, commit, target, skip=()):
-    """Paths where the checkout differs from the commit's blobs (missing, extra or changed), e.g. file names that
-    differ only in case on a case-insensitive file system."""
-    expected = {path: obj for _mode, kind, obj, path in entries(root, commit) if kind == "blob" and path not in skip}
-    found = set()
-    for folder, _dirs, files in os.walk(str(target)):
-        for name in files:
-            found.add(os.path.relpath(os.path.join(folder, name), str(target)).replace(os.sep, "/"))
-    problems = sorted(found - set(expected)) + sorted(set(expected) - found)
-    for path in sorted(found & set(expected)):
-        full = os.path.join(str(target), *path.split("/"))
-        if os.path.islink(full):
-            data = os.readlink(full).encode("utf-8")
-        else:
-            with open(full, "rb") as handle:
-                data = handle.read()
-        if blob_hash(data) != expected[path]:
-            problems.append(path)
     return problems
 
 

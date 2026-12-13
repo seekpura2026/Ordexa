@@ -170,9 +170,20 @@ def import_roots(report, root):
     return found
 
 
+BASES = []
+
+
+def _rel(text):
+    """Text with the checkout folder taken out, so paths read as repository paths (S03, E09, E11)."""
+    for base in BASES:
+        text = text.replace(base + os.sep, "")
+    return text
+
+
 def project_frames(run_root, classifier):
     """A function: absolute frame path -> file class, or None for frames outside the checkout."""
     base = os.path.realpath(str(run_root))
+    BASES[:] = [base, str(run_root)]
 
     def frame_class(path):
         if not os.path.isabs(path):
@@ -316,13 +327,14 @@ def summarize(by_token, rounds, scope, frame_class=None):
     for token, item in sorted(by_token.items()):
         if item["error"]:
             results[token] = {"outcome": "error", "class": item["error"]["class"], "runs": 0, "passed": 0,
-                              "message": item["error"]["exc"].get("message", "")[:200]}
+                              "message": _rel(item["error"]["exc"].get("message", ""))[:200]}
             continue
         runs = [r for r in rounds[token] if r]
         passed = sum(1 for r in runs if r.get("outcome") == "passed" and not r.get("xfail"))
-        failed = next((r for r in runs if r.get("outcome") == "failed"), None)
+        exc = (next((r for r in runs if r.get("outcome") == "failed"), None) or {}).get("exc")
+        at = [p for p in (exc or {}).get("paths", []) if frame_class and frame_class(p)]
         results[token] = {"outcome": "passed" if runs and passed == len(runs) else "failed",
-                          "class": classify(failed.get("exc"), scope, frame_class) if failed else None,
-                          "runs": len(runs), "passed": passed,
-                          "message": ((failed or {}).get("exc") or {}).get("message", "")[:200]}
+                          "class": classify(exc, scope, frame_class) if exc else None, "runs": len(runs),
+                          "passed": passed, "type": (exc or {}).get("type"), "at": _rel(at[-1]) if at else None,
+                          "message": _rel((exc or {}).get("message", ""))[:200]}
     return results
