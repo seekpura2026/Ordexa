@@ -218,6 +218,55 @@ class P1f4Tests(StateCase):
         self.assertIn("Begin T-0003", text)
         self.assertEqual(self.follow(text), "ok")
 
+    # C. Smaller fixes
+
+    def test_P2_top_level_del_is_a_change_not_a_crash(self):
+        for mode, extra in (("del", "_tmp = 1\ndel _tmp\n"), ("nodel", "")):
+            base = "from calc.add import add\n\n" + extra + "\n\ndef test_adds__SC_0001():\n    assert add(2, 3) == 5\n"
+            more = base + "\n\ndef test_adds_zero():\n    assert add(0, 0) == 0\n"
+            out = self.rework({"tests/test_add.py": base}, {"tests/test_add.py": more})
+            self.assertNotIn("Traceback", " ".join(out), mode)
+            self.assertEqual(out, [], mode)
+        self.assertTrue(self.rework({"tests/test_add.py": ADD_TEST}, {"tests/test_add.py": ADD_TEST + "del add\n"}))
+
+    def test_P3_separators_and_sentence_periods_are_no_cut(self):
+        self.use("TODO")
+        rows = ["A room holds at most 10.", "R9: 10 people can book one room.", "A booking lasts 1.5 hours.",
+                "C9：3 天内退款。"]
+        self.write("PRD.md", (self.root / "PRD.md").read_text("utf-8") + "".join("- MUST " + r + "\n" for r in rows))
+        self.ordexa("intake", "add", "PRD.md", "--kind", "prd", expect=0)
+        block = {r: next(b["id"] for b in self.blocks() if r in b["text"]) for r in rows}
+        said = ["A room holds at most 10.", "10 people can book one room.", "A booking lasts 1.5 hours.", "3 天内退款。"]
+        self.add([{"kind": "requirement", "priority": "MUST", "blocks": [block[r]], "statement": t}
+                  for r, t in zip(rows, said)])
+        out = self.ordexa("verify")[1]
+        for n in (3, 4, 5, 6):
+            self.assertNotIn("R-000{} statement: rewritten".format(n), out)
+
+    def test_P4_main_block_is_no_change(self):
+        main = "import unittest\n" + ADD_TEST + "\n\nif __name__ == \"__main__\":\n    unittest.main()\n"
+        self.assertEqual(self.rework({"tests/test_add.py": ADD_TEST}, {"tests/test_add.py": main}), [])
+
+    def test_P5_partly_answered_assumption_stays_in_the_list(self):
+        self.use("TODO")
+        self.add([{"kind": "open", "on": ["R-0001"], "text": "负数？"},
+                  {"kind": "open", "on": ["R-0001"], "text": "小数？"},
+                  {"kind": "assumption", "covers": ["Q-0001", "Q-0002"], "text": "照常相加"}])
+        self.rescope()
+        self.add([{"kind": "decision", "closes": "Q-0001", "channel": "chat", "text": "负数照常", "quote": "照常"}])
+        self.rescope()
+        page = (self.root / "plan/SCOPE.md").read_text("utf-8")
+        self.assertIn("A-0001", page.split("## 假设（确认本页即确认这些假设）")[1].split("## ")[0])
+        q2 = next(x for x in page.splitlines() if x.startswith("- Q-0002"))
+        self.assertNotIn("已由", page.split(q2)[1].split("\n- ")[0])
+
+    def test_H3_04_add_from_a_missing_file(self):
+        self.use("TODO")
+        code, out = self.ordexa("add", "--from", "nosuch.jsonl")
+        self.assertEqual(code, 1)
+        self.assertNotIn("Traceback", out)
+        self.assertIn("I03 nosuch.jsonl - no such batch file", out)
+
 
 if __name__ == "__main__":
     unittest.main()
