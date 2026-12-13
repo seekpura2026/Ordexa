@@ -28,6 +28,15 @@ E23 regression at close.
 O01 requirement counts by priority; O03 every exclusion with its reason; O04 BLOCKED tasks and
 why; O05 requirements citing changed blocks; O06 tasks WAITING on a blocked dependency; O08
 rewritten statements. The last lines summarise "N blocked, M waiting on blocked".
+O09 (in `verify`, `next` and the review package): mandatory observations of a BUILDING task, each
+with a key for `review task --dispose <key>=<disposition>`:
+`hook:<hook>@<file>` (a hook implementation from a project file), `autouse:<fixture>@<conftest>`,
+`patched:<module>:<name>@<file>` (a pytest function replaced from a project file),
+`replaced:<module>:<name>@<file>` (a write-scope function replaced from a test-side file),
+`missing-test-function:<token>` and `two-tokens:<test>`. Hooks are found at run time and
+compared with the last passing close; hooks that cannot change results (`pytest_addoption`,
+`pytest_configure`, `pytest_report_header`, `pytest_terminal_summary`, `pytest_unconfigure`) are
+only recorded. Quote keys with spaces in the shell.
 Reviewers go through observations; they never stop a command.
 
 ## Other codes

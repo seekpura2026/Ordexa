@@ -32,8 +32,11 @@ with Python's `ast` module, so its tokens are still found; see `ordexa help fail
 
 ## Test identity
 
-A test's identity is its own AST without its name and docstring, keyed by token. Renaming a test
-or rewording its docstring is not a change; editing its body is. RED records the identities; the
+A test's identity is taken from the test pytest actually collected: its code object (without name
+and docstring), defaults, parameters (also class-level) and markers; a parametrized test is one
+test. Each scenario test file also gets a digest of its code outside those tests (helpers,
+constants), so changing a helper is a test change too. Renaming a test or rewording its docstring
+is not a change. Runs record the identities; the
 next RED compares against them (`ordexa help rework`), and every passing close records those of all
 DONE tasks so a later task cannot change them unnoticed.
 

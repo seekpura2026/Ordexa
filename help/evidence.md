@@ -14,7 +14,8 @@ not verified. DELIVERY needs L1 for DONE.
 
 Every `begin`, `run`, `submit` and `close` writes a JSON record as a git blob at
 `refs/ordexa/runs/<task>/<seq>`: phase, argv, commit, tree, inventory, results per token, failure
-classes, level, runner version; RED also records each test's AST hash and file blob. Failed runs
+classes, level, runner version, each collected test's identity, the result-changing hooks found
+at run time and the environment fingerprint. Failed runs
 are recorded too. Nothing is written to the working tree. `ordexa init` adds fetch and push refspecs
 for `refs/ordexa/*` to every remote, so `git push` and `git fetch` carry the evidence.
 
@@ -22,8 +23,9 @@ for `refs/ordexa/*` to every remote, so `git push` and `git fetch` carry the evi
 
 Progress is the last passing run whose commit is on HEAD's history. Runs on commits that are not
 ancestors of HEAD (after amend, rebase, or a run on a side branch) are ignored and are a review
-trigger; `--against` commits are exempt. Each run records an environment fingerprint (interpreter
-path and version, pytest version; loaded plugins are recorded, not compared); the canary is kept
+trigger, remembered from the first time any command sees them (merging the old commit back does not
+clear it); `--against` commits are exempt. Each run records an environment fingerprint (resolved
+interpreter path and version, pytest version; loaded plugins are recorded, not compared); the canary is kept
 per fingerprint, and submit refuses when the fingerprint differs from the run it compares against.
 
 ## L1 (`submit`)
@@ -35,7 +37,8 @@ per fingerprint, and submit refuses when the fingerprint differs from the run it
 3. The task's tests are rerun there (same interpreter, plugin and repeats) and compared per token
    with the GREEN/REFACTOR run; any difference is E11, and so is a write-scope module imported from
    outside the checkout (for example through an editable install or an absolute pythonpath).
-   Counterexample runs and close reruns use clean checkouts the same way.
+   Every run (red, green, refactor, counterexample, close) uses such a clean checkout of its commit,
+   so git-ignored or uncommitted files never take part.
 4. The folder is removed.
 
 L1 cannot catch a builder who rewrites `refs/ordexa/runs` or the tool itself; that needs L2 (P2).
@@ -43,10 +46,10 @@ L1 cannot catch a builder who rewrites `refs/ordexa/runs` or the tool itself; th
 ## Temp folder and isolation
 
 Every temp file goes to config `tmp` (`ordexa init --tmp <dir>`; relative to the project root;
-default the system temp folder): the canary, run reports, and L1 extracts. `ordexa doctor` prints
+default the system temp folder): the canary, run reports, and the checkouts. `ordexa doctor` prints
 it. The canary result is kept in `.ordexa/local/` (git-ignored, per machine).
 
-Every pytest run (in place, L1, canary) passes `--rootdir` and `--confcutdir` set to the run root
+Every pytest run (checkouts, canary) passes `--rootdir` and `--confcutdir` set to the run root
 and `-c` with the run root's own config file (pytest.ini, .pytest.ini, pyproject.toml with
 `[tool.pytest.ini_options]`, tox.ini with `[pytest]`, setup.cfg with `[tool:pytest]`) or an empty
 one in the temp folder. Config files, conftests and plugins above the run root take no part. The

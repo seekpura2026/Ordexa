@@ -32,15 +32,16 @@ still recorded as a test change.
 ## Review triggers and the package
 
 A task needs a counting approval before close when it has any of: high risk, a test change, a
-counterexample, a mandatory observation (result-changing hook, test function not found, one test
-with two tokens), a downgrade of env/layer/repeat after begin, a flaky L1 or close (复跑先败后过), a
-cross-task fix, a non-self rejection, or runs off HEAD's history (amend, rebase, a run on a side
-branch).
+counterexample, a mandatory observation (a result-changing hook new since the last close, test function not
+found, one test with two tokens), a downgrade of env/layer/repeat after begin, a flaky L1 or close (复跑先败后过), a
+cross-task fix, a non-self rejection, runs off HEAD's history (amend, rebase, a run on a side
+branch), or a DONE task's test or the shared test side (test-support, config, other tasks' test
+files) changed since the last close. `next`, the package and `close` list the same triggers.
 
 At that step `ordexa next` writes `.ordexa/local/review/<T>.md` (git-ignored): the L1 commit and its
 diff against begin, the triggers, test changes before and after, counterexample diffs, the
-`--unproven` list, scenario details changed after begin, the last rejection's words and the flaky
-records. Record the reviewer's words:
+`--unproven` list, scenario details changed after begin, the open rejection and the flaky
+records, and the DONE tests and shared test side since the last close. Record the reviewer's words:
 
 ```
 ordexa review task T-0001 --verdict approve|reject --channel chat --by fresh-session \

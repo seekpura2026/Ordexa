@@ -5,7 +5,7 @@ never from pytest's text output.
 
 | class | when | RED |
 |---|---|---|
-| ASSERTION | `AssertionError` or pytest's `Failed` (`assert`, `pytest.raises`/`warns` not raised, `pytest.fail`, unittest `self.assert*`, assertion helpers and libraries), when the innermost frame from a project file is not in a src file (stdlib and site-packages frames are skipped) | accepted |
+| ASSERTION | `AssertionError` or pytest's `Failed` (`assert`, `pytest.raises`/`warns` not raised, `pytest.fail`, unittest `self.assert*`, assertion helpers and libraries), when the innermost frame from a project file is not in a src file (stdlib and site-packages frames are skipped); also an exception of the wrong type escaping `pytest.raises`/`warns` or `assertRaises` | accepted |
 | NOT_IMPLEMENTED | `NotImplementedError`; or an `ImportError`, `ModuleNotFoundError` or module `AttributeError` whose missing module maps into the task's `write_scope` (also at collection time) | accepted |
 | MISSING_DEPENDENCY | import error for a module outside the write scope (an uninstalled package) | rejected (E09) |
 | ERROR | anything else: `TypeError`, fixture errors, syntax errors, and an AssertionError raised in src | rejected (E09) |
@@ -13,8 +13,9 @@ never from pytest's text output.
 A changed accepted test accepts only ASSERTION (importing a new name proves nothing). A required
 test that passes in RED is E09 unless a counterexample beats it or it is a changed test declared
 `--unproven` (`ordexa help rework`). Each scenario test's own body also needs an assertion: `assert`,
-`pytest.raises`/`pytest.warns`, `self.fail`, or a call named `assert*` (`self.assertEqual`,
-`assert_that`, a helper `assert_sum`); otherwise one import error would make an empty test "fail".
+`pytest.raises`/`pytest.warns`, `self.fail`, a call named `assert*` (`self.assertEqual`,
+`assert_that`), a call to a helper defined in the test file or under `tests/` (`check_sum(...)`), or a
+fluent chain (`expect(x).to_be(5)`); otherwise one import error would make an empty test "fail".
 A test function the tool cannot find statically (inherited, generated) is not blocked: it becomes
 a mandatory observation for the reviewer. Test strength beyond that remains a reviewer's job.
 
@@ -24,7 +25,8 @@ A missing module `calc.add` maps to `calc/add.py`, `calc/add/__init__.py`, `src/
 ## When GREEN fails
 
 S03 lists the tests that did not pass and how many of their repeats passed. Fix the code inside
-the write scope, commit, and run green again. Changing tests now is E10: tests change only in RED.
+the write scope, commit, and run green again; if the code needs a new module outside the write
+scope, widen the scope (`ordexa help scope`). Changing tests now is E10: tests change only in RED.
 
 ## Runner problems
 

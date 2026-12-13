@@ -49,11 +49,10 @@ Matched in this order; `begin` records them and the task is checked with what it
 | test | `tests/**/test_*.py`, `**/*_test.py` | RED |
 | test-support | other files under `tests/` | RED |
 | src | any task's write scope | GREEN / REFACTOR, own write scope only |
-| docs | `**/*.md`, `docs/**`, `LICENSE*` | any time (does not count) |
 | src | everything else | GREEN / REFACTOR, inside `write_scope` only |
 
-Files that do not count: tool files (`.ordexa/`, `plan/SCOPE.md`, `plan/tasks/`), registered sources
-and docs. The commit protocol ignores them; `run` allows them uncommitted; `begin`, `submit` and
+Files that do not count: tool files (`.ordexa/`, `plan/SCOPE.md`, `plan/tasks/`), and registered sources
+(everything else counts, docs included). The commit protocol ignores them; `run` allows them uncommitted; `begin`, `submit` and
 `close` need everything committed.
 
 ## Interpreter
