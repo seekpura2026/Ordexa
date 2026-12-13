@@ -221,6 +221,9 @@ def cmd_add(args, ctx):
             print(summarize(entry))
         return 0
     rel = paths.display(ctx.root, Path(os.getcwd()) / args.source)
+    if not paths.contained(ctx.root, rel).is_file():
+        raise OrdexaError("I03", rel, "no such batch file; write it first (one JSON object per line), then run "
+                          "ordexa add --from {} again".format(rel))
     text = paths.read_text(ctx.root, rel)
     done = build.done_tasks(ctx)
     merged, created, updated, errors, failed = apply_batch(ctx.ledger, ctx.config, rel, text, done,
