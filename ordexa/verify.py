@@ -187,9 +187,22 @@ SENTENCE = re.compile(r"(?<=[。！？；!?;])")
 END = ".!?;。！？；"
 
 
+JOIN = set(",;:!?、。|\"'“”‘’()[]{}「」『』《》〈〉【】")
+DASH = str.maketrans("‐‑‒–—―−", "-------")
+NUM = set("0123456789.%+-<>=/*×÷")
+
+
 def _bare(text):
-    """Letters and digits only: punctuation, table pipes and spaces never make a statement 改写 (M2)."""
-    return "".join(ch for ch in _plain(text) if unicodedata.category(ch)[0] in "LN")
+    """The text without whitespace, table pipes, joining punctuation, quotes and brackets; dashes unified. Decimal
+    points, signs, comparison, percent and arithmetic signs and slashes stay (M2, N01)."""
+    return "".join(c for c in unicodedata.normalize("NFKC", text).translate(DASH) if c not in JOIN and not c.isspace())
+
+
+def _rewritten(statement, source):
+    """True when the statement is not in the source, or every place it is starts or ends inside a number (N01)."""
+    spots = [i for i in range(len(source)) if source.startswith(statement, i)]
+    return all(i and source[i - 1] in NUM and statement[:1] in NUM or i + len(statement) < len(source) and
+               source[i + len(statement)] in NUM and statement[-1:] in NUM for i in spots)
 
 
 def _units(block):
@@ -211,8 +224,9 @@ def marks(ledger, sources):
     for req in ledger.of("requirement"):
         cited = [index[b] for b in req.get("blocks", []) if b in index]
         label = LABEL.match(req.get("statement", ""))
-        statement = _plain(req.get("statement", "")[label.end():] if label and label.group(0).strip(" ：:") else
-                           req.get("statement", "")).rstrip(END)
+        raw = req.get("statement", "")[label.end():] if label and label.group(0).strip(" ：:") else \
+            req.get("statement", "")
+        statement = _plain(raw).rstrip(END)
         if not cited:
             found.append((req, "unsourced", "-"))
         units = [(_plain(u), u, block) for block, _source, _status in cited for u in _units(block)]
@@ -221,7 +235,7 @@ def marks(ledger, sources):
             edges.update({at + len(plain.rstrip(END)), at + len(plain)})
             at += len(plain)
         hits = [i for i in range(len(joined)) if joined.startswith(statement, i)]
-        if cited and _bare(statement) not in _bare(" ".join(b[0]["text"] for b in cited)):
+        if cited and _rewritten(_bare(raw.strip().rstrip(END)), _bare(" ".join(b[0]["text"] for b in cited))):
             found.append((req, "rewritten", " ".join(b[0]["text"] for b in cited)))
         elif hits and not any(i in edges and i + len(statement) in edges for i in hits):
             spans, pos = [], 0
