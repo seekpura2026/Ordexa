@@ -82,10 +82,10 @@ def changed_files(root, old, new, check=True):
 
 
 def is_ancestor(root, commit, head):
-    """True when ``commit`` is on ``head``'s history."""
+    """True when ``commit`` is on ``head``'s history (replace refs and grafts are ignored)."""
     try:
-        done = subprocess.run(["git", "merge-base", "--is-ancestor", commit, head], cwd=str(root),
-                              capture_output=True, timeout=60)
+        done = subprocess.run(["git", "--no-replace-objects", "merge-base", "--is-ancestor", commit, head],
+                              cwd=str(root), capture_output=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
         return False
     return done.returncode == 0
@@ -96,12 +96,21 @@ def branch(root):
     return text(root, ["symbolic-ref", "--quiet", "--short", "HEAD"])
 
 
-def commits_touching(root, old, new, paths):
-    """Commits in old..new that change any of the paths, oldest first."""
-    if not paths:
-        return []
-    out = text(root, ["log", "--reverse", "--format=%H", "{}..{}".format(old, new), "--"] + list(paths)) or ""
-    return out.split()
+def pinned(root, task):
+    """Counterexample commits pinned for a task under refs/ordexa/against/<task>/."""
+    out = text(root, ["for-each-ref", "--format=%(objectname)", "refs/ordexa/against/{}/".format(task)]) or ""
+    return set(out.split())
+
+
+def blobs(root, commit):
+    """path -> blob ID of every file in a commit."""
+    out = git(root, ["ls-tree", "-r", "-z", commit]).decode("utf-8", "replace")
+    found = {}
+    for item in out.split("\0"):
+        if item:
+            meta, path = item.split("\t", 1)
+            found[path] = meta.split()[2]
+    return found
 
 
 def counted_tree(root, commit, counts):

@@ -7,13 +7,17 @@ TODO -> ACTIVE -> RED_OK -> GREEN_OK -> [REFACTOR_OK] -> L1_OK -> DONE (DONE@L1,
 GREEN attempt a task can run red or green again at any time (rework, §5.5.2).
 """
 import os
+import shlex
 import shutil
 import tempfile
 
 from ordexa import coord, evidence, plan, runner, statics, verify
 from ordexa.classes import DEFAULT_CLASSES, TEST_SIDE, in_scope
 from ordexa.errors import Finding, OrdexaError
-from ordexa.history import IN_PROGRESS, all_histories, approval, triggers
+from ordexa.history import IN_PROGRESS, all_histories, approval, last_close, triggers
+
+RECORD_ONLY = ("pytest_addoption", "pytest_configure", "pytest_report_header", "pytest_terminal_summary",
+               "pytest_unconfigure")
 
 LEVEL = {"L0": "L0（自验证）", "L1": "L1（自验证）"}
 ALLOWED = {"red": IN_PROGRESS, "green": ("RED_OK", "GREEN_OK", "REFACTOR_OK", "L1_OK"),
@@ -29,14 +33,16 @@ def _fail(findings, hint=None):
     raise OrdexaError(findings[0].code, findings[0].location, findings[0].message, findings=findings, hint=hint)
 
 
-def expected(ctx, task):
-    """Scenario token -> effective repeat: max(given, 3 for a high-risk requirement else 1) (D-05)."""
-    found = {}
+def expected(ctx, task, hist=None):
+    """Scenario token -> effective repeat: max(given, 3 for a high-risk requirement else 1); a token that failed in
+    an L1 or close run of the task runs 3x that, at least 3 (D-05, T51)."""
+    found, failed = {}, hist.failed_tokens() if hist else set()
     for sid in task.get("scenarios", []):
         scenario = ctx.ledger.get("scenario", sid)
         if scenario:
             requirement = ctx.ledger.get("requirement", scenario.get("requirement")) or {}
-            found[scenario["token"]] = max(scenario.get("repeat") or 1, 3 if requirement.get("risk") == "high" else 1)
+            repeat = max(scenario.get("repeat") or 1, 3 if requirement.get("risk") == "high" else 1)
+            found[scenario["token"]] = max(3, 3 * repeat) if scenario["token"] in failed else repeat
     return found
 
 
@@ -131,7 +137,7 @@ def begin(ctx, ident):
 
 def restore(base, files):
     """Set files (added ones included) back to how they were at ``base``."""
-    return "git restore --source={} --staged --worktree -- {}".format(base, " ".join(files))
+    return "git restore --source={} --staged --worktree -- {}".format(base, " ".join(shlex.quote(f) for f in files))
 
 
 def _park_hint(base, files, first, last):
@@ -180,30 +186,6 @@ def interval_rules(ctx, task, hist, classifier, phase, head):
     _fail(findings, hint=hint)
 
 
-def run_tests(ctx, run, cwd, tokens, scopes, frame_class, repeats):
-    """Collect, check the inventory, execute. Returns (by_token, results, argvs, findings, unknown, meta)."""
-    items, _errors = runner.collect(run, cwd, scopes, frame_class)
-    known = {sc["token"] for sc in ctx.ledger.of("scenario")}
-    by_token, found, unknown = runner.inventory(items, tokens, known)
-    rounds, argvs, meta = runner.execute(run, cwd, by_token, repeats)
-    found += runner.outcome_findings(by_token, rounds)
-    return by_token, runner.summarize(by_token, rounds, scopes, frame_class), argvs, found, unknown, meta
-
-
-def foreign_imports(ctx, meta, checkout, scopes):
-    """Imported modules from the working tree (not the checkout) whose file lies in a write scope (C3)."""
-    base, out = os.path.realpath(str(ctx.root)), os.path.realpath(str(checkout))
-    found = []
-    for path in meta.get("modules", ()):
-        full = os.path.realpath(path)
-        if full.startswith(out + os.sep) or not full.startswith(base + os.sep):
-            continue
-        rel = os.path.relpath(full, base).replace(os.sep, "/")
-        if in_scope(rel, scopes):
-            found.append(rel)
-    return sorted(found)
-
-
 class Checkout:
     """A clean extract of a commit in the temp folder, optionally with the test side of another commit."""
 
@@ -232,111 +214,170 @@ class Checkout:
         shutil.rmtree(self.folder, ignore_errors=True)
 
 
-def _static_checks(ctx, by_token, tokens):
-    """E09 own-assert findings and the observations of a RED (test function not found, two tokens)."""
-    found, observations = [], {}
-    for token, item in sorted(by_token.items()):
-        info = statics.find(ctx.root, item["nodeid"])
-        if info is None:
-            observations["missing-test-function:" + token] = item["nodeid"]
-        elif not info[1]:
-            found.append(Finding("E09", item["nodeid"], "test body has no assert, pytest.raises/warns or "
-                                                       "self.assert*; it cannot fail on its own"))
-        if len(item["tokens"] & set(tokens)) > 1:
-            observations["two-tokens:" + item["nodeid"]] = ", ".join(sorted(item["tokens"]))
-    return found, observations
+def _inside(path, folder):
+    """True when ``path`` lies in ``folder``, compared with samefile on its ancestors (no string prefixes)."""
+    current = os.path.dirname(os.path.abspath(path))
+    while True:
+        try:
+            if os.path.samefile(current, folder):
+                return True
+        except OSError:
+            pass
+        parent = os.path.dirname(current)
+        if parent == current:
+            return False
+        current = parent
 
 
-def _identities(ctx, by_token):
-    """token -> {nodeid, ast}, and test file -> hash of its code outside the test functions."""
-    found, files = {}, {}
-    for token, item in by_token.items():
-        info = statics.find(ctx.root, item["nodeid"])
-        found[token] = {"nodeid": item["nodeid"], "ast": info[0] if info else None}
-        rel = item["nodeid"].partition("::")[0]
-        files[rel] = statics.outside(ctx.root, rel)
-    return found, files
+def hook_entries(classifier, entries):
+    """The plugin's findings that matter: hooks, conftest autouse fixtures, patched pytest functions, and
+    write-scope functions replaced from the test side. Returns (kept, flagged)."""
+    kept, flagged = [], []
+    for entry in sorted(entries):
+        kind, _sep, rest = entry.partition(":")
+        name, _at, rel = rest.rpartition("@")
+        if kind == "autouse" and not rel.endswith("conftest.py"):
+            continue
+        if kind == "replaced" and not (runner.module_in_scope(name.split(":")[0], classifier.scopes)
+                                       and classifier.of(rel) in TEST_SIDE):
+            continue
+        kept.append(entry)
+        if not (kind == "hook" and name in RECORD_ONLY):
+            flagged.append(entry)
+    return kept, flagged
+
+
+def exercise(ctx, run, commit, tokens, scopes, classifier, repeats, test_side_from=None):
+    """Run tests on a clean checkout of ``commit`` (D-05: the working tree is never evidence).
+
+    Returns a dict: by_token, results, argvs, findings (inventory, execution, tree, import origin), unknown,
+    env, collected identities of every scenario token, file digests, result-changing code (kept, flagged) and
+    the own-assert check of each selected test.
+    """
+    with Checkout(ctx, run, commit, test_side_from, classifier) as checkout:
+        frames = runner.project_frames(checkout.folder, classifier)
+        items, report = runner.collect(run, checkout.folder, scopes, frames)
+        known = {sc["token"] for sc in ctx.ledger.of("scenario")}
+        by_token, found, unknown = runner.inventory(items, tokens, known)
+        rounds, argvs, meta = runner.execute(run, checkout.folder, by_token, repeats)
+        found += runner.outcome_findings(by_token, rounds)
+        found += [Finding("E11", p, "checkout differs from the commit's tree") for p in checkout.mismatches]
+        modules = dict(report.get("modules") or {}, **meta["modules"])
+        foreign = sorted({name for name, path in modules.items() if path and runner.module_in_scope(
+            name, scopes) and not _inside(path, checkout.folder)})
+        found += [Finding("E11", name, "write-scope module {} was loaded from outside the checkout".format(name))
+                  for name in foreign]
+        own = {t: statics.find(checkout.folder, item["nodeid"]) for t, item in by_token.items()}
+        kept, flagged = hook_entries(classifier, set(report.get("hooks") or []) | meta["hooks"])
+        collected = {t: {"nodeid": item["nodeid"], "identity": item["identity"]}
+                     for item in items for t in item["tokens"]}
+    return {"by_token": by_token, "results": runner.summarize(by_token, rounds, scopes, frames), "argvs": argvs,
+            "findings": found, "unknown": unknown, "env": meta.get("env") or report.get("env"), "own": own,
+            "collected": collected, "files": report.get("files") or {}, "hooks": kept, "flagged": flagged,
+            "foreign": foreign, "mismatched": list(checkout.mismatches)}
+
+
+def new_hooks(hists, flagged):
+    """Flagged hooks that the last passing close did not record: mandatory observations (D-05, T47)."""
+    base = set((last_close(hists) or {}).get("hooks") or [])
+    return {entry: "result-changing code from a project file" for entry in flagged if entry not in base}
 
 
 def _beats(ctx, run, task, hist, classifier, against, required, prior, scopes):
     """token -> counterexamples that beat it: the new test fails with ASSERTION on the counterexample's src, and the
-    old version (test side of the last ok RED) passes there. Invalid counterexamples (imports from the working
-    tree) beat nothing."""
+    old version (test side of the last ok RED) passes there. A counterexample whose write-scope modules load
+    from outside its checkout beats nothing."""
     beaten, notes = {t: [] for t in required}, []
     last_red = hist.last("red", ok=True)
     for commit in against:
-        with Checkout(ctx, run, commit) as new:
-            frames = runner.project_frames(new.folder, classifier)
-            by, results, _a, _f, _u, meta = run_tests(ctx, run, new.folder, {t: 1 for t in required}, scopes,
-                                                      frames, {})
-            bad = foreign_imports(ctx, meta, new.folder, scopes)
-        if bad:
-            notes.append("counterexample {} invalid: imports {} from the working tree".format(commit[:12],
-                                                                                          ", ".join(bad)))
+        new = exercise(ctx, run, commit, {t: 1 for t in required}, scopes, classifier, {})
+        if new["foreign"]:
+            notes.append("counterexample {} invalid: {} loaded from outside its checkout".format(
+                commit[:12], ", ".join(new["foreign"])))
             continue
-        winners = [t for t in required if results.get(t, {}).get("outcome") == "failed"
-                   and results[t].get("class") == "ASSERTION"]
+        winners = [t for t in required if new["results"].get(t, {}).get("outcome") == "failed"
+                   and new["results"][t].get("class") == "ASSERTION"]
         olds = [t for t in winners if t in prior and last_red]
         passed_old = set()
         if olds:
-            with Checkout(ctx, run, commit, last_red["commit"], classifier) as old:
-                frames = runner.project_frames(old.folder, classifier)
-                _by, old_results, _a, _f, _u, meta = run_tests(ctx, run, old.folder, {t: 1 for t in olds}, scopes,
-                                                               frames, {})
-                if not foreign_imports(ctx, meta, old.folder, scopes):
-                    passed_old = {t for t in olds if old_results.get(t, {}).get("outcome") == "passed"}
+            old = exercise(ctx, run, commit, {t: 1 for t in olds}, scopes, classifier, {}, last_red["commit"])
+            if not old["foreign"]:
+                passed_old = {t for t in olds if old["results"].get(t, {}).get("outcome") == "passed"}
         for token in winners:
             if token not in prior or token in passed_old:
                 beaten[token].append(commit)
     return beaten, notes
 
 
-def _red_judgement(ctx, run, task, hist, classifier, by_token, results, against, unproven, scopes):
-    """§5.5.3 RED rules 4-7: the required set, counterexamples, --unproven, test changes and hooks."""
-    tokens = expected(ctx, task)
-    found, observations = _static_checks(ctx, by_token, tokens)
-    current, files = _identities(ctx, by_token)
+def prior_identities(hist):
+    """Identities at the last ok RED; tokens it could not collect (import errors) take the identity of the first
+    ok GREEN/REFACTOR after it, which cannot have changed the tests (E10)."""
     last_red = hist.last("red", ok=True)
-    prior = (last_red or {}).get("identities") or {}
-    changed = sorted(t for t in current if t in prior and current[t]["ast"] != prior[t]["ast"])
+    if not last_red:
+        return {}
+    prior = {t: v.get("identity") for t, v in (last_red.get("collected") or {}).items()}
+    prior.update({t: None for t in last_red.get("inventory") or {} if t not in prior})
+    later = [r for r in hist.on if r["phase"] in ("green", "refactor") and r.get("ok") and r["seq"] > last_red["seq"]]
+    for token in [t for t, v in prior.items() if v is None]:
+        prior[token] = next(((r.get("collected") or {}).get(token, {}).get("identity") for r in later), None)
+    return prior
+
+
+def prior_files(hist):
+    """Test-file digests at the last ok RED, filled in from the first ok GREEN/REFACTOR after it (as above)."""
+    last_red = hist.last("red", ok=True)
+    files = {}
+    for record in [r for r in hist.on if r["phase"] in ("green", "refactor") and r.get("ok")
+                   and last_red and r["seq"] > last_red["seq"]][:1] + ([last_red] if last_red else []):
+        files.update(record.get("files") or {})
+    return files
+
+
+def _red_judgement(ctx, run, task, hist, classifier, result, against, unproven, scopes):
+    """§5.5.3 RED rules 4-6: the required set, counterexamples, --unproven, test changes, static checks."""
+    tokens = expected(ctx, task)
+    by_token, results = result["by_token"], result["results"]
+    found, observations = [], {}
+    for token, item in sorted(by_token.items()):
+        if result["own"].get(token) is None:
+            observations["missing-test-function:" + token] = item["nodeid"]
+        elif not result["own"][token]:
+            found.append(Finding("E09", item["nodeid"], "test body has no assertion (assert, pytest.raises/warns, "
+                                                       "self.assert*, an assertion helper or chain)"))
+        if len(item["tokens"] & set(tokens)) > 1:
+            observations["two-tokens:" + item["nodeid"]] = ", ".join(sorted(item["tokens"]))
+    current = {t: (result["collected"].get(t) or {}).get("identity") for t in by_token}
+    prior = prior_identities(hist)
+    attempted = hist.green_attempted()
+    changed = sorted(t for t in current if t in prior and (current[t] is None or current[t] != prior[t]))
     required = sorted(t for t in current if t not in prior) + changed
-    pending = [t for t in required if not (results.get(t, {}).get("outcome") in ("failed", "error") and
-                                           results[t].get("class") in ACCEPTED["changed" if t in prior else "new"])]
-    pending = [t for t in pending if t not in unproven]
+    kind = {t: "changed" if t in prior and attempted else "new" for t in required}
+    pending = [t for t in required if t not in unproven and not (
+        results.get(t, {}).get("outcome") in ("failed", "error") and results[t].get("class") in ACCEPTED[kind[t]])]
     beaten, notes = _beats(ctx, run, task, hist, classifier, against, pending, prior, scopes) if against and \
         pending else ({}, [])
-    for token in pending:
-        if beaten.get(token):
-            continue
-        result, item = results.get(token, {}), by_token.get(token)
-        if item is None:
-            continue
+    for token in [t for t in pending if not beaten.get(t) and t in by_token]:
+        outcome = results.get(token, {})
         why = "passed on HEAD and no counterexample beat it (give one: run red --against <commit>)" \
-            if result.get("outcome") == "passed" else "failed with {} ({} accepted for a {} test)".format(
-                result.get("class"), " or ".join(ACCEPTED["changed" if token in prior else "new"]),
-                "changed" if token in prior else "new")
-        if token in prior:
+            if outcome.get("outcome") == "passed" else "failed with {} ({} accepted for a {} test)".format(
+                outcome.get("class"), " or ".join(ACCEPTED[kind[token]]), kind[token])
+        if kind[token] == "changed":
             why += "; if the change cannot be proven stronger: run red --unproven " + token
-        found.append(Finding("E09", item["nodeid"], why))
-    head = evidence.head(ctx.root)
-    test_change = []
-    if hist.green_attempted() and last_red:
+        found.append(Finding("E09", by_token[token]["nodeid"], why))
+    test_change, last_red = [], hist.last("red", ok=True)
+    if attempted and last_red:
         test_change += ["accepted test {} changed".format(t) for t in changed]
         test_change += ["accepted test {} removed".format(t) for t in prior if t not in current]
-        for rel, digest in files.items():
-            if rel in (last_red.get("files") or {}) and last_red["files"][rel] != digest:
+        before = prior_files(hist)
+        for rel, digest in result["files"].items():
+            if before.get(rel, digest) != digest:
                 test_change.append("code outside the tests changed in " + rel)
-        for path in classifier.counted(evidence.changed_files(ctx.root, last_red["commit"], head)):
+        for path in classifier.counted(evidence.changed_files(ctx.root, last_red["commit"], evidence.head(ctx.root))):
             if classifier.of(path) in ("test-support", "config"):
                 test_change.append("{} changed: {}".format(classifier.of(path), path))
-    for path in evidence.changed_files(ctx.root, hist.last()["commit"], head):
-        if classifier.of(path) == "config" and os.path.exists(os.path.join(str(ctx.root), path)):
-            for hook in statics.hooks(ctx.root, path):
-                observations["hook:{}:{}".format(path, hook)] = "result-changing hook or plugin"
-    return found, {"identities": current, "files": files, "required": required, "changed": changed,
-                   "against": list(against), "beaten": {t: c for t, c in beaten.items() if c},
-                   "unproven": sorted(unproven), "test_change": test_change, "observations": observations,
-                   "notes": notes}
+    return found, {"required": required, "changed": changed, "against": list(against),
+                   "beaten": {t: c for t, c in beaten.items() if c}, "unproven": sorted(unproven),
+                   "test_change": test_change, "observations": observations, "notes": notes}
 
 
 def _validate_against(ctx, task, classifier, against, head):
@@ -351,6 +392,19 @@ def _validate_against(ctx, task, classifier, against, head):
             refuse("I02", commit, "a counterexample may differ from HEAD only in write-scope src; it differs in "
                    + (", ".join(bad) or "nothing"), hint=["git diff --stat HEAD " + commit])
     return [evidence.text(ctx.root, ["rev-parse", c + "^{commit}"]) for c in against]
+
+
+def _record(ctx, phase, head, run, result, hists, classifier):
+    """The fields every run record carries."""
+    return {"phase": phase, "commit": head, "tree": evidence.tree_of(ctx.root, head), "argv": result["argvs"],
+            "results": result["results"], "inventory": {t: i["nodeid"] for t, i in result["by_token"].items()},
+            "unknown_tokens": result["unknown"], "collected": result["collected"], "files": result["files"],
+            "hooks": result["hooks"], "observations": new_hooks(hists, result["flagged"]),
+            "failure_class": {t: r["class"] for t, r in result["results"].items() if r["class"]},
+            "dropped_env": run.dropped, "env": run.fingerprint(), "foreign_modules": result["foreign"],
+            "mismatched": result["mismatched"],
+            "plugins": (result["env"] or {}).get("plugins"),
+            "counted_tree": evidence.counted_tree(ctx.root, head, classifier.counts)}
 
 
 def run(ctx, phase, against=(), unproven=()):
@@ -371,27 +425,23 @@ def run(ctx, phase, against=(), unproven=()):
     head = evidence.head(ctx.root)
     interval_rules(ctx, task, hist, classifier, phase, head)
     against = _validate_against(ctx, task, classifier, against, head)
-    tokens = expected(ctx, task)
-    prior = (hist.last("red", ok=True) or {}).get("identities") or {}
+    prior = prior_identities(hist)
     for token in unproven:
-        if token not in prior:
-            refuse("I02", token, "--unproven is only for changed accepted tests; {} is not one".format(token),
-                   hint=["ordexa run red"])
+        if token not in prior or not hist.green_attempted():
+            refuse("I02", token, "--unproven is only for an accepted test changed after the first GREEN attempt; "
+                   "before that a changed test counts as new", hint=["ordexa run red"])
+    hist.remember_off()
     run_ = runner.Runner(ctx.root, ctx.config)
     ensure_canary(ctx, run_)
     scopes = [p for t in ctx.ledger.of("task") for p in t.get("write_scope", [])]
-    frames = runner.project_frames(ctx.root, classifier)
-    by_token, results, argvs, found, unknown, meta = run_tests(
-        ctx, run_, ctx.root, tokens, task["write_scope"], frames, {} if phase == "red" else tokens)
-    record = {"phase": phase, "commit": head, "tree": evidence.tree_of(ctx.root, head), "argv": argvs,
-              "level": "L0", "results": results, "inventory": {t: i["nodeid"] for t, i in by_token.items()},
-              "unknown_tokens": unknown, "failure_class": {t: r["class"] for t, r in results.items() if r["class"]},
-              "dropped_env": run_.dropped, "env": run_.fingerprint(),
-              "plugins": (meta.get("env") or {}).get("plugins")}
+    tokens = expected(ctx, task, hist)
+    result = exercise(ctx, run_, head, tokens, scopes, classifier, {} if phase == "red" else tokens)
+    found = result["findings"]
+    record = dict(_record(ctx, phase, head, run_, result, hists, classifier), level="L0")
     if phase == "red":
-        more, extra = _red_judgement(ctx, run_, task, hist, classifier, by_token, results, against,
-                                     set(unproven), scopes)
+        more, extra = _red_judgement(ctx, run_, task, hist, classifier, result, against, set(unproven), scopes)
         found += more
+        record["observations"].update(extra.pop("observations"))
         record.update(extra)
         for commit in against:
             evidence.pin(ctx.root, task["id"], commit)
@@ -399,10 +449,12 @@ def run(ctx, phase, against=(), unproven=()):
         base = hist.last("red", ok=True)["commit"]
         record["src_changed"] = any(classifier.of(p) == "src" for p in classifier.counted(
             evidence.changed_files(ctx.root, base, head)))
-        for token, result in sorted(results.items()):
-            if result["outcome"] != "passed":
-                found.append(Finding("S03", by_token[token]["nodeid"], "{}/{} runs passed: {}".format(
-                    result["passed"], result["runs"], result["message"])))
+        for token, outcome in sorted(result["results"].items()):
+            if outcome["outcome"] != "passed":
+                extra = "; it needs a module outside the write scope: widen the write scope (add, then plan)" \
+                    if outcome["class"] == "MISSING_DEPENDENCY" else ""
+                found.append(Finding("S03", result["by_token"][token]["nodeid"], "{}/{} runs passed: {}{}".format(
+                    outcome["passed"], outcome["runs"], outcome["message"], extra)))
     record.update({"ok": not found, "findings": sorted({f.code for f in found})})
     evidence.write_run(ctx.root, task["id"], record)
     if found:
@@ -446,54 +498,22 @@ def submit(ctx, ident):
         refuse("S01", run_.python, "the environment changed since {} ({} vs {}); run green in the new "
                "environment first".format(final["phase"], run_.fingerprint(), final.get("env")),
                hint=["ordexa run green"])
-    scopes = list(task["write_scope"])
-    tokens = expected(ctx, task)
-    with Checkout(ctx, run_, head) as checkout:
-        found = [Finding("E11", path, "checkout differs from the commit's tree") for path in checkout.mismatches]
-        results = {}
-        if not found:
-            frames = runner.project_frames(checkout.folder, classifier)
-            _by, results, _a, more, _u, meta = run_tests(ctx, run_, checkout.folder, tokens, scopes, frames, tokens)
-            found += [Finding("E11", f.location, "L1 rerun: " + f.message) for f in more]
-            found += [Finding("E11", p, "imported from the working tree, not the checkout")
-                      for p in foreign_imports(ctx, meta, checkout.folder, scopes)]
-            for token, result in sorted(final["results"].items()):
-                again = results.get(token, {})
-                if (again.get("outcome"), again.get("passed")) != (result["outcome"], result["passed"]):
-                    found.append(Finding("E11", token, "L1 rerun gave {} ({}/{} passed), {} gave {}".format(
-                        again.get("outcome"), again.get("passed"), again.get("runs"), final["phase"],
-                        result["outcome"])))
-    record = {"phase": "l1", "ok": not found, "commit": head, "tree": evidence.tree_of(ctx.root, head),
-              "level": "L1", "results": results, "compared": final["seq"], "env": run_.fingerprint(),
-              "counted_tree": evidence.counted_tree(ctx.root, head, classifier.counts),
-              "dropped_env": run_.dropped, "findings": sorted({f.code for f in found})}
+    hist.remember_off()
+    tokens = expected(ctx, task, hist)
+    result = exercise(ctx, run_, head, tokens, list(task["write_scope"]), classifier, tokens)
+    found = [Finding("E11", f.location, "L1 rerun: " + f.message) if f.code != "E11" else f
+             for f in result["findings"]]
+    for token, outcome in sorted(final["results"].items()):
+        again = result["results"].get(token, {})
+        if (again.get("outcome"), again.get("passed") == again.get("runs")) != (outcome["outcome"], True):
+            found.append(Finding("E11", token, "L1 rerun gave {} ({}/{} passed), {} gave {}".format(
+                again.get("outcome"), again.get("passed"), again.get("runs"), final["phase"], outcome["outcome"])))
+    record = dict(_record(ctx, "l1", head, run_, result, hists, classifier), level="L1", compared=final["seq"])
+    record.update({"ok": not found, "findings": sorted({f.code for f in found})})
     evidence.write_run(ctx.root, ident, record)
     if found:
         _fail(found, hint=["ordexa next"])
     return record
-
-
-def static_inventory(ctx, folder, classifier):
-    """token -> {nodeid, ast} read statically from the test files of a folder (the close baseline)."""
-    found = {}
-    for path in evidence.text(ctx.root, ["ls-files"]).splitlines():
-        if classifier.of(path) != "test" or not path.endswith(".py"):
-            continue
-        for qual, _m, scs, ident, _c in statics.static_tests(folder, path):
-            for token in runner.tokens_of(qual.split("::")[-1], scs):
-                found[token] = {"nodeid": "{}::{}".format(path, qual), "ast": ident}
-    return found
-
-
-def baseline_changes(ctx, hists, classifier):
-    """Tests of DONE tasks whose identity differs from the last passing close's baseline (a test change)."""
-    closes = [r for h in hists.values() for r in h.on if r["phase"] == "close" and r.get("ok")]
-    if not closes:
-        return []
-    baseline = max(closes, key=lambda r: r.get("time", 0)).get("baseline") or {}
-    now = static_inventory(ctx, ctx.root, classifier)
-    return ["DONE test {} changed since the last close".format(t) for t, v in sorted(baseline.items())
-            if now.get(t, {}).get("ast") != v.get("ast")]
 
 
 def close(ctx, ident):
@@ -517,42 +537,36 @@ def close(ctx, ident):
     files, hint = _unrun(ctx, classifier, hist.last("l1", ok=True)["commit"], head)
     if files:
         refuse("S01", files[0], "HEAD has changes not run since L1: " + ", ".join(files), hint=hint)
-    changes = baseline_changes(ctx, hists, classifier)
-    found_triggers = triggers(ctx, task, hist, [("test change", c) for c in changes])
+    hist.remember_off()
+    found_triggers = triggers(ctx, task, hist, hists)
     approved, missing = approval(ctx, task, hist, found_triggers)
     if not approved:
-        refuse("E16", ident, "review needed: " + "; ".join("{}: {}".format(k, d) for k, d in found_triggers),
-               hint=["ordexa next"], findings=[Finding("E16", ident, "review trigger: {}: {}".format(k, d))
-                                               for k, d in found_triggers] + [Finding("E16", ident, "missing: " + m)
-                                                                               for m in missing])
+        refuse("E16", ident, "review needed", hint=["ordexa next"],
+               findings=[Finding("E16", ident, "review trigger: " + t) for t in found_triggers]
+               + [Finding("E16", ident, "missing: " + m) for m in missing])
     done = [t for t in ctx.ledger.of("task") if hists[t["id"]].state == "DONE"] + [task]
     tokens, owners = {}, {}
     for item in done:
-        for token, repeat in expected(ctx, item).items():
+        for token, repeat in expected(ctx, item, hists[item["id"]]).items():
             tokens[token], owners[token] = repeat, item["id"]
     scopes = [p for item in done for p in item["write_scope"]]
     run_ = runner.Runner(ctx.root, ctx.config)
-    with Checkout(ctx, run_, head) as checkout:
-        frames = runner.project_frames(checkout.folder, classifier)
-        by_token, results, argvs, found, _u, meta = run_tests(ctx, run_, checkout.folder, tokens, scopes, frames,
-                                                               tokens)
-        bad = foreign_imports(ctx, meta, checkout.folder, scopes)
-    found = [Finding("E23", f.location, f.message) for f in found]
-    found += [Finding("E11", p, "imported from the working tree, not the checkout") for p in bad]
+    result = exercise(ctx, run_, head, tokens, scopes, classifier, tokens)
+    found = [f if f.code == "E11" else Finding("E23", f.location, f.message) for f in result["findings"]]
+    missing_tokens = sorted(t for t in tokens if t not in result["by_token"])
     failing = {}
-    for token, result in sorted(results.items()):
-        if result["outcome"] != "passed":
+    for token, outcome in sorted(result["results"].items()):
+        if outcome["outcome"] != "passed":
             failing[token] = owners[token]
-            message = "regression in {} ({}): {}/{} runs passed: {}".format(
-                owners[token], token, result["passed"], result["runs"], result["message"])
-            found.append(Finding("E23", by_token[token]["nodeid"], message))
-    record = {"phase": "close", "ok": not found, "commit": head, "tree": evidence.tree_of(ctx.root, head),
-              "level": "L1", "argv": argvs, "results": results, "env": run_.fingerprint(),
-              "counted_tree": evidence.counted_tree(ctx.root, head, classifier.counts), "dropped_env": run_.dropped,
-              "failing": failing, "foreign": sorted(t for t, o in failing.items() if o != ident),
-              "test_change": changes, "findings": sorted({f.code for f in found})}
+            found.append(Finding("E23", result["by_token"][token]["nodeid"], "regression in {} ({}): {}/{} runs "
+                                 "passed: {}".format(owners[token], token, outcome["passed"], outcome["runs"],
+                                                     outcome["message"])))
+    record = dict(_record(ctx, "close", head, run_, result, hists, classifier), level="L1",
+                  failing=failing, missing={t: owners[t] for t in missing_tokens},
+                  foreign=sorted(t for t, o in failing.items() if o != ident))
     if not found:
-        record["baseline"] = {t: v for t, v in static_inventory(ctx, ctx.root, classifier).items() if t in tokens}
+        record["baseline"] = {t: v for t, v in result["collected"].items() if t in tokens}
+    record.update({"ok": not found, "findings": sorted({f.code for f in found})})
     evidence.write_run(ctx.root, ident, record)
     if found:
         _fail(found, hint=["ordexa next"])

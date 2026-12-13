@@ -38,7 +38,7 @@ def build_parser():
     sub = parser.add_subparsers(dest="command", parser_class=Parser)
     init = sub.add_parser("init", help="create .ordexa/ in the current directory")
     init.add_argument("--module", default=DEFAULT_MODULE)
-    init.add_argument("--classes", help="a JSON file with file-class patterns (config, test, test-support, docs)")
+    init.add_argument("--classes", help="a JSON file with file-class patterns (config, test, test-support)")
     init.add_argument("--lang", choices=("zh", "en"), default="zh")
     init.add_argument("--python", help="the project's interpreter with pytest (default python3); "
                                        "on an existing project, sets config python")
@@ -128,13 +128,13 @@ def print_findings(findings, out, limit=SHOW_LIMIT, by_line=False):
 
 
 def load_classes(cwd, path):
-    """File-class patterns from a JSON file: {"config": [...], "test": [...], "test-support": [...], "docs": [...]}."""
+    """File-class patterns from a JSON file: {"config": [...], "test": [...], "test-support": [...]}."""
     try:
         data = json.loads(paths.read_text(cwd, paths.display(cwd, Path(os.getcwd()) / path)))
     except ValueError as exc:
         raise OrdexaError("I01", path, "classes file is not valid JSON: {}".format(exc))
     if not isinstance(data, dict) or not all(k in DEFAULT_CLASSES and isinstance(v, list) for k, v in data.items()):
-        raise OrdexaError("I02", path, "classes must map config/test/test-support/docs to lists of patterns")
+        raise OrdexaError("I02", path, "classes must map config/test/test-support to lists of patterns")
     return dict(DEFAULT_CLASSES, **data)
 
 
