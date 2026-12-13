@@ -425,7 +425,7 @@ class FindingTests(StateCase):
         self.assertIn("class (scope/process), task, hold, corrects", ledger)
         self.assertIn("withdrawn, withdrawn_reason", ledger)
         self.assertIn("in the same batch as the `replan` lines", self.ordexa("help", "open")[1])
-        self.assertIn("add exclusions for its blocks", self.ordexa("help", "plan")[1])
+        self.assertIn("A withdrawn requirement also needs exclusions for its blocks", self.ordexa("help", "plan")[1])
 
 
 class ScopeReviewTests(StateCase):
