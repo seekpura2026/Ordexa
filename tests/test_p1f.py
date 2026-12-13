@@ -119,8 +119,8 @@ class P1fPlanTests(ProjectCase):
         self.ordexa("plan", "--scope", expect=0)
         page = (self.root / "plan" / "SCOPE.md").read_text("utf-8")
         changes = page.split("ordexa:meta", 1)[1]
-        self.assertIn("closed_by：- → D-0001", changes, "the change list shows the closure")
-        self.assertIn("overturned_by：- → D-0001", changes)
+        self.assertIn("关闭于：- → D-0001", changes, "the change list shows the closure")
+        self.assertIn("推翻于：- → D-0001", changes)
         self.assertIn("Q-0001 [已由 D-0001 关闭", page, "a closed OPEN is not tagged 阻塞")
         self.assertNotIn("外部引用引用", page)
         self.assertNotIn("。；", page)

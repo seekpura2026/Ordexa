@@ -173,7 +173,8 @@ def check_e15(ledger, _sources):
             if item.get("status") == "closed" and item["id"] not in closers]
 
 
-PUNCT = str.maketrans({"。": ".", "、": ",", "“": '"', "”": '"', "‘": "'", "’": "'", "《": "<", "》": ">"})
+PUNCT = str.maketrans({"。": ".", "、": ",", "“": '"', "”": '"', "‘": "'", "’": "'", "《": "<", "》": ">",
+                       "–": "-", "—": "-", "‐": "-", "−": "-"})
 
 
 def _plain(text):
@@ -184,6 +185,11 @@ def _plain(text):
 LABEL = re.compile(r"^(?:MUST|SHOULD|COULD|OPEN|NON_GOAL)?\s*(?:[A-Z]+\d+[\w.-]*)?\s*[：:]\s*")
 SENTENCE = re.compile(r"(?<=[。！？；!?;])")
 END = ".!?;。！？；"
+
+
+def _bare(text):
+    """Letters and digits only: punctuation, table pipes and spaces never make a statement 改写 (M2)."""
+    return "".join(ch for ch in _plain(text) if unicodedata.category(ch)[0] in "LN")
 
 
 def _units(block):
@@ -204,14 +210,18 @@ def marks(ledger, sources):
     index, found = intake.block_index(sources), []
     for req in ledger.of("requirement"):
         cited = [index[b] for b in req.get("blocks", []) if b in index]
-        statement = _plain(req.get("statement", "")).rstrip(END)
+        label = LABEL.match(req.get("statement", ""))
+        statement = _plain(req.get("statement", "")[label.end():] if label and label.group(0).strip(" ：:") else
+                           req.get("statement", "")).rstrip(END)
+        if not cited:
+            found.append((req, "unsourced", "-"))
         units = [(_plain(u), u, block) for block, _source, _status in cited for u in _units(block)]
         joined, edges, at = "".join(p for p, _u, _b in units), {0}, 0
         for plain, _u, _b in units:
             edges.update({at + len(plain.rstrip(END)), at + len(plain)})
             at += len(plain)
         hits = [i for i in range(len(joined)) if joined.startswith(statement, i)]
-        if cited and statement not in _plain(" ".join(b[0]["text"] for b in cited)):
+        if cited and _bare(statement) not in _bare(" ".join(b[0]["text"] for b in cited)):
             found.append((req, "rewritten", " ".join(b[0]["text"] for b in cited)))
         elif hits and not any(i in edges and i + len(statement) in edges for i in hits):
             spans, pos = [], 0

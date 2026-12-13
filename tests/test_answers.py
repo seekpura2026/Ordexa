@@ -44,7 +44,7 @@ class AnswerTests(ProjectCase):
                   {"kind": "scenario", "requirement": "R-0001", "title": "停用会议室", "layer": "unit"}])
         self.ordexa("plan", "--scope", expect=0)
         changes = self.scope().split("自上次评审以来的变化")[1]
-        self.assertIn("- 变化 EX-0001：reason：背景说明，非需求 → 背景", changes)
+        self.assertIn("- 变化 EX-0001：理由：背景说明，非需求 → 背景", changes)
         self.assertIn("- 场景数变化: R-0001 1→2, R-0003 0→1", changes)
         self.assertIn("- 新增 SC-0012：按容量筛选", changes)
 

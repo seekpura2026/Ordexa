@@ -11,7 +11,7 @@ WORDS = {
         "requirements": "需求",
         "req_head": "| ID | 源编号 | 优先级 | 风险 | 引用块（行） | 场景数 | 陈述 |",
         "assumed": "（假定）", "owner_set": "（负责人定）", "changed_block": "（已变化）",
-        "deferred_cell": "暂缓", "rewritten": "（改写）", "excerpt": "（节选）", "extra": "（另引）",
+        "deferred_cell": "暂缓", "rewritten": "（改写）", "excerpt": "（节选）", "extra": "（另引）", "unsourced": "（无出处）",
         "extra_note": "另引 {} 块，未写进陈述：{}",
         "req_note": "“假定”表示源文档没有给出优先级，由 agent 选定；“负责人定”表示负责人在评审中设定或修改；"
                     "风险一栏是 agent 的判断，高风险：该需求的任务要全新会话评审，场景默认跑 3 次；“（节选）”表示陈述截自"
@@ -24,6 +24,12 @@ WORDS = {
         "overturned_head": "已被推翻的假设（不再生效）", "overturned": "已被 {} 推翻：{}",
         "decisions": "负责人的决定（已记录、未验证）", "quote_label": "原话",
         "d_closes": "关闭", "d_overturns": "推翻", "d_amends": "修改", "d_on": "适用于", "withdrawn": "（已撤回）",
+        "fields": {"statement": "陈述", "priority": "优先级", "priority_source": "优先级来源", "risk": "风险",
+                   "source_ids": "源编号", "blocks": "引用块", "block": "块", "deferred": "暂缓", "title": "标题",
+                   "requirement": "需求", "text": "内容", "on": "涉及", "blocking": "阻塞", "status": "状态",
+                   "covers": "覆盖", "quote": "原话", "closes": "关闭", "overturns": "推翻", "amends": "修改",
+                   "target": "指向", "for": "用于", "heading": "标题块", "reason": "理由", "closed_by": "关闭于",
+                   "overturned_by": "推翻于", "channel": "渠道"},
         "references": "外部引用（不是需求）", "points_to": "指向", "covers_blocks": "引用块",
         "externals": "外部依赖",
         "appendix": "附录：各需求的场景",
@@ -41,7 +47,7 @@ WORDS = {
         "sc_head": "| ID | 令牌 | 需求 | 标题 | 负例 | 层级 | 环境 | 重复 |", "yes": "是", "no": "否",
         "affecting": "相关的问题、冲突、引用、假设与决定", "next": "下一步",
         "later_head": "后续任务（不要在本任务里做）", "gwt": "假如 {}；当 {}；那么 {}",
-        "next_text": "开工：`ordexa begin {}`（先运行 `ordexa next` 确认它已就绪）。",
+        "next_text": "运行 `ordexa next`：它给出 {} 现在该走的一步。", "retired": "（退役）", "released": "叫停已解除",
         "short": {"BLOCKED": "阻塞", "WAITING": "等待"},
         "r_open": "{} 未关闭，且没有已确认的假设", "r_ref": "{} 指向缺失的内容：{}",
         "r_replan": "需重新规划：依据变了（{}）；用 add 写 {{\"id\":\"{}\",\"replan\":\"改了什么，或为什么不用改\"}}",
@@ -61,7 +67,7 @@ WORDS = {
         "requirements": "Requirements",
         "req_head": "| ID | Source IDs | Priority | Risk | Cited blocks (lines) | Scenarios | Statement |",
         "assumed": " (assumed)", "owner_set": " (set by owner)", "changed_block": " (changed)",
-        "deferred_cell": "deferred", "rewritten": " (rewritten)", "excerpt": " (excerpt)",
+        "deferred_cell": "deferred", "rewritten": " (rewritten)", "excerpt": " (excerpt)", "unsourced": " (no source)",
         "extra": " (also cites)", "extra_note": "also cites {} block(s) not in the statement: {}",
         "req_note": "\"Assumed\" means the source gives no priority and the agent chose one; \"set by owner\" "
                     "means the owner set or changed it in a review; risk is the agent's judgement (high risk: the "
@@ -101,7 +107,8 @@ WORDS = {
         "affecting": "Open items, conflicts, references, assumptions and decisions", "next": "Next",
         "later_head": "Later tasks (do not do them in this task)",
         "gwt": "Given {}; when {}; then {}",
-        "next_text": "Start with `ordexa begin {}` (run `ordexa next` first to check it is ready).",
+        "next_text": "Run `ordexa next`: it names the step for {} now.", "retired": " (retired)",
+        "released": "HOLD released",
         "short": {"BLOCKED": "BLOCKED", "WAITING": "WAITING"},
         "r_open": "{} is open and has no confirmed assumption", "r_ref": "{} points to missing content: {}",
         "r_replan": "needs replan: its basis changed ({}); add {{\"id\":\"{}\",\"replan\":\"what changed, or why "

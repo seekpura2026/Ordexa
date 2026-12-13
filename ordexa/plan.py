@@ -70,6 +70,11 @@ def _show(value):
     return _cell(", ".join(value) if isinstance(value, list) else value) if value not in (None, []) else "-"
 
 
+def _value(ctx, w, field, value):
+    """A changed field's value: cited blocks as source lines, everything else as text."""
+    return _lines(ctx, as_list(value), w) if field in ("blocks", "block") and value else _show(value)
+
+
 def _cell(text):
     return " ".join(str(text).split()).replace("|", "\\|")
 
@@ -116,7 +121,8 @@ def _changes(ctx, w):
         elif key not in new:
             lines.append("- {} {}：{}".format(w["removed"], key, _summary(old[key])))
         elif old[key] != new[key]:
-            diffs = ["{}：{} → {}".format(f, _show(old[key].get(f)), _show(new[key].get(f)))
+            diffs = ["{}：{} → {}".format(w.get("fields", {}).get(f, f), _value(ctx, w, f, old[key].get(f)),
+                                         _value(ctx, w, f, new[key].get(f)))
                      for f in sorted(set(old[key]) | set(new[key])) if old[key].get(f) != new[key].get(f)]
             lines.append("- {} {}：{}".format(w["modified"], key, "；".join(diffs)))
     counts = ["{} {}→{}".format(k[len(COUNT):], old.get(k, "0"), new.get(k, "0"))
@@ -140,7 +146,8 @@ def _decision_line(ledger, decision, w):
                                                           _targets(w, [i]) for i in as_list(decision["on"]))))
     fixer = corrected(ledger).get(decision["id"])
     effects += [w["corrected"].format(fixer["id"])] if fixer else []
-    effects += [w["holds"] if decision.get("hold") else w["releases"]] if decision.get("hold") is not None else []
+    if decision.get("hold") is not None:
+        effects.append(w["releases"] if not decision["hold"] else w["released"] if fixer else w["holds"])
     return "- {} [{}]：{}；{}“{}”{}".format(decision["id"], decision["channel"], _cell(decision["text"]).rstrip("。"),
                                          w["quote_label"], _cell(decision["quote"]),
                                          "；" + "；".join(effects) if effects else "")
@@ -163,12 +170,14 @@ def render_scope(ctx):
             "## " + w["by_priority"], "", "| {} | {} |".format(w["priority"], w["count"]), "|---|---|"]
     out += ["| {} | {} |".format(p, sum(1 for r in requirements if r.get("priority") == p)) for p in PRIORITIES]
     out += ["", "## " + w["requirements"], "", w["req_note"], "", w["req_head"], "|---|---|---|---|---|---|---|"]
-    for req in requirements:
+    retired = [r for r in ledger.entries if r["_entity"] == "requirement" and r.get("withdrawn")]
+    for req in requirements + retired:
         marks = {"assumed": w["assumed"], "owner": w["owner_set"]}
         priority = req.get("priority") + marks.get(req.get("priority_source"), "")
         count = w["deferred_cell"] if req.get("deferred") else \
             sum(1 for sc in scenarios if sc.get("requirement") == req["id"])
-        statement = _cell(req.get("statement")) + (w[marked[req["id"]][0]] if req["id"] in marked else "")
+        statement = _cell(req.get("statement")) + (w[marked[req["id"]][0]] if req["id"] in marked else "") + (
+            w["withdrawn"] if req.get("withdrawn") else "")
         out.append("| {} | {} | {} | {} | {} | {} | {} |".format(
             req["id"], _cell(", ".join(req.get("source_ids", [])) or "-"), priority, req.get("risk"),
             _lines(ctx, req.get("blocks", []), w), count, statement))
@@ -256,18 +265,20 @@ def render_card(ctx, task, position, total, statuses):
     out += ["- {}: {}".format(w["constrained"], ", ".join(c)) for c in [task.get("constrained_by")] if c]
     out += ["", "## " + w["scenarios"], "", w["sc_head"], "|---|---|---|---|---|---|---|---|"]
     for sid in task.get("scenarios", []):
-        sc = ledger.get("scenario", sid) or {}
+        sc = ledger.get("scenario", sid, withdrawn=True) or {}
         marked = {f: "{}{}".format(sc.get(f), w["default_mark"] if f in sc.get("defaulted", []) else "")
                   for f in ("layer", "env", "repeat")}
         out.append("| {} | {} | {} | {} | {} | {} | {} | {} |".format(
-            sid, sc.get("token"), sc.get("requirement"), _cell(sc.get("title", "")),
+            sid, sc.get("token"), sc.get("requirement"), _cell(sc.get("title", "")) + (
+                w["retired"] if sc.get("withdrawn") else ""),
             w["yes"] if sc.get("negative") else w["no"], marked["layer"], marked["env"], marked["repeat"]))
     details = [ledger.get("scenario", sid) or {} for sid in task.get("scenarios", [])]
     lines = ["- {}: {}".format(sc["id"], w["gwt"].format(_cell(sc["given"]), _cell(sc["when"]), _cell(sc["then"])))
              for sc in details if sc.get("given") and sc.get("when") and sc.get("then")]
     if lines:
         out += [""] + lines
-    out += ["", "## " + w["requirements"], ""]
+    out += ["", "## " + w["requirements"], "", "（{}）".format("; ".join("{} = {}".format(s["alias"], s["path"])
+                                                                  for s in ctx.sources)), ""]
     for rid in sorted(ledger.requirements_of(task)):
         req = ledger.get("requirement", rid) or {}
         out.append("- {} ({}, {}): {} ({})".format(rid, ", ".join(req.get("source_ids", [])) or "-", req.get(
@@ -275,7 +286,7 @@ def render_card(ctx, task, position, total, statuses):
     if task.get("replan"):
         before, now = task.get("basis_before") or {}, task.get("basis") or {}
         out += ["", "## " + w["replan_head"], "", _cell(task["replan"]), "", w["basis_diff"] + ":"] + [
-            "- {}: {} → {}".format(k, _cell(before.get(k, "-")), _cell(now.get(k, "-")))
+            "- {}: {} → {}".format(k, " ".join(str(before.get(k, "-")).split()), " ".join(str(now.get(k, "-")).split()))
             for k in sorted(set(before) | set(now)) if before.get(k) != now.get(k)]
     items = coord.affecting(ledger, task)
     if items:

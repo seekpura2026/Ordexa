@@ -135,8 +135,8 @@ class FixTests(ProjectCase):
                   {"kind": "decision", "on": ["R-0005"], "channel": "chat", "quote": "并发也要测", "text": "并发场景"}])
         self.ordexa("plan", "--scope", expect=0)
         changes = self.scope().split("自上次评审以来的变化")[1]
-        self.assertIn("- 变化 SC-0004：title：重叠预订被拒绝，边界相接可以预订 → 重叠预订被拒绝（含并发）", changes)
-        self.assertIn("- 变化 R-0006：statement：同一员工同一时刻最多持有 1 个预订（不能同时占两个会议室）。 → "
+        self.assertIn("- 变化 SC-0004：标题：重叠预订被拒绝，边界相接可以预订 → 重叠预订被拒绝（含并发）", changes)
+        self.assertIn("- 变化 R-0006：陈述：同一员工同一时刻最多持有 1 个预订（不能同时占两个会议室）。 → "
                       "同一员工同一时刻最多持有 2 个预订。", changes)
         self.assertIn("- 新增 D-0001：并发场景", changes)
         snapshot = self.ledger("review")[-1]["snapshot"]

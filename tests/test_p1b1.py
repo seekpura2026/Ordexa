@@ -156,7 +156,7 @@ class FixTests(ProjectCase):
         self.assertIn("上次评审：RV-0001 结论 rejected（chat），原话：“R9 要改成 MUST”", scope)
         self.assertIn("- 新增 R-0016：新增需求", scope)
         self.assertIn("- 移除 Q-0002：自动释放（R9）", scope)
-        self.assertIn("- 变化 R-0009：deferred：签到与自动释放放到第二期 → -；priority：SHOULD → MUST", scope)
+        self.assertIn("- 变化 R-0009：暂缓：签到与自动释放放到第二期 → -；优先级：SHOULD → MUST", scope)
         self.ordexa("review", "scope", "--verdict", "confirmed", "--channel", "chat", "--quote", "可以", expect=0)
         self.assertIn("没有变化。", self.scope())
         self.ordexa("plan", "--check", expect=0)
@@ -205,7 +205,8 @@ class FixTests(ProjectCase):
                   {"kind": "exclusion", "block": "prd#ea9aab98@637e2e44", "reason": "R12 撤回：本期不做"}])
         self.assertTrue(self.state().startswith("State: INTAKE"))
         self.ordexa("plan", "--scope", expect=0)
-        self.assertNotIn("R-0012", self.scope().split("<!-- ordexa:meta")[0])
+        self.assertIn("（已撤回） |", [x for x in self.scope().split("<!-- ordexa:meta")[0].splitlines()
+                                       if x.startswith("| R-0012 ")][0], "HF-20: the row stays, marked")
         self.assertIn("- 移除 R-0012：导出某办公区", self.scope())
         self.assertNotIn("R-0012", self.ordexa("add", "--list", "requirement")[1])
 
