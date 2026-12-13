@@ -56,7 +56,7 @@ exclusion. Withdrawn scenarios cannot be restored. Their tokens retire: not inve
 DONE task stays DONE. A task left without a live scenario cannot begin; `next` asks to withdraw it.
 
 A DONE task and the scenarios it holds are read-only (I02). To change its behaviour, withdraw its old
-scenarios, then write new scenarios and a new task. A task's risk never drops below its risk at begin
-(the card says 开工时).
+scenarios, then write new scenarios and a new task. A task's risk never drops below its risk at begin,
+or the begin risk of a task it took over (the card says 开工时).
 
 When the project is PLANNED, `ordexa next` names the first ready task; see `ordexa help build`.

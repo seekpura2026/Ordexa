@@ -44,9 +44,9 @@ new confirmation) or `class: process` (how or when to work: "use SQLite", "stop 
 decision has `task: "T-…"` or applies to the whole project, never `closes`, `overturns`, `amends`
 or `on`, and stays off SCOPE.md. With `hold: true` it puts the task or project on HOLD: begin,
 run, submit and close are refused and `next` shows the owner's words; add, plan and review still
-work. A hold also holds unfinished tasks with live scenarios of the same requirements. A held task
-may gain scenarios, but cannot be withdrawn, lose scenarios or narrow its write scope (a release in
-the same batch counts). Decisions are never updated: a later decision of the same class with `corrects: "D-…"` replaces one (its closes, overturns, on and hold become void; the page
+work. A held task may gain scenarios, but cannot be withdrawn, lose scenarios or narrow its write
+scope; its scenarios change only by withdrawal with their requirement. No other task may take a
+scenario of the held work unless it already held that requirement (a release in the batch counts). Decisions are never updated: a later decision of the same class with `corrects: "D-…"` replaces one (its closes, overturns, on and hold become void; the page
 marks it 已被 D-… 更正). Release a HOLD with a process decision that `corrects` it and has `hold: false`.
 To fix the wording of an OPEN item, update its `text`; to undo an answer, correct the decision.
 
