@@ -106,8 +106,8 @@ class P1fPlanTests(ProjectCase):
         self.meeting_planned()
         self.add([{"kind": "open", "on": ["R-0001"], "text": "which rooms?"},
                   {"kind": "open", "on": ["R-0004"], "text": "which slots?"},
-                  {"kind": "task", "outcome": "both", "write_scope": ["src/both.py"], "depends_on": ["T-0001", "T-0002"],
-                   "constrained_by": ["R-0013"]}])
+                  {"kind": "task", "outcome": "both", "write_scope": ["src/both.py"],
+                   "depends_on": ["T-0001", "T-0002"], "constrained_by": ["R-0013"]}])
         out = self.ordexa("verify")[1]
         self.assertIn("is waiting: depends on T-0001 (", out)
         self.assertIn("; depends on T-0002 (", out)
