@@ -211,6 +211,8 @@ class _Snapshot:
             def exec_module(module, run=run):
                 run(module)
                 SNAP[module.__name__] = dict(vars(module))
+                SNAP.update({"{}:{}".format(module.__name__, n): dict(vars(v)) for n, v in vars(module).items()
+                             if isinstance(v, type) and v.__module__ == module.__name__})
             loader.exec_module = exec_module
         return spec
 
@@ -295,6 +297,12 @@ def _scan(session):
             for name in names:
                 if name in vars(module) and not _defined_in(vars(module)[name], module_name, path):
                     found.add("replaced:{}:{}@{}".format(module_name, name, own))
+            for cls, value in list(vars(module).items()):  # members of the module's own classes (F20)
+                members = SNAP.get("{}:{}".format(module_name, cls))
+                for name, member in (list(vars(value).items()) if members and isinstance(value, type) else []):
+                    if name in members and member is not members[name] and callable(member) and not _defined_in(
+                            member, module_name, path):
+                        found.add("replaced:{}:{}.{}@{}".format(module_name, cls, name, own))
     REPORT["hooks"] = sorted(found)
 
 
