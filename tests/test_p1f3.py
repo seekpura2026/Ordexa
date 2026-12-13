@@ -66,6 +66,35 @@ class P1f3Tests(StateCase):
         plain = "import pytest\n\n\n@pytest.fixture\ndef two():\n    return 2\n"
         self.assertEqual(self.red_after_green({"tests/conftest.py": plain}), [], "control: a new plain fixture")
 
+    def test_H2_11_src_import_error_through_conftest_or_plugin(self):
+        fixture = "import pytest\n\nfrom calc import add as _m\n\n\n@pytest.fixture(autouse=True)\ndef _r():\n    yield\n"
+        slip = ADD_SRC + "\nLIMIT = NOT_DEFINED\n"
+        for name, files in {"conftest": {"tests/conftest.py": fixture},
+                            "plugin": {"tests/fx.py": fixture, "tests/conftest.py": "pytest_plugins = ['fx']\n"},
+                            "plugin raising": {"tests/fx.py": "raise ValueError('boom')\n",
+                                               "tests/conftest.py": "pytest_plugins = ['fx']\n"}}.items():
+            self.use("TODO")
+            self.add([{"id": "T-0001", "write_scope": ["lib/calc/add.py"]}])
+            self.ordexa("plan", expect=0)
+            self.commit({"pytest.ini": "[pytest]\npythonpath = lib\ntestpaths = tests\n", "lib/calc/__init__.py": ""},
+                        "lib layout")
+            self.ordexa("begin", "T-0001", expect=0)
+            self.commit(dict(files, **{"tests/test_add.py": ADD_TEST}), "red")
+            if name == "plugin raising":
+                out = self.ordexa("run", "red", expect=1)[1]
+                self.assertNotIn("D02", out)
+                self.assertIn("plugin tests/fx.py: ValueError: boom (import it inside the fixture", out)
+                self.assertEqual(self.follow(self.ordexa("next")[1]), "wait", "a test-side error: fix the test side")
+                continue
+            self.ordexa("run", "red", expect=0)
+            self.commit({"lib/calc/add.py": slip}, "green with a slip")
+            out = self.ordexa("run", "green", expect=1)[1]
+            self.assertIn("lib/calc/add.py: NameError: name 'NOT_DEFINED' is not defined: fix the code", out, name)
+            text = self.ordexa("next")[1]
+            self.assertIn("implement until the tests pass", text, name)
+            self.commit({"lib/calc/add.py": ADD_SRC}, "fixed")
+            self.assertEqual(self.follow(text), "ok", name)
+
 
 if __name__ == "__main__":
     unittest.main()

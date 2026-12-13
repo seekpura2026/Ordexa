@@ -132,23 +132,33 @@ class Runner:
 
 def conftest_failure(root, text):
     """A conftest, or a plugin it loads with ``pytest_plugins``, that cannot be imported: a collection error of every
-    test below it (NF1, HF-04), mapped with the configured ``pythonpath``; or None."""
+    test below it (NF1, HF-04), mapped with the configured ``pythonpath``; or None. A plugin that raises anything
+    while it loads counts too, and the innermost project frame is kept for ``collect`` (H2-11)."""
     broken = re.search(r"while loading conftest '([^']+)'", text)
     plugin = re.search(r"Error importing plugin \"([\w.]+)\": (.*)", text)
-    if not broken and not plugin:
+    raised = re.findall(r"^(\w[\w.]*): (.*)$", text, re.M) if "in import_plugin" in text else []
+    if not broken and not plugin and not raised:
         return None
+    frames = [os.path.join(str(root), a or b) for a, b in re.findall(
+        r'^(\S+\.py):\d+: in |File "([^"]+\.py)", line \d+', text, re.M)]
+    frames = [f for f in frames if os.path.realpath(f).startswith(os.path.realpath(str(root)) + os.sep) and
+              "site-packages" not in f]
     line = next((x[4:].strip() for x in text.splitlines() if x.startswith("E   ")), "the conftest failed")
-    line = "ImportError: " + plugin.group(2) if plugin else line
+    line = "ImportError: " + plugin.group(2) if plugin else line if broken else ": ".join(raised[-1])
     named = re.search(r"No module named '([\w.]+)'|cannot import name '(\w+)' from '([\w.]+)'", line)
     module = (named.group(1) or "{}.{}".format(named.group(3), named.group(2))) if named else None
     path = broken.group(1) if broken else os.path.join(str(root), "conftest.py")
-    rel = os.path.relpath(path, str(root)).replace(os.sep, "/") if broken else "plugin " + plugin.group(1)
+    rel = os.path.relpath(path, str(root)).replace(os.sep, "/") if broken else "plugin " + (
+        plugin.group(1) if plugin else _rel(frames[0]) if frames else "?")
     message = "{}: {} (import it inside the fixture, or fix the test side, commit, run red)".format(rel, line)
     ini = Path(root_ini(root) or os.path.join(str(root), "pytest.ini"))
     extra = re.findall(r"^\s*pythonpath\s*=\s*\[?([^\]\n]*)", ini.read_text("utf-8") if ini.is_file() else "", re.M)
     entries = [str(root)] + [os.path.join(str(root), p.strip("'\", ")) for e in extra for p in e.split()]
+    inner = os.path.relpath(os.path.realpath(frames[-1]), os.path.realpath(str(root))).replace(os.sep, "/") \
+        if frames else None
     return {"items": [], "results": {}, "path": entries, "errors": [{"nodeid": rel, "path": path, "exc": {
-        "type": line.partition(":")[0], "message": message, "module": module, "paths": [path]}}]}
+        "type": line.partition(":")[0], "message": message, "module": module, "paths": frames or [path],
+        "inner": inner, "src_message": "{}: {}: fix the code, commit, run green".format(inner, line)}}]}
 
 
 def looks_like_test(path):
@@ -280,6 +290,9 @@ def collect(run, root, paths, frame_class=None):
         entry["identity"] = sha("".join(sorted(entry.pop("parts"))))[:16]
         items.append(entry)
     for error in report["errors"]:
+        inner, src_message = error["exc"].pop("inner", None), error["exc"].pop("src_message", None)
+        if inner and in_scope(inner, scope.paths):  # raised in the write scope while a conftest loaded (H2-11)
+            error["exc"]["message"] = src_message
         rel = os.path.relpath(error["path"], str(root)).replace(os.sep, "/") if error["path"] else error["nodeid"]
         failure = {"path": rel, "exc": error["exc"], "class": classify(error["exc"], scope, frame_class)}
         below = os.path.dirname(os.path.join(str(root), rel))
