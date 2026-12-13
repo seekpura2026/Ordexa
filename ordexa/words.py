@@ -11,9 +11,11 @@ WORDS = {
         "requirements": "需求",
         "req_head": "| ID | 源编号 | 优先级 | 风险 | 引用块（行） | 场景数 | 陈述 |",
         "assumed": "（假定）", "owner_set": "（负责人定）", "changed_block": "（已变化）",
-        "deferred_cell": "暂缓", "rewritten": "（改写）",
+        "deferred_cell": "暂缓", "rewritten": "（改写）", "excerpt": "（节选）", "extra": "（另引）",
+        "extra_note": "另引 {} 块，未写进陈述：{}",
         "req_note": "“假定”表示源文档没有给出优先级，由 agent 选定；“负责人定”表示负责人在评审中设定或修改；"
-                    "风险一栏是 agent 的判断，高风险：该需求的任务要全新会话评审，场景默认跑 3 次；“（改写）”表示陈述不是所引原文的原样摘录，对照见附录。",
+                    "风险一栏是 agent 的判断，高风险：该需求的任务要全新会话评审，场景默认跑 3 次；“（节选）”表示陈述截自"
+                    "句中，“（另引）”表示有引用块没写进陈述，“（改写）”表示陈述不是原文摘录，对照见附录。",
         "deferrals": "暂缓（本次不做；确认本页即同意暂缓）", "reason": "理由", "external_label": "外部依赖",
         "exclusions": "排除（非需求）",
         "opens": "待定问题（OPEN）与冲突", "blocking": "阻塞", "non_blocking": "不阻塞", "open": "未关闭",
@@ -25,7 +27,7 @@ WORDS = {
         "references": "外部引用（不是需求）", "points_to": "指向", "covers_blocks": "引用块",
         "externals": "外部依赖",
         "appendix": "附录：各需求的场景",
-        "rewrites": "附录：改写的需求：原文对照", "statement_label": "陈述", "source_label": "原文",
+        "rewrites": "附录：陈述与原文对照（节选、另引、改写）", "statement_label": "陈述", "source_label": "原文",
         "changes": "自上次评审以来的变化",
         "no_review": "还没有评审记录。",
         "last": "上次评审：{} 结论 {}（{}），原话：“{}”",
@@ -57,11 +59,13 @@ WORDS = {
         "requirements": "Requirements",
         "req_head": "| ID | Source IDs | Priority | Risk | Cited blocks (lines) | Scenarios | Statement |",
         "assumed": " (assumed)", "owner_set": " (set by owner)", "changed_block": " (changed)",
-        "deferred_cell": "deferred", "rewritten": " (rewritten)",
+        "deferred_cell": "deferred", "rewritten": " (rewritten)", "excerpt": " (excerpt)",
+        "extra": " (also cites)", "extra_note": "also cites {} block(s) not in the statement: {}",
         "req_note": "\"Assumed\" means the source gives no priority and the agent chose one; \"set by owner\" "
                     "means the owner set or changed it in a review; risk is the agent's judgement (high risk: the "
                     "requirement's tasks need a fresh-session review, scenarios run 3 times by default); "
-                    "\"(rewritten)\" means the statement is not a verbatim excerpt of the cited text (see appendix).",
+                    "\"(excerpt)\" means the statement is cut from inside a sentence, \"(also cites)\" that a "
+                    "cited block is not in it, \"(rewritten)\" that it is not the source text (see appendix).",
         "deferrals": "Deferred (not in this delivery; confirming the page agrees)", "reason": "reason",
         "external_label": "external",
         "exclusions": "Exclusions (not requirements)",
@@ -76,7 +80,8 @@ WORDS = {
         "references": "External references (not requirements)", "covers_blocks": "cites blocks",
         "points_to": "points to", "externals": "External items",
         "appendix": "Appendix: scenarios per requirement",
-        "rewrites": "Appendix: rewritten requirements against the source", "statement_label": "statement ",
+        "rewrites": "Appendix: statements against the source (excerpt, also cites, rewritten)",
+        "statement_label": "statement ",
         "source_label": "source ",
         "changes": "Changes since the last review",
         "no_review": "No review yet.", "last": "Last review: {} verdict {} ({}), quote: \"{}\"",

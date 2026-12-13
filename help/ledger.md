@@ -34,8 +34,12 @@ the task cards, marked （默认）.
 
 ## Writing requirements
 
-- `statement`: copy the source's words, in its language; never translate. A rewritten statement
-  is marked （改写） on SCOPE.md next to the original text.
+- `statement`: copy the source's words, in its language; never translate. The tool compares it with
+  the cited blocks, after taking off labels such as "MUST R1：" or "OPEN Q1：". Units are sentences
+  (split at 。！？；!?;) of paragraphs and list items, and cells of table rows (number-only cells are
+  optional). SCOPE.md marks a statement （节选） when it starts or ends inside a unit (the sentence is
+  shown), （另引） when a cited block gives none of its units (the block is listed), and （改写） when it is
+  not a substring at all (the original is shown). Marks never block.
 - `source_ids`: the labels the source gives its requirements (`R5`, `LIB-07`). If it gives none,
   use the section number of the heading the text sits under (`3.2`). Never invent labels.
 - `priority_source`: `prd` when the source states the priority, `assumed` when you chose one,

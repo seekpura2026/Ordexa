@@ -85,6 +85,32 @@ class P1fPlanTests(ProjectCase):
         self.assertIn("高风险：该需求的任务要全新会话评审，场景默认跑 3 次", (self.root / "plan" / "SCOPE.md").read_text(
             "utf-8"))
 
+    # F. Statement marks (D-02)
+
+    def test_D02_statement_marks(self):
+        self.start()
+        self.add(self.fixture("meeting_scope.jsonl"))
+        line = {b["line"]: b["id"] for b in self.blocks()}
+        r4 = "员工可以预订某会议室的一个时间段；时间段以 15 分钟为粒度，最短 15 分钟，最长 4 小时，只能预订未来 30 天内、" \
+             "工作日 08:00–20:00。"
+        self.add([{"kind": "requirement", "as": "a", "priority": "MUST", "blocks": [line[39]],
+                   "statement": "SSO 用公司现有的 OIDC"},
+                  {"kind": "requirement", "as": "b", "priority": "MUST", "blocks": [line[8]], "statement": "查看全部预订"},
+                  {"kind": "requirement", "as": "c", "priority": "MUST", "blocks": [line[18], line[7]],
+                   "statement": r4},
+                  {"kind": "scenario", "requirement": "@a", "title": "a", "layer": "unit"},
+                  {"kind": "scenario", "requirement": "@b", "title": "b", "layer": "unit"},
+                  {"kind": "scenario", "requirement": "@c", "title": "c", "layer": "unit"}])
+        out = self.ordexa("verify")[1]
+        self.assertIn("statement: excerpt (SSO 用公司现有的 OIDC，还是先用账号密码？)", out)
+        self.assertIn("statement: excerpt (行政管理员（ADMIN）：管理会议室（增删改、停用），查看全部预订，可代取消任何预订。)", out)
+        self.assertIn("statement: extra (1 docs/PRD.md:7)", out)
+        self.assertNotIn("R-0004 statement", out, "a verbatim statement after its label is not marked")
+        self.ordexa("plan", "--scope", expect=0)
+        page = (self.root / "plan" / "SCOPE.md").read_text("utf-8")
+        self.assertIn("SSO 用公司现有的 OIDC（节选）", page)
+        self.assertIn("另引 1 块，未写进陈述：docs/PRD.md:7", page)
+
     # G. Hints, display and doc gaps
 
     def test_G_display(self):

@@ -154,8 +154,7 @@ def render_scope(ctx):
     requirements, scenarios = ledger.of("requirement"), ledger.of("scenario")
     closers, flipped = verify.closing_decisions(ledger), coord.overturned(ledger)
     amended = {a: d for d in ledger.of("decision") for a in d.get("amends", [])}
-    rewrites = verify.rewritten(ledger, ctx.sources)
-    rewritten_ids = {req["id"] for req, _texts in rewrites}
+    marked = {req["id"]: (mark, detail) for req, mark, detail in verify.marks(ledger, ctx.sources)}
     out = ["# " + w["scope"], "", w["intro"], "", "## " + w["sources"], ""]
     out += ["- {} = `{}` ({}, sha256:{}, {} {})".format(s["alias"], s["path"], s["kind"], s["sha256"][:12],
                                                        len(s["blocks"]), w["blocks"]) for s in ctx.sources]
@@ -169,7 +168,7 @@ def render_scope(ctx):
         priority = req.get("priority") + marks.get(req.get("priority_source"), "")
         count = w["deferred_cell"] if req.get("deferred") else \
             sum(1 for sc in scenarios if sc.get("requirement") == req["id"])
-        statement = _cell(req.get("statement")) + (w["rewritten"] if req["id"] in rewritten_ids else "")
+        statement = _cell(req.get("statement")) + (w[marked[req["id"]][0]] if req["id"] in marked else "")
         out.append("| {} | {} | {} | {} | {} | {} | {} |".format(
             req["id"], _cell(", ".join(req.get("source_ids", [])) or "-"), priority, req.get("risk"),
             _lines(ctx, req.get("blocks", []), w), count, statement))
@@ -215,9 +214,12 @@ def render_scope(ctx):
     titles = {req["id"]: ["{} {}".format(sc["id"], _cell(sc["title"])) for sc in scenarios
                           if sc.get("requirement") == req["id"]] for req in requirements}
     out += ["", "## " + w["appendix"], ""] + ["- {}: {}".format(r, "; ".join(t)) for r, t in titles.items() if t]
-    out += ["", "## " + w["rewrites"], ""] + ["- {}：{}“{}”；{}“{}”".format(
-        req["id"], w["statement_label"], _cell(req["statement"]), w["source_label"], _cell(" ".join(texts)))
-        for req, texts in rewrites]
+    out += ["", "## " + w["rewrites"], ""]
+    for req in [r for r in requirements if r["id"] in marked]:
+        mark, detail = marked[req["id"]]
+        source = w["extra_note"].format(*detail.split(" ", 1)) if mark == "extra" else "{}“{}”".format(
+            w["source_label"], _cell(detail))
+        out.append("- {}{}：{}“{}”；{}".format(req["id"], w[mark], w["statement_label"], _cell(req["statement"]), source))
     body = "\n".join(out) + "\n"
     text = body + "\n" + META + "\n\n" + "\n".join(_changes(ctx, w)) + "\n" + _stamp(ctx)
     return text, body_hash(body)

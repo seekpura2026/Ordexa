@@ -177,13 +177,51 @@ def _plain(text):
     return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text).translate(PUNCT))
 
 
-def rewritten(ledger, sources):
-    """Requirements whose statement is not a substring of the text of the blocks they cite (F11)."""
-    index = intake.block_index(sources)
-    cited = [(req, [index[b][0]["text"] for b in req.get("blocks", []) if b in index]) for req in ledger.of(
-        "requirement")]
-    return [(req, texts) for req, texts in cited if texts and _plain(req.get("statement", "")) not in _plain(
-        " ".join(texts))]
+LABEL = re.compile(r"^(?:MUST|SHOULD|COULD|OPEN|NON_GOAL)?\s*(?:[A-Z]+\d+[\w.-]*)?\s*[：:]\s*")
+SENTENCE = re.compile(r"(?<=[。！？；!?;])")
+END = ".!?;。！？；"
+
+
+def _units(block):
+    """The units of a block (D-02): table cells, or sentences of a paragraph or list item; leading labels such as
+    "MUST R1：" or "OPEN Q1：" are taken off first."""
+    parts = block["text"].strip().strip("|").split("|") if block.get("kind") == "row" else SENTENCE.split(block["text"])
+    units = []
+    for part in (p.strip() for p in parts):
+        label = LABEL.match(part)
+        units.append(part[label.end():] if label and label.group(0).strip(" ：:") else part)
+    return [u for u in units if u]
+
+
+def marks(ledger, sources):
+    """[(requirement, mark, detail)] for statements that are not the cited text verbatim (D-02, marks only):
+    改写 (not a substring), 节选 (starts or ends inside a sentence or cell), 另引 (a cited block contributes no whole
+    unit)."""
+    index, found = intake.block_index(sources), []
+    for req in ledger.of("requirement"):
+        cited = [index[b] for b in req.get("blocks", []) if b in index]
+        statement = _plain(req.get("statement", "")).rstrip(END)
+        units = [(_plain(u), u, block) for block, _source, _status in cited for u in _units(block)]
+        joined, edges, at = "".join(p for p, _u, _b in units), {0}, 0
+        for plain, _u, _b in units:
+            edges.update({at + len(plain.rstrip(END)), at + len(plain)})
+            at += len(plain)
+        hits = [i for i in range(len(joined)) if joined.startswith(statement, i)]
+        if cited and statement not in _plain(" ".join(b[0]["text"] for b in cited)):
+            found.append((req, "rewritten", " ".join(b[0]["text"] for b in cited)))
+        elif hits and not any(i in edges and i + len(statement) in edges for i in hits):
+            spans, pos = [], 0
+            for plain, unit, _b in units:
+                if pos < hits[0] + len(statement) and pos + len(plain) > hits[0]:
+                    spans.append(unit)
+                pos += len(plain)
+            found.append((req, "excerpt", " ".join(spans)))
+        elif hits:
+            extra = ["{}:{}".format(s["path"], b["line"]) for b, s, _st in cited if not any(
+                p.rstrip(END) and not p.isdigit() and p.rstrip(END) in statement for p, _u, blk in units if blk is b)]
+            if extra:
+                found.append((req, "extra", "{} {}".format(len(extra), ", ".join(extra))))
+    return found
 
 
 CHECKS = {"E01": check_e01, "E02": check_e02, "E03": check_e03, "E04": check_e04,
@@ -205,9 +243,8 @@ def observations(ctx):
         counts[req.get("priority")] = counts.get(req.get("priority"), 0) + 1
     summary = ", ".join("{} {}".format(k, v) for k, v in counts.items())
     found.append(Finding("O01", "ledger", "requirements by priority: " + summary, "observe"))
-    for req, _texts in rewritten(ledger, ctx.sources):
-        message = "{} statement is rewritten (not the cited source text verbatim)".format(req["id"])
-        found.append(Finding("O08", req["_loc"], message, "observe"))
+    for req, mark, detail in marks(ledger, ctx.sources):
+        found.append(Finding("O08", req["_loc"], "{} statement: {} ({})".format(req["id"], mark, detail), "observe"))
     for item in ledger.of("exclusion"):
         target = item.get("heading") or item.get("block")
         found.append(Finding("O03", item["_loc"], "{} excludes {}: {}".format(item["id"], target, item["reason"]),

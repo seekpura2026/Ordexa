@@ -204,10 +204,10 @@ class FixTests(ProjectCase):
         page = self.scope()
         self.assertIn("| Admins manage rooms.（改写） |", page)
         self.assertNotIn("会议室已停用\".（改写）", page)
-        rewrites = section(page, "## 附录：改写的需求：原文对照")
+        rewrites = [x for x in section(page, "## 附录：陈述与原文对照（节选、另引、改写）") if "（改写）" in x]
         self.assertEqual(len(rewrites), 1)
         self.assertIn("原文“MUST R1：管理员可以新建、编辑、停用会议室", rewrites[0])
-        self.assertIn("O08 .ordexa/ledger/project/requirement.jsonl:1 - R-0001 statement is rewritten",
+        self.assertIn("O08 .ordexa/ledger/project/requirement.jsonl:1 - R-0001 statement: rewritten",
                       self.ordexa("verify")[1])
 
     def test_F12_review_scope_needs_committed_source(self):

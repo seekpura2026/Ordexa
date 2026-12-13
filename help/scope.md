@@ -3,10 +3,10 @@
 `ordexa plan --scope` writes `plan/SCOPE.md` in the owner's language (config `lang`, default zh):
 sources; coverage (cited by requirements / references / OPEN items, excluded, uncovered); counts
 by priority; every requirement with source IDs, priority (marked assumed or set by owner), risk,
-cited block lines, scenario count or 暂缓, and （改写） when the statement is not the source text
-verbatim; the deferrals with reasons; exclusions; OPEN items and conflicts; the assumptions in
+cited block lines, scenario count or 暂缓, and a mark when the statement is not whole source text
+(（节选）, （另引）, （改写）, see `ordexa help ledger`); the deferrals with reasons; exclusions; OPEN items and conflicts; the assumptions in
 effect; overturned assumptions; the owner's decisions with their quotes; references; external
-items; appendices with scenario titles and rewritten statements beside the source text; and,
+items; appendices with scenario titles and the marked statements beside the source text; and,
 below the meta line, the changes since the last review: every page entry added, removed or
 changed, with old → new per field.
 
