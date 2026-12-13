@@ -197,8 +197,8 @@ class PathTests(StateCase):
         self.ordexa("run", "refactor", expect=0)
         self.git("checkout", "-q", "cx")
         text = self.ordexa("next")[1]
-        self.assertIn("counterexample branch; switch back to " + branch, text)
-        self.next_step()
+        self.assertIn("If this is a counterexample: git switch " + branch, text)
+        self.git("switch", "-q", branch)
         self.assertNotIn("off HEAD's history", self.ordexa("next")[1])
         self.next_step()
         self.assertIn("DONE@L1", self.next_step()[1])

@@ -101,7 +101,10 @@ class StateCase(BuildCase):
             command = commands.pop(0)
             args = shlex.split(command)
             if args[0] == "git":
+                tests = {p for p in self.git("ls-files").split() if re.search(r"(^|/)(test_\w*|\w*_test)\.py$", p)}
                 self.git(*args[1:])
+                gone = tests - set(self.git("ls-files").split())
+                self.assertFalse(gone, "a hint deleted tests: {}".format(", ".join(sorted(gone))))
                 continue
             if args[1] == "next":
                 continue
