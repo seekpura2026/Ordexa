@@ -61,8 +61,10 @@ SOURCES = {"self": "self", "fresh-session": "fresh-session (self-reported)", "ow
 def record_task(ctx, ident, verdict, channel, by, quote, commit, answers=None, dispose=()):
     """Append a task Review (D-13): verdict, channel, source label, quote, the commit the reviewer looked at,
     the rejection it answers and the disposition of each mandatory observation; recorded, not verified."""
+    gone = ctx.ledger.get("task", ident, withdrawn=True)
     if ctx.ledger.get("task", ident) is None:
-        raise OrdexaError("E01", ident, "no task " + ident)
+        raise OrdexaError("S01" if gone else "E01", ident, "{} is WITHDRAWN ({}); add a new task".format(
+            ident, gone.get("withdrawn_reason")) if gone else "no task " + ident, hint=["ordexa next"])
     if not quote.strip():
         raise OrdexaError("I02", "--quote", "the reviewer's exact words are required")
     full = git(ctx.root, "rev-parse", "--verify", "--quiet", "{}^{{commit}}".format(commit))
