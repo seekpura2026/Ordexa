@@ -348,7 +348,9 @@ def triggers(ctx, task, hist, hists=None):
     """Review triggers (D-11 items 1-10): sorted list of 'kind: detail'."""
     hists = hists or all_histories(ctx)
     found = []
-    begun = [(hists[t["id"]].begin or {}).get("risk") for t in ctx.ledger.predecessors(task) if t["id"] in hists]
+    runs = evidence.read_runs(ctx.root) if evidence.is_repo(ctx.root) else {}
+    begun = [r.get("risk") for t in ctx.ledger.predecessors(task) for r in runs.get(t["id"], [])
+             if r["phase"] == "begin"]
     if "high" in [ctx.ledger.risk(task)[0], (hist.begin or {}).get("risk")] + begun:  # risk only rises after begin
         found.append("high risk: task risk is high")
     for record in hist.on:

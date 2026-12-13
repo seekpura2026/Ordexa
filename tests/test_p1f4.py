@@ -135,8 +135,10 @@ class P1f4Tests(StateCase):
         self.rescope()
         self.ordexa("begin", "T-0001", expect=0)
         self.add([{"id": "T-0001", "withdrawn": True, "withdrawn_reason": "redo"},
-                  {"kind": "task", "outcome": "加法", "scenarios": ["SC-0001"], "write_scope": ["src/calc/add.py"]},
-                  {"id": "R-0001", "risk": "normal"}])
+                  {"kind": "task", "outcome": "加法", "scenarios": ["SC-0001"], "write_scope": ["src/calc/add.py"]}])
+        self.ordexa("plan", expect=0)
+        self.commit({}, "take over")  # the predecessor is already withdrawn when the risk drops (the script)
+        self.add([{"id": "R-0001", "risk": "normal"}])
         self.rescope()
         self.assertIn("风险: high（T-0001 开工时）", (self.root / "plan/tasks/T-0003.md").read_text("utf-8"))
         self.ordexa("begin", "T-0003", expect=0)

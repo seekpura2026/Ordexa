@@ -56,9 +56,9 @@ def done_tasks(ctx):
 
 
 def begun_risks(ctx):
-    """Task ID -> its derived risk at begin, the floor of its risk (D-11 trigger 1 v4.5)."""
-    return {t: h.begin.get("risk") for t, h in all_histories(ctx).items() if h.begin} if evidence.is_repo(
-        ctx.root) else {}
+    """Task ID -> its derived risk at begin, the floor of its risk, withdrawn tasks too (D-11 trigger 1 v4.6)."""
+    return {t: next((r.get("risk") for r in rs if r["phase"] == "begin"), None) for t, rs in evidence.read_runs(
+        ctx.root).items()} if evidence.is_repo(ctx.root) else {}
 
 
 def withdraw_line(ctx, task):
