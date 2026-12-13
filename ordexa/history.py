@@ -176,6 +176,7 @@ NOT_SHARED = ("requirements", ".gitignore")
 IMPLICIT = {"setup_module", "teardown_module", "setup_function", "teardown_function", "setup_class", "teardown_class",
             "setup_method", "teardown_method", "setup", "teardown", "setUp", "tearDown", "setUpClass", "tearDownClass",
             "setUpModule", "tearDownModule", "load_tests"}  # code pytest or unittest runs by itself (D-05 v4.6)
+MAIN = ast.dump(ast.parse('__name__ == "__main__"', mode="eval").body)
 IMPLICIT_VARS = {"pytestmark", "pytest_plugins", "collect_ignore", "collect_ignore_glob"}
 
 
@@ -201,7 +202,7 @@ def fixtures(text):
 
 def _names(node):
     """The names an assignment binds when its targets are names or tuples of names (O4), else None."""
-    targets = [e for t in getattr(node, "targets", [])
+    targets = [e for t in (node.targets if isinstance(node, ast.Assign) else [])  # never Delete (P2)
                for e in (t.elts if isinstance(t, (ast.Tuple, ast.List)) else [t])]
     return [t.id for t in targets] if targets and all(isinstance(t, ast.Name) for t in targets) else None
 
@@ -263,6 +264,8 @@ def _parts(text, path):
                     what = alias.name if alias.asname else alias.name.split(".")[0]
                     named[prefix + (alias.asname or what)] = "import {}:{}:{}".format(
                         getattr(node, "module", ""), getattr(node, "level", 0), what)
+            elif isinstance(node, ast.If) and not prefix and ast.dump(node.test) == MAIN:
+                continue  # pytest never runs ``if __name__ == "__main__":`` (P4)
             elif isinstance(node, (ast.If, ast.Try)) and _binds([node]):
                 used(node, "")
                 named.update({prefix + n: ast.dump(node) for n in _binds([node])})
