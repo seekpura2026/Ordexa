@@ -51,6 +51,8 @@ def snapshot(ledger):
     """ID -> owner-visible fields of every page entry, plus scenario counts per requirement (stored in reviews)."""
     found = {e["id"]: {f: e.get(f) for f in fields if e.get(f) not in (None, [])}
              for kind, fields in VISIBLE.items() for e in ledger.of(kind) if e.get("class") != "process"}
+    found.update({i: dict(found.get(i, {}), closed_by=d["id"]) for i, d in verify.closing_decisions(ledger).items()})
+    found.update({a: dict(found.get(a, {}), overturned_by=d["id"]) for a, d in coord.overturned(ledger).items()})
     for req in ledger.of("requirement"):
         found[COUNT + req["id"]] = str(sum(1 for sc in ledger.of("scenario") if sc.get("requirement") == req["id"]))
     return found
@@ -139,7 +141,7 @@ def _decision_line(ledger, decision, w):
     fixer = corrected(ledger).get(decision["id"])
     effects += [w["corrected"].format(fixer["id"])] if fixer else []
     effects += [w["holds"] if decision.get("hold") else w["releases"]] if decision.get("hold") is not None else []
-    return "- {} [{}]：{}；{}“{}”{}".format(decision["id"], decision["channel"], _cell(decision["text"]),
+    return "- {} [{}]：{}；{}“{}”{}".format(decision["id"], decision["channel"], _cell(decision["text"]).rstrip("。"),
                                          w["quote_label"], _cell(decision["quote"]),
                                          "；" + "；".join(effects) if effects else "")
 
@@ -172,7 +174,8 @@ def render_scope(ctx):
             req["id"], _cell(", ".join(req.get("source_ids", [])) or "-"), priority, req.get("risk"),
             _lines(ctx, req.get("blocks", []), w), count, statement))
     out += ["", "## " + w["deferrals"], ""] + ["- {} ({})：{}；{}：{}".format(
-        item["id"], item.get("priority") or w["external_label"], _cell(item.get("statement") or item["text"]),
+        item["id"], item.get("priority") or w["external_label"],
+        _cell(item.get("statement") or item["text"]).rstrip("。"),
         w["reason"], _cell(item["deferred"])) for item in requirements + ledger.of("external") if item.get("deferred")]
     out += ["", "## " + w["exclusions"], ""]
     headings = intake.heading_index(ctx.sources)
@@ -183,11 +186,11 @@ def render_scope(ctx):
     for item in ledger.of("open") + ledger.of("conflict"):
         closer = closers.get(item["id"])
         state = w["closed"].format(closer["id"], _cell(closer["text"])) if closer else w["open"]
-        kind = w["blocking"] if item.get("blocking", True) else w["non_blocking"]
-        label = w["conflict"] + ", " if item["type"] == "conflict" else ""
+        tags = [w["conflict"]] if item["type"] == "conflict" else []
+        tags += [] if closer else [w["blocking"] if item.get("blocking", True) else w["non_blocking"]]
         cited = " ({} {})".format(w["covers_blocks"], _lines(ctx, item["blocks"], w)) if item.get("blocks") else ""
-        out.append("- {} [{}{}, {}] {} {}: {}{}".format(item["id"], label, kind, state, w["on"],
-                                                       _targets(w, item["on"]), _cell(item["text"]), cited))
+        out.append("- {} [{}] {} {}: {}{}".format(item["id"], ", ".join(tags + [state]), w["on"],
+                                                 _targets(w, item["on"]), _cell(item["text"]), cited))
     out += ["", "## " + w["assumptions"], ""]
     for item in ledger.of("assumption"):
         if item["id"] not in flipped:
@@ -275,8 +278,18 @@ def render_card(ctx, task, position, total, statuses):
     items = coord.affecting(ledger, task)
     if items:
         out += ["", "## " + w["affecting"], ""]
-        out += [_decision_line(ledger, item, w) if item["type"] == "decision" else
-                "- {}: {}".format(item["id"], _cell(item["text"])) for item in items]
+        closers, flipped = verify.closing_decisions(ledger), coord.overturned(ledger)
+        for item in items:
+            if item["type"] == "decision":
+                out.append(_decision_line(ledger, item, w))
+                continue
+            if item["id"] in closers:
+                state = " ({})".format(w["closed"].format(closers[item["id"]]["id"], "").rstrip("：: "))
+            elif item["id"] in flipped:
+                state = " ({})".format(w["overturned"].format(flipped[item["id"]]["id"], "").rstrip("：: "))
+            else:
+                state = ""
+            out.append("- {}{}: {}".format(item["id"], state, _cell(item["text"])))
     out += ["", "## " + w["next"], "", w["next_text"].format(task["id"]), ""]
     return "\n".join(out) + _stamp(ctx)
 

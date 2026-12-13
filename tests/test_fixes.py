@@ -61,7 +61,7 @@ class FixTests(ProjectCase):
         page = self.scope()
         decisions = section(body(page), "## 负责人的决定（已记录、未验证）")
         self.assertEqual(decisions, ["- D-0001 [document]：宽限时间不可配置；原话“不需要可配置”；关闭 Q-0002；适用于 R-0004"])
-        self.assertIn("Q-0002 [不阻塞, 已由 D-0001 关闭：宽限时间不可配置]", page)
+        self.assertIn("Q-0002 [已由 D-0001 关闭：宽限时间不可配置]", page)
         self.add(self.fixture("meeting_tasks.jsonl"))
         self.ordexa("plan", expect=0)
         self.assertIn("- D-0001 [document]：宽限时间不可配置", self.card("T-0002"))
@@ -159,7 +159,7 @@ class FixTests(ProjectCase):
         self.add([{"id": "T-0004", "replan": "R10 holds: admins see names; nothing to change"}])
         self.assertNotIn("T-0004 is BLOCKED", self.ordexa("verify")[1])
         self.ordexa("plan", "--scope", expect=0)
-        self.assertIn("C-0001 [冲突, 阻塞, 已由 D-0001 关闭：以 R10 为准]", self.scope())
+        self.assertIn("C-0001 [冲突, 已由 D-0001 关闭：以 R10 为准]", self.scope())
 
     def test_F08_open_cites_blocks(self):
         self.start()
@@ -189,7 +189,7 @@ class FixTests(ProjectCase):
         self.assertIn("not cited (requirement, reference, OPEN) or excluded", self.ordexa("verify")[1])
         self.add(self.fixture("meeting_scope.jsonl"))
         self.ordexa("plan", "--scope", expect=0)
-        self.assertIn("覆盖：共 21 个块：需求引用 15，外部引用引用 0，待定问题引用 0，排除 6，未覆盖 0。", self.scope())
+        self.assertIn("覆盖：共 21 个块：需求引用 15，外部引用 0，待定问题引用 0，排除 6，未覆盖 0。", self.scope())
         for name in ("E05", "references", "verify"):
             out = self.ordexa("help", name)[1]
             self.assertIn("reference", out, name)

@@ -83,11 +83,15 @@ a rejection, `--dispose` for each mandatory observation). Never amend or rebase 
 
 ## Owner answers
 
-Everything the owner tells you is a decision with their exact words: `{"kind":"decision",
-"channel":"chat","quote":"<their words>","text":"<one line>", ...}` with `closes` (the OPEN or conflict
-it answers), `overturns` or `amends` (assumptions it contradicts or corrects) and `on` (requirements it
-applies to). A partial answer closes the OPEN and opens a new one for the rest. Never write the owner's
-facts into an assumption as if they were your guess. `ordexa help open` has the full table.
+Record what the owner decides with their exact words: `{"kind":"decision","channel":"chat",
+"quote":"<their words>","text":"<one line>", ...}`. A **scope** decision (the default) changes what is
+built: `closes` (the OPEN or conflict it answers), `overturns` or `amends` (assumptions it contradicts or
+corrects), `on` (requirements it applies to); it needs a new scope confirmation, and affected tasks are
+replanned. A **process** decision (`"class":"process"`, optionally `"task":"T-…"`) is about how or when
+to work; `"hold":true` stops the task or project until a later process decision `corrects` it with
+`"hold":false`. Decisions are never edited: correct one with a new decision (`corrects`). A partial
+answer closes the OPEN and opens a new one for the rest. Never write the owner's facts into an
+assumption as if they were your guess. `ordexa help open` has the full table.
 
 ## When the owner says no
 

@@ -85,6 +85,44 @@ class P1fPlanTests(ProjectCase):
         self.assertIn("高风险：该需求的任务要全新会话评审，场景默认跑 3 次", (self.root / "plan" / "SCOPE.md").read_text(
             "utf-8"))
 
+    # G. Hints, display and doc gaps
+
+    def test_G_display(self):
+        self.meeting_planned()
+        self.add([OVERTURN, {"id": "T-0002", "replan": "OIDC"}, {"id": "T-0005", "replan": "same"}])
+        self.ordexa("plan", "--scope", expect=0)
+        page = (self.root / "plan" / "SCOPE.md").read_text("utf-8")
+        changes = page.split("ordexa:meta", 1)[1]
+        self.assertIn("closed_by：- → D-0001", changes, "the change list shows the closure")
+        self.assertIn("overturned_by：- → D-0001", changes)
+        self.assertIn("Q-0001 [已由 D-0001 关闭", page, "a closed OPEN is not tagged 阻塞")
+        self.assertNotIn("外部引用引用", page)
+        self.assertNotIn("。；", page)
+        self.confirm_and_plan()
+        self.assertIn("- A-0001 (已被 D-0001 推翻)", self.card("T-0002"))
+        self.assertIn("- Q-0001 (已由 D-0001 关闭)", self.card("T-0002"))
+
+    def test_G_waiting_lists_every_dependency_and_owner_deferral(self):
+        self.meeting_planned()
+        self.add([{"kind": "open", "on": ["R-0001"], "text": "which rooms?"},
+                  {"kind": "open", "on": ["R-0004"], "text": "which slots?"},
+                  {"kind": "task", "outcome": "both", "write_scope": ["src/both.py"], "depends_on": ["T-0001", "T-0002"],
+                   "constrained_by": ["R-0013"]}])
+        out = self.ordexa("verify")[1]
+        self.assertIn("is waiting: depends on T-0001 (", out)
+        self.assertIn("; depends on T-0002 (", out)
+        deferrable = next(r["id"] for r in self.ledger("requirement") if r["priority"] == "SHOULD")
+        self.add([{"id": deferrable, "deferred": "later", "priority_source": "owner"}] + [
+            {"id": s["id"], "withdrawn": True} for s in self.ledger("scenario") if s["requirement"] == deferrable] + [
+            {"id": t["id"], "replan": "deferred"} for t in self.ledger("task") if set(t["scenarios"]) & {
+                s["id"] for s in self.ledger("scenario") if s["requirement"] == deferrable}])
+
+    def test_G_tmpdir_overrides_an_absolute_config_tmp(self):
+        self.start()
+        self.ordexa("init", "--tmp", str(self.root.parent / "elsewhere"), expect=0)
+        out = self.ordexa("doctor", env={"TMPDIR": str(self.root / "t")})[1]
+        self.assertIn("tmp     {} (".format(self.root / "t"), out)
+
     def test_replanned_for_is_gone(self):
         self.meeting_planned()
         code, out = self.add([{"id": "T-0002", "replanned_for": ["D-0001"]}], expect=1)

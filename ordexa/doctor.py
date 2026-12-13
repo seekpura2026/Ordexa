@@ -75,7 +75,8 @@ def fix_lines(root, python):
         lines.append("  1. An interpreter with pytest already exists: ordexa init --python {}".format(have[0]))
     else:
         venv_python = ".venv\\Scripts\\python.exe" if os.name == "nt" else ".venv/bin/python"
-        lines += ["  1. No interpreter with pytest was found on this machine.",
+        lines += ["  1. None of these has pytest: {}.".format(", ".join([python] + [
+                      p for p in candidates(root) if p != python]) or python),
                   "  2. If installing packages is allowed, in the project folder:",
                   "       {} -m venv .venv".format("py" if os.name == "nt" else "python3"),
                   "       {} -m pip install pytest".format(venv_python),

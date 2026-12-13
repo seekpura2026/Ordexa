@@ -33,7 +33,7 @@ class AnswerTests(ProjectCase):
         self.assertNotIn("E05", out)
         self.ordexa("plan", "--scope", expect=0)
         self.assertIn("(引用块 prd:39, prd:40)", self.scope())
-        self.assertIn("覆盖：共 21 个块：需求引用 15，外部引用引用 2，待定问题引用 0，排除 4，未覆盖 0。", self.scope())
+        self.assertIn("覆盖：共 21 个块：需求引用 15，外部引用 2，待定问题引用 0，排除 4，未覆盖 0。", self.scope())
 
     def test_A3_change_section_lists_exclusions_and_scenario_counts(self):
         self.scoped()

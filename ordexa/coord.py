@@ -93,11 +93,11 @@ def task_statuses(ledger, w=None, done=()):
             return result[ident]
         reasons = blockers(ledger, tasks[ident], w) if ident not in done else []
         result[ident] = ("BLOCKED", "; ".join(reasons)) if reasons else ("TODO", "")
-        if not reasons:
-            for dep in tasks[ident].get("depends_on", []):
-                if dep in tasks and dep not in done and dep not in trail and status(dep, trail | {dep})[0] != "TODO":
-                    result[ident] = ("WAITING", w["r_wait"].format(dep, w["short"][result[dep][0]]))
-                    break
+        deps = [d for d in tasks[ident].get("depends_on", []) if not reasons and d in tasks and d not in done
+                and d not in trail]
+        waits = [w["r_wait"].format(d, w["short"][result[d][0]]) for d in deps if status(d, trail | {d})[0] != "TODO"]
+        if waits:
+            result[ident] = ("WAITING", "; ".join(waits))
         return result[ident]
 
     for ident in sorted(tasks):

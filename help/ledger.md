@@ -6,8 +6,8 @@ Never edit `.ordexa/` or `plan/` by hand. The batch is all-or-nothing; every err
 with its batch line (up to 50), so fix them all and run `add` again.
 
 - New entries need `"kind"`. The tool assigns IDs; do not invent them.
-- `"as": "name"` gives an entry an alias that later lines of **the same batch file** use as
-  `"@name"`. Aliases do not survive the batch: in a later batch use the IDs printed by `add`
+- `"as": "name"` gives an entry an alias that any other line of **the same batch file** (before or
+  after it) uses as `"@name"`. Aliases do not survive the batch: in a later batch use the IDs printed by `add`
   or `ordexa add --list <kind>`.
 - `"id": "R-0003"` updates the listed fields; the kind follows from the ID. `null` clears an
   optional field (`{"id":"R-0003","deferred":null}`).

@@ -35,8 +35,11 @@ def interpreter(root, config):
 
 
 def temp_root(root, config):
-    """The folder for every tool temp file (config ``tmp``; relative to the project root; default system temp)."""
+    """The folder for every tool temp file (config ``tmp``, relative to the project root; TMPDIR overrides an absolute
+    one; default the system temp folder)."""
     folder = config.get("tmp") or tempfile.gettempdir()
+    if os.path.isabs(folder) and os.environ.get("TMPDIR"):
+        folder = os.environ["TMPDIR"]  # an absolute config tmp is one machine's: TMPDIR overrides it
     folder = Path(folder) if os.path.isabs(folder) else Path(root) / folder
     folder.mkdir(parents=True, exist_ok=True)
     return str(folder)
