@@ -201,10 +201,12 @@ def render_scope(ctx):
         out.append("- {} [{}] {} {}: {}{}".format(item["id"], ", ".join(tags + [state]), w["on"],
                                                  _targets(w, item["on"]), _cell(item["text"]), cited))
         out += ["  - {}{}: {}".format(a["id"], w["answered"].format(answers[a["id"]]["id"]), _cell(a["text"]))
-                for a in ledger.of("assumption") if a["id"] in answers and item["id"] in as_list(a.get("covers"))]
+                for a in ledger.of("assumption") if a["id"] in answers and item["id"] in as_list(a.get("covers"))
+                and closer]  # under the closed item only (P5)
     out += ["", "## " + w["assumptions"], ""]
     for item in ledger.of("assumption"):
-        if item["id"] not in flipped and item["id"] not in answers:
+        if item["id"] not in flipped and not (item["id"] in answers and set(as_list(item.get("covers"))) <= set(
+                closers)):  # it stays while it still covers an open item (P5)
             note = w["amended"].format(amended[item["id"]]["id"]) if item["id"] in amended else ""
             out.append("- {} {} {}{}: {}".format(item["id"], w["for"], ", ".join(as_list(item["covers"])), note,
                                                 _cell(item["text"])))
