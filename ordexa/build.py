@@ -14,7 +14,7 @@ import tempfile
 from ordexa import coord, evidence, plan, runner, statics, verify
 from ordexa.classes import DEFAULT_CLASSES, TEST_SIDE, in_scope
 from ordexa.errors import Finding, OrdexaError
-from ordexa.history import IN_PROGRESS, all_histories, approval, last_close, triggers
+from ordexa.history import IN_PROGRESS, all_histories, approval, last_close, observations, triggers
 
 RECORD_ONLY = ("pytest_addoption", "pytest_configure", "pytest_report_header", "pytest_terminal_summary",
                "pytest_unconfigure")
@@ -191,8 +191,8 @@ class Checkout:
 
     def __init__(self, ctx, run, commit, test_side_from=None, classifier=None):
         self.folder = tempfile.mkdtemp(prefix="ordexa-co-", dir=run.tmp)
-        evidence.extract(ctx.root, commit, self.folder)
-        self.mismatches = evidence.tree_mismatches(ctx.root, commit, self.folder)
+        self.problems = evidence.extract(ctx.root, commit, self.folder)
+        self.mismatches = evidence.tree_mismatches(ctx.root, commit, self.folder, {p for p, _r in self.problems})
         if test_side_from:
             for path in evidence.changed_files(ctx.root, test_side_from, commit):
                 if classifier.of(path) not in TEST_SIDE:
@@ -214,6 +214,13 @@ class Checkout:
         shutil.rmtree(self.folder, ignore_errors=True)
 
 
+def _same(path, other):
+    try:
+        return os.path.samefile(path, other)
+    except OSError:
+        return False
+
+
 def _inside(path, folder):
     """True when ``path`` lies in ``folder``, compared with samefile on its ancestors (no string prefixes)."""
     current = os.path.dirname(os.path.abspath(path))
@@ -230,16 +237,13 @@ def _inside(path, folder):
 
 
 def hook_entries(classifier, entries):
-    """The plugin's findings that matter: hooks, conftest autouse fixtures, patched pytest functions, and
-    write-scope functions replaced from the test side. Returns (kept, flagged)."""
+    """The plugin's findings that matter: hooks, autouse fixtures, patched pytest functions, and replaced names of
+    write-scope modules. Returns (kept, flagged)."""
     kept, flagged = [], []
     for entry in sorted(entries):
         kind, _sep, rest = entry.partition(":")
         name, _at, rel = rest.rpartition("@")
-        if kind == "autouse" and not rel.endswith("conftest.py"):
-            continue
-        if kind == "replaced" and not (runner.module_in_scope(name.split(":")[0], classifier.scopes)
-                                       and classifier.of(rel) in TEST_SIDE):
+        if kind == "replaced" and not in_scope(rel, classifier.scopes):
             continue
         kept.append(entry)
         if not (kind == "hook" and name in RECORD_ONLY):
@@ -255,26 +259,41 @@ def exercise(ctx, run, commit, tokens, scopes, classifier, repeats, test_side_fr
     the own-assert check of each selected test.
     """
     with Checkout(ctx, run, commit, test_side_from, classifier) as checkout:
-        frames = runner.project_frames(checkout.folder, classifier)
-        items, report = runner.collect(run, checkout.folder, scopes, frames)
+        folder = checkout.folder
+        frames = runner.project_frames(folder, classifier)
+        items, report, scope = runner.collect(run, folder, scopes, frames)
         known = {sc["token"] for sc in ctx.ledger.of("scenario")}
         by_token, found, unknown = runner.inventory(items, tokens, known)
-        rounds, argvs, meta = runner.execute(run, checkout.folder, by_token, repeats)
+        rounds, argvs, meta = runner.execute(run, folder, by_token, repeats)
         found += runner.outcome_findings(by_token, rounds)
         found += [Finding("E11", p, "checkout differs from the commit's tree") for p in checkout.mismatches]
-        modules = dict(report.get("modules") or {}, **meta["modules"])
-        foreign = sorted({name for name, path in modules.items() if path and runner.module_in_scope(
-            name, scopes) and not _inside(path, checkout.folder)})
-        found += [Finding("E11", name, "write-scope module {} was loaded from outside the checkout".format(name))
-                  for name in foreign]
-        own = {t: statics.find(checkout.folder, item["nodeid"]) for t, item in by_token.items()}
+        found += [Finding("E11", p, "P1 cannot run tests with {} (ordexa help evidence)".format(r))
+                  for p, r in checkout.problems]
+        foreign, real = {}, meta.get("real") or report.get("real") or []
+        for name, path in sorted(dict(report.get("modules") or {}, **meta["modules"]).items()):
+            files = scope.files(name, folder) if path else []
+            if files and not any(_same(path, os.path.join(folder, *f.split("/"))) for f in files):
+                foreign[name] = "outside the checkout" if not _inside(path, folder) else os.path.relpath(
+                    path, folder).replace(os.sep, "/") + ", not " + files[0]
+            elif path and not files and scope.missing(name) and not _inside(path, folder) and not any(
+                    _inside(path, r) for r in real):
+                foreign[name] = "outside the checkout"
+        found += [Finding("E11", name, "write-scope module {} was loaded from {}".format(name, where))
+                  for name, where in foreign.items()]
+        missing = {e["exc"].get("module") for e in report.get("errors") or []} | {
+            (r.get("exc") or {}).get("module") for rs in rounds.values() for r in rs if r}
+        uncommitted = sorted({c for m in missing if m for c in scope.candidates(m) if os.path.isfile(
+            os.path.join(str(ctx.root), *c.split("/"))) and not os.path.exists(os.path.join(folder, *c.split("/")))})
+        own = {t: statics.find(folder, item["nodeid"]) for t, item in by_token.items()}
         kept, flagged = hook_entries(classifier, set(report.get("hooks") or []) | meta["hooks"])
-        collected = {t: {"nodeid": item["nodeid"], "identity": item["identity"]}
-                     for item in items for t in item["tokens"]}
-    return {"by_token": by_token, "results": runner.summarize(by_token, rounds, scopes, frames), "argvs": argvs,
+        files = report.get("files") or {}
+        collected = {t: {"nodeid": item["nodeid"], "identity": item["identity"], "file": files.get(
+            item["nodeid"].partition("::")[0])} for item in items for t in item["tokens"]}
+    return {"by_token": by_token, "results": runner.summarize(by_token, rounds, scope, frames), "argvs": argvs,
             "findings": found, "unknown": unknown, "env": meta.get("env") or report.get("env"), "own": own,
-            "collected": collected, "files": report.get("files") or {}, "hooks": kept, "flagged": flagged,
-            "foreign": foreign, "mismatched": list(checkout.mismatches)}
+            "collected": collected, "hooks": kept, "flagged": flagged, "foreign": sorted(foreign),
+            "mismatched": list(checkout.mismatches), "unsupported": ["{} ({})".format(p, r) for p, r in
+                                                                    checkout.problems], "uncommitted": uncommitted}
 
 
 def new_hooks(hists, flagged):
@@ -309,28 +328,19 @@ def _beats(ctx, run, task, hist, classifier, against, required, prior, scopes):
     return beaten, notes
 
 
-def prior_identities(hist):
-    """Identities at the last ok RED; tokens it could not collect (import errors) take the identity of the first
-    ok GREEN/REFACTOR after it, which cannot have changed the tests (E10)."""
+def prior_identities(hist, tokens):
+    """token -> {identity, file digest} at the last ok RED, for this task's tokens; tokens it could not collect
+    (import errors) take those of the first ok GREEN/REFACTOR after it, which cannot have changed the tests (E10)."""
     last_red = hist.last("red", ok=True)
     if not last_red:
         return {}
-    prior = {t: v.get("identity") for t, v in (last_red.get("collected") or {}).items()}
-    prior.update({t: None for t in last_red.get("inventory") or {} if t not in prior})
     later = [r for r in hist.on if r["phase"] in ("green", "refactor") and r.get("ok") and r["seq"] > last_red["seq"]]
-    for token in [t for t, v in prior.items() if v is None]:
-        prior[token] = next(((r.get("collected") or {}).get(token, {}).get("identity") for r in later), None)
+    prior = {}
+    for token in tokens:
+        if token in (last_red.get("collected") or {}) or token in (last_red.get("inventory") or {}):
+            infos = [(r.get("collected") or {}).get(token) or {} for r in [last_red] + later[:1]]
+            prior[token] = {k: next((i.get(k) for i in infos if i.get(k)), None) for k in ("identity", "file")}
     return prior
-
-
-def prior_files(hist):
-    """Test-file digests at the last ok RED, filled in from the first ok GREEN/REFACTOR after it (as above)."""
-    last_red = hist.last("red", ok=True)
-    files = {}
-    for record in [r for r in hist.on if r["phase"] in ("green", "refactor") and r.get("ok")
-                   and last_red and r["seq"] > last_red["seq"]][:1] + ([last_red] if last_red else []):
-        files.update(record.get("files") or {})
-    return files
 
 
 def _red_judgement(ctx, run, task, hist, classifier, result, against, unproven, scopes):
@@ -347,9 +357,9 @@ def _red_judgement(ctx, run, task, hist, classifier, result, against, unproven, 
         if len(item["tokens"] & set(tokens)) > 1:
             observations["two-tokens:" + item["nodeid"]] = ", ".join(sorted(item["tokens"]))
     current = {t: (result["collected"].get(t) or {}).get("identity") for t in by_token}
-    prior = prior_identities(hist)
+    prior = prior_identities(hist, tokens)
     attempted = hist.green_attempted()
-    changed = sorted(t for t in current if t in prior and (current[t] is None or current[t] != prior[t]))
+    changed = sorted(t for t in current if t in prior and (current[t] is None or current[t] != prior[t]["identity"]))
     required = sorted(t for t in current if t not in prior) + changed
     kind = {t: "changed" if t in prior and attempted else "new" for t in required}
     pending = [t for t in required if t not in unproven and not (
@@ -368,10 +378,10 @@ def _red_judgement(ctx, run, task, hist, classifier, result, against, unproven, 
     if attempted and last_red:
         test_change += ["accepted test {} changed".format(t) for t in changed]
         test_change += ["accepted test {} removed".format(t) for t in prior if t not in current]
-        before = prior_files(hist)
-        for rel, digest in result["files"].items():
-            if before.get(rel, digest) != digest:
-                test_change.append("code outside the tests changed in " + rel)
+        for token in sorted(current):
+            now = result["collected"][token]
+            if prior.get(token, {}).get("file") and now.get("file") and now["file"] != prior[token]["file"]:
+                test_change.append("code outside the tests changed in " + now["nodeid"].partition("::")[0])
         for path in classifier.counted(evidence.changed_files(ctx.root, last_red["commit"], evidence.head(ctx.root))):
             if classifier.of(path) in ("test-support", "config"):
                 test_change.append("{} changed: {}".format(classifier.of(path), path))
@@ -398,13 +408,12 @@ def _record(ctx, phase, head, run, result, hists, classifier):
     """The fields every run record carries."""
     return {"phase": phase, "commit": head, "tree": evidence.tree_of(ctx.root, head), "argv": result["argvs"],
             "results": result["results"], "inventory": {t: i["nodeid"] for t, i in result["by_token"].items()},
-            "unknown_tokens": result["unknown"], "collected": result["collected"], "files": result["files"],
+            "unknown_tokens": result["unknown"], "collected": result["collected"],
             "hooks": result["hooks"], "observations": new_hooks(hists, result["flagged"]),
             "failure_class": {t: r["class"] for t, r in result["results"].items() if r["class"]},
             "dropped_env": run.dropped, "env": run.fingerprint(), "foreign_modules": result["foreign"],
-            "mismatched": result["mismatched"],
-            "plugins": (result["env"] or {}).get("plugins"),
-            "counted_tree": evidence.counted_tree(ctx.root, head, classifier.counts)}
+            "mismatched": result["mismatched"], "unsupported": result["unsupported"],
+            "uncommitted": result["uncommitted"], "plugins": (result["env"] or {}).get("plugins")}
 
 
 def run(ctx, phase, against=(), unproven=()):
@@ -425,11 +434,12 @@ def run(ctx, phase, against=(), unproven=()):
     head = evidence.head(ctx.root)
     interval_rules(ctx, task, hist, classifier, phase, head)
     against = _validate_against(ctx, task, classifier, against, head)
-    prior = prior_identities(hist)
+    prior = prior_identities(hist, expected(ctx, task))
     for token in unproven:
         if token not in prior or not hist.green_attempted():
-            refuse("I02", token, "--unproven is only for an accepted test changed after the first GREEN attempt; "
-                   "before that a changed test counts as new", hint=["ordexa run red"])
+            refuse("I03", "--unproven " + token, "--unproven is only for an accepted test changed after the first "
+                   "GREEN attempt; before that a changed test counts as new, so drop --unproven",
+                   hint=["ordexa run red"])
     hist.remember_off()
     run_ = runner.Runner(ctx.root, ctx.config)
     ensure_canary(ctx, run_)
@@ -564,6 +574,8 @@ def close(ctx, ident):
     record = dict(_record(ctx, "close", head, run_, result, hists, classifier), level="L1",
                   failing=failing, missing={t: owners[t] for t in missing_tokens},
                   foreign=sorted(t for t, o in failing.items() if o != ident))
+    found += [Finding("E16", key, "the close rerun found result-changing code no review has seen: a review "
+                      "trigger now") for key in sorted(record["observations"]) if key not in observations(hist)]
     if not found:
         record["baseline"] = {t: v for t, v in result["collected"].items() if t in tokens}
     record.update({"ok": not found, "findings": sorted({f.code for f in found})})

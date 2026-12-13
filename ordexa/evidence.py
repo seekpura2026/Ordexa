@@ -1,15 +1,13 @@
 """Evidence in git (D-09): run records as blobs under ``refs/ordexa/runs/<task>/<seq>``.
 
 Nothing is written to the working tree. Records are JSON objects written by the tool only;
-task status is derived from them. Also: clean checkouts for L1 via ``git archive`` and
-``tarfile``, and git blob hashes computed in Python to check the checkout against the tree.
+task status is derived from them. Also: clean checkouts written from a commit's raw blobs, and git blob hashes
+computed in Python to check the checkout against the tree.
 """
 import hashlib
-import io
 import json
 import os
 import subprocess
-import tarfile
 import time
 
 from ordexa import VERSION
@@ -82,7 +80,8 @@ def changed_files(root, old, new, check=True):
 
 
 def is_ancestor(root, commit, head):
-    """True when ``commit`` is on ``head``'s history (replace refs and grafts are ignored)."""
+    """True when ``commit`` is on ``head``'s history. Replace refs are ignored; grafts are not (git still honours
+    ``info/grafts``), so ``grafted`` reports them as an observation."""
     try:
         done = subprocess.run(["git", "--no-replace-objects", "merge-base", "--is-ancestor", commit, head],
                               cwd=str(root), capture_output=True, timeout=60)
@@ -102,22 +101,21 @@ def pinned(root, task):
     return set(out.split())
 
 
+def grafted(root):
+    """True when ``.git/info/grafts`` exists or replace refs are present (RED 8: an observation)."""
+    grafts = text(root, ["rev-parse", "--git-path", "info/grafts"])
+    return bool((grafts and os.path.isfile(os.path.join(str(root), grafts)))
+                or text(root, ["for-each-ref", "--count=1", "refs/replace/"]))
+
+
+def trees_on(root, head):
+    """Tree IDs of every commit on ``head``'s history (D-09: records are recognized again by tree)."""
+    return set((text(root, ["--no-replace-objects", "log", "--format=%T", head]) or "").split())
+
+
 def blobs(root, commit):
     """path -> blob ID of every file in a commit."""
-    out = git(root, ["ls-tree", "-r", "-z", commit]).decode("utf-8", "replace")
-    found = {}
-    for item in out.split("\0"):
-        if item:
-            meta, path = item.split("\t", 1)
-            found[path] = meta.split()[2]
-    return found
-
-
-def counted_tree(root, commit, counts):
-    """Hash of the commit's tree restricted to the files that count (the 'same tree' of the flaky flag)."""
-    out = git(root, ["ls-tree", "-r", "-z", commit]).decode("utf-8", "replace")
-    rows = sorted(item for item in out.split("\0") if item and counts(item.split("\t", 1)[1]))
-    return hashlib.sha256("\n".join(rows).encode("utf-8")).hexdigest()
+    return {path: obj for _mode, kind, obj, path in entries(root, commit) if kind == "blob"}
 
 
 def pin(root, task, commit):
@@ -163,37 +161,53 @@ def blob_hash(data):
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
-def extract(root, commit, target):
-    """Extract ``git archive <commit>`` into ``target`` with tarfile; refuse unsafe members."""
-    data = git(root, ["archive", "--format=tar", commit])
-    base = os.path.realpath(str(target))
-    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
-        for member in archive.getmembers():
-            path = os.path.realpath(os.path.join(base, member.name))
-            if not (path == base or path.startswith(base + os.sep)) or member.islnk() or member.isdev():
-                raise OrdexaError("E11", member.name, "unsafe member in the archive")
-            if member.issym():
-                link = os.path.realpath(os.path.join(os.path.dirname(path), member.linkname))
-                if not link.startswith(base + os.sep):
-                    raise OrdexaError("E11", member.name, "symlink points outside the checkout")
-        archive.extractall(base)
-
-
-def tree_mismatches(root, commit, target):
-    """Paths where the extracted checkout differs from the commit's blobs (missing, extra or changed)."""
+def entries(root, commit):
+    """(mode, type, object, path) of every entry in a commit's tree."""
     out = git(root, ["ls-tree", "-r", "-z", commit]).decode("utf-8", "replace")
-    expected = {}
-    for item in out.split("\0"):
-        if item:
-            meta, path = item.split("\t", 1)
-            mode, kind, obj = meta.split()
-            if kind == "blob":
-                expected[path] = (mode, obj)
+    return [tuple(item.split("\t", 1)[0].split()) + (item.split("\t", 1)[1],) for item in out.split("\0") if item]
+
+
+def extract(root, commit, target):
+    """Write the commit's raw blobs into ``target`` with their modes (no git archive: eol, export rules and filters
+    of .gitattributes do not apply). Returns [(path, reason)] for what P1 cannot check out: git submodules and
+    symlinks that leave the checkout."""
+    base, problems = os.path.realpath(str(target)), []
+    rows = entries(root, commit)
+    blobs_ = [row for row in rows if row[1] == "blob"]
+    problems += [(row[3], "a git submodule") for row in rows if row[1] == "commit"]
+    data = git(root, ["cat-file", "--batch"], "".join(row[2] + "\n" for row in blobs_).encode("ascii"))
+    at = 0
+    for mode, _kind, _obj, path in blobs_:
+        header_end = data.index(b"\n", at)
+        size = int(data[at:header_end].split()[2])
+        content, at = data[header_end + 1:header_end + 1 + size], header_end + 2 + size
+        full = os.path.join(base, *path.split("/"))
+        if not os.path.realpath(full).startswith(base + os.sep):
+            problems.append((path, "a path through a symlink"))
+            continue
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        if mode == "120000":
+            link = os.path.realpath(os.path.join(os.path.dirname(full), content.decode("utf-8", "replace")))
+            if not link.startswith(base + os.sep):
+                problems.append((path, "a symlink pointing outside the repository"))
+                continue
+            os.symlink(content.decode("utf-8", "replace"), full)
+            continue
+        with open(full, "wb") as handle:
+            handle.write(content)
+        if mode == "100755":
+            os.chmod(full, 0o755)
+    return problems
+
+
+def tree_mismatches(root, commit, target, skip=()):
+    """Paths where the checkout differs from the commit's blobs (missing, extra or changed), e.g. file names that
+    differ only in case on a case-insensitive file system."""
+    expected = {path: obj for _mode, kind, obj, path in entries(root, commit) if kind == "blob" and path not in skip}
     found = set()
     for folder, _dirs, files in os.walk(str(target)):
         for name in files:
-            full = os.path.join(folder, name)
-            found.add(os.path.relpath(full, str(target)).replace(os.sep, "/"))
+            found.add(os.path.relpath(os.path.join(folder, name), str(target)).replace(os.sep, "/"))
     problems = sorted(found - set(expected)) + sorted(set(expected) - found)
     for path in sorted(found & set(expected)):
         full = os.path.join(str(target), *path.split("/"))
@@ -202,7 +216,7 @@ def tree_mismatches(root, commit, target):
         else:
             with open(full, "rb") as handle:
                 data = handle.read()
-        if blob_hash(data) != expected[path][1]:
+        if blob_hash(data) != expected[path]:
             problems.append(path)
     return problems
 
