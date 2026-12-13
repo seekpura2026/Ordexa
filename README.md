@@ -52,7 +52,7 @@ ORDEXA_TEST_PYTHON=<带 pytest 的 python> python3 -m unittest discover -s tests
 
 | 项 | 上限 |
 |---|---|
-| 核心代码（`ordexa/`、`ordexa_runtime/`、`bin/ordexa`，非空行，不含测试和工具） | 目标 4,500，容差到 4,700（超过 4,700 失败，超过 4,500 报“超出目标”） |
+| 核心代码（`ordexa/`、`ordexa_runtime/`、`bin/ordexa`，非空行，不含测试和工具） | 目标 4,500，停止线 5,000（超过 5,000 失败，超过 4,500 报“超出目标”） |
 | SKILL.md | 2,500 token（近似：ASCII 字符 / 3.5 + 每个非 ASCII 字符 1） |
 | 单个说明页 | 1,200 token |
 | 命令 | 13 |

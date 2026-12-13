@@ -3,8 +3,8 @@
 
 Measures:
 - core LOC: non-blank lines of ``ordexa/**/*.py``, ``ordexa_runtime/*.py`` and ``bin/ordexa`` (tests and
-  tools excluded); P1 target 4,500 with a 200-line tolerance (PLAN §9.1, §11 V6): above 4,700 fails, above
-  4,500 is reported as over the target.
+  tools excluded); P1 target 4,500, stop line 5,000 (PLAN §9.1, §11 V7): above 5,000 fails, above 4,500 is
+  reported as over the target.
 - tokens: no tokenizer exists in the standard library, so tokens are approximated as
   ceil(ASCII characters / 3.5) + (non-ASCII characters x 1.0). English prose averages about
   four characters per token and CJK about one token per character, so this over-counts
@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-LIMITS = {"core_loc": 4700, "target_loc": 4500, "skill_tokens": 2500, "help_tokens": 1200,
+LIMITS = {"core_loc": 5000, "target_loc": 4500, "skill_tokens": 2500, "help_tokens": 1200,
           "line": 120, "commands": 13, "block_rules": 17}
 
 
