@@ -23,12 +23,28 @@
 | an interim answer for missing content | decision `on` the requirements; if the content is still missing, an assumption covering the reference |
 
 `quote` is required: the owner's exact words. Never put the owner's facts into an assumption as if
-they were your guess. Decisions are records: they cannot be withdrawn, and they may name entries
+they were your guess. Decisions are records: they cannot be withdrawn or edited, and they may name entries
 withdrawn later. Chat and document decisions are recorded, not verified; SCOPE.md lists them all
 under 负责人的决定.
 
 ```
 {"kind":"decision","closes":"Q-0001","channel":"chat","quote":"教师可以借 10 本","text":"教师上限 10 本","on":["R-0001"]}
+```
+
+## Two classes, append-only
+
+A decision is `class: scope` (the default: it changes what is built, so it is on SCOPE.md and needs a
+new confirmation) or `class: process` (how or when to work: "use SQLite", "stop here"). A process
+decision has `task: "T-…"` or applies to the whole project, never `closes`, `overturns`, `amends`
+or `on`, and stays off SCOPE.md. With `hold: true` it puts the task or project on HOLD: begin,
+run, submit and close are refused and `next` shows the owner's words; add, plan and review still
+work, and a held task cannot be withdrawn. Decisions are never updated: a later decision of the same
+class with `corrects: "D-…"` replaces one (its closes, overturns, on and hold become void; the page
+marks it 已被 D-… 更正). Release a HOLD with a process decision that `corrects` it and has `hold: false`.
+To fix the wording of an OPEN item, update its `text`; to undo an answer, correct the decision.
+
+```
+{"kind":"decision","class":"process","task":"T-0003","hold":true,"channel":"chat","quote":"先停一下","text":"pause T-0003"}
 ```
 
 BLOCKED is automatic: `ordexa verify` lists blocked tasks (O04) and waiting ones (O06).

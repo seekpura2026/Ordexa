@@ -15,6 +15,7 @@ import tempfile
 from ordexa import coord, evidence, plan, runner, statics, verify
 from ordexa.classes import DEFAULT_CLASSES, TEST_SIDE, in_scope
 from ordexa.errors import Finding, OrdexaError
+from ordexa.ledger import ALL, holds
 from ordexa.history import IN_PROGRESS, all_histories, approval, last_close, lost, observations, triggers
 
 looks_like_test = runner.looks_like_test
@@ -62,6 +63,11 @@ def overlays(ctx, task):
     broken = verify.run(ctx.ledger, ctx.sources, verify.INTEGRITY)
     if broken:
         _fail(broken)
+    held = holds(ctx.ledger)
+    hold = held.get(ALL) or held.get(task["id"])
+    if hold:
+        refuse("S01", hold["id"], "{} is on HOLD by the owner's decision {}: “{}”; add, plan and review still work"
+               .format("the project" if ALL in held else task["id"], hold["id"], hold["quote"]), hint=["ordexa next"])
     status, reason = coord.task_statuses(ctx.ledger)[task["id"]]
     if status != "TODO":
         refuse("S01", task["id"], "{} is {}: {} (blocked tasks cannot begin, run, submit or close)".format(

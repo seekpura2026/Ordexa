@@ -8,7 +8,7 @@ since the last review and the stamp; they do not affect the confirmation.
 """
 from ordexa import coord, intake, verify
 from ordexa.errors import Finding, OrdexaError
-from ordexa.ledger import ALL, as_list
+from ordexa.ledger import ALL, as_list, corrected
 from ordexa.project import canonical, sha
 from ordexa.util import paths
 from ordexa.words import words
@@ -50,7 +50,7 @@ def body_hash(text):
 def snapshot(ledger):
     """ID -> owner-visible fields of every page entry, plus scenario counts per requirement (stored in reviews)."""
     found = {e["id"]: {f: e.get(f) for f in fields if e.get(f) not in (None, [])}
-             for kind, fields in VISIBLE.items() for e in ledger.of(kind)}
+             for kind, fields in VISIBLE.items() for e in ledger.of(kind) if e.get("class") != "process"}
     for req in ledger.of("requirement"):
         found[COUNT + req["id"]] = str(sum(1 for sc in ledger.of("scenario") if sc.get("requirement") == req["id"]))
     return found
@@ -136,6 +136,9 @@ def _decision_line(ledger, decision, w):
     if decision.get("on"):
         effects.append("{} {}".format(w["d_on"], ", ".join(_ref(ledger, i, w) if i[:2] == "R-" else
                                                           _targets(w, [i]) for i in as_list(decision["on"]))))
+    fixer = corrected(ledger).get(decision["id"])
+    effects += [w["corrected"].format(fixer["id"])] if fixer else []
+    effects += [w["holds"] if decision.get("hold") else w["releases"]] if decision.get("hold") is not None else []
     return "- {} [{}]：{}；{}“{}”{}".format(decision["id"], decision["channel"], _cell(decision["text"]),
                                          w["quote_label"], _cell(decision["quote"]),
                                          "；" + "；".join(effects) if effects else "")
@@ -195,7 +198,7 @@ def render_scope(ctx):
         "overturned"].format(flipped[item["id"]]["id"], _cell(flipped[item["id"]]["text"])))
         for item in ledger.of("assumption") if item["id"] in flipped]
     out += ["", "## " + w["decisions"], ""]
-    out += [_decision_line(ledger, decision, w) for decision in ledger.of("decision")]
+    out += [_decision_line(ledger, d, w) for d in ledger.of("decision") if d.get("class") != "process"]
     out += ["", "## " + w["references"], ""]
     for item in ledger.of("reference"):
         kind = w["blocking"] if item.get("blocking") else w["non_blocking"]

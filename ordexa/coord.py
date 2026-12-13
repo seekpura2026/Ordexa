@@ -4,7 +4,7 @@ Project state is derived, never stored:
 INTAKE -> (plan --scope) SCOPE_PENDING -> (review scope confirmed) SCOPED -> (plan) PLANNED.
 """
 from ordexa import intake, plan, verify
-from ordexa.ledger import Ledger, as_list
+from ordexa.ledger import Ledger, as_list, corrected
 from ordexa.project import load_config
 from ordexa.util import paths
 from ordexa.words import WORDS
@@ -34,7 +34,8 @@ def confirmed_assumptions(ledger):
 
 def overturned(ledger):
     """Map assumption ID -> the decision that overturned it."""
-    return {a: d for d in ledger.of("decision") for a in d.get("overturns", [])}
+    void = corrected(ledger)
+    return {a: d for d in ledger.of("decision") if d["id"] not in void for a in d.get("overturns", [])}
 
 
 def affecting(ledger, task):
@@ -45,7 +46,7 @@ def affecting(ledger, task):
     asked = {item["id"] for item in items}
     assumptions = [a for a in ledger.of("assumption") if asked & set(as_list(a.get("covers")))]
     touched = asked | {a["id"] for a in assumptions}
-    decisions = [d for d in ledger.of("decision") if ledger.targets(d.get("on")) & reqs
+    decisions = [d for d in ledger.of("decision") if ledger.targets(d.get("on")) & reqs or d.get("task") == task["id"]
                  or touched & set(as_list(d.get("closes")) + d.get("overturns", []) + d.get("amends", []))]
     return items + assumptions + decisions
 

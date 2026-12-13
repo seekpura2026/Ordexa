@@ -55,7 +55,7 @@ def record_scope(ctx, verdict, channel, quote):
     return review["id"]
 
 
-SOURCES = {"self": "self", "fresh-session": "fresh-session (self-reported)"}
+SOURCES = {"self": "self", "fresh-session": "fresh-session (self-reported)", "owner": "owner (self-reported)"}
 
 
 def record_task(ctx, ident, verdict, channel, by, quote, commit, answers=None, dispose=()):

@@ -46,7 +46,9 @@ SPEC = {
     "decision": {"text": ("str", True, None), "channel": ("enum:chat,document", True, None),
                  "quote": ("str", True, None), "closes": ("ref:open|conflict", False, None),
                  "overturns": ("refs:assumption", False, []), "amends": ("refs:assumption", False, []),
-                 "on": ("targets", False, [])},
+                 "on": ("targets", False, []), "class": ("enum:scope,process", False, "scope"),
+                 "task": ("ref:task", False, None), "hold": ("bool", False, None),
+                 "corrects": ("ref:decision", False, None)},
     "conflict": {"on": ("targets", True, None), "text": ("str", True, None),
                  "blocking": ("bool", False, True), "status": ("enum:open,closed", False, "open")},
     "external": {"text": ("str", True, None), "for": ("refs:requirement", False, []),
@@ -59,9 +61,21 @@ SPEC = {
                   "reason": ("str", True, None)},
 }
 COMMON = ("kind", "id", "as", "module", "withdrawn")
-HISTORY = ("closes", "overturns", "amends", "on")  # decision fields: records, may name withdrawn entries
+HISTORY = ("closes", "overturns", "amends", "on", "corrects", "task")  # decision fields: records (history)
+SCOPE_ONLY = ("closes", "overturns", "amends", "on")
 DEFAULTED = ("layer", "env", "repeat")
 LIST_TYPES = ("strs", "paths", "blocks", "targets")
+
+
+def corrected(ledger):
+    """Decision ID -> the decision that corrects it (a corrected decision's closes, overturns, on and hold are void)."""
+    return {d["corrects"]: d for d in ledger.of("decision") if d.get("corrects")}
+
+
+def holds(ledger):
+    """Task ID (or "*" for the project) -> the process decision that holds it (D-07, S2-U8)."""
+    void = corrected(ledger)
+    return {d.get("task") or ALL: d for d in ledger.of("decision") if d.get("hold") and d["id"] not in void}
 
 
 def kind_of(entry):
@@ -298,6 +312,18 @@ class _Batch:
                     "withdrawn_reason")):
                 raise OrdexaError("I02", location, "withdrawing a task needs \"withdrawn_reason\"")
             fields["withdrawn"] = row["withdrawn"]
+        if kind == "decision" and not row.get("_new"):
+            raise OrdexaError("I02", location, "decisions are append-only; record a new one with \"corrects\"")
+        if kind == "decision":
+            process, corrected = fields.get("class") == "process", self.by_id.get(fields.get("corrects"), {})
+            if process and any(fields.get(f) for f in SCOPE_ONLY):
+                raise OrdexaError("I02", location, "a process decision cannot carry closes, overturns, amends or on")
+            if corrected and corrected.get("class", "scope") != fields.get("class", "scope"):
+                raise OrdexaError("I02", location, "corrects must name a decision of the same class")
+            if not process and ("hold" in fields or "task" in fields):
+                raise OrdexaError("I02", location, "hold and task belong to process decisions (\"class\": \"process\")")
+        if kind == "task" and fields.get("withdrawn") and holds(Ledger(self.entries)).get(row["id"]):
+            raise OrdexaError("I02", location, "{} is on HOLD; the owner releases it first".format(row["id"]))
         if not row.get("_new"):
             target = self.by_id[row["id"]]
             if row.get("module", target["_module"]) != target["_module"]:

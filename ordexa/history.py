@@ -16,6 +16,7 @@ from ordexa.classes import TEST_SIDE, Classifier
 
 STATE_OF = {"begin": "ACTIVE", "red": "RED_OK", "green": "GREEN_OK", "refactor": "REFACTOR_OK",
             "l1": "L1_OK", "close": "DONE"}
+COUNTING = ("fresh-session", "owner")  # reviews that count for D-11 (owner: quote required, D-07)
 IN_PROGRESS = ("ACTIVE", "RED_OK", "GREEN_OK", "REFACTOR_OK", "L1_OK")
 RANK = {"env": ("fake", "sandbox", "live"), "layer": ("unit", "integration", "e2e")}
 
@@ -131,7 +132,7 @@ def open_rejection(ctx, ident):
     approval, F15)."""
     reviews = task_reviews(ctx, ident)
     rejections = [r for r in reviews if r.get("verdict") == "reject" and r.get("by") != "self"]
-    answered = rejections and any(r.get("verdict") == "approve" and r.get("by") == "fresh-session" and r.get(
+    answered = rejections and any(r.get("verdict") == "approve" and r.get("by") in COUNTING and r.get(
         "answers") == rejections[-1]["id"] for r in reviews[reviews.index(rejections[-1]) + 1:])
     return None if not rejections or answered else rejections[-1]
 
@@ -300,7 +301,7 @@ def approval(ctx, task, hist, found):
     needed = sorted(observations(hist))
     classifier, missing = hist.classifier(), []
     for review in reversed(reviews):
-        if review.get("verdict") != "approve" or review.get("by") != "fresh-session":
+        if review.get("verdict") != "approve" or review.get("by") not in COUNTING:
             continue
         if rejections and (reviews.index(review) < reviews.index(rejections[-1])
                            or review.get("answers") != rejections[-1]["id"]):

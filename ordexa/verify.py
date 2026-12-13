@@ -7,7 +7,7 @@ from ordexa.errors import Finding
 import re
 import unicodedata
 
-from ordexa.ledger import ALL, HISTORY, SPEC, as_list, location_finding
+from ordexa.ledger import ALL, HISTORY, SPEC, as_list, corrected, location_finding
 
 INTEGRITY = ("E01", "E02", "E03", "E15")
 
@@ -156,7 +156,9 @@ def check_e06(ledger, _sources):
 
 def closing_decisions(ledger):
     """Map OPEN or conflict ID -> the decision that closes it."""
-    return {d["closes"]: d for d in ledger.of("decision") if d.get("closes") and d.get("channel")}
+    void = corrected(ledger)
+    return {d["closes"]: d for d in ledger.of("decision") if d.get("closes") and d.get("channel")
+            and d["id"] not in void}
 
 
 def check_e15(ledger, _sources):

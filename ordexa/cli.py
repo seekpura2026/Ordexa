@@ -66,7 +66,7 @@ def build_parser():
     rev.add_argument("task", nargs="?")
     rev.add_argument("--verdict", choices=("confirmed", "rejected", "approve", "reject"), required=True)
     rev.add_argument("--channel", choices=("chat", "document"), required=True)
-    rev.add_argument("--by", choices=("self", "fresh-session"))
+    rev.add_argument("--by", choices=("self", "fresh-session", "owner"))
     rev.add_argument("--quote", required=True)
     rev.add_argument("--commit", help="task reviews: the commit the reviewer looked at")
     rev.add_argument("--answers", help="task reviews: the rejection (RV-…) this review answers")
@@ -275,7 +275,7 @@ def cmd_review(args, ctx):
         raise OrdexaError("I03", "--verdict", "scope takes confirmed|rejected; task takes approve|reject")
     if args.target == "task" and (not args.task or not args.by or not args.commit):
         raise OrdexaError("I03", "review task", "use: ordexa review task <T> --verdict approve|reject "
-                                                "--channel chat|document --by self|fresh-session --commit <sha> "
+                                                "--channel chat|document --by self|fresh-session|owner --commit <sha> "
                                                 "--quote \"...\" [--answers RV-…] [--dispose <key>=<text>]")
     with WriteLock(ctx.root):
         if args.target == "scope":

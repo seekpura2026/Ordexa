@@ -9,6 +9,7 @@ import shlex
 from ordexa import coord, evidence, plan
 from ordexa.build import LEVEL, expected, looks_like_test, missing_details, restore
 from ordexa.classes import TEST_SIDE, in_scope
+from ordexa.ledger import ALL, holds
 from ordexa.history import IN_PROGRESS, all_histories, approval, begin_scenarios, flaky, last_close, \
     observations, open_rejection, triggers
 from ordexa.util import paths
@@ -35,6 +36,12 @@ def next_action(ctx):
         return act(label, "Planning is complete. Building needs git: commit the project first.", "nothing",
                    "git init, then git add -A and git commit", "build", [counts, first])
     current = [t for t in tasks if hists[t["id"]].state in IN_PROGRESS]
+    held = holds(ctx.ledger)
+    hold = held.get(ALL) or held.get((current or ready or [{}])[0].get("id"))
+    if hold:
+        return act("HOLD", "{} is on HOLD by {}: “{}”.".format(hold.get("task") or "The project", hold["id"],
+                                                               hold["quote"]), "nothing", "wait for the owner: a "
+                   "process decision with corrects {} and hold false releases it".format(hold["id"]), "open", [counts])
     if current:
         return in_progress(ctx, current[0], hists[current[0]["id"]], label)
     if done == len(tasks):

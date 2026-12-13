@@ -78,6 +78,33 @@ class P1fPlanTests(ProjectCase):
         self.assertIn("unknown field(s) for task: replanned_for", out)
 
 
+    # C. Decisions
+
+    def test_D07_decision_rules(self):
+        self.meeting_planned()
+        bad = {"kind": "decision", "class": "process", "closes": "Q-0001", "channel": "chat", "text": "t", "quote": "q"}
+        self.assertIn("a process decision cannot carry closes", self.add([bad], expect=1)[1])
+        self.add([{"kind": "decision", "class": "process", "channel": "chat", "text": "use SQLite",
+                   "quote": "用 SQLite"}])
+        self.assertIn("decisions are append-only", self.add([{"id": "D-0001", "text": "x"}], expect=1)[1])
+        code, out = self.add([{"kind": "decision", "corrects": "D-0001", "channel": "chat", "text": "t", "quote": "q"}],
+                             expect=1)
+        self.assertIn("corrects must name a decision of the same class", out)
+        self.ordexa("plan", expect=0)
+        self.assertNotIn("use SQLite", (self.root / "plan" / "SCOPE.md").read_text("utf-8"))
+        self.assertNotIn("Confirm the scope", self.ordexa("next")[1])
+
+    def test_D07_corrects_voids_the_old_decision(self):
+        self.meeting_planned()
+        self.add([{"kind": "decision", "closes": "Q-0002", "channel": "chat", "text": "15 minutes", "quote": "15 分钟"},
+                  {"kind": "decision", "corrects": "D-0001", "channel": "chat", "text": "not decided yet",
+                   "quote": "还没定"}])
+        self.ordexa("plan", "--scope", expect=0)
+        page = (self.root / "plan" / "SCOPE.md").read_text("utf-8")
+        self.assertIn("已被 D-0002 更正", page)
+        self.assertIn("Q-0002 [不阻塞, 未关闭]", page, "the corrected decision no longer closes Q-0002")
+
+
 class P1fBuildTests(StateCase):
     """Withdrawal, retired tokens and HOLD on the calc fixture (T-0001 add, T-0002 div)."""
 
@@ -144,6 +171,31 @@ class P1fBuildTests(StateCase):
         self.assertIn("T-0001 has no live scenario (all retired); withdraw it", text)
         self.assertIn('"withdrawn":true,"withdrawn_reason":', text)
 
+
+    def test_S2_U8_S3_Q19_hold_and_release(self):
+        self.use("TODO")
+        self.add([{"kind": "decision", "class": "process", "task": "T-0001", "hold": True, "channel": "chat",
+                   "text": "wait for the new API", "quote": "先停一下"}])
+        self.ordexa("plan", expect=0)
+        self.commit({}, "hold")
+        self.assertIn("on HOLD by the owner's decision D-0001: “先停一下”", self.ordexa("begin", "T-0001", expect=1)[1])
+        self.assertIn("State: HOLD", self.ordexa("next")[1])
+        self.assertIn("先停一下", self.ordexa("next")[1])
+        code, out = self.add([{"id": "T-0001", "withdrawn": True, "withdrawn_reason": "x"}], expect=1)
+        self.assertIn("T-0001 is on HOLD; the owner releases it first", out)
+        self.add([{"kind": "decision", "class": "process", "task": "T-0001", "hold": False, "corrects": "D-0001",
+                   "channel": "chat", "text": "go on", "quote": "继续"}])
+        self.ordexa("plan", expect=0)
+        self.commit({}, "release")
+        self.ordexa("begin", "T-0001", expect=0)
+
+    def test_D07_owner_review_counts(self):
+        self.use("L1_OK")
+        self.approve(verdict="reject")
+        rejection = self.ledger("review")[-1]["id"]
+        self.approve(by="owner", extra=["--answers", rejection])
+        self.commit({}, "reviews")
+        self.assertIn("DONE@L1", self.ordexa("close", "T-0001", expect=0)[1])
 
 if __name__ == "__main__":
     unittest.main()
