@@ -259,6 +259,114 @@ class P1f3Tests(StateCase):
             self.ordexa("run", "red")
             self.assertIn("test-support added: tests/conftest.py", self.progress()[-1].get("test_change") or [], mode)
 
+    # D. next and hints
+
+    def test_N06_depends_on_line_never_makes_a_cycle(self):
+        for mode, holder, scenarios in (("self", "T-0002", ["SC-0002", "SC-0001"]),
+                                        ("cycle", "T-0003", ["SC-0003", "SC-0001"])):
+            self.use("TODO")
+            self.add([{"kind": "scenario", "as": "s", "requirement": "R-0001", "title": "零加零", "layer": "unit",
+                       "given": "a=0, b=0", "when": "add", "then": "0"},
+                      {"kind": "task", "outcome": "三", "scenarios": ["@s"], "write_scope": ["src/calc/zero.py"],
+                       "depends_on": ["T-0002"]}])
+            self.rescope()
+            self.add([{"id": "T-0001", "withdrawn": True, "withdrawn_reason": "merged"},
+                      {"id": holder, "scenarios": scenarios}])
+            self.ordexa("plan", expect=0)
+            self.commit({}, "merge")
+            text = self.ordexa("next")[1]
+            self.assertIn('{"id":"T-0002","depends_on":[]}', text, mode)
+            self.assertIn(self.follow(text), ("ok", "wait"), mode)
+
+    def test_N12_held_and_stale_task_shows_hold_and_replan(self):
+        self.use("TODO")
+        self.hold()
+        self.add([{"kind": "decision", "on": ["R-0001"], "channel": "chat", "text": "整数即可", "quote": "整数就行"}])
+        self.rescope()
+        text = self.ordexa("next")[1]
+        self.assertIn('{"id":"T-0001","replan":', text)
+        self.assertIn("T-0001 is on HOLD by D-0001 (“先停一下”)", text)
+        self.assertEqual(self.follow(text), "wait")
+        self.add([{"id": "T-0001", "replan": "integers were always enough"}])
+        self.ordexa("plan", expect=0)
+        self.commit({}, "replan")
+        self.assertIn("State: HOLD", self.walk(("wait",)))
+
+    def test_H2_10_O2_a_fixable_block_comes_before_a_hold_wait(self):
+        self.use("TODO")
+        self.add([{"kind": "scenario", "as": "s", "requirement": "R-0002", "title": "一除一", "layer": "unit",
+                   "given": "a=1, b=1", "when": "div", "then": "1"},
+                  {"kind": "task", "outcome": "三", "scenarios": ["@s"], "write_scope": ["src/calc/one.py"],
+                   "depends_on": ["T-0002"]}])
+        self.rescope()
+        self.hold()
+        self.add([{"id": "T-0002", "withdrawn": True, "withdrawn_reason": "redo"},
+                  {"kind": "task", "outcome": "除法", "scenarios": ["SC-0002"], "write_scope": ["src/calc/div.py"],
+                   "depends_on": ["T-0001"]}])
+        self.ordexa("plan", expect=0)
+        self.commit({}, "redo")
+        text = self.ordexa("next")[1]
+        self.assertIn('{"id":"T-0003","depends_on":["T-0004"]}', text)
+        self.assertEqual(self.follow(text), "wait")
+        self.add([{"id": "T-0003", "depends_on": ["T-0004"]}])
+        self.ordexa("plan", expect=0)
+        self.commit({}, "depends")
+        self.assertIn("State: HOLD", self.walk(("wait",)))
+
+    def test_D2_open_item_and_stale_basis_gets_the_replan_line(self):
+        self.use("GREEN_OK")
+        self.add([{"kind": "open", "on": ["R-0001"], "text": "负数怎么处理？"},
+                  {"kind": "decision", "on": ["R-0001"], "channel": "chat", "text": "整数即可", "quote": "整数就行"}])
+        self.rescope()
+        text = self.ordexa("next")[1]
+        self.assertIn('{"id":"T-0001","replan":', text)
+        self.assertIn("T-0001 is also blocked by Q-0001", text)
+        self.assertEqual(self.follow(text), "wait")
+        self.add([{"id": "T-0001", "replan": "integers were always enough"}])
+        self.ordexa("plan", expect=0)
+        self.commit({}, "replan")
+        self.assertIn("T-0001 is blocked by Q-0001", self.walk(("wait",)))
+
+    def test_H2_04_next_says_run_red_after_a_test_side_fix_for_E23(self):
+        self.use("DONE")
+        self.add([{"id": "T-0002", "write_scope": ["src/calc/div.py", "src/calc/add.py"]}])
+        self.ordexa("plan", expect=0)
+        self.commit({}, "widen")
+        self.ordexa("begin", "T-0002", expect=0)
+        self.build("T-0002", {"tests/test_div.py": DIV_TEST},
+                   {"src/calc/div.py": DIV_SRC, "src/calc/add.py": "def add(a, b):\n    return a + b + 1\n"})
+        self.approve("T-0002")
+        self.commit({}, "review")
+        self.assertIn("E23", self.ordexa("close", "T-0002", expect=1)[1])
+        self.commit({"tests/test_add.py": ADD_TEST.replace("== 5", "== 6")}, "the DONE test follows the new add")
+        text = self.ordexa("next")[1]
+        self.assertIn("the test-side fix is committed: run RED", text)
+        self.assertIn("Then:  ordexa run red", text)
+        self.assertIn(self.follow(text), ("ok", "wait"))
+
+    def test_D4_inherited_rejection_needs_answers(self):
+        self.use("GREEN_OK")
+        self.ordexa("submit", "T-0001", expect=0)
+        self.approve(verdict="reject")
+        self.add([{"id": "T-0001", "withdrawn": True, "withdrawn_reason": "redo"},
+                  {"kind": "task", "outcome": "加法", "scenarios": ["SC-0001"], "write_scope": ["src/calc/add.py"]}])
+        self.ordexa("plan", expect=0)
+        self.commit({}, "redo")
+        self.ordexa("begin", "T-0003", expect=0)
+        self.commit({"src/calc/add.py": "def add(a, b):\n    return 0\n"}, "cx")
+        cx = self.git("rev-parse", "HEAD").strip()
+        self.git("reset", "-q", "--hard", "HEAD~1")
+        self.ordexa("run", "red", "--against", cx, expect=0)
+        self.ordexa("run", "green", expect=0)
+        self.ordexa("submit", "T-0003", expect=0)
+        self.assertIn("--answers RV-0002", self.ordexa("next")[1], "the rejection on withdrawn T-0001")
+        self.approve("T-0003")
+        self.commit({}, "review")
+        self.assertIn("does not answer the last rejection RV-0002", self.ordexa("close", "T-0003", expect=1)[1])
+        self.approve("T-0003", extra=("--answers", "RV-0002"))
+        self.commit({}, "review")
+        self.ordexa("close", "T-0003", expect=0)
+
 
 if __name__ == "__main__":
     unittest.main()

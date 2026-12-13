@@ -61,6 +61,7 @@ SOURCES = {"self": "self", "fresh-session": "fresh-session (self-reported)", "ow
 def record_task(ctx, ident, verdict, channel, by, quote, commit, answers=None, dispose=()):
     """Append a task Review (D-13): verdict, channel, source label, quote, the commit the reviewer looked at,
     the rejection it answers and the disposition of each mandatory observation; recorded, not verified."""
+    from ordexa import history
     gone = ctx.ledger.get("task", ident, withdrawn=True)
     if ctx.ledger.get("task", ident) is None:
         raise OrdexaError("S01" if gone else "E01", ident, "{} is WITHDRAWN ({}); add a new task".format(
@@ -71,8 +72,7 @@ def record_task(ctx, ident, verdict, channel, by, quote, commit, answers=None, d
     if not full:
         raise OrdexaError("I02", "--commit", "{} is not a commit; give the commit the reviewer looked at".format(
             commit))
-    if answers and not any(r["id"] == answers and r.get("task") == ident and r.get("verdict") == "reject"
-                           for r in ctx.ledger.of("review")):
+    if answers and not any(r["id"] == answers for r in history.rejection_reviews(ctx, ident)[1]):
         raise OrdexaError("I02", "--answers", "{} is not a rejection of {}".format(answers, ident))
     disposition = {}
     for item in dispose:
@@ -80,7 +80,6 @@ def record_task(ctx, ident, verdict, channel, by, quote, commit, answers=None, d
         if not sep or not value.strip():
             raise OrdexaError("I02", "--dispose", "use --dispose <observation>=<disposition>")
         disposition[key] = value
-    from ordexa import history
 
     hists = history.all_histories(ctx)
     saw = history.triggers(ctx, ctx.ledger.get("task", ident), hists[ident], hists)

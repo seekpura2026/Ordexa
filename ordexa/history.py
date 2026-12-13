@@ -138,11 +138,18 @@ def task_reviews(ctx, ident):
     return [r for r in ctx.ledger.of("review") if r.get("scope") == "task" and r.get("task") == ident]
 
 
+def rejection_reviews(ctx, ident):
+    """Task reviews of a task and of the withdrawn tasks it took over (D-11), oldest first; and their non-self
+    rejections."""
+    owners = {ident} | {p["id"] for p in ctx.ledger.predecessors(ctx.ledger.get("task", ident) or {"id": ident})}
+    reviews = [r for r in ctx.ledger.of("review") if r.get("scope") == "task" and r.get("task") in owners]
+    return reviews, [r for r in reviews if r.get("verdict") == "reject" and r.get("by") != "self"]
+
+
 def open_rejection(ctx, ident):
-    """The last non-self rejection, unless a later fresh-session approval answers it (one rule for coach and
-    approval, F15)."""
-    reviews = task_reviews(ctx, ident)
-    rejections = [r for r in reviews if r.get("verdict") == "reject" and r.get("by") != "self"]
+    """The last non-self rejection, the task's own or an inherited one, unless a later fresh-session approval
+    answers it (one rule for coach and approval, F15)."""
+    reviews, rejections = rejection_reviews(ctx, ident)
     answered = rejections and any(r.get("verdict") == "approve" and r.get("by") in COUNTING and r.get(
         "answers") == rejections[-1]["id"] for r in reviews[reviews.index(rejections[-1]) + 1:])
     return None if not rejections or answered else rejections[-1]
@@ -360,15 +367,14 @@ def approval(ctx, task, hist, found):
     if not found:
         return True, []
     l1 = hist.last("l1", ok=True)
-    reviews = task_reviews(ctx, task["id"])
-    rejection = open_rejection(ctx, task["id"])
-    rejections = [r for r in reviews if r.get("verdict") == "reject" and r.get("by") != "self"]
+    (everything, rejections), rejection = rejection_reviews(ctx, task["id"]), open_rejection(ctx, task["id"])
+    reviews = [r for r in everything if r.get("task") == task["id"]]
     needed = sorted(observations(hist))
     classifier, missing = hist.classifier(), []
     for review in reversed(reviews):
         if review.get("verdict") != "approve" or review.get("by") not in COUNTING:
             continue
-        if rejections and (reviews.index(review) < reviews.index(rejections[-1])
+        if rejections and (everything.index(review) < everything.index(rejections[-1])
                            or review.get("answers") != rejections[-1]["id"]):
             missing.append("{} does not answer the last rejection {}".format(review["id"], rejections[-1]["id"]))
             continue

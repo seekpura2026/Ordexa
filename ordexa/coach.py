@@ -40,13 +40,8 @@ def next_action(ctx):
     held = holds(ctx.ledger)
     waiting_on = [t for t in ready if t["id"] in held]
     ready = [t for t in ready if t["id"] not in held]
-    if ALL in held:
-        hold = held[ALL]
-    elif current and current[0]["id"] in held:
-        hold = held[current[0]["id"]]
-    else:
-        hold = held[waiting_on[0]["id"]] if waiting_on and not ready and not current else None
-    if hold:
+
+    def wait(hold):
         stops = [] if hold.get("task") is None or not current else [
             "{} is in progress, so the whole project stops (one task at a time) until the hold is released.".format(
                 hold["task"])]
@@ -54,6 +49,9 @@ def next_action(ctx):
                                                                hold["quote"]), "nothing", "wait for the owner: a "
                    "process decision with corrects {} and hold false releases it".format(hold["id"]), "open",
                    [counts] + stops)
+    if ALL in held or current and current[0]["id"] in held:
+        fix = None if ALL in held else blocked_step(ctx, current[0], label, [counts], waits=False)
+        return fix or wait(held.get(ALL) or held[current[0]["id"]])
     counts += "".join(" {} is on HOLD (“{}”).".format(t["id"], held[t["id"]]["quote"]) for t in waiting_on)
     if current:
         return in_progress(ctx, current[0], hists[current[0]["id"]], label)
@@ -61,11 +59,14 @@ def next_action(ctx):
         return act("DONE", "Everything is done: all {} tasks are DONE@{}. Nothing is left to build.".format(
             done, LEVEL["L1"]), "nothing", "nothing (ordexa verify shows the observations)", "evidence",
             ["Handoff and DELIVERY.md arrive in P2; this version stops here."])
-    candidates = ready or [t for t in tasks if hists[t["id"]].state == "TODO" and t["id"] not in held]
-    for task in candidates:
-        blocked = blocked_step(ctx, task, label, [counts])
-        if blocked:
-            return blocked
+    candidates = ready or [t for t in tasks if hists[t["id"]].state == "TODO"]
+    for waits in (False, True):  # steps the agent can take come before waits (O2, H2-10)
+        for task in candidates:
+            blocked = blocked_step(ctx, task, label, [counts], waits)
+            if blocked:
+                return blocked
+        if waiting_on and not ready:
+            return wait(held[waiting_on[0]["id"]])
     if not ready:
         return act(label, counts, coord.BATCH + " (answers, assumptions)", "ordexa verify (O04/O06 say why)", "open",
                    [first])
@@ -79,29 +80,38 @@ def next_action(ctx):
                 "build", [counts, "Card: plan/tasks/{}.md".format(task["id"])])
 
 
-def blocked_step(ctx, task, label, details):
-    """``next`` for a task that cannot move, by cause (§5.5.2): no live scenario, a blocking item (a designed wait),
-    a withdrawn dependency, or a stale basis. None when the task is not blocked."""
+def blocked_step(ctx, task, label, details, waits=True):
+    """``next`` for a task that cannot move, by cause (§5.5.2): steps the agent can take first (withdraw a task with
+    no live scenario, fix a withdrawn dependency, replan a stale basis), then a blocking item (a designed wait, only
+    with ``waits``). A hold or an open item on the task is named beside the step (N12, O2). None: not blocked."""
     act, ident, batch = coord.action, task["id"], "ordexa add --from {}, then ordexa plan".format(coord.BATCH)
-    if not expected(ctx, task):
+    items, hold = coord.blocking_items(ctx.ledger, task), holds(ctx.ledger).get(ident)
+    notes = details + ["{} is on HOLD by {} (“{}”).".format(ident, hold["id"], hold.get("quote")) for _ in [hold] if
+                       hold] + ["{} is also blocked by {}: “{}”.".format(ident, i["id"], i["text"]) for i in items[:1]]
+    if not expected(ctx, task) and not hold:
         return act(label, "{} has no live scenario (all retired); withdraw it.".format(ident), "{} with {}".format(
-            coord.BATCH, withdraw_line(ctx, task)), batch, "plan", details)
-    items = coord.blocking_items(ctx.ledger, task)
-    if items:
-        return act(label, "{} is blocked by {}: “{}”. The owner answers it, or an assumption the owner confirms "
-                   "covers it.".format(ident, items[0]["id"], items[0]["text"]), "nothing", "wait for the owner, "
-                   "then record the answer (ordexa help open)", "open", details)
+            coord.BATCH, withdraw_line(ctx, task)), batch, "plan", notes)
     gone = coord.withdrawn_dependencies(ctx.ledger, task)
     if gone:
+        after, frontier = set(), [ident]  # never itself or a task that depends on it (N06)
+        while frontier:
+            x = frontier.pop()
+            frontier += [t["id"] for t in ctx.ledger.of("task") if x in t.get("depends_on", [])
+                         and t["id"] not in after]
+            after |= {t["id"] for t in ctx.ledger.of("task") if x in t.get("depends_on", [])}
         deps = [d for d in task.get("depends_on", []) if d not in {g["id"] for g in gone}]
-        deps += [s for g in gone for s in ctx.ledger.successors(g)]
+        deps += [s for g in gone for s in ctx.ledger.successors(g) if s != ident and s not in after]
         line = json.dumps({"id": ident, "depends_on": deps}, separators=(",", ":"))
         return act(label, "{} depends on withdrawn {}.".format(ident, ", ".join(g["id"] for g in gone)),
-                   "{} with {}".format(coord.BATCH, line), batch, "plan", details)
+                   "{} with {}".format(coord.BATCH, line), batch, "plan", notes)
     if ctx.ledger.stale(task):
         return act(label, "{} needs replan: its basis changed ({}).".format(ident, ", ".join(ctx.ledger.stale(task))),
                    "{} with {{\"id\":\"{}\",\"replan\":\"<what changed, or why nothing needs to>\"}}".format(
-                       coord.BATCH, ident), batch, "plan", details)
+                       coord.BATCH, ident), batch, "plan", notes)
+    if items and waits:
+        return act(label, "{} is blocked by {}: “{}”. The owner answers it, or an assumption the owner confirms "
+                   "covers it.".format(ident, items[0]["id"], items[0]["text"]), "nothing", "wait for the owner, "
+                   "then record the answer (ordexa help open)", "open", details)
     return None
 
 
@@ -116,7 +126,7 @@ def step(ctx, label, do, then, topic, details):
     return coord.action(label, do, "nothing", then, topic, details)
 
 
-def _regression(ctx, task, record, label, details):
+def _regression(ctx, task, hist, record, label, details):
     """The E23 paths (§5.5.3 close 4): this task's tokens, another DONE task's tokens, a lost token, or the
     environment."""
     act, failing, missing = coord.action, record.get("failing") or {}, record.get("missing") or {}
@@ -133,6 +143,12 @@ def _regression(ctx, task, record, label, details):
                    "(test fix), then submit and close", "rework", details + [
                        "If they fail only sometimes (flaky), close needs a review first: ordexa close {} "
                        "lists the triggers (复跑先败后过).".format(task["id"])])
+    red, classifier = hist.last("red", ok=True), hist.classifier()
+    tests = [p for p in classifier.counted(evidence.changed_files(ctx.root, red["commit"], evidence.head(
+        ctx.root)) if red else []) if classifier.of(p) in TEST_SIDE]
+    if foreign and tests:  # the fix is on the test side (H2-04)
+        return act(label, "close broke DONE tests {}; the test-side fix is committed: run RED (a cross-task fix, needs "
+                   "a review).".format(", ".join(foreign)), "nothing", "ordexa run red", "rework", details)
     if foreign and all(in_scope(p, task["write_scope"]) for o in set(failing.values()) - {task["id"]}
                        for p in (ctx.ledger.get("task", o) or {}).get("write_scope", ["?"])):
         return act(label, "close broke DONE tests {}: a cross-task fix inside this write scope (needs a review)."
@@ -174,7 +190,7 @@ def in_progress(ctx, task, hist, label):
         codes = last.get("findings") or ["S03"]
         details.append("Last {} failed: {} (ordexa help {})".format(last["phase"], ", ".join(codes), codes[0]))
         if last["phase"] == "close" and "E16" not in codes:
-            return _regression(ctx, task, last, label, details)
+            return _regression(ctx, task, hist, last, label, details)
         details += ["The checkout has no .git: P1 does not run tests that need git metadata (ordexa help evidence)."
                     for r in (last.get("results") or {}).values() if "not a git repository" in r.get("message", "")
                     or ("git" in r.get("message", "") and "128" in r.get("message", ""))][:1]
@@ -337,7 +353,7 @@ def write_package(ctx, task, hist, found):
         was, now = task.get("basis_before") or {}, task.get("basis") or {}
         out += ["", "## Replanning", "", task["replan"], ""] + ["- {}: {} → {}".format(k, was.get(k, "-"), now.get(
             k, "-")) for k in sorted(set(was) | set(now)) if was.get(k) != now.get(k)]
-    rejections = [r for t in [task] + ctx.ledger.predecessors(task) for r in [open_rejection(ctx, t["id"])] if r]
+    rejections = [r for r in [open_rejection(ctx, task["id"])] if r]
     out += ["", "## Open rejection", ""] + (["“{}” ({} by {}{})".format(r.get("quote"), r["id"], r.get("by"), (
         "" if r.get("task") == task["id"] else ", on withdrawn " + r.get("task"))) for r in rejections] or ["none"])
     out += ["", "## 复跑先败后过", ""] + (["- " + f for f in flaky(hist)] or ["- none"])
