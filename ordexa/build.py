@@ -448,7 +448,8 @@ def _red_judgement(ctx, run, task, hist, classifier, result, against, unproven, 
         for token in sorted(current):
             now, before = result["collected"][token], prior.get(token, {})
             path = now["nodeid"].partition("::")[0]
-            retired = [n.partition("::")[2] for t, n in retired_tests(ctx, result) if n.startswith(path + "::")]
+            retired = [n.partition("::")[2].replace("::", ".") for t, n in retired_tests(ctx, result)
+                       if n.startswith(path + "::")]
             if (not now.get("file") or (before.get("file") and now["file"] != before["file"])) and lost(
                     ctx, red, head, (before.get("nodeid") or path).partition("::")[0], path, retired):
                 test_change.append("code outside the tests changed in " + path)

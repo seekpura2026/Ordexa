@@ -131,17 +131,24 @@ class Runner:
 
 
 def conftest_failure(root, text):
-    """A conftest that cannot be imported, as a collection error of every test below it (NF1), or None."""
+    """A conftest, or a plugin it loads with ``pytest_plugins``, that cannot be imported: a collection error of every
+    test below it (NF1, HF-04), mapped with the configured ``pythonpath``; or None."""
     broken = re.search(r"while loading conftest '([^']+)'", text)
-    if not broken:
+    plugin = re.search(r"Error importing plugin \"([\w.]+)\": (.*)", text)
+    if not broken and not plugin:
         return None
     line = next((x[4:].strip() for x in text.splitlines() if x.startswith("E   ")), "the conftest failed")
+    line = "ImportError: " + plugin.group(2) if plugin else line
     named = re.search(r"No module named '([\w.]+)'|cannot import name '(\w+)' from '([\w.]+)'", line)
     module = (named.group(1) or "{}.{}".format(named.group(3), named.group(2))) if named else None
-    rel = os.path.relpath(broken.group(1), str(root)).replace(os.sep, "/")
+    path = broken.group(1) if broken else os.path.join(str(root), "conftest.py")
+    rel = os.path.relpath(path, str(root)).replace(os.sep, "/") if broken else "plugin " + plugin.group(1)
     message = "{}: {} (import it inside the fixture, or fix the test side, commit, run red)".format(rel, line)
-    return {"items": [], "results": {}, "errors": [{"nodeid": rel, "path": broken.group(1), "exc": {
-        "type": line.partition(":")[0], "message": message, "module": module, "paths": [broken.group(1)]}}]}
+    ini = Path(root_ini(root) or os.path.join(str(root), "pytest.ini"))
+    extra = re.findall(r"^\s*pythonpath\s*=\s*\[?([^\]\n]*)", ini.read_text("utf-8") if ini.is_file() else "", re.M)
+    entries = [str(root)] + [os.path.join(str(root), p.strip("'\", ")) for e in extra for p in e.split()]
+    return {"items": [], "results": {}, "path": entries, "errors": [{"nodeid": rel, "path": path, "exc": {
+        "type": line.partition(":")[0], "message": message, "module": module, "paths": [path]}}]}
 
 
 def looks_like_test(path):

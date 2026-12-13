@@ -214,6 +214,11 @@ def in_progress(ctx, task, hist, label):
         return act(label, "HEAD has src changes that RED cannot take: park them, run {}, then bring them back."
                    .format(first), "nothing", steps[0] + ", then the $ lines", "rework",
                    details + ["$ " + line for line in steps])
+    broken = [r["message"] for r in (last or {}).get("results", {}).values() if "import it inside the fixture" in r.get(
+        "message", "")]
+    if last and not last.get("ok") and broken and not files:
+        return act(label, "{}: {}".format(ident, broken[0]), "the conftest or plugin fixed (or the import moved "
+                   "into the fixture), committed", "ordexa run red", "tokens", details)
     if last and not last.get("ok") and last["phase"] == "red" and not files:
         return act(label, "{}: the last RED failed ({}); change the tests, or show they can fail.".format(
             ident, ", ".join(last.get("findings") or [])), "a test that fails on HEAD, or a counterexample commit "
@@ -240,12 +245,15 @@ def in_progress(ctx, task, hist, label):
         return act(label, "{}: the code needs a module outside the write scope; widen the scope.".format(ident),
                    WIDEN.format(coord.BATCH, ident), WIDEN_THEN, "rework", details)
     tokens = sorted(expected(ctx, task))
-    final = hist.last("green", "refactor", ok=True) or hist.last("red", ok=True)
+    final = hist.last("red", "green", "refactor", ok=True)
     untested = [t for t in tokens if not final or t not in (final.get("inventory") or {})]
     if hist.state == "ACTIVE" or (final and untested):
         return act(label, "{}: write one failing test per scenario token: {}.".format(ident, ", ".join(
             untested)), "tests/test_*.py, names ending __{} (or @pytest.mark.sc(\"{}\")); commit tests "
             "only".format(untested[0], untested[0].replace("_", "-")), "ordexa run red", "tokens", details)
+    if hist.state == "RED_OK" and (hist.last("red", ok=True) or {}).get("beaten"):
+        return act(label, "{}: a counterexample beat the tests and the code already passes them: run green.".format(
+            ident), "nothing", "ordexa run green", "build", details)
     if hist.state == "RED_OK":
         return act(label, "{}: implement until the tests pass, inside the write scope only.".format(ident),
                    "src in {}; commit src only".format(", ".join(task["write_scope"])), "ordexa run green", "build",
@@ -318,12 +326,20 @@ def write_package(ctx, task, hist, found):
     out += ["", "## Scenario details changed after begin", ""]
     for sid in task.get("scenarios", []):
         old, new = before.get(sid, {}), ctx.ledger.get("scenario", sid) or {}
+        if sid not in before:
+            out.append("- {}: added after begin ({}, {}, layer {}, env {})".format(sid, new.get("title"), new.get(
+                "then"), new.get("layer"), new.get("env")))
+            continue
         for field in ("given", "when", "then", "layer", "env", "repeat"):
             if old.get(field) != new.get(field):
                 out.append("- {} {}: {} → {}".format(sid, field, old.get(field), new.get(field)))
-    rejection = open_rejection(ctx, task["id"])
-    out += ["", "## Open rejection", "", "“{}” ({} by {})".format(rejection.get("quote"), rejection["id"],
-                                                                  rejection.get("by")) if rejection else "none"]
+    if task.get("replan"):
+        was, now = task.get("basis_before") or {}, task.get("basis") or {}
+        out += ["", "## Replanning", "", task["replan"], ""] + ["- {}: {} → {}".format(k, was.get(k, "-"), now.get(
+            k, "-")) for k in sorted(set(was) | set(now)) if was.get(k) != now.get(k)]
+    rejections = [r for t in [task] + ctx.ledger.predecessors(task) for r in [open_rejection(ctx, t["id"])] if r]
+    out += ["", "## Open rejection", ""] + (["“{}” ({} by {}{})".format(r.get("quote"), r["id"], r.get("by"), (
+        "" if r.get("task") == task["id"] else ", on withdrawn " + r.get("task"))) for r in rejections] or ["none"])
     out += ["", "## 复跑先败后过", ""] + (["- " + f for f in flaky(hist)] or ["- none"])
     base = last_close(all_histories(ctx))
     shared = [t.split(": ", 1)[1].split(" changed")[0].replace("shared test side ", "").replace("DONE test ", "")

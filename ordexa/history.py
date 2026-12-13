@@ -159,17 +159,21 @@ NOT_SHARED = ("requirements", ".gitignore")
 
 
 def _parts(text, path):
-    """What a shared file holds, for 'deleted or changed?' (D-11 trigger 10, 改测): for Python, definitions (without
-    docstrings), assignments and imported names by the name they bind (the last one wins, so a same-name
-    redefinition is a change; class members too) and the other statements, as ast.dump without positions; for
-    other files, the stripped non-empty lines."""
+    """What a shared file holds, for 'deleted or changed?' (D-11 trigger 10, 改测, D-05 v4.4): for Python, each name
+    bound at the top level or in a class body, by def, class, import or a plain or annotated assignment (the last one
+    wins; docstrings stripped), every other statement as ast.dump without positions, and where each name is used;
+    for other files, the stripped non-empty lines."""
     if not path.endswith(".py"):
-        return {}, collections.Counter(line.strip() for line in text.splitlines() if line.strip())
+        return {}, collections.Counter(line.strip() for line in text.splitlines() if line.strip()), {}
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
-        return {}, collections.Counter(text.splitlines())
-    named, rest = {}, collections.Counter()
+        return {}, collections.Counter(text.splitlines()), {}
+    named, rest, uses = {}, collections.Counter(), {}
+
+    def used(node, where):
+        for name in (n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)):
+            uses.setdefault(name, set()).add(where)
 
     def visit(nodes, prefix):
         for node in nodes:
@@ -177,28 +181,41 @@ def _parts(text, path):
                 named[prefix + node.name] = ast.dump(ast.Tuple(elts=node.bases + node.decorator_list, ctx=ast.Load()))
                 visit(node.body, prefix + node.name + ".")
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                used(node, prefix + node.name)
                 if ast.get_docstring(node) is not None:
                     node.body = node.body[1:] or [ast.Pass()]
                 named[prefix + node.name] = ast.dump(node)
             elif isinstance(node, (ast.Import, ast.ImportFrom)):
-                named.update({"{}import {}".format(prefix, a.asname or a.name): "{}:{}:{}".format(
-                    getattr(node, "module", ""), getattr(node, "level", 0), a.name) for a in node.names})
+                for alias in node.names:  # ``import a.b`` binds a, like ``import a``
+                    what = alias.name if alias.asname else alias.name.split(".")[0]
+                    named[prefix + (alias.asname or what)] = "import {}:{}:{}".format(
+                        getattr(node, "module", ""), getattr(node, "level", 0), what)
             elif isinstance(node, ast.Assign) and all(isinstance(t, ast.Name) for t in node.targets):
+                used(node.value, "")
                 named.update({prefix + t.id: ast.dump(node.value) for t in node.targets})
-            else:
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+                used(node.value, "")
+                named[prefix + node.target.id] = ast.dump(node.value)
+            elif not (isinstance(node, ast.Expr) and isinstance(getattr(node.value, "value", None), str)):
+                used(node, "")
                 rest[prefix + ast.dump(node)] += 1
     visit(tree.body, "")
-    return named, rest
+    return named, rest, uses
 
 
 def weakened(old, new, path, retired=()):
-    """True when ``new`` deletes or changes something ``old`` had (pure additions do not count); with ``retired``
-    test names, removed imports and those tests do not count."""
+    """True when ``new`` deletes, changes or rebinds something ``old`` had, or adds a statement that binds no new
+    name (pure additions are new defs, classes, imports and assignments of new names). With ``retired`` test names
+    (qualified, e.g. TestA.test_x), removing those tests, and imports no longer used and used only by them, is no
+    change (S2-U5)."""
     if new is None:
         return True
-    (old_named, old_rest), (new_named, new_rest) = _parts(old, path), _parts(new, path)
-    return any(new_named.get(k) != v for k, v in old_named.items() if not (retired and (
-        k.startswith("import ") and k not in new_named or k.split(".")[-1] in retired))) or bool(old_rest - new_rest)
+    (old_named, old_rest, old_uses), (new_named, new_rest, new_uses) = _parts(old, path), _parts(new, path)
+
+    def exempt(key):
+        return key in retired or (bool(retired) and old_named[key].startswith("import ") and key not in new_named
+                                  and key not in new_uses and old_uses.get(key, {""}) <= set(retired))
+    return any(new_named.get(k) != v for k, v in old_named.items() if not exempt(k)) or old_rest != new_rest
 
 
 def lost(ctx, old, new, path, new_path=None, retired=()):
