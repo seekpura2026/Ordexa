@@ -268,9 +268,9 @@ def weakened(old, new, path, retired=()):
 def lost(ctx, old, new, path, new_path=None, retired=(), fresh=False):
     """True when ``path`` existed at commit ``old`` and lost or changed code by ``new`` (additions do not count).
     With ``retired`` test names, removing those tests and imports is no loss (S2-U5). With ``fresh``, a file new
-    since ``old`` is judged as if it had been empty (D-05 v4.5)."""
+    since ``old`` is judged as if it had been empty (D-05 v4.5); new data files stay pure additions."""
     before = evidence.text(ctx.root, ["show", "{}:{}".format(old, path)])
-    before = "" if before is None and fresh else before
+    before = "" if before is None and fresh and path.endswith(".py") else before
     return before is not None and weakened(before, evidence.text(ctx.root, ["show", "{}:{}".format(
         new, new_path or path)]), path, set(retired))
 

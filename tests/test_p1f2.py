@@ -257,7 +257,7 @@ class FindingTests(StateCase):
     # D. Test-change detection
 
     def test_F14_rebinding_is_a_change(self):
-        for extra in ("\n\ndef add(a, b):\n    return a + b\n", "\nTOL = 1\nTOL *= 2\n", "\nif True:\n    TOL = 3\n",
+        for extra in ("\n\ndef add(a, b):\n    return a + b\n", "\nTOL = 1\nTOL *= 2\n", "\nif True:\n    add = None\n",
                       "\nfrom math import inf as add\n"):
             self.use("GREEN_OK")
             self.commit({"tests/test_add.py": ADD_TEST + extra}, "rebind")

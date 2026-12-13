@@ -287,7 +287,7 @@ class P1fBuildTests(StateCase):
         self.assertIn("State: HOLD", self.ordexa("next")[1])
         self.assertIn("先停一下", self.ordexa("next")[1])
         code, out = self.add([{"id": "T-0001", "withdrawn": True, "withdrawn_reason": "x"}], expect=1)
-        self.assertIn("T-0001 is on HOLD; the owner releases it first", out)
+        self.assertIn("T-0001 is on HOLD by D-0001 (“先停一下”): it cannot be withdrawn", out)
         self.add([{"kind": "decision", "class": "process", "task": "T-0001", "hold": False, "corrects": "D-0001",
                    "channel": "chat", "text": "go on", "quote": "继续"}])
         self.ordexa("plan", expect=0)
