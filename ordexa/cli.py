@@ -375,7 +375,7 @@ def dispatch(args, cwd):
     quiet = getattr(args, "action", "") == "blocks" or getattr(args, "list", None) or getattr(args, "check", False)
     if args.command in ("intake", "add", "plan", "review", "begin", "run", "submit", "close") and code == 0 \
             and not quiet:
-        print("Run `ordexa next` for the next step.")
+        print("\n".join(coord.next_action(coord.Context(ctx.root))))
     return code
 
 

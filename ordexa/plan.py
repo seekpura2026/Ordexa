@@ -270,8 +270,8 @@ def render_card(ctx, task, position, total, statuses):
     out += ["", "## " + w["requirements"], ""]
     for rid in sorted(ledger.requirements_of(task)):
         req = ledger.get("requirement", rid) or {}
-        out.append("- {} ({}, {}): {}".format(rid, ", ".join(req.get("source_ids", [])) or "-", req.get("priority"),
-                                              _cell(req.get("statement", ""))))
+        out.append("- {} ({}, {}): {} ({})".format(rid, ", ".join(req.get("source_ids", [])) or "-", req.get(
+            "priority"), _cell(req.get("statement", "")), _lines(ctx, req.get("blocks", []), w)))
     if task.get("replan"):
         before, now = task.get("basis_before") or {}, task.get("basis") or {}
         out += ["", "## " + w["replan_head"], "", _cell(task["replan"]), "", w["basis_diff"] + ":"] + [
@@ -292,6 +292,9 @@ def render_card(ctx, task, position, total, statuses):
             else:
                 state = ""
             out.append("- {}{}: {}".format(item["id"], state, _cell(item["text"])))
+    later = [t for t in ledger.of("task") if task["id"] in t.get("depends_on", [])]
+    if later:
+        out += ["", "## " + w["later_head"], ""] + ["- {}: {}".format(t["id"], _cell(t["outcome"])) for t in later]
     out += ["", "## " + w["next"], "", w["next_text"].format(task["id"]), ""]
     return "\n".join(out) + _stamp(ctx)
 

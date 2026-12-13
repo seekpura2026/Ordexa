@@ -149,6 +149,18 @@ class P1fPlanTests(ProjectCase):
         out = self.ordexa("doctor", env={"TMPDIR": str(self.root / "t")})[1]
         self.assertIn("tmp     {} (".format(self.root / "t"), out)
 
+    # H. Cards and write commands
+
+    def test_H_cards_and_next_after_writes(self):
+        self.meeting_planned()
+        card = self.card("T-0001")
+        self.assertRegex(card, r"- R-0001 \(R1, MUST\): .* \(prd:13\)")
+        self.assertIn("## 后续任务（不要在本任务里做）", card)
+        self.assertIn("- T-0002: ", card)
+        out = self.add([{"kind": "open", "on": ["R-0010"], "text": "names?"}])[1]
+        self.assertIn("State: ", out, "a write command prints the step next would print")
+        self.assertNotIn("Run `ordexa next`", out)
+
     def test_replanned_for_is_gone(self):
         self.meeting_planned()
         code, out = self.add([{"id": "T-0002", "replanned_for": ["D-0001"]}], expect=1)

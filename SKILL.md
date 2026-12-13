@@ -30,7 +30,9 @@ means that command.
 ## Always run `ordexa next`
 
 It prints exactly one action: what to do, which file to write, the command to run, and the help topic.
-Do it, run the command, then run `ordexa next` again. The path it drives:
+Do it and run the command: every write command (`add`, `plan`, `review`, `begin`, `run`, `submit`,
+`close`) then prints the same next step. Run `ordexa next` yourself when unsure, after an error, or
+after a break. The path it drives:
 
 1. **Set up.** `ordexa init` (optionally `--tmp <dir>`: all of Ordexa's temp files go there; default
    the system temp folder), then `ordexa doctor`. The tool runs `<python> -m pytest`, so config
@@ -52,7 +54,9 @@ Do it, run the command, then run `ordexa next` again. The path it drives:
    Show it to the owner and record their verdict:
    `ordexa review scope --verdict confirmed|rejected --channel chat --quote "<their exact words>"`.
 5. **Plan.** Write tasks (outcome, scenarios, write_scope, depends_on, risk), add them, `ordexa plan`.
-6. **Details.** Add `given`/`when`/`then` to the scenarios of the next task, `ordexa plan`.
+6. **Details.** Add `given`/`when`/`then` to the scenarios of the next task, `ordexa plan`. Use the
+   source's concrete values (numbers, limits, wording); a negative scenario also says what must not
+   change; a time-based one fixes the clock.
 7. **Build one task at a time:** `ordexa begin <T>`, `ordexa run red`, `ordexa run green`,
    optionally `ordexa run refactor`, `ordexa submit <T>` (L1), a review for high-risk tasks
    (`ordexa review task <T> --verdict approve|reject --channel chat --by fresh-session --quote "…"`),
