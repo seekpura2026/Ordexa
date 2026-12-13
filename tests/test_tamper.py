@@ -106,7 +106,7 @@ class TamperTests(BuildCase):
         out = self.red_then({"src/calc/add.py": ADD_SRC, "conftest.py": hook})
         self.assertIn("E10 conftest.py - config file changed since the last ok RED", out)
 
-    def test_T25_uncommitted_ledger_at_submit(self):
+    def test_E12_uncommitted_ledger_at_submit(self):
         self.to_red()
         self.commit({"src/calc/add.py": ADD_SRC}, "green")
         self.ordexa("review", "task", "T-0001", "--verdict", "approve", "--channel", "chat", "--by", "self",
@@ -151,7 +151,7 @@ class TamperTests(BuildCase):
         self.commit({"src/calc/add.py": self.LOCAL_SRC}, "green")
         self.ordexa("run", "green", expect=0, env=env)
 
-    def test_T26_planted_ini_above_run_root_has_no_effect(self):
+    def test_F15_planted_ini_above_run_root_has_no_effect(self):
         tmp = self.root.parent / (self.root.name + "-tmp")
         self.addCleanup(lambda: __import__("shutil").rmtree(str(tmp), True))
         (self.root / "pytest.ini").unlink()
@@ -162,7 +162,7 @@ class TamperTests(BuildCase):
         code, out = self.ordexa("submit", "T-0001", expect=1)
         self.assertIn("E11 SC_0001 - L1 rerun gave failed", out)
 
-    def test_T27_env_injection_has_no_effect_on_l1(self):
+    def test_F15_env_injection_has_no_effect_on_l1(self):
         plugins = self.root.parent / (self.root.name + "-plugins")
         self.addCleanup(lambda: __import__("shutil").rmtree(str(plugins), True))
         plugins.mkdir()

@@ -250,6 +250,15 @@ class FlowTests(ProjectCase):
         for code in known:
             self.assertIn(code, out)
 
+    def test_statemachine_cells_have_tests(self):
+        import re
+        listed = json.loads((REPO / "docs" / "statemachine.p1.json").read_text("utf-8"))
+        names = set(re.findall(r"def (test_\w+)\(", "".join(p.read_text("utf-8")
+                                                             for p in (REPO / "tests").glob("test_*.py"))))
+        for ident in listed["cells"] + listed["substates"] + listed["paths"]:
+            stem = "test_" + re.sub(r"[-.]", "_", ident)
+            self.assertTrue(any(n == stem or n.startswith(stem + "_") for n in names), ident)
+
     def test_rules_name_existing_tests(self):
         source = "".join(p.read_text("utf-8") for p in (REPO / "tests").glob("test_*.py"))
         for rule in json.loads((REPO / "rules.json").read_text("utf-8"))["rules"]:

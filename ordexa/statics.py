@@ -45,7 +45,8 @@ def own_nodes(function):
 
 
 def checks(function):
-    """True when the test's own body can fail on its own: assert, pytest.raises/warns, self.assert*/self.fail."""
+    """True when the test's own body can fail on its own: assert, pytest.raises/warns, self.assert*/self.fail, or
+    a call named assert* (an assertion library or helper, e.g. assert_that)."""
     for node in own_nodes(function):
         if isinstance(node, ast.Assert):
             return True
@@ -55,7 +56,7 @@ def checks(function):
             owner = getattr(func.value, "id", None) if isinstance(func, ast.Attribute) else None
             if name in ("raises", "warns") and owner in ("pytest", None):
                 return True
-            if owner == "self" and (name.startswith("assert") or name == "fail"):
+            if (owner == "self" and name == "fail") or name.startswith("assert"):
                 return True
     return False
 

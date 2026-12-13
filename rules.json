@@ -280,7 +280,7 @@
     "test_T16_dirty_tree_at_run_or_close",
     "test_D05_full_loop_two_tasks",
     "test_F12_review_scope_needs_committed_source",
-    "test_T25_uncommitted_ledger_at_submit"
+    "test_E12_uncommitted_ledger_at_submit"
    ],
    "zh": {
     "title": "在需要干净工作树的步骤上工作树不干净",

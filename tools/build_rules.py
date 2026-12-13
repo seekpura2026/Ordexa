@@ -35,7 +35,7 @@ EXTRA_TESTS = {
     "E05": ["test_F10_coverage_split_and_texts", "test_F08_open_cites_blocks"],
     "E06": ["test_F04_should_could_in_scope_or_deferred"],
     "E09": ["test_F13_red_test_without_assertion_rejected"],
-    "E12": ["test_F12_review_scope_needs_committed_source", "test_T25_uncommitted_ledger_at_submit"],
+    "E12": ["test_F12_review_scope_needs_committed_source", "test_E12_uncommitted_ledger_at_submit"],
     "E15": ["test_F07_conflicts_close_by_decision_and_block"],
 }
 EN = {

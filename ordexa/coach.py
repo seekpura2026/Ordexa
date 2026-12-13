@@ -57,7 +57,7 @@ def step(ctx, label, do, then, topic, details):
     if pending:
         shown = ", ".join(pending[:3]) + (" …" if len(pending) > 3 else "")
         return coord.action(label, "Commit everything first (E12), then: " + then, "nothing",
-                            "git add -A, git commit -m <message>, then " + then, "build",
+                            "git add -A, git commit -m ledger, then " + then, "build",
                             details + ["Uncommitted: " + shown])
     return coord.action(label, do, "nothing", then, topic, details)
 
@@ -88,10 +88,10 @@ def in_progress(ctx, task, hist, label):
     classifier = hist.classifier()
     details = ["Card: plan/tasks/{}.md (scenarios, write scope)".format(ident)]
     begin, last = hist.begin, hist.last()
-    if begin and begin.get("branch") and evidence.branch(ctx.root) != begin["branch"] and hist.records:
-        latest = hist.records[-1]["commit"]
-        diff = classifier.counted(evidence.changed_files(ctx.root, latest, head, check=False) or [])
-        if diff and evidence.is_ancestor(ctx.root, latest, head) and all(
+    if begin and begin.get("branch") and evidence.branch(ctx.root) != begin["branch"]:
+        tip = evidence.text(ctx.root, ["rev-parse", "--verify", "--quiet", begin["branch"]])
+        diff = classifier.counted(evidence.changed_files(ctx.root, tip, head, check=False) or []) if tip else []
+        if diff and evidence.is_ancestor(ctx.root, tip, head) and all(
                 classifier.of(p) == "src" and in_scope(p, task["write_scope"]) for p in diff):
             return act(label, "You seem to be on a counterexample branch; switch back to {}.".format(begin["branch"]),
                        "nothing", "git checkout " + begin["branch"], "rework", details)
@@ -132,6 +132,12 @@ def in_progress(ctx, task, hist, label):
         return act(label, "{}: implement until the tests pass, inside the write scope only.".format(ident),
                    "src in {}; commit src only".format(", ".join(task["write_scope"])), "ordexa run green", "build",
                    details)
+    if last and not last.get("ok") and last["phase"] in ("green", "refactor", "l1"):
+        return act(label, "{}: the last {} failed; fix it in the write scope and rerun.".format(ident, last["phase"]),
+                   "the fix (src in {}), committed".format(", ".join(task["write_scope"])),
+                   "ordexa run green" if last["phase"] != "l1" else "ordexa run green, then ordexa submit " + ident,
+                   "rework", details + (["A flaky L1 may also pass on a retry: ordexa submit {} (flagged 复跑先败后过, "
+                                         "needs a review)".format(ident)] if last["phase"] == "l1" else []))
     rejection = _open_rejection(ctx, task, hist)
     if rejection:
         details.append("Rejected by {} ({}): “{}”".format(rejection.get("by"), rejection["id"],

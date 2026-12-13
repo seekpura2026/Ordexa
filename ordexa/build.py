@@ -73,7 +73,7 @@ def clean(ctx, classifier, whole, then):
         changed = classifier.counted(changed)
     if changed:
         _fail([Finding("E12", path, "uncommitted change") for path in changed],
-              hint=["git add -A", "git commit -m <message>", then])
+              hint=["git add -A", "git commit -m wip", then])
 
 
 def ensure_canary(ctx, run):
@@ -311,9 +311,12 @@ def _red_judgement(ctx, run, task, hist, classifier, by_token, results, against,
         result, item = results.get(token, {}), by_token.get(token)
         if item is None:
             continue
-        why = "passed on HEAD and no counterexample beat it" if result.get("outcome") == "passed" else \
-            "failed with {} ({} accepted for a {} test)".format(result.get("class"), " or ".join(
-                ACCEPTED["changed" if token in prior else "new"]), "changed" if token in prior else "new")
+        why = "passed on HEAD and no counterexample beat it (give one: run red --against <commit>)" \
+            if result.get("outcome") == "passed" else "failed with {} ({} accepted for a {} test)".format(
+                result.get("class"), " or ".join(ACCEPTED["changed" if token in prior else "new"]),
+                "changed" if token in prior else "new")
+        if token in prior:
+            why += "; if the change cannot be proven stronger: run red --unproven " + token
         found.append(Finding("E09", item["nodeid"], why))
     head = evidence.head(ctx.root)
     test_change = []
