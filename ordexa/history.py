@@ -77,11 +77,20 @@ class History:
         entry = self.reentry()
         return [r for r in self.on if entry and r["seq"] > entry["seq"] and r["phase"] == "red" and r.get("ok")]
 
+    def held_tokens(self):
+        """Tokens of live scenarios the task held at its last close with the same token: only they keep their test
+        identity at re-entry; a scenario moved in, or one whose token changed, is a new test (P2b-1b item 1)."""
+        defined = self.definition or {}
+        return {sc["token"] for sc in (self.ctx.ledger.get("scenario", s) for s in self.task().get("scenarios", []))
+                if sc and sc["id"] in defined and defined[sc["id"]].get("token") == sc.get("token")}
+
     def changed(self):
-        """Held live scenarios whose RED fields differ from the last close's definition: {sid: [fields]}."""
+        """Held live scenarios (same token as at the last close) whose RED fields differ from that close's
+        definition: {sid: [fields]}."""
         live = {s: self.ctx.ledger.get("scenario", s) for s in self.task().get("scenarios", [])}
+        held = self.held_tokens()
         return {s: f for s, f in ((s, [k for k in RED_FIELDS if sc.get(k) != (self.definition or {})[s].get(k)])
-                                  for s, sc in live.items() if sc and s in (self.definition or {})) if f}
+                                  for s, sc in live.items() if sc and sc.get("token") in held) if f}
 
     def pending(self):
         """Changed scenarios no RED since the re-entry has proven at their current content (P2b-1 §2.6)."""
@@ -198,7 +207,7 @@ def derive(ctx, hists):
             "done", [])) for c in closes)
     for task in ledger.of("task"):
         hist = hists[task["id"]]
-        if hist.state in ("TODO", "REOPENED"):
+        if hist.state in ("TODO", "REOPENED") or hist.reentry():  # begun again: no longer STALE (P2b-1b item 12)
             continue
         hist.stale_why = ["since {} ({})".format(a["id"], one_why(a, task["id"])) for a in amendments if not a.get(
             "_covered") and task["id"] in set((a.get("impact") or {}).get("stale", {})) | set(
@@ -414,6 +423,30 @@ def lost(ctx, old, new, path, new_path=None, retired=(), fresh=False):
         new, new_path or path)]), path, set(retired))
 
 
+PYTEST_SECTIONS = ("[pytest]", "[tool.pytest.ini_options]", "[tool:pytest]")
+
+
+def _config_key(old, new):
+    """E17 for a non-Python config file (P2b-1 §3.8, restored in P2b-1b): a line removed or changed, or a line
+    added in a pytest section; other additions stay trigger 10."""
+    before, after = (collections.Counter(x.strip() for x in t.splitlines() if x.strip()) for t in (old, new or ""))
+    section, added = None, after - before
+    for line in (x.strip() for x in (new or "").splitlines()):
+        section = line if line.startswith("[") else section
+        if line and not line.startswith("[") and section in PYTEST_SECTIONS and added[line]:
+            return True
+    return bool(before - after)
+
+
+def _retired_names(ctx, base, path):
+    """Test names in ``path`` (from the close ``base``) of retired tokens: their scenario or their task withdrawn."""
+    gone = {e.get("token") for e in ctx.ledger.entries if e["_entity"] == "scenario" and e.get("withdrawn")}
+    gone |= {(ctx.ledger.get("scenario", s, withdrawn=True) or {}).get("token") for t in ctx.ledger.entries
+             if t["_entity"] == "task" and t.get("withdrawn") for s in t.get("scenarios", [])}
+    return {v["nodeid"].partition("::")[2].replace("::", ".").split("[")[0] for t, v in (base.get(
+        "baseline") or {}).items() if t in gone and v["nodeid"].partition("::")[0] == path}
+
+
 def _differs(ctx, prior, latest, token):
     """A DONE token's test differs from the close that ran it last: by identity in the same environment, by source
     and the ``around`` names across environments (P2b-1 §2.7)."""
@@ -429,8 +462,8 @@ def _differs(ctx, prior, latest, token):
 def baseline_changes(ctx, task, hists, keyed=False):
     """DONE tests whose identity changed, and shared test-side files with deletions or changes, since the last
     passing close (D-11 trigger 10). Each token's baseline is the newest passing close that ran it (P2b-1 §3.8).
-    ``keyed``: [(E17 key, owners)] instead, where an own test and a helper only own tests use are exempt; a
-    non-Python config file keeps P1's whole-line rule (design §1.2 cut 2)."""
+    ``keyed``: [(E17 key, owners)] instead, where an own test, a retired test and a helper only they use are exempt,
+    and a non-Python config file counts by ``_config_key`` (P2b-1b items 4, 10)."""
     closes = sorted((r for h in hists.values() for r in h.on if r["phase"] == "close" and r.get("ok")),
                     key=lambda r: r.get("time", 0))
     latest = hists[task["id"]].latest_collected()
@@ -463,8 +496,9 @@ def baseline_changes(ctx, task, hists, keyed=False):
         before, after = (evidence.text(ctx.root, ["show", "{}:{}".format(c, path)]) for c in (base["commit"], head))
         names = {t: latest["collected"][t]["nodeid"].partition("::")[2].replace("::", ".").split("[")[0]
                  for t in owner_files.get(path, ())}
-        mine = {n for t, n in names.items() if t in own}  # tests are judged by their tokens; own helpers exempt
-        key = not path.endswith(".py") or weakened(before, after, path, set(names.values()), helpers=mine)
+        mine = {n for t, n in names.items() if t in own} | _retired_names(ctx, base, path)  # helpers exempt too
+        key = _config_key(before or "", after) if not path.endswith(".py") else weakened(
+            before, after if after is not None or not mine else "", path, set(names.values()) | mine, helpers=mine)
         found.append((path, text, sorted(owner[t] for t in owner_files.get(path, set()) - own if t in owner)) if key
                      else (None, text, []))
     return [(k, o) for k, _t, o in found if k] if keyed else [t for _k, t, _o in found]

@@ -239,8 +239,8 @@ def begin(ctx, ident):
     ensure_canary(ctx, run)
     commit = evidence.head(ctx.root)
     if hists[ident].state == "REOPENED":  # the re-entry record (P2b-1 §2.6): RED_OK on the identities of the last close
-        close, tokens = hists[ident].last("close", ok=True), set(expected(ctx, task))
-        collected = {t: v for t, v in (close.get("baseline") or {}).items() if t in tokens}
+        close, held = hists[ident].last("close", ok=True), hists[ident].held_tokens()
+        collected = {t: v for t, v in (close.get("baseline") or {}).items() if t in held}  # P2b-1b item 1
         return evidence.write_run(ctx.root, ident, {
             "phase": "red", "ok": True, "reopen": [a["id"] for a in ctx.ledger.of("amendment") if ident in set(
                 a.get("reopen", [])) | set((a.get("impact") or {}).get("reopen", {}))], "commit": commit,
@@ -593,6 +593,7 @@ def _red_judgement(ctx, run, task, hist, classifier, result, against, unproven, 
               for t in required if t not in pending]
     pairs.sort(key=lambda p: (against.index(p["commit"]), p["token"]))
     widen, install = [], False
+    offers = {}
     for token in [t for t in pending if not beaten.get(t) and t in by_token]:
         outcome = results.get(token, {})
         why = "passed on HEAD and no counterexample beat it (give one: run red --against <commit>)" \
@@ -606,11 +607,14 @@ def _red_judgement(ctx, run, task, hist, classifier, result, against, unproven, 
         if kind[token] == "changed" and outcome.get("class") in ("ERROR", "NOT_IMPLEMENTED"):
             why += "; it needs a new interface: revert the test change, run green to build it, then bring the " \
                    "test back and run red"
+        offers[token] = ["against"]  # the ways out this E09 gives; next prints the same (P2b-1b item 2)
         if token in pend and token not in changed and outcome.get("outcome") == "passed":
+            offers[token] = ["unproven"]  # an unchanged test: a counterexample cannot tell the versions apart
             why = "{} changed since {}'s last close ({}) and its test is unchanged since then: change it so it " \
                   "fails on HEAD, or declare it: ordexa run red --unproven {}".format(
                       pend[token][0], task["id"], ", ".join(pend[token][1]), token)
         elif kind[token] == "changed":
+            offers[token] = ["against", "unproven"]
             why += "{}; if the change cannot be proven stronger: run red --unproven {}".format(_around_diff(
                 prior[token], result["collected"].get(token)), token)
         hint, home = _import_hint(ctx, task, result, classifier, outcome.get("message") or "", "run red")
@@ -641,7 +645,7 @@ def _red_judgement(ctx, run, task, hist, classifier, result, against, unproven, 
     return found, {"required": required, "changed": changed, "against": list(against),
                    "beaten": {t: c for t, c in beaten.items() if c}, "unproven": sorted(unproven),
                    "test_change": test_change, "observations": observations, "notes": notes, "pairs": pairs,
-                   "widen": sorted(set(widen)), "install": install, "proven": {
+                   "widen": sorted(set(widen)), "install": install, "offers": offers, "proven": {
                        s: history.red_digest(ctx.ledger.get("scenario", s)) for s in hist.changed() if (
                            ctx.ledger.get("scenario", s) or {}).get("token") in required} if hist.reentry() else {}}
 
