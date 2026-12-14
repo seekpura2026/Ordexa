@@ -86,3 +86,27 @@ def fix_lines(root, python):
     lines.append("  {}. Otherwise ask the owner which interpreter to use; never install what they have not "
                  "allowed.".format(2 if have else 3))
     return lines
+
+
+def migrate(root):
+    """``doctor --migrate`` (P2b-1 §2.8): move the lock of a project made with an older ordexa to this version; it
+    holds the write lock, is idempotent, and refuses a project newer than the tool."""
+    from ordexa.errors import OrdexaError
+    from ordexa.project import WriteLock, compat_range, save_config
+    with WriteLock(root):
+        config = load_config(root)
+        lock = config.get("ordexa", {})
+        if compatible(config):
+            return ["The project is already locked to ordexa {}: nothing to migrate.".format(lock.get("series"))]
+        made = [int(x) for x in str(lock.get("min", "0.0.0")).split(".")[:2]]
+        if made > [int(x) for x in VERSION.split(".")[:2]]:
+            raise OrdexaError("I02", ".ordexa/config.json", "the project was made with ordexa {}, newer than {}: "
+                              "install ordexa {}".format(lock.get("min"), VERSION, lock.get("series")))
+        config["ordexa"] = compat_range()
+        save_config(root, config)
+    return ["Migrated .ordexa/config.json from ordexa {} to {}.".format(lock.get("series"), config["ordexa"]["series"]),
+            "Commit .ordexa/, then ordexa plan (the views are out of date; the scope page body is unchanged).",
+            "Upgrade effects:",
+            "  1. DONE tasks whose basis changed under P1 (O04) now raise E19: one amendment line acknowledges them.",
+            "  2. Tasks in progress whose later work changed DONE tests need an E17 test revision before close.",
+            "  3. DONE tasks rejected under P1 (O09) get an amendment step in ordexa next; their state is unchanged."]

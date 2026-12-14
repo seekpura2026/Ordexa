@@ -299,7 +299,7 @@
    "status": "active",
    "title": "Tool version outside the project's compatible range",
    "check": "Writes require an ordexa version inside the range locked in .ordexa/config.json.",
-   "fix": "Install a compatible ordexa version (doctor --migrate arrives in P2).",
+   "fix": "Install a compatible ordexa, or for a project made with an older one: ordexa doctor --migrate.",
    "help": "",
    "negative_example": "用不兼容版本写台账",
    "positive_example": "版本在范围内",
@@ -411,6 +411,45 @@
    }
   },
   {
+   "id": "E17",
+   "level": "block",
+   "phase": "P2",
+   "status": "active",
+   "title": "Accepted tests changed without a test revision",
+   "check": "At close (and at next's L1_OK step), every DONE test whose identity changed, and every shared test-side or config file that lost code, since the newest passing close is declared in tests of an amendment applied since then. A task's own tests and helpers only they use do not count.",
+   "fix": "Write ordexa.batch.jsonl with only {\"kind\":\"amendment\",\"reason\":\"<why>\",\"tests\":[<the keys>]}, then ordexa amend propose --from ordexa.batch.jsonl and ordexa amend apply.",
+   "help": "The keys are printed by the refusal and by ordexa next; the changes stay review triggers.",
+   "tests": [
+    "test_E17_a_later_task_weakens_a_shared_fixture"
+   ]
+  },
+  {
+   "id": "E19",
+   "level": "block",
+   "phase": "P2",
+   "status": "active",
+   "title": "A DONE task's basis changed outside an amendment",
+   "check": "A DONE task (not REOPENED) whose basis, without retired elements, differs from the one recorded for it.",
+   "fix": "Write ordexa.batch.jsonl with only {\"kind\":\"amendment\",\"reason\":\"<why>\"}, then ordexa amend propose --from ordexa.batch.jsonl and ordexa amend apply: the task becomes STALE.",
+   "help": "Checked by begin and listed by verify. The half 'no full rerun after an amendment' is checked at P2c's milestone close.",
+   "tests": [
+    "test_E19_drift_refuses_begin_until_an_amendment"
+   ]
+  },
+  {
+   "id": "E21",
+   "level": "block",
+   "phase": "P2",
+   "status": "active",
+   "title": "Profile changed without an amendment",
+   "check": "The profile in .ordexa/config.json is the one the newest amendment set (DELIVERY when none did).",
+   "fix": "Write ordexa.batch.jsonl with only {\"kind\":\"amendment\",\"reason\":\"<why>\",\"profile\":\"DELIVERY\"}, then ordexa amend propose --from ordexa.batch.jsonl and ordexa amend apply (apply writes the config).",
+   "help": "Refused by begin, run, submit and close; add, plan, review and amend still work.",
+   "tests": [
+    "test_E21_profile_edited_by_hand"
+   ]
+  },
+  {
    "id": "I01",
    "level": "input",
    "phase": "P1",
@@ -428,6 +467,8 @@
    "check": "Invalid field or value",
    "fix": "Use the fields and values listed in `ordexa help ledger`; fix every listed line, then run add again.",
    "fix_general": "Fix what the message names, then run the same command again, or take the path listed below.",
+   "fix_amend": "A DONE task changes only through an amendment: add one {\"kind\":\"amendment\",\"reason\":\"<why>\"} line to the batch, then run ordexa amend propose --from <the batch> (ordexa help amend).",
+   "fix_amend_batch": "Fix every listed line, then run ordexa amend propose --from <the batch> again (ordexa help amend).",
    "fix_freeze": "A frozen task (an open review obligation, or a hold) keeps its scenarios and write scope until the freeze lifts; the message says how. Meanwhile edit scenarios in place, add scenarios, or withdraw or defer a scenario with its requirement. Help: ordexa help rework."
   },
   {

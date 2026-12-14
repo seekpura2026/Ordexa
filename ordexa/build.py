@@ -91,8 +91,30 @@ def missing_details(ctx, task):
         ctx.ledger.get("scenario", sid).get(k) for k in ("given", "when", "then"))]  # retired ones never (P2a-1b)
 
 
-def overlays(ctx, task):
-    """Repository, ledger integrity, BLOCKED/WAITING, ledger rules and views (checked before the tree)."""
+def profile_drift(ctx):
+    """E21 (P2b-1 §3.9): the profile in config differs from the newest amendment that set one (else DELIVERY)."""
+    want = next((a["profile"] for a in reversed(ctx.ledger.of("amendment")) if a.get("profile")), "DELIVERY")
+    return None if ctx.config.get("profile") == want else Finding("E21", ".ordexa/config.json", "the profile is {} "
+                                                                  "but the amendments set {}: {}".format(
+        ctx.config.get("profile"), want, amend_line({"profile": want})))
+
+
+def amend_line(extra=None):
+    """The one amendment step a refusal prints (P2b-1 §5)."""
+    return "ordexa.batch.jsonl with only {}, then ordexa amend propose --from ordexa.batch.jsonl and ordexa amend " \
+           "apply".format(json.dumps(dict({"kind": "amendment", "reason": "<why>"}, **(extra or {})),
+                                     ensure_ascii=False, separators=(",", ":")))
+
+
+def drifted(ctx, hists):
+    """E19(a): DONE tasks whose basis changed outside an amendment, {T: keys} (P2b-1 §5.3)."""
+    return {t["id"]: ctx.ledger.drift(t) for t in ctx.ledger.of("task") if hists[t["id"]].state == "DONE"
+            and ctx.ledger.drift(t)}
+
+
+def overlays(ctx, task, phase="run"):
+    """Repository, ledger integrity, BLOCKED/WAITING (WAITING only at begin, P2b-1 §2.4), E21, ledger rules and
+    views (checked before the tree)."""
     if not evidence.is_repo(ctx.root):
         refuse("S01", str(ctx.root), "building needs a git repository with at least one commit",
                hint=["git init", "git add -A", "git commit -m project"])
@@ -106,10 +128,13 @@ def overlays(ctx, task):
         refuse("S01", hold["id"], "{} is on HOLD by the owner's decision {}: “{}”; add, plan and review still work"
                .format("the project" if ALL in held else task["id"], hold["id"], one_line(hold["quote"])),
                hint=["ordexa next"])
-    status, reason = coord.task_statuses(ctx.ledger, done=done)[task["id"]]
-    if status != "TODO":
-        refuse("S01", task["id"], "{} is {}: {} (blocked tasks cannot begin, run, submit or close)".format(
-            task["id"], status, reason), hint=["ordexa next"])
+    status, reason = history.statuses(ctx, all_histories(ctx))[task["id"]]
+    if status == "BLOCKED" or status == "WAITING" and phase == "begin":
+        refuse("S01", task["id"], "{} is {}: {} ({} tasks cannot {})".format(
+            task["id"], status, reason, status.lower(), "begin, run, submit or close" if status == "BLOCKED" else
+            "begin"), hint=["ordexa next"])
+    if profile_drift(ctx):
+        _fail([profile_drift(ctx)], hint=["ordexa next"])
     found = verify.run(ctx.ledger, ctx.sources, ("E04", "E05", "E06")) + plan.check(ctx)
     if found:
         _fail(found, hint=["ordexa next"])
@@ -119,6 +144,37 @@ def overlays(ctx, task):
     if coord.state(ctx) != "PLANNED":
         refuse("S01", plan.SCOPE, "the project is not PLANNED (scope or plan changed); building waits",
                hint=["ordexa next"])
+
+
+def red_owed(hist):
+    """After a re-entry: no real ok RED since, or changed scenarios no RED has proven (P2b-1 §3.6)."""
+    return bool(hist.reentry() and (not hist.reds_since_reentry() or hist.pending()))
+
+
+def reentry_guard(hist, ident, what):
+    """S01 for submit and close while a RED is owed after re-entry (P2b-1 §5.6)."""
+    if red_owed(hist):
+        refuse("S01", ident, "{} came back: {} needs a RED since it did (it passes when no test changed since its "
+               "last close){}".format(ident, what, "".join("; {} changed since then ({}): its test must fail on HEAD "
+                                                           "or be declared".format(s, ", ".join(f))
+                                                           for s, f in hist.pending().items())),
+               hint=["ordexa run red"])
+
+
+def e17_keys(ctx, task, hists):
+    """E17 (P2b-1 §3.8): keys of accepted tests changed since the newest passing close that no amendment applied
+    since then declares in ``tests``, as [(key, owners)]."""
+    newest = history.last_close(hists) or {}
+    declared = {k for a in ctx.ledger.of("amendment") if a["id"] not in newest.get("amendments", [])
+                for k in a.get("tests", [])}
+    return [(k, o) for k, o in history.baseline_changes(ctx, task, hists, keyed=True) if k not in declared]
+
+
+def e17_finding(task, keys):
+    return Finding("E17", task["id"], "accepted tests of other tasks changed without a test revision: {}; record it: "
+                   "{}".format(", ".join("{} ({})".format(k, ", ".join(o)) if o else k for k, o in keys),
+                               amend_line({"reason": "<why these accepted tests change>", "tests": [
+                                   k for k, _o in keys]})))
 
 
 def clean(ctx, classifier, whole, then):
@@ -162,9 +218,16 @@ def begin(ctx, ident):
     busy = [t for t, h in hists.items() if h.state in IN_PROGRESS]
     if busy:
         refuse("S01", busy[0], "{} is in progress; one task at a time".format(busy[0]), hint=["ordexa next"])
-    if hists[ident].state != "TODO":
-        refuse("S01", ident, "{} is already {}".format(ident, hists[ident].state), hint=["ordexa next"])
-    overlays(ctx, task)
+    if hists[ident].state not in ("TODO", "REOPENED"):
+        refuse("S01", ident, "{} is already {}{}".format(ident, hists[ident].state, "; to change a DONE task: an "
+                                                       "amendment (ordexa help amend)" if hists[ident].state == "DONE"
+                                                       else ""), hint=["ordexa next"])
+    overlays(ctx, task, "begin")
+    drift = drifted(ctx, hists)
+    if drift:
+        first = sorted(drift)[0]
+        refuse("E19", first, "{} is DONE but its basis changed outside an amendment ({}): {}".format(
+            first, ", ".join(drift[first]), amend_line()), hint=["ordexa next"])
     waiting = [d for d in task.get("depends_on", []) if hists.get(d) and hists[d].state != "DONE"]
     if waiting:
         refuse("S01", ident, "dependencies are not DONE: " + ", ".join(waiting), hint=["ordexa next"])
@@ -175,6 +238,16 @@ def begin(ctx, ident):
     run = runner.Runner(ctx.root, ctx.config)
     ensure_canary(ctx, run)
     commit = evidence.head(ctx.root)
+    if hists[ident].state == "REOPENED":  # the re-entry record (P2b-1 §2.6): RED_OK on the identities of the last close
+        close, tokens = hists[ident].last("close", ok=True), set(expected(ctx, task))
+        collected = {t: v for t, v in (close.get("baseline") or {}).items() if t in tokens}
+        return evidence.write_run(ctx.root, ident, {
+            "phase": "red", "ok": True, "reopen": [a["id"] for a in ctx.ledger.of("amendment") if ident in set(
+                a.get("reopen", [])) | set((a.get("impact") or {}).get("reopen", {}))], "commit": commit,
+            "since": close.get("tree") or close["commit"], "since_commit": close["commit"],
+            "identity_env": close.get("env"), "tree": evidence.tree_of(ctx.root, commit),
+            "branch": evidence.branch(ctx.root), "env": run.fingerprint(), "level": "L0", "results": {},
+            "collected": collected, "inventory": {t: v["nodeid"] for t, v in collected.items()}})
     return evidence.write_run(ctx.root, ident, {
         "phase": "begin", "ok": True, "commit": commit, "tree": evidence.tree_of(ctx.root, commit), "level": "L0",
         "classes": ctx.config.get("classes") or DEFAULT_CLASSES, "branch": evidence.branch(ctx.root),
@@ -227,7 +300,9 @@ def interval_rules(ctx, task, hist, classifier, phase, head):
         if last_red:
             tests = [p for p in classifier.counted(evidence.changed_files(ctx.root, last_red["commit"], head))
                      if classifier.of(p) in TEST_SIDE]
-        if not last_red:
+        if red_owed(hist) and tests:  # a RED is owed after re-entry: red first (P2b-1 §3.6)
+            hint = _park_hint(base, srcs, "red", "green")
+        elif not last_red:
             hint = _park_hint(base, srcs, "red", "green") if tests else \
                 [restore(base, srcs), "git commit -m 'park changes'", "ordexa next"]
         elif tests:
@@ -432,7 +507,8 @@ def _beats(ctx, run, task, hist, classifier, against, required, prior, scopes):
         winners = [t for t in required if new["results"].get(t, {}).get("outcome") == "failed"
                    and new["results"][t].get("class") == "ASSERTION"]
         olds = [t for t in winners if t in prior and last_red]
-        old = exercise(ctx, run, commit, {t: 1 for t in olds}, scopes, classifier, {}, last_red["commit"]) if olds \
+        old = exercise(ctx, run, commit, {t: 1 for t in olds}, scopes, classifier, {}, last_red.get(
+            "since") or last_red["commit"]) if olds \
             else {"foreign": [], "results": {}}
         for token in required:
             result, was = new["results"].get(token), old["results"].get(token, {}).get("outcome")
@@ -499,10 +575,15 @@ def _red_judgement(ctx, run, task, hist, classifier, result, against, unproven, 
     prior = prior_identities(hist, tokens)
     attempted = hist.green_attempted()
     last_red = hist.last("red", ok=True)
-    changed = sorted(t for t in current if t in prior and (statics.edited(
-        ctx.root, last_red["commit"], by_token[t]["nodeid"]) if current[t] is None else None not in (
-            current[t], prior[t]["identity"]) and current[t] != prior[t]["identity"]))
+    since = (last_red or {}).get("since") or (last_red or {}).get("commit")  # a re-entry's close tree (P2b-1 §2.6)
+    across = last_red and (last_red.get("identity_env") or last_red.get("env")) != run.fingerprint()  # §2.7
+    changed = sorted(t for t in current if t in prior and (statics.edited(ctx.root, since, by_token[t]["nodeid"]) or (
+        across and sorted(prior[t].get("around") or []) != sorted((result["collected"].get(t) or {}).get(
+            "around") or [])) if current[t] is None or across else None not in (
+                current[t], prior[t]["identity"]) and current[t] != prior[t]["identity"]))
+    pend = {(ctx.ledger.get("scenario", s) or {}).get("token"): (s, f) for s, f in hist.pending().items()}
     required = sorted(t for t in current if t not in prior) + changed
+    required += sorted(t for t in pend if t in current and t not in required)  # changed scenarios (P2b-1 §2.6)
     kind = {t: "changed" if t in prior and attempted else "new" for t in required}
     pending = [t for t in required if t not in unproven and not (
         results.get(t, {}).get("outcome") in ("failed", "error") and results[t].get("class") in ACCEPTED[kind[t]])]
@@ -525,19 +606,24 @@ def _red_judgement(ctx, run, task, hist, classifier, result, against, unproven, 
         if kind[token] == "changed" and outcome.get("class") in ("ERROR", "NOT_IMPLEMENTED"):
             why += "; it needs a new interface: revert the test change, run green to build it, then bring the " \
                    "test back and run red"
-        if kind[token] == "changed":
+        if token in pend and token not in changed and outcome.get("outcome") == "passed":
+            why = "{} changed since {}'s last close ({}) and its test is unchanged since then: change it so it " \
+                  "fails on HEAD, or declare it: ordexa run red --unproven {}".format(
+                      pend[token][0], task["id"], ", ".join(pend[token][1]), token)
+        elif kind[token] == "changed":
             why += "{}; if the change cannot be proven stronger: run red --unproven {}".format(_around_diff(
                 prior[token], result["collected"].get(token)), token)
         hint, home = _import_hint(ctx, task, result, classifier, outcome.get("message") or "", "run red")
         widen += [home] if home else []
         install = install or "a package to install" in hint
         found.append(Finding("E09", by_token[token]["nodeid"], why + hint))
-    test_change = []
+    test_change = ["scenario {} changed since the last close ({}); its test was declared --unproven".format(
+        pend[t][0], ", ".join(pend[t][1])) for t in sorted(pend) if t in unproven and t in required]  # MF-5
     if attempted and last_red:
         test_change += ["accepted test {} changed{}".format(t, _around_diff(prior[t], result["collected"].get(t)))
                         for t in changed]
         test_change += ["accepted test {} removed".format(t) for t in prior if t not in current]
-        head, red = evidence.head(ctx.root), last_red["commit"]
+        head, red = evidence.head(ctx.root), since
         for token in sorted(current):
             now, before = result["collected"][token], prior.get(token, {})
             path = now["nodeid"].partition("::")[0]
@@ -555,7 +641,9 @@ def _red_judgement(ctx, run, task, hist, classifier, result, against, unproven, 
     return found, {"required": required, "changed": changed, "against": list(against),
                    "beaten": {t: c for t, c in beaten.items() if c}, "unproven": sorted(unproven),
                    "test_change": test_change, "observations": observations, "notes": notes, "pairs": pairs,
-                   "widen": sorted(set(widen)), "install": install}
+                   "widen": sorted(set(widen)), "install": install, "proven": {
+                       s: history.red_digest(ctx.ledger.get("scenario", s)) for s in hist.changed() if (
+                           ctx.ledger.get("scenario", s) or {}).get("token") in required} if hist.reentry() else {}}
 
 
 def _validate_against(ctx, task, classifier, against, head):
@@ -668,8 +756,11 @@ def _unrun(ctx, classifier, record, head):
             hint=["ordexa run red" if any(classifier.of(p) in TEST_SIDE for p in files) else "ordexa run green"])
 
 
-def _task(ctx, ident):
+def _task(ctx, ident, what=None):
     task, hists = ctx.ledger.get("task", ident), all_histories(ctx)
+    if what and task and hists[ident].state == "REOPENED":  # S1-I5, I8 (P2b-1 §4.2)
+        refuse("S01", ident, "{} is REOPENED ({}); {} needs it begun again first".format(
+            ident, "; ".join(hists[ident].reopened), what), hint=["ordexa next"])
     gone = ctx.ledger.get("task", ident, withdrawn=True)
     if task is None and gone:
         refuse("S01", ident, "{} is WITHDRAWN ({}); that cannot be undone: add a new task, which takes over its "
@@ -681,7 +772,7 @@ def _task(ctx, ident):
 
 def submit(ctx, ident):
     """``submit <T>``: L1 on a clean checkout of HEAD (§5.5.3 submit, S1 column 5)."""
-    task, hists, hist = _task(ctx, ident)
+    task, hists, hist = _task(ctx, ident, "submit")
     head = evidence.head(ctx.root) if evidence.is_repo(ctx.root) else None
     classifier = hist.classifier()
     if hist.state == "L1_OK":
@@ -691,6 +782,7 @@ def submit(ctx, ident):
         refuse("S01", ident, "{} is {}; submit needs GREEN_OK or REFACTOR_OK".format(ident, hist.state),
                hint=["ordexa next"])
     overlays(ctx, task)
+    reentry_guard(hist, ident, "submit")
     clean(ctx, classifier, True, "ordexa submit " + ident)
     final = hist.last("green", "refactor", ok=True)
     untested = sorted(set(expected(ctx, task)) - set(final.get("inventory") or {}))
@@ -721,19 +813,24 @@ def submit(ctx, ident):
 
 def close(ctx, ident):
     """``close <T>``: S1 column 8 (§5.5.3 close)."""
-    task, hists, hist = _task(ctx, ident)
+    task, hists, hist = _task(ctx, ident, "close")
     if hist.state == "DONE":
-        refuse("S01", ident, "{} is already DONE@L1".format(ident), hint=["ordexa next"])
+        refuse("S01", ident, "{} is already DONE@L1; to change a DONE task: an amendment (ordexa help amend)".format(
+            ident), hint=["ordexa next"])
     if hist.state == "TODO":
         refuse("S01", ident, "{} has not begun".format(ident), hint=["ordexa begin " + ident])
     if hist.state != "L1_OK":
         refuse("E16", ident, "{} is {}; DELIVERY needs L1 before close".format(ident, hist.state),
                hint=["ordexa next"])
     overlays(ctx, task)
+    reentry_guard(hist, ident, "close")
     classifier = hist.classifier()
     clean(ctx, classifier, True, "ordexa close " + ident)
     head = evidence.head(ctx.root)
     _unrun(ctx, classifier, hist.last("l1", ok=True), head)
+    keys = e17_keys(ctx, task, hists)
+    if keys:
+        _fail([e17_finding(task, keys)], hint=["ordexa next"])
     hist.remember_off()
     found_triggers = triggers(ctx, task, hist, hists)
     approved, missing = approval(ctx, task, hist, found_triggers)
@@ -760,10 +857,12 @@ def close(ctx, ident):
                                                      outcome["message"])))
     record = dict(_record(ctx, "close", head, run_, result, hists, classifier), level="L1",
                   failing=failing, missing={t: owners[t] for t in missing_tokens},
-                  foreign=sorted(t for t, o in failing.items() if o != ident))
+                  foreign=sorted(t for t, o in failing.items() if o != ident),
+                  amendments=[a["id"] for a in ctx.ledger.of("amendment")])  # P2b-1 §2.5
     found += [Finding("E16", key, "the close rerun found result-changing code no review has seen: a review "
                       "trigger now") for key in sorted(record["observations"]) if key not in observations(hist)]
     if not found:
         record["baseline"] = {t: v for t, v in result["collected"].items() if t in tokens}
+        record.update(definition=history.define(ctx.ledger, task), done=[item["id"] for item in done])
     _write(ctx, ident, record, found)
     return record

@@ -341,7 +341,8 @@ def requirement_groups(ctx, task, labels=True):
 
 def package_digest(ctx, task):
     """sha256 of the package's requirement section without the confirmation labels (stored in the package .json)."""
-    return sha("\n".join(requirement_groups(ctx, task, labels=False)))
+    return sha("\n".join(requirement_groups(ctx, task, labels=False) + [
+        a["id"] for a in ctx.ledger.of("amendment")]))  # and the amendments (P2b-1 §4.4)
 
 
 def render_card(ctx, task, position, total, statuses):

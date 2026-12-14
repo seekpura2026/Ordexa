@@ -106,7 +106,7 @@ EN = {
             "Evidence binds to commits, so the commit must hold what the step relies on."),
     "E13": ("Tool version outside the project's compatible range",
             "Writes require an ordexa version inside the range locked in .ordexa/config.json.",
-            "Install a compatible ordexa version (doctor --migrate arrives in P2).", ""),
+            "Install a compatible ordexa, or for a project made with an older one: ordexa doctor --migrate.", ""),
     "E14": ("Plan views out of date",
             "Ledger, config or sources changed after the last plan: a view differs from its recomputation.",
             "Run `ordexa plan` (or `ordexa plan --scope` before scope confirmation); a changed source needs "
@@ -132,6 +132,29 @@ EN = {
             "fresh session review it and record its words with the printed command.",
             "Triggers: high risk, test change, counterexample, mandatory observations, downgrade, flaky, cross-task "
             "fix, non-self rejection, runs off HEAD's history. Self reviews never count."),
+}
+P2 = {  # block rules added in P2b-1 (PLAN v4.19, Appendix E); id: (title, check, fix, help, tests)
+    "E17": ("Accepted tests changed without a test revision",
+            "At close (and at next's L1_OK step), every DONE test whose identity changed, and every shared test-side "
+            "or config file that lost code, since the newest passing close is declared in tests of an amendment "
+            "applied since then. A task's own tests and helpers only they use do not count.",
+            "Write ordexa.batch.jsonl with only {\"kind\":\"amendment\",\"reason\":\"<why>\",\"tests\":[<the keys>]}, "
+            "then ordexa amend propose --from ordexa.batch.jsonl and ordexa amend apply.",
+            "The keys are printed by the refusal and by ordexa next; the changes stay review triggers.",
+            ["test_E17_a_later_task_weakens_a_shared_fixture"]),
+    "E19": ("A DONE task's basis changed outside an amendment",
+            "A DONE task (not REOPENED) whose basis, without retired elements, differs from the one recorded for it.",
+            "Write ordexa.batch.jsonl with only {\"kind\":\"amendment\",\"reason\":\"<why>\"}, then ordexa amend "
+            "propose --from ordexa.batch.jsonl and ordexa amend apply: the task becomes STALE.",
+            "Checked by begin and listed by verify. The half 'no full rerun after an amendment' is checked at P2c's "
+            "milestone close.", ["test_E19_drift_refuses_begin_until_an_amendment"]),
+    "E21": ("Profile changed without an amendment",
+            "The profile in .ordexa/config.json is the one the newest amendment set (DELIVERY when none did).",
+            "Write ordexa.batch.jsonl with only {\"kind\":\"amendment\",\"reason\":\"<why>\","
+            "\"profile\":\"DELIVERY\"}, then ordexa amend propose --from ordexa.batch.jsonl and ordexa amend apply "
+            "(apply writes the config).",
+            "Refused by begin, run, submit and close; add, plan, review and amend still work.",
+            ["test_E21_profile_edited_by_hand"]),
 }
 OTHER = {
     "I01": ("input", "Line is not valid JSON", "Write one JSON object per line (no comments, no trailing commas)."),
@@ -185,6 +208,9 @@ def build():
                     "title": title, "check": check, "fix": fix, "help": help_text,
                     "negative_example": rule["negative_example"], "positive_example": rule["positive_example"],
                     "tests": TESTS[rule["id"]] + EXTRA_TESTS.get(rule["id"], []), "zh": zh})
+    for code, (title, check, fix, help_text, tests) in P2.items():
+        out.append({"id": code, "level": "block", "phase": "P2", "status": "active", "title": title, "check": check,
+                    "fix": fix, "help": help_text, "tests": tests})
     for code, (level, title, fix) in OTHER.items():
         out.append({"id": code, "level": level, "phase": "P1", "status": "active", "title": title,
                     "check": title, "fix": fix})
@@ -192,6 +218,11 @@ def build():
         rule["fix_import"] = FIX_IMPORT
     next(r for r in out if r["id"] == "I02")["fix_general"] = (
         "Fix what the message names, then run the same command again, or take the path listed below.")
+    next(r for r in out if r["id"] == "I02")["fix_amend"] = (
+        "A DONE task changes only through an amendment: add one {\"kind\":\"amendment\",\"reason\":\"<why>\"} line to "
+        "the batch, then run ordexa amend propose --from <the batch> (ordexa help amend).")
+    next(r for r in out if r["id"] == "I02")["fix_amend_batch"] = (
+        "Fix every listed line, then run ordexa amend propose --from <the batch> again (ordexa help amend).")
     next(r for r in out if r["id"] == "I02")["fix_freeze"] = (
         "A frozen task (an open review obligation, or a hold) keeps its scenarios and write scope until the freeze "
         "lifts; the message says how. Meanwhile edit scenarios in place, add scenarios, or withdraw or defer a "

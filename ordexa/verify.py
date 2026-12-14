@@ -26,9 +26,9 @@ def check_e01(ledger, sources):
     for entry in ledger.active:
         kind = entry.get("type") if entry["_entity"] == "item" else entry["_entity"]
         for field, (ftype, _req, _default) in SPEC.get(kind, {}).items():
-            history = (kind == "decision" and field in HISTORY) or kind == "omission" or (kind == "task" and (
-                field in ("scenarios", "depends_on") or (field == "constrained_by" and (
-                    ledger.done is None or entry.get("id") in ledger.done))))  # omission: D-16, never E01
+            history = (kind == "decision" and field in HISTORY) or kind in ("omission", "amendment") or (
+                kind == "task" and (field in ("scenarios", "depends_on") or (field == "constrained_by" and (
+                    ledger.done is None or entry.get("id") in ledger.done))))  # omission (D-16), amendment: history
             for ref in as_list(entry.get(field)):
                 if ftype.startswith("ref"):
                     ok = ledger.get(ftype.split(":")[1], ref, withdrawn=history) is not None
@@ -301,20 +301,25 @@ def observations(ctx):
 
     hists = history.all_histories(ctx)
     done = {t for t, h in hists.items() if h.state == "DONE"}
-    statuses = coord.task_statuses(ledger, done=done)
+    statuses = history.statuses(ctx, hists)
     for task in [t for t in ledger.of("task") if t["id"] in done]:
         gone = {s for s in task.get("scenarios", []) if ledger.get("scenario", s) is None}
         gone |= {(ledger.get("scenario", s, withdrawn=True) or {}).get("requirement") for s in set(gone)}
-        changed = [k for k in ledger.stale(task) if k not in gone]  # a retirement alone is no basis change (H2-06)
-        found += [Finding("O04", task["_loc"], "{} is DONE; its basis changed since ({}): for new behaviour, withdraw "
-                          "its old scenarios, then write new scenarios and a new task".format(task["id"], ", ".join(
-                              changed)), "observe")] * bool(changed)
         retired = sorted(r for r in gone if r and r.startswith("R-") and any(
             (ledger.get("requirement", r, withdrawn=True) or {}).get(f) for f in ("withdrawn", "deferred")))
         found += [Finding("O04", task["_loc"], "{} is DONE; requirement {} withdrawn / deferred (需求已撤回 / 暂缓)"
                           .format(task["id"], r), "observe") for r in retired]
         found += [Finding("O04", task["_loc"], "{} is DONE; {} is new on its requirements (受新问题影响)".format(
             task["id"], i["id"]), "observe") for i in coord.blocking_items(ledger, task)]
+    for task in ledger.of("task"):  # P2b-1 §2.5
+        hist, close = hists[task["id"]], hists[task["id"]].last("close", ok=True)
+        found += [Finding("O04", task["_loc"], "{} is REOPENED ({}): its L1 and close at {} no longer count".format(
+            task["id"], "; ".join(hist.reopened), close["commit"][:12]), "observe") for _ in [1] if hist.state ==
+            "REOPENED"]
+        found += [Finding("O04", task["_loc"], "{} is STALE {}".format(task["id"], w), "observe")
+                  for w in hist.stale_why]
+        found += [Finding("O04", task["_loc"], "{} is DONE, but the ledger in its close's tree cannot be read: whether "
+                          "it is REOPENED is unknown".format(task["id"]), "observe")] * bool(hist.unknown)
     runs = evidence.read_runs(ctx.root) if evidence.is_repo(ctx.root) else {}
     for task in [t for t in ledger.entries if t["_entity"] == "task" and t.get("withdrawn") and runs.get(t["id"])]:
         found.append(Finding("O04", task["_loc"], "{} is WITHDRAWN and has runs ({}); they stay in the evidence"
@@ -332,8 +337,8 @@ def observations(ctx):
                 found.append(Finding("O09", task["_loc"], "{} review trigger: {}".format(task["id"], trigger),
                                      "observe"))
         if hist.state == "DONE" and history.open_rejection(ctx, task["id"]):  # not one answered before close (S3)
-            found.append(Finding("O09", task["_loc"], "{} is DONE but was rejected (已完成的任务被驳回)".format(
-                task["id"]), "observe"))
+            found.append(Finding("O09", task["_loc"], "{} is DONE but was rejected (已完成的任务被驳回): reopen it with "
+                                 "an amendment".format(task["id"]), "observe"))
     from ordexa import omissions
     found += omissions.findings(ctx)
     index = intake.block_index(ctx.sources)

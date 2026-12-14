@@ -11,9 +11,10 @@ import collections
 import json
 import shlex
 
-from ordexa import evidence
+from ordexa import evidence, statics
 from ordexa.classes import TEST_SIDE, Classifier
-from ordexa.ledger import work_of
+from ordexa.ledger import BEHAVIOUR, as_list, work_of
+from ordexa.project import canonical, sha
 
 STATE_OF = {"begin": "ACTIVE", "red": "RED_OK", "green": "GREEN_OK", "refactor": "REFACTOR_OK",
             "l1": "L1_OK", "close": "DONE"}
@@ -42,7 +43,7 @@ class History:
             return cache[commit]
         self.on = [r for r in self.records if on(r)]
         self.off = [r for r in self.records if not on(r) and r.get("commit") not in exempt]
-        self.state = "TODO"
+        self.state, self.definition, self.reopened, self.stale_why, self.unknown = "TODO", None, [], [], False
         for record in self.on:
             if record.get("ok"):
                 self.state = STATE_OF[record["phase"]]
@@ -63,8 +64,38 @@ class History:
         return Classifier(self.ctx, (self.begin or {}).get("classes"))
 
     def green_attempted(self):
-        """True after a written GREEN whose interval held src changes, on history or not (§5.5.3 RED 6, 8)."""
-        return any(r["phase"] == "green" and r.get("src_changed") for r in self.records)
+        """True after a written GREEN whose interval held src changes, on history or not (§5.5.3 RED 6, 8), or after
+        a re-entry (P2b-1 §2.6)."""
+        return any(r["phase"] == "green" and r.get("src_changed") or "reopen" in r for r in self.records)
+
+    def reentry(self):
+        """The re-entry record since the last ok close (P2b-1 §2.6), or None."""
+        close, entry = self.last("close", ok=True), next((r for r in reversed(self.on) if "reopen" in r), None)
+        return entry if entry and (not close or entry["seq"] > close["seq"]) else None
+
+    def reds_since_reentry(self):
+        entry = self.reentry()
+        return [r for r in self.on if entry and r["seq"] > entry["seq"] and r["phase"] == "red" and r.get("ok")]
+
+    def changed(self):
+        """Held live scenarios whose RED fields differ from the last close's definition: {sid: [fields]}."""
+        live = {s: self.ctx.ledger.get("scenario", s) for s in self.task().get("scenarios", [])}
+        return {s: f for s, f in ((s, [k for k in RED_FIELDS if sc.get(k) != (self.definition or {})[s].get(k)])
+                                  for s, sc in live.items() if sc and s in (self.definition or {})) if f}
+
+    def pending(self):
+        """Changed scenarios no RED since the re-entry has proven at their current content (P2b-1 §2.6)."""
+        if not self.reentry():
+            return {}
+        proven = {}
+        for record in self.reds_since_reentry():
+            for sid, digest in (record.get("proven") or {}).items():
+                proven.setdefault(sid, set()).add(digest)
+        return {s: f for s, f in self.changed().items() if red_digest(self.ctx.ledger.get("scenario", s)) not in
+                proven.get(s, ())}
+
+    def task(self):
+        return self.ctx.ledger.get("task", self.task_id) or {}
 
     def off_seen(self):
         """Off-history runs now, or remembered by a marker."""
@@ -85,16 +116,111 @@ class History:
                 for t, result in (r.get("results") or {}).items() if result.get("outcome") != "passed"}
 
     def latest_collected(self):
-        """The newest record on history that carries the plugin's collected identities."""
-        return next((r for r in reversed(self.on) if r.get("collected")), None)
+        """The newest record on history that carries the plugin's collected identities; a re-entry record and
+        anything before it are skipped (P2b-1 §2.6)."""
+        entry = next((r for r in reversed(self.on) if "reopen" in r), None)
+        return next((r for r in reversed(self.on) if r.get("collected") and (
+            not entry or r["seq"] > entry["seq"])), None)
+
+
+RED_FIELDS = ("requirement", "given", "when", "then", "negative")
+
+
+def red_digest(scenario):
+    return sha(canonical({k: (scenario or {}).get(k) for k in RED_FIELDS}))[:8]
+
+
+def define(ledger, task):
+    """A close's ``definition``: the behaviour fields of the task's live scenarios (P2b-1 §2.5)."""
+    return {s: {k: ledger.get("scenario", s).get(k) for k in BEHAVIOUR} for s in task.get("scenarios", [])
+            if ledger.get("scenario", s)}
 
 
 def all_histories(ctx):
-    """Map task ID -> History (empty when there is no repository)."""
+    """Map task ID -> History (empty when there is no repository), with REOPENED and STALE derived (P2b-1 §2.4)."""
     if not evidence.is_repo(ctx.root):
         return {t["id"]: History(ctx, t["id"], [], None) for t in ctx.ledger.of("task")}
     runs, head = evidence.read_runs(ctx.root), evidence.head(ctx.root)
-    return {t["id"]: History(ctx, t["id"], runs.get(t["id"], []), head) for t in ctx.ledger.of("task")}
+    hists = {t["id"]: History(ctx, t["id"], runs.get(t["id"], []), head) for t in ctx.ledger.of("task")}
+    derive(ctx, hists)
+    return hists
+
+
+def statuses(ctx, hists):
+    """``coord.task_statuses`` with the run records: DONE tasks, begun tasks and REOPENED ones (P2b-1 §2.4)."""
+    from ordexa import coord
+    return coord.task_statuses(ctx.ledger, done={t for t, h in hists.items() if h.state == "DONE"}, begun={
+        t for t, h in hists.items() if h.state != "TODO"}, reopened={t for t, h in hists.items() if h.state ==
+                                                                    "REOPENED"})
+
+
+def _old_definition(ctx, close, ident, cache):
+    """The definition of a close without one, from the ledger in its tree (cached; None when unreadable)."""
+    tree = close.get("tree")
+    if tree not in cache:
+        tasks, scenarios = begin_scenarios(ctx, tree, "task") if tree else {}, begin_scenarios(ctx, tree) if tree \
+            else {}
+        cache[tree] = (tasks, scenarios) if tasks else None
+    if cache[tree] is None:
+        return None
+    tasks, scenarios = cache[tree]
+    return {s: {k: scenarios[s].get(k) for k in BEHAVIOUR} for s in tasks.get(ident, {}).get("scenarios", [])
+            if s in scenarios and not scenarios[s].get("withdrawn")}
+
+
+def derive(ctx, hists):
+    """REOPENED, STALE and covered amendments, from the ledger and the close records (P2b-1 §2.4)."""
+    ledger, cache = ctx.ledger, {}
+    amendments = ledger.of("amendment")
+    closes = [r for h in hists.values() for r in h.on if r["phase"] == "close" and r.get("ok")]
+    for hist in hists.values():
+        hist.definition, hist.reopened, hist.stale_why, hist.unknown = None, [], [], False
+        close, task = hist.last("close", ok=True), ledger.get("task", hist.task_id) or {}
+        if close:
+            hist.definition = close.get("definition") if close.get("definition") is not None else \
+                _old_definition(ctx, close, hist.task_id, cache)
+            hist.unknown = hist.definition is None
+        live = [s for s in task.get("scenarios", []) if ledger.get("scenario", s)]
+        if hist.state != "DONE" or not live or hist.unknown:
+            continue
+        defined = hist.definition or {}
+        why = ["{} is new to it".format(s) for s in live if s not in defined]
+        why += ["{} changed since its last close: {}".format(s, ", ".join(f)) for s in live if s in defined for f in [
+            [k for k in BEHAVIOUR if ledger.get("scenario", s).get(k) != defined[s].get(k)]] if f]
+        why += ["listed in {} (reopen): {}".format(a["id"], (a.get("tasks") or {}).get(hist.task_id, a["reason"]))
+                for a in amendments if hist.task_id in a.get("reopen", []) and a["id"] not in close.get(
+                    "amendments", [])]
+        if why:
+            hist.state, hist.reopened = "REOPENED", why
+    for amendment in amendments:
+        due = [t for t in (amendment.get("impact") or {}).get("reopen", {}) if ledger.get("task", t)]
+        amendment["_covered"] = any(amendment["id"] in c.get("amendments", []) and set(due) <= set(c.get(
+            "done", [])) for c in closes)
+    for task in ledger.of("task"):
+        hist = hists[task["id"]]
+        if hist.state in ("TODO", "REOPENED"):
+            continue
+        hist.stale_why = ["since {} ({})".format(a["id"], one_why(a, task["id"])) for a in amendments if not a.get(
+            "_covered") and task["id"] in set((a.get("impact") or {}).get("stale", {})) | set(
+                (a.get("impact") or {}).get("reopen", {}))]
+        hist.stale_why += ["depends on reopened {}".format(d) for d in reopened_upstream(ledger, hists, task)]
+
+
+def one_why(amendment, ident):
+    impact = amendment.get("impact") or {}
+    return impact.get("stale", {}).get(ident) or impact.get("reopen", {}).get(ident) or amendment.get("reason")
+
+
+def reopened_upstream(ledger, hists, task, seen=None):
+    """REOPENED tasks this task depends on, transitively."""
+    seen, found = seen or set(), []
+    for dep in task.get("depends_on", []):
+        if dep in seen or dep not in hists:
+            continue
+        seen.add(dep)
+        found += [dep] if hists[dep].state == "REOPENED" else []
+        found += reopened_upstream(ledger, hists, ledger.get("task", dep) or {}, seen)
+    return found
 
 
 def begin_scenarios(ctx, commit, entity="scenario"):
@@ -259,7 +385,7 @@ def _parts(text, path):
     return named, rest, uses
 
 
-def weakened(old, new, path, retired=()):
+def weakened(old, new, path, retired=(), helpers=()):
     """True when ``new`` deletes, changes or rebinds something ``old`` had, or adds a statement that binds no new
     name (pure additions are new defs, classes, imports and assignments of new names). With ``retired`` test names
     (qualified, e.g. TestA.test_x), removing those tests, and imports no longer used and used only by them, is no
@@ -268,7 +394,9 @@ def weakened(old, new, path, retired=()):
         return True
     (old_named, old_rest, old_uses), (new_named, new_rest, new_uses) = _parts(old, path), _parts(new, path)
 
-    def exempt(key):
+    def exempt(key):  # ``helpers``: a name only ``retired`` tests use is exempt too (E17 keys, P2b-1 §3.8)
+        if helpers and old_uses.get(key, {""}) <= set(helpers):
+            return True
         return key in retired or (bool(retired) and old_named[key].startswith("import ") and key not in new_named
                                   and key not in new_uses and old_uses.get(key, {""}) <= set(retired))
     new_rest = collections.Counter({k: n for k, n in new_rest.items() if not k.startswith("global ") or k in old_rest
@@ -286,24 +414,42 @@ def lost(ctx, old, new, path, new_path=None, retired=(), fresh=False):
         new, new_path or path)]), path, set(retired))
 
 
-def baseline_changes(ctx, task, hists):
+def _differs(ctx, prior, latest, token):
+    """A DONE token's test differs from the close that ran it last: by identity in the same environment, by source
+    and the ``around`` names across environments (P2b-1 §2.7)."""
+    was, now = prior["baseline"][token], latest["collected"].get(token)
+    if not now:
+        return True
+    if prior.get("env") == latest.get("env"):
+        return now.get("identity") != was.get("identity")
+    return statics.edited(ctx.root, prior["commit"], now["nodeid"]) or sorted(now.get("around") or []) != sorted(
+        was.get("around") or [])
+
+
+def baseline_changes(ctx, task, hists, keyed=False):
     """DONE tests whose identity changed, and shared test-side files with deletions or changes, since the last
-    passing close (D-11 trigger 10)."""
-    base = last_close(hists)
+    passing close (D-11 trigger 10). Each token's baseline is the newest passing close that ran it (P2b-1 §3.8).
+    ``keyed``: [(E17 key, owners)] instead, where an own test and a helper only own tests use are exempt; a
+    non-Python config file keeps P1's whole-line rule (design §1.2 cut 2)."""
+    closes = sorted((r for h in hists.values() for r in h.on if r["phase"] == "close" and r.get("ok")),
+                    key=lambda r: r.get("time", 0))
     latest = hists[task["id"]].latest_collected()
-    if not base or not latest:
+    if not closes or not latest:
         return []
-    done = {t for item in ctx.ledger.of("task") if item["id"] != task["id"] and hists[item["id"]].state == "DONE"
-            for t in item_tokens(ctx, item)}
-    found = ["test change: DONE test {} changed since the last close".format(t) for t in sorted(done)
-             if t in base.get("baseline", {}) and latest["collected"].get(t, {}).get("identity")
-             != base["baseline"][t].get("identity")]
-    own = {t for t in item_tokens(ctx, task)}
+    base, own = closes[-1], set(item_tokens(ctx, task))
+    owner = {sc["token"]: t["id"] for t in ctx.ledger.of("task") for sc in (ctx.ledger.get("scenario", s) for s in
+                                                                           t.get("scenarios", [])) if sc}
+    found = []
+    for token in sorted(t for t in owner if t not in own and any(t in c.get("baseline", {}) for c in closes)):
+        if _differs(ctx, next(c for c in reversed(closes) if token in c.get("baseline", {})), latest, token):
+            found.append((token, "test change: DONE test {} changed since the last close".format(token),
+                          [owner[token]]))
     owner_files = {}
     for token, info in latest["collected"].items():
         owner_files.setdefault(info["nodeid"].partition("::")[0], set()).add(token)
     classifier = hists[task["id"]].classifier()
-    old, new = evidence.blobs(ctx.root, base["commit"]), evidence.blobs(ctx.root, evidence.head(ctx.root))
+    head = evidence.head(ctx.root)
+    old, new = evidence.blobs(ctx.root, base["commit"]), evidence.blobs(ctx.root, head)
     for path in sorted(old):
         name = path.rpartition("/")[2]
         if old[path] == new.get(path) or not classifier.counts(path) or classifier.of(path) not in TEST_SIDE \
@@ -311,9 +457,17 @@ def baseline_changes(ctx, task, hists):
             continue
         if classifier.of(path) == "test" and owner_files.get(path, {"?"}) <= own:
             continue
-        if lost(ctx, base["commit"], evidence.head(ctx.root), path):
-            found.append("shared test side: {} changed or lost code since the last close".format(path))
-    return found
+        if not lost(ctx, base["commit"], head, path):
+            continue
+        text = "shared test side: {} changed or lost code since the last close".format(path)
+        before, after = (evidence.text(ctx.root, ["show", "{}:{}".format(c, path)]) for c in (base["commit"], head))
+        names = {t: latest["collected"][t]["nodeid"].partition("::")[2].replace("::", ".").split("[")[0]
+                 for t in owner_files.get(path, ())}
+        mine = {n for t, n in names.items() if t in own}  # tests are judged by their tokens; own helpers exempt
+        key = not path.endswith(".py") or weakened(before, after, path, set(names.values()), helpers=mine)
+        found.append((path, text, sorted(owner[t] for t in owner_files.get(path, set()) - own if t in owner)) if key
+                     else (None, text, []))
+    return [(k, o) for k, _t, o in found if k] if keyed else [t for _k, t, _o in found]
 
 
 def item_tokens(ctx, task):
@@ -408,8 +562,8 @@ def approval(ctx, task, hist, found):
             missing.append("{} came before these triggers: {}".format(review["id"], "; ".join(unseen)))
             continue
         return review, []
-    if not missing or rejection:
+    if not missing or rejection:  # --answers: the last non-self rejection, answered or not (P2b-1 §5.7)
         missing.append("an approval with --by fresh-session (or --by owner) --commit {}{}{}".format(
-            l1["commit"][:12] if l1 else "<L1>", " --answers " + rejection["id"] if rejection else "",
+            l1["commit"][:12] if l1 else "<L1>", " --answers " + rejections[-1]["id"] if rejections else "",
             "".join(" --dispose " + shlex.quote(k + "=<disposition>") for k in needed)))
     return None, missing

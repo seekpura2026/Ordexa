@@ -4,7 +4,9 @@ Project state is derived, never stored:
 INTAKE -> (plan --scope) SCOPE_PENDING -> (review scope confirmed) SCOPED -> (plan) PLANNED.
 """
 from ordexa import intake, plan, verify
-from ordexa.ledger import Ledger, as_list, one_line
+import json
+
+from ordexa.ledger import AMEND_LINE, Ledger, as_list, one_line
 from ordexa.project import load_config
 from ordexa.util import paths
 from ordexa.words import WORDS
@@ -125,9 +127,10 @@ def withdrawn_dependencies(ledger, task):
             t.get("withdrawn")]
 
 
-def task_statuses(ledger, w=None, done=()):
+def task_statuses(ledger, w=None, done=(), begun=(), reopened=()):
     """Map task ID -> (TODO | BLOCKED | WAITING, reason). WAITING: a dependency that is not DONE is blocked, maybe
-    transitively; ``done`` (from the run records) are DONE tasks, which neither block nor wait (§5.5.2)."""
+    transitively, or REOPENED; ``done`` (from the run records) are DONE tasks, which neither block nor wait (§5.5.2);
+    a ``begun`` task is never WAITING (P2b-1 §2.4)."""
     w = w or WORDS["en"]
     tasks = {task["id"]: task for task in ledger.of("task")}
     result = {}
@@ -139,8 +142,9 @@ def task_statuses(ledger, w=None, done=()):
         result[ident] = ("BLOCKED", "; ".join(reasons)) if reasons else ("TODO", "")
         deps = [d for d in tasks[ident].get("depends_on", []) if not reasons and d in tasks and d not in done
                 and d not in trail]
-        waits = [w["r_wait"].format(d, w["short"][result[d][0]]) for d in deps if status(d, trail | {d})[0] != "TODO"]
-        if waits:
+        waits = [w["r_wait"].format(d, "REOPENED" if d in reopened else w["short"][result[d][0]]) for d in deps if (
+            d in reopened or status(d, trail | {d})[0] != "TODO")]
+        if waits and ident not in begun:
             result[ident] = ("WAITING", "; ".join(waits))
         return result[ident]
 
@@ -189,9 +193,19 @@ def action(current, do, write, then, topic, details=()):
 
 def next_action(ctx):
     """Exactly one next action as printable lines."""
+    from ordexa import VERSION, build
+    from ordexa.project import compatible
+    if not compatible(ctx.config):  # P2b-1 §3.12 step 2
+        lock = ctx.config.get("ordexa", {})
+        older = [int(x) for x in str(lock.get("min", "0.0.0")).split(".")[:2]] < [
+            int(x) for x in VERSION.split(".")[:2]]
+        return action("INCOMPATIBLE", "The project is locked to ordexa {}; this is {}.".format(lock.get("series"),
+                                                                                           VERSION), "nothing",
+                      "ordexa doctor --migrate" if older else "wait: install ordexa " + str(lock.get("series")), "E13")
     current = state(ctx)
     batch = "{} (one JSON object per line)".format(BATCH)
     add = "ordexa add --from " + BATCH
+    amend = "ordexa amend propose --from {}, then ordexa amend apply".format(BATCH)
     drift = intake.source_drift(ctx.root, ctx.sources)
     if drift:
         source = next(s for s in ctx.sources if s["path"] == drift[0][0])
@@ -203,6 +217,18 @@ def next_action(ctx):
         detail = "{} {} {}".format(first.code, first.location, first.message)
         return action(current, "Fix {} ledger error(s), starting with:".format(len(broken)),
                        batch + " with \"id\" updates", add + ", then ordexa verify", first.code, [detail])
+    from ordexa import amend as amends
+    proposal = amends.proposal(ctx) if paths.contained(ctx.root, amends.PROPOSAL).is_file() else None
+    if proposal and proposal["current"]:
+        return action(current, "Apply the proposed amendment {} (its impact was printed by amend propose).".format(
+            proposal["id"]), "nothing", "ordexa amend apply", "amend",
+            ["To drop it, change or delete {}.".format(proposal["batch"])])
+    wrong = build.profile_drift(ctx)
+    if wrong:
+        want = next((a["profile"] for a in reversed(ctx.ledger.of("amendment")) if a.get("profile")), "DELIVERY")
+        return action(current, "E21: the profile in config is {}, not {} as the amendments set.".format(
+            ctx.config.get("profile"), want), "{} with only {}".format(BATCH, json.dumps({
+                "kind": "amendment", "reason": "<why>", "profile": want}, separators=(",", ":"))), amend, "amend")
     if current == "INTAKE" and not ctx.sources:
         return action(current, "Register the requirements source (PRD).", "nothing",
                        "ordexa intake add <path> --kind prd", "intake")
@@ -223,6 +249,12 @@ def next_action(ctx):
                 details.append("Some blocks point outside the sources (见第…节, 详见…): see ordexa help references")
             return action(current, "Cover the source: {} block(s) unreferenced, {} MUST without scenario.".format(
                 blocks, musts), batch, add, "ledger", details)
+    hists = build.all_histories(ctx) if current == "INTAKE" else {}
+    drifted = build.drifted(ctx, hists) if hists else {}
+    if drifted:  # E19(a) (P2b-1 §3.12 step 9)
+        first = sorted(drifted)[0]
+        return action(current, "{} is DONE but its basis changed outside an amendment ({}).".format(first, ", ".join(
+            drifted[first])), "{} with only {}".format(BATCH, AMEND_LINE), amend, "amend")
     if current == "INTAKE":
         from ordexa import omissions
         left = len(omissions.untreated(ctx.ledger, ctx.sources))

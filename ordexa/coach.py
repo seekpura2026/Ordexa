@@ -6,12 +6,13 @@ E23 paths, the counterexample-branch warning, and the review step with its packa
 import json
 import shlex
 
-from ordexa import coord, evidence, plan
-from ordexa.build import LEVEL, expected, looks_like_test, missing_details, pair_line, restore, withdraw_line
+from ordexa import coord, evidence, history, plan
+from ordexa.build import LEVEL, amend_line, drifted, e17_keys, expected, looks_like_test, missing_details, pair_line, \
+    red_owed, restore, withdraw_line
 from ordexa.classes import TEST_SIDE, in_scope
-from ordexa.ledger import ALL, effective_repeat, holds, one_line
+from ordexa.ledger import ALL, AMEND_LINE, effective_repeat, holds, one_line
 from ordexa.history import IN_PROGRESS, all_histories, approval, begin_scenarios, flaky, last_close, \
-    observations, open_rejection, triggers
+    observations, open_rejection, rejection_reviews, triggers
 from ordexa.util import paths
 
 REVIEW_DIR = ".ordexa/local/review"
@@ -24,11 +25,13 @@ def next_action(ctx):
     act = coord.action
     hists = all_histories(ctx)
     tasks = plan.topo_order(ctx.ledger)
-    statuses = coord.task_statuses(ctx.ledger, done={t for t, h in hists.items() if h.state == "DONE"})
+    statuses = history.statuses(ctx, hists)
     label = "BUILDING" if any(h.records for h in hists.values()) else "PLANNED"
     done = sum(1 for t in tasks if hists[t["id"]].state == "DONE")
-    ready = [t for t in tasks if hists[t["id"]].state == "TODO" and statuses[t["id"]][0] == "TODO"
-             and all(hists[d].state == "DONE" for d in t.get("depends_on", []) if d in hists)]
+    ready = [t for t in tasks if hists[t["id"]].state == "REOPENED" and statuses[t["id"]][0] == "TODO" and all(
+        hists[d].state == "DONE" for d in t.get("depends_on", []) if d in hists)]  # REOPENED first (P2b-1 §3.12)
+    ready += [t for t in tasks if hists[t["id"]].state == "TODO" and statuses[t["id"]][0] == "TODO"
+              and all(hists[d].state == "DONE" for d in t.get("depends_on", []) if d in hists)]
     counts = "{} task(s): {} DONE, {}.".format(len(tasks), done, coord.summary(
         ctx.ledger, {t for t, h in hists.items() if h.state == "DONE"}))
     first = "First ready task: {} (plan/tasks/{}.md)".format(ready[0]["id"], ready[0]["id"]) if ready else \
@@ -55,11 +58,26 @@ def next_action(ctx):
     counts += "".join(" {} is on HOLD (“{}”).".format(t["id"], one_line(held[t["id"]]["quote"])) for t in waiting_on)
     if current:
         return in_progress(ctx, current[0], hists[current[0]["id"]], label)
+    amend = "ordexa amend propose --from {}, then ordexa amend apply".format(coord.BATCH)
+    drift = drifted(ctx, hists)
+    if drift:  # E19(a) (P2b-1 §3.12 step 14)
+        first = sorted(drift)[0]
+        return act(label, "{} is DONE but its basis changed outside an amendment ({}).".format(first, ", ".join(
+            drift[first])), "{} with only {}".format(coord.BATCH, AMEND_LINE), amend, "amend", [counts])
+    for task in [t for t in tasks if hists[t["id"]].state == "DONE" and open_rejection(ctx, t["id"])]:  # §3.11
+        rejection = open_rejection(ctx, task["id"])
+        quote = one_line(rejection.get("quote", ""))
+        return act(label, "{} is DONE but {} rejected it (“{}”): reopen it with an amendment.".format(
+            task["id"], rejection["id"], quote), "{} with only {}".format(coord.BATCH, json.dumps(
+                {"kind": "amendment", "reason": "{}: {}".format(rejection["id"], quote), "reopen": [task["id"]]},
+                ensure_ascii=False, separators=(",", ":"))), amend, "amend", [counts])
     if done == len(tasks):
         return act("DONE", "Everything is done: all {} tasks are DONE@{}. Nothing is left to build.".format(
-            done, LEVEL["L1"]), "nothing", "nothing (ordexa verify shows the observations)", "evidence",
-            ["Handoff and DELIVERY.md arrive in P2; this version stops here."])
-    candidates = ready or [t for t in tasks if hists[t["id"]].state == "TODO"]
+            done, LEVEL["L1"]), "nothing", "nothing (ordexa verify shows the observations)", "evidence", [
+                "{} is not yet covered by a full rerun: the milestone close reruns every DONE scenario".format(a["id"])
+                for a in ctx.ledger.of("amendment") if not a.get("_covered")] + [
+                "Handoff and DELIVERY.md arrive in P2c; this version stops here."])
+    candidates = ready or [t for t in tasks if hists[t["id"]].state in ("TODO", "REOPENED")]
     for waits in (False, True):  # steps the agent can take come before waits (O2, H2-10)
         for task in candidates:
             blocked = blocked_step(ctx, task, label, [counts], waits)
@@ -76,8 +94,10 @@ def next_action(ctx):
         return act(label, "{} is next; add given/when/then to {}.".format(task["id"], ", ".join(lacking)),
                    coord.BATCH + ' with {"id":"SC-…","given":"…","when":"…","then":"…"} per scenario',
                    "ordexa add --from {}, then ordexa plan".format(coord.BATCH), "build", [counts])
-    return step(ctx, label, "Begin {}: {}".format(task["id"], task["outcome"]), "ordexa begin " + task["id"],
-                "build", [counts, "Card: plan/tasks/{}.md".format(task["id"])])
+    again = hists[task["id"]].reopened
+    return step(ctx, label, "Begin {}{}: {}".format(task["id"], " again" if again else "", "reopened ({})".format(
+        "; ".join(again)) if again else task["outcome"]), "ordexa begin " + task["id"], "build", [
+            counts, "Card: plan/tasks/{}.md".format(task["id"])])
 
 
 def blocked_step(ctx, task, label, details, waits=True):
@@ -157,7 +177,9 @@ def _regression(ctx, task, hist, record, label, details):
         return act(label, "close broke DONE tests {}: a cross-task fix, done here (needs a review).".format(
             ", ".join(foreign)), ("widen {}'s write_scope to the files involved (" + WIDEN + "), fix them").format(
                 task["id"], coord.BATCH, task["id"]), WIDEN_THEN, "rework",
-            details + ["If nothing in the code explains it, it may be the environment: run ordexa doctor."])
+            details + ["If nothing in the code explains it, it may be the environment: run ordexa doctor."] + [
+                "Or reopen {} with an amendment ({}).".format(o, amend_line({"reopen": [o]})) for o in sorted(
+                    set(failing.values()) - {task["id"]})][:1])
     return act(label, "close failed although no test failed: it may be the environment.", "nothing",
                "ordexa doctor, then ordexa close " + task["id"], "evidence", details)
 
@@ -213,9 +235,10 @@ def in_progress(ctx, task, hist, label):
         if last_red and files else files
     tests = [p for p in since_red if classifier.of(p) in TEST_SIDE]
     srcs = [p for p in files if classifier.of(p) == "src"]
-    if srcs and (tests or not last_red):
-        park, base = (tests, last_red["commit"]) if last_red else (srcs, last["commit"])
-        first, then = ("green", "red") if last_red else ("red", "green")
+    owed = red_owed(hist)  # a RED is owed after re-entry: red first (P2b-1 §3.6)
+    if srcs and (tests or not last_red or owed):
+        park, base = (tests, last_red["commit"]) if last_red and not owed else (srcs, last["commit"])
+        first, then = ("green", "red") if last_red and not owed else ("red", "green")
         steps = [restore(base, park), "git commit -m 'park changes'", "ordexa run " + first,
                  "git revert --no-edit HEAD", "ordexa run " + then]
         misfiled = [p for p in park if looks_like_test(p) and classifier.of(p) == "src"]
@@ -250,7 +273,7 @@ def in_progress(ctx, task, hist, label):
             ident, ", ".join(last.get("findings") or [])), "a test that fails on HEAD, or a counterexample commit "
             "on a side branch (only write-scope src changed)", "ordexa run red --against <commit>" + (
                 ", or for a changed test that is not provably stronger: ordexa run red --unproven <token>"
-                if last.get("changed") else ""), "rework", details)
+                if last.get("changed") and hist.green_attempted() else ""), "rework", details)
     if tests:
         return act(label, "{}: test-side changes are committed; run RED.".format(ident), "nothing", "ordexa run red",
                    "rework" if hist.green_attempted() else "tokens", details)
@@ -270,6 +293,22 @@ def in_progress(ctx, task, hist, label):
     tokens = sorted(expected(ctx, task))
     final = hist.last("red", "green", "refactor", ok=True)
     untested = [t for t in tokens if not final or t not in (final.get("inventory") or {})]
+    if hist.reentry() and untested:  # new to the task at re-entry (P2b-1 §3.6, W14)
+        return act(label, "{} is new to {}: its test must fail on HEAD, or, if the code already passes it, be beaten "
+                   "by a counterexample: ordexa run red --against <commit>.".format(", ".join(untested), ident),
+                   "a test per token (names ending __{}), committed".format(untested[0]), "ordexa run red", "tokens",
+                   details)
+    pending = hist.pending()
+    if hist.reentry() and hist.state == "RED_OK" and not hist.reds_since_reentry():  # re-entry guidance (§3.6)
+        token = {s: (ctx.ledger.get("scenario", s) or {}).get("token") for s in pending}
+        if pending:
+            s = sorted(pending)[0]
+            return act(label, "{} changed since {}'s last close ({}): change its test, commit, ordexa run red; if its "
+                       "test needs no change: ordexa run red --unproven {}.".format(token[s], ident, ", ".join(
+                           pending[s]), token[s]), "the changed test, committed", "ordexa run red", "rework", details)
+        return act(label, "{} came back: change tests (run red) or src (run green); before submit, one RED (it passes "
+                   "when no test changed since the last close).".format(ident), "nothing", "ordexa run red",
+                   "rework", details)
     if hist.state == "ACTIVE" or (final and untested):
         return act(label, "{}: write one failing test per scenario token: {}.".format(ident, ", ".join(
             untested)), "tests/test_*.py, names ending __{} (or @pytest.mark.sc(\"{}\")); commit tests "
@@ -294,9 +333,25 @@ def in_progress(ctx, task, hist, label):
     if rejection:
         details.append("Rejected by {} ({}): “{}”".format(rejection.get("by"), rejection["id"],
                                                          one_line(rejection.get("quote", ""))))
+    if hist.state in ("GREEN_OK", "REFACTOR_OK") and owed:
+        return act(label, "{} came back: run red once before submit{}.".format(ident, "".join(
+            "; {} changed since its last close ({})".format(s, ", ".join(f)) for s, f in pending.items())),
+            "nothing" if not pending else "the changed tests, committed (or --unproven)", "ordexa run red", "rework",
+            details)
     if hist.state in ("GREEN_OK", "REFACTOR_OK"):
         do = "{}: optionally refactor (commit src, ordexa run refactor); then submit for L1.".format(ident)
         return step(ctx, label, do, "ordexa submit " + ident, "evidence", details)
+    if owed:  # L1_OK (MF-4)
+        return act(label, "{} changed after L1: run red (L1 is voided), then run green and submit again.".format(
+            ", ".join(sorted(pending)) or ident), "the changed tests, committed (or --unproven)", "ordexa run red",
+            "rework", details)
+    keys = e17_keys(ctx, task, all_histories(ctx))
+    if keys:  # E17 at L1_OK, before the review (P2b-1 §3.8)
+        return act(label, "E17: accepted tests of other tasks changed without a test revision: {}.".format(", ".join(
+            k for k, _o in keys)), "{} with only {}".format(coord.BATCH, json.dumps({
+                "kind": "amendment", "reason": "<why these accepted tests change>", "tests": [k for k, _o in keys]},
+                ensure_ascii=False, separators=(",", ":"))), "ordexa amend propose --from {}, then ordexa amend "
+            "apply".format(coord.BATCH), "amend", details)
     found = triggers(ctx, task, hist)
     approved, missing = approval(ctx, task, hist, found)
     if found and not approved and getattr(ctx, "read_only", False):
@@ -307,8 +362,9 @@ def in_progress(ctx, task, hist, label):
         l1 = hist.last("l1", ok=True)["commit"]
         command = "ordexa review task {} --verdict approve|reject --channel chat --by fresh-session --commit {} " \
                   "--quote \"<their words>\"".format(ident, l1[:12])
-        if rejection:
-            command += " --answers " + rejection["id"]
+        rejections = rejection_reviews(ctx, ident)[1]  # answered or not: approval() checks the last (P2b-1 §5.7)
+        if rejections:
+            command += " --answers " + rejections[-1]["id"]
         command += "".join(" --dispose " + shlex.quote(k + "=<disposition>") for k in sorted(observations(hist)))
         return act(label, "{} needs a review ({}). Give {} to a fresh session; record its exact words.".format(
             ident, ", ".join(sorted({t.split(":")[0] for t in found})), package), "nothing", command, "rework",
@@ -325,7 +381,7 @@ def _diff(ctx, old, new, files=None):
 
 def write_package(ctx, task, hist, found):
     """Write ``.ordexa/local/review/<T>.md`` (git-ignored, not a view) and return its path."""
-    begin, l1 = hist.begin, hist.last("l1", ok=True)
+    begin, l1 = hist.reentry() or hist.begin, hist.last("l1", ok=True)  # the re-entry commit is the base (P2b-1)
     classifier = hist.classifier()
     counted = classifier.counted(evidence.changed_files(ctx.root, begin["commit"], l1["commit"]))
     out = ["# Review package: {} {}".format(task["id"], task["outcome"]), "",
@@ -346,12 +402,12 @@ def write_package(ctx, task, hist, found):
                     "```text"] + lines + ["```", "", "```diff", _diff(ctx, red["commit"], commit), "```"]
     for before, after in zip(reds, reds[1:]):
         if after.get("test_change") or after.get("changed"):
-            sides = [p for p in classifier.counted(evidence.changed_files(ctx.root, before["commit"],
-                                                                          after["commit"]))
+            base = before.get("since") or before["commit"]  # a re-entry: from its close's tree (P2b-1 §2.6)
+            sides = [p for p in classifier.counted(evidence.changed_files(ctx.root, base, after["commit"]))
                      if classifier.of(p) in TEST_SIDE]
             out += ["", "## Test change at RED {} (before → after)".format(after["commit"][:12]), "",
                     "\n".join("- " + c for c in after.get("test_change") or []), "", "```diff",
-                    _diff(ctx, before["commit"], after["commit"], sides), "```"]
+                    _diff(ctx, base, after["commit"], sides), "```"]
     unproven = sorted({t for r in reds for t in r.get("unproven") or []})
     out += ["", "## --unproven", ""] + (["- " + t for t in unproven] or ["- none"])
     before = begin_scenarios(ctx, begin["commit"])
@@ -385,6 +441,14 @@ def write_package(ctx, task, hist, found):
             base["commit"][:12]), "", "\n".join("- " + s for s in shared), "", "```diff",
             _diff(ctx, base["commit"], l1["commit"], files), "```"]
     groups = plan.requirement_groups(ctx, task)
+    if hist.reentry():  # P2b-1 §3.6 step 8
+        out += ["", "## Amendment " + ", ".join(hist.reentry()["reopen"] or ["(none)"]), ""] + [
+            "- {}: {}".format(a["id"], one_line(a["reason"])) for a in ctx.ledger.of("amendment")
+            if a["id"] in hist.reentry()["reopen"]]
+        out += ["", "## Changed since the last close", ""] + ["- {}: {}".format(s, ", ".join(f)) for s, f in sorted(
+            hist.changed().items())] + ["- none"] * (not hist.changed())
+    revised = [k for a in ctx.ledger.of("amendment") for k in a.get("tests", [])]
+    out += ["", "## Test revisions", ""] + ["- " + k for k in revised] + ["- none"] * (not revised)
     rel = "{}/{}.md".format(REVIEW_DIR, task["id"])
     paths.write_text(ctx.root, rel, "\n".join(out[:out.index("## Triggers")] + groups + out[out.index(
         "## Triggers"):]) + "\n")

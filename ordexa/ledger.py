@@ -16,11 +16,11 @@ from ordexa.project import DEFAULT_MODULE, canonical, sha
 from ordexa.util import paths
 
 LEDGER = ".ordexa/ledger"
-ENTITIES = ("requirement", "scenario", "task", "item", "review", "exclusion")
+ENTITIES = ("requirement", "scenario", "task", "item", "review", "exclusion", "amendment")
 ITEM_TYPES = ("open", "assumption", "decision", "conflict", "external", "reference", "omission")
 PREFIX = {"requirement": "R", "scenario": "SC", "task": "T", "open": "Q", "assumption": "A",
           "decision": "D", "conflict": "C", "external": "X", "reference": "RF", "exclusion": "EX", "review": "RV",
-          "omission": "M"}
+          "omission": "M", "amendment": "AM"}
 MODULE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 ALL = "*"
 
@@ -62,6 +62,8 @@ SPEC = {
                   "blocking": ("bool", False, False), "status": ("enum:MISSING,PROVIDED", False, "MISSING")},
     "omission": {"check": ("str", True, None), "covered_by": ("refs:requirement|reference", False, []),
                  "open": ("ref:open", False, None), "na": ("str", False, None)},  # D-16: history for E01
+    "amendment": {"reason": ("str", True, None), "tasks": ("map:task", False, {}), "reopen": ("refs:task", False, []),
+                  "tests": ("strs", False, []), "profile": ("enum:DELIVERY", False, None)},  # P2b-1: amend only
     "exclusion": {"heading": ("heading", False, None), "block": ("block", False, None),
                   "reason": ("str", True, None)},
 }
@@ -69,6 +71,9 @@ COMMON = ("kind", "id", "as", "module", "withdrawn")
 HISTORY = ("closes", "overturns", "amends", "on", "corrects", "task")  # decision fields: records (history)
 SCOPE_ONLY = ("closes", "overturns", "amends", "on")
 DEFAULTED = ("layer", "env", "repeat")
+BEHAVIOUR = ("requirement", "given", "when", "then", "negative", "layer", "env", "repeat", "token")  # P2b-1 §3.1
+DESCRIPTION = ("outcome", "write_scope", "test_support", "depends_on", "constrained_by", "risk")
+AMEND_LINE = '{"kind":"amendment","reason":"<why>"}'
 LIST_TYPES = ("strs", "paths", "blocks", "targets")
 RISKS = ("low", "normal", "high")
 
@@ -251,6 +256,15 @@ class Ledger:
         return [t for t in self.entries if t["_entity"] == "task" and t.get("withdrawn")
                 and task["id"] in self.successors(t)]
 
+    def drift(self, task):
+        """``stale`` without retired elements (P2b-1 §3.1): a requirement itself withdrawn or deferred, one the task no
+        longer holds a live scenario of and is not constrained by, and a withdrawn scenario."""
+        live, bound = self.live_requirements(task), set(task.get("constrained_by", []))
+        return [k for k in self.stale(task) if not (
+            k.startswith("R-") and ((self.by_id.get(k) or {}).get("withdrawn") or (self.by_id.get(k) or {}).get(
+                "deferred") or k not in live | bound) or k.startswith("SC-") and (self.by_id.get(k) or {}).get(
+                    "withdrawn"))]
+
     def stale(self, task):
         """Basis elements that changed since the task was created or last replanned (S2-U3): a changed or removed
         element, or a new decision touching it (a newly proposed assumption is no change); [] when current."""
@@ -260,7 +274,8 @@ class Ledger:
 
     def digest(self, with_reviews=True):
         """sha256 over all entries (optionally without reviews), independent of file order."""
-        rows = sorted(canonical(public(e)) for e in self.entries if with_reviews or e["_entity"] != "review")
+        rows = sorted(canonical(public(e)) for e in self.entries if with_reviews or e["_entity"] not in (
+            "review", "amendment"))  # amendments are off the views (P2b-1 §2.2)
         return sha("\n".join(rows))
 
     def next_id(self, kind, taken):
@@ -296,6 +311,9 @@ def _check_value(kind, field, value, location):
         bad("a non-empty string")
     if ftype == "bool" and not isinstance(value, bool):
         bad("true or false")
+    if ftype == "map:task" and (not isinstance(value, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) and v.strip() for k, v in value.items())):
+        bad("an object of task ID -> reason")
     if ftype == "int" and (not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= 100):
         bad("an integer from 1 to 100")
     if ftype.startswith("enum:") and value not in ftype[5:].split(","):
@@ -332,6 +350,7 @@ class _Batch:
         self.by_id = {entry.get("id"): entry for entry in self.entries}
         self.aliases, self.taken, self.errors, self.failed = {}, set(), [], set()
         self.created, self.updated = [], []
+        self.amending, self.unfinished, self.deltas = False, set(), {}  # amend mode (P2b-1 §3.3)
 
     def first_pass(self, location, row):
         """Kind, ID and alias of one line (aliases are registered even if the line fails later)."""
@@ -346,8 +365,13 @@ class _Batch:
                 raise OrdexaError("I02", location, "{} is a {}, not a {}".format(row["id"], kind, row["kind"]))
             if kind == "review":
                 raise OrdexaError("I02", location, "reviews are written only by ordexa review")
+            if kind == "amendment":
+                raise OrdexaError("I02", location, "amendments are written only by ordexa amend propose/apply")
         elif row.get("kind") not in SPEC:
             raise OrdexaError("I02", location, "a new entry needs \"kind\": one of " + ", ".join(SPEC))
+        elif row["kind"] == "amendment":
+            raise OrdexaError("I02", location, "amendments are written only by ordexa amend propose/apply: run "
+                              "ordexa amend propose --from {}".format(self.name))
         else:
             row["id"] = self.ledger.next_id(row["kind"], self.taken)
             self.taken.add(row["id"])
@@ -407,10 +431,6 @@ class _Batch:
                                   "same line".format(row["id"]))
             if "risk" in fields and "risk_source" not in fields and (reset or fields["risk"] != target.get("risk")):
                 fields["risk_source"] = "agent"
-        holders = sorted(t for t in self.done if row["id"] in (self.by_id.get(t) or {}).get("scenarios", []))
-        if kind == "scenario" and holders and set(fields) != {"withdrawn"} and not row.get("_new"):
-            raise OrdexaError("I02", location, "{} is held by DONE {}: read-only (§5.5.4); to change the behaviour, "
-                              "withdraw it, then write new scenarios and a new task".format(row["id"], holders[0]))
         if not row.get("_new"):
             target = self.by_id[row["id"]]
             if row.get("module", target["_module"]) != target["_module"]:
@@ -451,11 +471,9 @@ class _Batch:
         """§5.5.4: DONE and withdrawn tasks are read-only; a withdrawal line sets only withdrawn and withdrawn_reason,
         needs no replan, and records what the task held (scenarios, requirements and their blocks)."""
         old = self.ledger.by_id.get(ident, {})
-        if ident in self.done or old.get("withdrawn"):
-            raise OrdexaError("I02", location, "{} is {}: read-only; {}".format(
-                ident, "DONE" if ident in self.done else "withdrawn", "remove this line: DONE tasks take no replan"
-                if ident in self.done and set(fields) <= {"replan"} else "new behaviour: withdraw its old scenarios, "
-                "then write new scenarios and a new task"))
+        if old.get("withdrawn"):  # DONE tasks: the redirect or the amendment's deltas (P2b-1 §3.1, done_deltas)
+            raise OrdexaError("I02", location, "{} is withdrawn: read-only; new behaviour: withdraw its old scenarios, "
+                              "then write new scenarios and a new task".format(ident))
         if fields.get("withdrawn"):
             if set(fields) - {"withdrawn", "withdrawn_reason"}:
                 raise OrdexaError("I02", location, "a withdrawal line sets only withdrawn and withdrawn_reason")
@@ -488,7 +506,7 @@ class _Batch:
                     self.errors.append(Finding("I02", location, "{} is held by {} on HOLD by {} (“{}”): read-only, "
                                                "except withdrawing or deferring it with its requirement".format(
                                                    row["id"], ident, hold["id"], one_line(hold.get("quote")))))
-            for other in [t for t in merged.of("task") if t["id"] not in (ident, *self.done)]:
+            for other in [t for t in merged.of("task") if t["id"] not in (ident, *(self.done - self.unfinished))]:
                 for sid in [s for s in other.get("scenarios", []) if merged.get("scenario", s)]:
                     req = merged.get("scenario", sid).get("requirement")
                     if req not in scope["others"].get(other["id"], []) and merged.same_work(req, scope["work"]):
@@ -557,7 +575,8 @@ class _Batch:
             task["basis"].update({k: v for k, v in ledger.basis(task).items() if k in closing})  # S2-U2, in place
         for location, row in rows:
             task = self.by_id.get(row.get("id"))
-            if row.get("kind") != "task" or task is None or task["id"] in self.failed or task.get("withdrawn"):
+            if row.get("kind") != "task" or task is None or task["id"] in self.failed | self.done or task.get(
+                    "withdrawn"):  # a DONE task's basis is rewritten by amend apply (P2b-1 §3.4)
                 continue
             derived = ledger.risk(dict(task, risk=None))[0]
             if "risk" in row and RISKS.index(row["risk"] or "low") < RISKS.index(derived):
@@ -606,6 +625,61 @@ class _Batch:
                     self.errors.append(Finding("I02", location, "{} leaves scope: in the same batch, {} {}".format(
                         row["id"], what, ", ".join(ids))))
 
+    def done_deltas(self, rows, with_basis):
+        """P2b-1 §3.1: for each DONE task, what this batch changes. {T: {"loc", "behaviour", "description", "basis",
+        "drift", "replan", "lines"}}; ``lines`` are the rows that edit its entry or a scenario it holds (other than
+        a withdrawal of the scenario alone)."""
+        before, after, found = self.ledger, Ledger(self.entries), {}
+        for ident in sorted(self.done):
+            old, new = before.get("task", ident) or {}, after.get("task", ident) or {}
+            olive = [s for s in old.get("scenarios", []) if before.get("scenario", s)]
+            nlive = [s for s in new.get("scenarios", []) if after.get("scenario", s)]
+            delta = {"behaviour": ["{} new".format(s) for s in nlive if s not in olive], "replan": None,
+                     "description": [f for f in DESCRIPTION if old.get(f) != new.get(f)] + [
+                         "{} left".format(s) for s in olive if s not in new.get("scenarios", [])],
+                     "lines": [loc for loc, r in rows if r.get("id") == ident or r.get("id") in old.get(
+                         "scenarios", []) and set(r) - {"id", "kind", "withdrawn"}]}
+            for sid in [s for s in nlive if s in olive]:
+                a, b = before.get("scenario", sid), after.get("scenario", sid)
+                delta["behaviour"] += ["{} {}".format(sid, f) for f in BEHAVIOUR if a.get(f) != b.get(f)]
+                delta["description"] += ["{} title".format(sid)] * (a.get("title") != b.get("title"))
+            delta["replan"] = next((loc for loc, r in rows if r.get("id") == ident and "replan" in r), None)
+            if with_basis:
+                delta["drift"] = before.drift(old)
+                delta["basis"] = sorted(set(after.drift(new)) - set(delta["drift"]))
+            delta["loc"] = (delta["lines"] or [self.name])[0]
+            found[ident] = delta
+        return found
+
+    def redirects(self, rows):
+        """``add`` (P2b-1 §3.2): any line that edits a DONE task or a scenario it holds, and any basis change of a
+        DONE task, is refused with the one amendment line to add; the replan lines owed by other tasks are listed."""
+        found, touched = [], []
+        for ident, d in self.deltas.items():
+            if d["lines"] or d["basis"]:
+                what = ", ".join(d["behaviour"] + d["description"] + (["replan"] if d["replan"] else [])) or (
+                    "basis: " + ", ".join(d["basis"]) if d["basis"] else "its entry")
+                touched.append(ident)
+                found.append(Finding("I02", d["loc"], "{} is DONE and this batch changes it ({}); a DONE task changes "
+                                     "only through an amendment: add the line {} to this batch, then run ordexa amend "
+                                     "propose --from {}".format(ident, what, AMEND_LINE, self.name)))
+        if found:
+            found += self.owed_replans(rows)
+        return found
+
+    def owed_replans(self, rows, mark=False):
+        """TODO and in-progress tasks whose basis this batch changes and that carry no replan line in it."""
+        after, lines = Ledger(self.entries), {r.get("id") for _l, r in rows if "replan" in r}
+        owed = [t for t in after.of("task") if t["id"] not in self.done | lines and set(after.stale(t)) - set(
+            self.ledger.stale(self.ledger.get("task", t["id"]) or t))]
+        if mark or not owed:
+            return owed
+        return [Finding("I02", self.name, "this batch also changes the basis of {}: add {} to it; without them they "
+                        "become BLOCKED until you do".format(", ".join("{} ({})".format(t["id"], "in progress" if t[
+                            "id"] in self.begun else "TODO") for t in owed), " and ".join(json.dumps(
+                                {"id": t["id"], "replan": "<what changed, or why nothing needs to>"},
+                                ensure_ascii=False, separators=(",", ":")) for t in owed)))]
+
     def deferral_check(self):
         """``deferred`` is allowed only on SHOULD/COULD requirements (a MUST changes priority first)."""
         for entry in self.entries:
@@ -617,11 +691,12 @@ class _Batch:
                 self.failed.add(entry["id"])
 
 
-def apply_batch(ledger, config, batch_name, text, done=(), begun=None, obliged=None):
+def apply_batch(ledger, config, batch_name, text, done=(), begun=None, obliged=None, amending=False, reopen=()):
     """Merge a batch into a copy of the ledger. Returns (new ledger, created, updated, errors, failed IDs).
     ``done``: the DONE task IDs (from the run records), which are read-only (§5.5.4); ``begun``: task ID -> its risk
     at begin, the floor of its risk (D-11 trigger 1 v4.5)."""
     batch = _Batch(ledger, config, batch_name, done, begun, obliged)
+    batch.amending = amending
     rows = []
     for number, line in enumerate(text.splitlines(), 1):
         if not line.strip():
@@ -646,14 +721,20 @@ def apply_batch(ledger, config, batch_name, text, done=(), begun=None, obliged=N
     batch.scenario_defaults({ident for ident, _alias in batch.created})
     batch.deferral_check()
     batch.retire_check(rows)
+    batch.deltas = batch.done_deltas(rows, False)
+    batch.unfinished = {t for t, d in batch.deltas.items() if d["behaviour"]} | set(reopen) if amending else set()
     batch.hold_check(rows)
     batch.bases(rows)
+    batch.deltas = batch.done_deltas(rows, True)
+    batch.errors += [] if amending else batch.redirects(rows)
     from ordexa import omissions
     refused = omissions.batch_errors(batch.entries, batch.by_id, [(loc, r) for loc, r in rows if r[
         "id"] not in batch.failed])
     batch.errors += refused
     batch.failed |= {r["id"] for loc, r in rows if any(f.location == loc for f in refused)}  # no E01 on top
-    return Ledger(batch.entries), batch.created, batch.updated, batch.errors, batch.failed
+    merged = Ledger(batch.entries)
+    merged.deltas, merged.replanned = batch.deltas, {r.get("id") for _l, r in rows if "replan" in r}
+    return merged, batch.created, batch.updated, batch.errors, batch.failed
 
 
 def location_finding(code, entry, message):

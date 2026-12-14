@@ -19,11 +19,11 @@ from ordexa.project import (DEFAULT_MODULE, WriteLock, compat_range, compatible,
 from ordexa.util import paths
 
 COMMANDS = ("init", "intake", "add", "plan", "review", "next", "verify", "help", "doctor",
-            "begin", "run", "submit", "close")
+            "begin", "run", "submit", "close", "amend")
 SHOW_LIMIT = 30
 BATCH_LIMIT = 50
 LIST_KINDS = ("requirement", "scenario", "task", "open", "reference", "external", "assumption", "decision",
-              "conflict", "exclusion", "omission")
+              "conflict", "exclusion", "omission", "amendment")
 
 
 class Parser(argparse.ArgumentParser):
@@ -85,7 +85,11 @@ def build_parser():
     ver.add_argument("--all", action="store_true", help="print every finding")
     hlp = sub.add_parser("help", help="explain a rule code or a topic")
     hlp.add_argument("name", nargs="?")
-    sub.add_parser("doctor", help="check Python, git, version and project lock")
+    sub.add_parser("doctor", help="check Python, git, version and project lock").add_argument(
+        "--migrate", action="store_true", help="move a project made with an older ordexa to this version")
+    amend = sub.add_parser("amend", help="change finished work: propose an amendment batch, then apply it")
+    amend.add_argument("action", choices=("propose", "apply"))
+    amend.add_argument("--from", dest="source")
     return parser
 
 
@@ -95,18 +99,24 @@ def _line_key(finding):
     return (path, int(line)) if line.isdigit() else (finding.location, 0)
 
 
-def _fix_lines(code, out, found=(), by_line=False):
+def _fix_lines(code, out, found=(), by_line=False, key=None):
     imports = found and all("MISSING_DEPENDENCY" in f.message or "outside the write scope" in f.message for f in found)
     freeze = found and all("keeps its scenarios" in f.message for f in found)
     general = code == "I02" and not by_line  # not a batch line: no "run add again" (P2a-1b)
-    fix = rules().get(code, {}).get("fix_import" if imports else "fix_freeze" if freeze else "fix_general" if general
+    amend = found and all(any(m in f.message for m in AMEND_MARKS) for f in found)  # the add redirect (P2b-1 §3.2)
+    fix = rules().get(code, {}).get(key if key and code == "I02" else "fix_import" if imports else "fix_freeze" if
+                                    freeze else "fix_amend" if amend and code == "I02" else "fix_general" if general
                                     else "fix", "")
     if fix:
         out.write("  fix: {}\n".format(fix))
     out.write("  help: ordexa help {}\n".format(code))
 
 
-def print_findings(findings, out, limit=SHOW_LIMIT, by_line=False):
+AMEND_MARKS = ("changes only through an amendment", "this batch also changes the basis",
+               "amendments are written only by")
+
+
+def print_findings(findings, out, limit=SHOW_LIMIT, by_line=False, key=None):
     """Print findings with code, location and message, then each code's fix and help line.
 
     Default: grouped by code, at most ``limit`` per code. ``by_line``: one list sorted by
@@ -122,7 +132,7 @@ def print_findings(findings, out, limit=SHOW_LIMIT, by_line=False):
             out.write("{}... and {} more{}\n".format(code + " " if code else "", len(groups[code]) - limit,
                                                     " (ordexa verify --all)" if code else " error(s)"))
         for each in sorted({f.code for f in groups[code]}):
-            _fix_lines(each, out, [f for f in groups[code] if f.code == each], by_line)
+            _fix_lines(each, out, [f for f in groups[code] if f.code == each], by_line, key)
 
 
 def load_classes(cwd, path):
@@ -352,6 +362,22 @@ def cmd_build(args, ctx):
     return 0
 
 
+def cmd_amend(args, ctx):
+    """``amend propose --from <batch>`` and ``amend apply`` (P2b-1)."""
+    from ordexa import amend
+    if args.action == "propose" and not args.source:
+        raise OrdexaError("I03", "amend propose", "use: ordexa amend propose --from ordexa.batch.jsonl")
+    with WriteLock(ctx.root):
+        if args.action == "propose":
+            ident, lines = amend.propose(ctx, Path(os.getcwd()) / args.source)
+            print("Proposed {} (not written yet; ordexa amend apply writes it):".format(ident))
+        else:
+            ident, lines = amend.apply(ctx)
+            print("Applied {}:".format(ident))
+    print("\n".join("  " + line for line in lines))
+    return 0
+
+
 def cmd_verify(args, ctx):
     codes = ("E01", "E02", "E03", "E04", "E06", "E15") if args.quick else \
         ("E01", "E02", "E03", "E04", "E05", "E06", "E15")
@@ -359,6 +385,10 @@ def cmd_verify(args, ctx):
     found = verify.run(ctx.ledger, ctx.sources, codes)
     if not args.quick:
         found += plan.check(ctx)
+        from ordexa.errors import Finding
+        found += [Finding("E19", t, "{} is DONE but its basis changed outside an amendment ({}): {}".format(
+            t, ", ".join(keys), build.amend_line())) for t, keys in sorted(build.drifted(
+                ctx, build.all_histories(ctx)).items())] + [f for f in [build.profile_drift(ctx)] if f]
     limit = 10 ** 9 if args.all else SHOW_LIMIT
     if found:
         print_findings(found, sys.stdout, limit)
@@ -375,6 +405,9 @@ def dispatch(args, cwd):
         return cmd_init(args, cwd)
     if args.command == "help":
         print(helppages.show(args.name))
+        return 0
+    if args.command == "doctor" and args.migrate:
+        print("\n".join(doctor.migrate(require_root(cwd))))
         return 0
     if args.command == "doctor":
         lines, ok = doctor.report(cwd, canary=True)
@@ -393,17 +426,18 @@ def dispatch(args, cwd):
                                                                                                     ctx.config)))
         print("\n".join(lines))
         return 0
-    writes = args.command in ("intake", "review", "begin", "run", "submit", "close") or \
-        (args.command == "add" and args.source) or (args.command == "plan" and not args.check)
-    if writes and getattr(args, "action", "add") == "add" and not compatible(ctx.config):
+    writes = args.command in ("review", "begin", "run", "submit", "close", "amend") or \
+        (args.command == "add" and args.source) or (args.command == "plan" and not args.check) or (
+            args.command == "intake" and args.action == "add")
+    if writes and not compatible(ctx.config):
         lock = ctx.config.get("ordexa", {})
         raise OrdexaError("E13", ".ordexa/config.json", "ordexa {} is outside the project's range {} >= {}".format(
-            VERSION, lock.get("series"), lock.get("min")))
+            VERSION, lock.get("series"), lock.get("min")), hint=["ordexa next"])
     handler = {"intake": cmd_intake, "add": cmd_add, "plan": cmd_plan, "review": cmd_review, "verify": cmd_verify,
-               "begin": cmd_build, "run": cmd_build, "submit": cmd_build, "close": cmd_build}
+               "begin": cmd_build, "run": cmd_build, "submit": cmd_build, "close": cmd_build, "amend": cmd_amend}
     code = handler[args.command](args, ctx)
     quiet = getattr(args, "action", "") == "blocks" or getattr(args, "list", None) or getattr(args, "check", False)
-    if args.command in ("intake", "add", "plan", "review", "begin", "run", "submit", "close") and code == 0 \
+    if args.command in ("intake", "add", "plan", "review", "begin", "run", "submit", "close", "amend") and code == 0 \
             and not quiet:
         after = coord.Context(ctx.root)
         after.read_only = True  # the step only: the review package is written by ``next`` itself
@@ -424,7 +458,8 @@ def main(argv):
         return dispatch(args, os.getcwd())
     except OrdexaError as error:
         by_line = getattr(error, "by_line", False)
-        print_findings(error.findings, sys.stdout, BATCH_LIMIT if by_line else SHOW_LIMIT, by_line)
+        print_findings(error.findings, sys.stdout, BATCH_LIMIT if by_line else SHOW_LIMIT, by_line,
+                       getattr(error, "fix_key", None))
         if getattr(error, "hint", None):
             print("Path that works now:")
             print("\n".join("  $ " + step for step in error.hint))
