@@ -266,7 +266,7 @@ class FixTests(ProjectCase):
         self.add(self.fixture("meeting_tasks.jsonl"))
         self.ordexa("plan", expect=0)
         self.assertIn("| SC-0004 | SC_0004 | R-0005 | 重叠预订被拒绝，边界相接可以预订 | 是 | integration | fake（默认） | "
-                      "3（默认） |", self.card("T-0002"))
+                      "3（来自风险） |", self.card("T-0002"))  # P1g S1: the default 3 comes from the risk
         self.assertIn("| unit | sandbox | 1（默认） |", self.card("T-0001"))
         for topic in ("build", "ledger"):
             out = self.ordexa("help", topic)[1]
