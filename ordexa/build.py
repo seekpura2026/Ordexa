@@ -373,6 +373,11 @@ def _import_hint(ctx, task, result, classifier, message, then):
         re.escape(module)), "HEAD"]))
     mapped = runner.import_home(message, result["scope"], ctx.root, folder=folder)
     home = mapped or (runner.import_home(message, result["scope"], ctx.root, True, folder) if module else None)
+    owner = "if it is a package to install, it is not installed in {}: the owner decides (S2-U7)".format(
+        ctx.config.get("python"))
+    if home and not mapped and in_scope(home, task["write_scope"]):  # both ways out, in scope too (C2)
+        return "; if {} is project code to write, implement it in {}, commit, {}; {}".format(
+            module, home, then, owner), None
     if not home or in_scope(home, task["write_scope"]):
         return ("; implement it in {}, commit, {}".format(home, then) if home and then.endswith("green") else ""), None
     if classifier.of(home) in TEST_SIDE:
@@ -380,9 +385,8 @@ def _import_hint(ctx, task, result, classifier, message, then):
     line = json.dumps({"id": task["id"], "write_scope": task["write_scope"] + [home]}, separators=(",", ":"))
     widen = "widen it ({} with {}, add, plan), then {}".format(coord.BATCH, line, then)
     if not mapped:
-        return "; if {} is project code to write, it goes in {}, outside the write scope: {}; if it is a package to " \
-               "install, it is not installed in {}: the owner decides (S2-U7)".format(
-                   module, home, widen, ctx.config.get("python")), home
+        return "; if {} is project code to write, it goes in {}, outside the write scope: {}; {}".format(
+            module, home, widen, owner), home
     return "; {} is outside the write scope: {}".format(home, widen), home
 
 

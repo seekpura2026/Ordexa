@@ -279,12 +279,15 @@ def in_progress(ctx, task, hist, label):
             ident), "nothing", "ordexa run green", "build", details)
     if hist.state == "RED_OK":
         return act(label, "{}: implement until the tests pass, inside the write scope only.".format(ident),
-                   "src in {}; commit src only".format(", ".join(task["write_scope"])), "ordexa run green", "build",
-                   details)
+                   "src in {}; commit src only".format(", ".join(task["write_scope"])), "ordexa run green" + (
+                       ", or wait for the owner (a package to install)" if (last or {}).get("install") else ""),
+                   "build", details)
     if last and not last.get("ok") and last["phase"] in ("green", "refactor", "l1"):
         return act(label, "{}: the last {} failed; fix it in the write scope and rerun.".format(ident, last["phase"]),
                    "the fix (src in {}), committed".format(", ".join(task["write_scope"])),
-                   "ordexa run green" if last["phase"] != "l1" else "ordexa run green, then ordexa submit " + ident,
+                   "ordexa run green" + (", or wait for the owner (a package to install)" if last.get(
+                       "install") else "") if last["phase"] != "l1" else "ordexa run green, then ordexa submit " +
+                   ident,
                    "rework", details + (["A flaky L1 may also pass on a retry: ordexa submit {} (flagged 复跑先败后过, "
                                          "needs a review)".format(ident)] if last["phase"] == "l1" else []))
     rejection = open_rejection(ctx, ident)
