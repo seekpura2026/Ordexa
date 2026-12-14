@@ -26,9 +26,9 @@ def check_e01(ledger, sources):
     for entry in ledger.active:
         kind = entry.get("type") if entry["_entity"] == "item" else entry["_entity"]
         for field, (ftype, _req, _default) in SPEC.get(kind, {}).items():
-            history = (kind == "decision" and field in HISTORY) or (kind == "task" and (field in (
-                "scenarios", "depends_on") or (field == "constrained_by" and (ledger.done is None or entry.get(
-                    "id") in ledger.done))))
+            history = (kind == "decision" and field in HISTORY) or kind == "omission" or (kind == "task" and (
+                field in ("scenarios", "depends_on") or (field == "constrained_by" and (
+                    ledger.done is None or entry.get("id") in ledger.done))))  # omission: D-16, never E01
             for ref in as_list(entry.get(field)):
                 if ftype.startswith("ref"):
                     ok = ledger.get(ftype.split(":")[1], ref, withdrawn=history) is not None
@@ -334,6 +334,8 @@ def observations(ctx):
         if hist.state == "DONE" and history.open_rejection(ctx, task["id"]):  # not one answered before close (S3)
             found.append(Finding("O09", task["_loc"], "{} is DONE but was rejected (已完成的任务被驳回)".format(
                 task["id"]), "observe"))
+    from ordexa import omissions
+    found += omissions.findings(ctx)
     index = intake.block_index(ctx.sources)
     for req in ledger.of("requirement"):
         for ref in req.get("blocks", []):

@@ -4,7 +4,7 @@ WORDS = {
     "zh": {
         "scope": "范围确认页",
         "intro": "Profile DELIVERY。负责人用 `ordexa review scope` 确认本页；聊天或文档中的确认只记录、未验证。"
-                 "确认本页即同时确认：生效中的假设、标为“假定”的优先级、风险判断，以及“暂缓”一节列出的暂缓项。",
+                 "确认本页即同时确认：生效中的假设、标为“假定”的优先级、风险判断、常见遗漏一节的去向，以及“暂缓”一节列出的暂缓项。",
         "sources": "来源", "blocks": "个块",
         "coverage": "覆盖：共 {} 个块：需求引用 {}，外部引用 {}，待定问题引用 {}，排除 {}，未覆盖 {}。",
         "by_priority": "按优先级统计", "priority": "优先级", "count": "数量",
@@ -30,6 +30,7 @@ WORDS = {
                    "requirement": "需求", "text": "内容", "on": "涉及", "blocking": "阻塞", "status": "状态",
                    "covers": "覆盖", "quote": "原话", "closes": "关闭", "overturns": "推翻", "amends": "修改",
                    "target": "指向", "for": "用于", "heading": "标题块", "reason": "理由", "closed_by": "关闭于",
+                   "check": "检查项", "covered_by": "已写在", "open": "提问", "na": "不适用理由",
                    "overturned_by": "推翻于", "channel": "渠道"},
         "references": "外部引用（不是需求）", "points_to": "指向", "covers_blocks": "引用块",
         "externals": "外部依赖",
@@ -59,12 +60,20 @@ WORDS = {
         "r_gone": "依赖的 {} 已撤下（接手：{}）；把 depends_on 改成接手的任务",
         "replan_head": "重新规划", "basis_diff": "依据的变化", "corrected": "已被 {} 更正", "holds": "叫停（HOLD）",
         "releases": "解除叫停", "r_wait": "依赖 {}（{}）",
+        "om_lang": "zh", "om_head": "系统列出的常见遗漏",
+        "om_intro": "遗漏清单 {}：工具自带的通用问题，逐项看源文件有没有提到（只看提到没有，不看对不对）。可能遗漏的每一项都要有去向："
+                    "已写在哪些需求或外部依赖里、提一个 OPEN 问负责人，或写明为什么不适用。",
+        "om_no_pages": "源文件里没有页面词，页面类各项整类不适用。", "om_found": "已提到 ", "om_excluded": "（排除项里）",
+        "om_more": " 等 {} 处", "om_missing": "可能遗漏", "om_covered_by": "去向：已写在", "om_open": "去向：提问",
+        "om_na": "去向：不适用", "om_lapsed": "去向失效", "om_untreated": "未处理", "om_gone": "清单里已没有的项",
+        "om_changed": "遗漏清单从 {} 变为 {}。", "om_new": "常见遗漏一节：上次评审时还没有这一节。",
     },
     "en": {
         "scope": "Scope",
         "intro": "Profile DELIVERY. The owner confirms this page with `ordexa review scope`; a chat or document "
                  "confirmation is recorded, not verified. Confirming the page also confirms the assumptions in "
-                 "effect, the priorities marked assumed, the risk judgements and the deferrals listed.",
+                 "effect, the priorities marked assumed, the risk judgements, the deferrals listed and the "
+                 "dispositions of the common omissions.",
         "sources": "Sources", "blocks": "blocks",
         "coverage": "Coverage: {} blocks: cited by requirements {}, references {}, OPEN items {}; excluded {}; "
                     "uncovered {}.",
@@ -130,6 +139,16 @@ WORDS = {
         "replan_head": "Replanning", "basis_diff": "Basis changes", "corrected": "corrected by {}",
         "holds": "HOLD", "releases": "releases the HOLD",
         "r_wait": "depends on {} ({})",
+        "om_lang": "en", "om_head": "Common omissions listed by the tool",
+        "om_intro": "Omission list {}: general questions, each checked for a mention in the sources (a mention "
+                    "only, not whether it is right). Each possibly missing one needs a disposition: the "
+                    "requirements or externals that cover it, an OPEN for the owner, or why it cannot apply.",
+        "om_no_pages": "the sources name no page, so the page questions do not apply.", "om_found": "mentioned ",
+        "om_excluded": " (in an exclusion)", "om_more": " and {} more", "om_missing": "possibly missing",
+        "om_covered_by": "covered by", "om_open": "asked in", "om_na": "not applicable", "om_lapsed": "lapsed",
+        "om_untreated": "untreated", "om_gone": "Dispositions of questions no longer in the list",
+        "om_changed": "The omission list changed from {} to {}.",
+        "om_new": "Common omissions: the last review had no such section.",
     },
 }
 
