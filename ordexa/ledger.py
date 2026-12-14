@@ -17,9 +17,10 @@ from ordexa.util import paths
 
 LEDGER = ".ordexa/ledger"
 ENTITIES = ("requirement", "scenario", "task", "item", "review", "exclusion")
-ITEM_TYPES = ("open", "assumption", "decision", "conflict", "external", "reference")
+ITEM_TYPES = ("open", "assumption", "decision", "conflict", "external", "reference", "omission")
 PREFIX = {"requirement": "R", "scenario": "SC", "task": "T", "open": "Q", "assumption": "A",
-          "decision": "D", "conflict": "C", "external": "X", "reference": "RF", "exclusion": "EX", "review": "RV"}
+          "decision": "D", "conflict": "C", "external": "X", "reference": "RF", "exclusion": "EX", "review": "RV",
+          "omission": "M"}
 MODULE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 ALL = "*"
 
@@ -59,6 +60,8 @@ SPEC = {
     "reference": {"text": ("str", True, None), "target": ("str", True, None), "on": ("targets", False, []),
                   "blocks": ("blocks", False, []),
                   "blocking": ("bool", False, False), "status": ("enum:MISSING,PROVIDED", False, "MISSING")},
+    "omission": {"check": ("str", True, None), "covered_by": ("refs:requirement|reference", False, []),
+                 "open": ("ref:open", False, None), "na": ("str", False, None)},  # D-16: history for E01
     "exclusion": {"heading": ("heading", False, None), "block": ("block", False, None),
                   "reason": ("str", True, None)},
 }
@@ -645,6 +648,11 @@ def apply_batch(ledger, config, batch_name, text, done=(), begun=None, obliged=N
     batch.retire_check(rows)
     batch.hold_check(rows)
     batch.bases(rows)
+    from ordexa import omissions
+    refused = omissions.batch_errors(batch.entries, batch.by_id, [(loc, r) for loc, r in rows if r[
+        "id"] not in batch.failed])
+    batch.errors += refused
+    batch.failed |= {r["id"] for loc, r in rows if any(f.location == loc for f in refused)}  # no E01 on top
     return Ledger(batch.entries), batch.created, batch.updated, batch.errors, batch.failed
 
 

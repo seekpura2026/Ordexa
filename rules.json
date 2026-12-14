@@ -567,6 +567,15 @@
    "fix": "Fix the token, or add the scenario; unknown tokens are not run."
   },
   {
+   "id": "O10",
+   "level": "observe",
+   "phase": "P1",
+   "status": "active",
+   "title": "Common omission without a disposition",
+   "check": "Common omission without a disposition",
+   "fix": "Give each possibly missing question a disposition (covered_by, open or na; ordexa help omissions)."
+  },
+  {
    "id": "O11",
    "level": "observe",
    "phase": "P1",

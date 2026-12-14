@@ -9,7 +9,7 @@ import os
 import shlex
 from pathlib import Path
 
-from ordexa import coord, plan, verify
+from ordexa import coord, omissions, plan, verify
 from ordexa import evidence
 from ordexa.errors import Finding, OrdexaError
 from ordexa.ledger import ALL, Ledger, holds, one_line
@@ -48,6 +48,7 @@ def record_scope(ctx, verdict, channel, quote):
     covers = [a["id"] for a in ctx.ledger.of("assumption") if a["id"] not in flipped] if verdict == "confirmed" else []
     review = {"id": ctx.ledger.next_id("review", set()), "scope": "scope", "verdict": verdict, "channel": channel,
               "verified": False, "quote": quote, "covers": covers, "snapshot": plan.snapshot(ctx.ledger),
+              "omissions": {"list": omissions.stamp(), "untreated": omissions.untreated(ctx.ledger, ctx.sources)},
               "bound": {"ledger": "sha256:" + ctx.ledger.digest(), "scope": body,
                         "commit": git(ctx.root, "rev-parse", "HEAD")},
               "_module": (ctx.config.get("modules") or [DEFAULT_MODULE])[0], "_entity": "review", "_loc": "new"}

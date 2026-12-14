@@ -6,7 +6,7 @@ and report any difference as E14. The scope confirmation binds to the hash of th
 SCOPE.md body: everything above the meta marker. Below the marker sit the change summary
 since the last review and the stamp; they do not affect the confirmation.
 """
-from ordexa import coord, intake, verify
+from ordexa import coord, intake, omissions, verify
 from ordexa.errors import Finding, OrdexaError
 from ordexa.ledger import ALL, as_list, corrected, effective_repeat
 from ordexa.project import canonical, sha
@@ -28,6 +28,7 @@ VISIBLE = {  # owner-visible fields per kind: what the review snapshot keeps and
     "external": ("text", "status", "for", "deferred"),
     "reference": ("text", "target", "on", "blocking", "status", "blocks"),
     "exclusion": ("heading", "block", "reason"),
+    "omission": ("check", "covered_by", "open", "na"),
 }
 COUNT = "#scenarios:"
 PRIORITIES = ("MUST", "SHOULD", "COULD")
@@ -61,7 +62,7 @@ def snapshot(ledger):
 
 def _summary(fields):
     """The one-line text of a snapshot entry."""
-    for key in ("statement", "title", "text", "reason"):
+    for key in ("statement", "title", "text", "reason", "check"):
         if fields.get(key):
             return _cell(fields[key])
     return ""
@@ -130,6 +131,9 @@ def _changes(ctx, w):
               for k in sorted(set(old) | set(new)) if k.startswith(COUNT) and old.get(k, "0") != new.get(k, "0")]
     if counts:
         lines.append("- {}: {}".format(w["count_changed"], ", ".join(counts)))
+    was = (last.get("omissions") or {}).get("list")
+    lines += [] if was == omissions.stamp() else ["- " + (w["om_changed"].format(was, omissions.stamp()) if was else
+                                                           w["om_new"])]
     return out + [""] + (lines or [w["no_change"]])
 
 
@@ -232,6 +236,7 @@ def render_scope(ctx):
     out += ["", "## " + w["externals"], ""] + ["- {} [{}] {} {}: {}".format(
         item["id"], item["status"] + (", " + w["deferred_cell"] if item.get("deferred") else ""), w["for"], ", ".join(
             item.get("for", [])) or "-", _cell(item["text"])) for item in ledger.of("external")]  # M5
+    out += [""] + omissions.section(ledger, ctx.sources, w)
     titles = {req["id"]: ["{} {}".format(sc["id"], _cell(sc["title"])) for sc in scenarios
                           if sc.get("requirement") == req["id"]] for req in requirements}
     out += ["", "## " + w["appendix"], ""] + ["- {}: {}".format(r, "; ".join(t)) for r, t in titles.items() if t]

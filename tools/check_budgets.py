@@ -77,6 +77,15 @@ def measure():
     lines.append("cmds    {:5d}  {} (cap {})".format(len(COMMANDS), " ".join(COMMANDS), LIMITS["commands"]))
     if len(COMMANDS) > LIMITS["commands"]:
         bad.append("{} commands".format(len(COMMANDS)))
+    sys.path.insert(0, str(ROOT / "tools"))
+    import build_omissions
+
+    listed = json.loads((ROOT / "omissions.json").read_text("utf-8"))
+    wrong = build_omissions.problems(listed) + ([] if listed == build_omissions.build() else [
+        "omissions.json is stale"])
+    lines.append("list    {:5d}  omissions.json {} ({})".format(len(listed["items"]), listed["version"],
+                                                                 "; ".join(wrong) or "valid, current"))
+    bad += ["omissions.json: " + x for x in wrong]
     rules = json.loads((ROOT / "rules.json").read_text("utf-8"))["rules"]
     blocks = [r["id"] for r in rules if r["level"] == "block"]
     active = [r["id"] for r in rules if r["level"] == "block" and r["status"] == "active"]

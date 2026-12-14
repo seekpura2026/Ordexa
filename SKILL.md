@@ -45,7 +45,8 @@ after a break. The path it drives:
 3. **Ledger.** In `ordexa.batch.jsonl` write requirements (cite `blocks`; `source_ids` are the labels
    the source gives, else the section number; copy statements in the source's language; mark a
    priority you chose `"priority_source":"assumed"`), OPEN items (citing their blocks), conflicts,
-   assumptions, references for text pointing elsewhere ("详见第…节"), and exclusions with reasons.
+   assumptions, references for text pointing elsewhere ("详见第…节"), and exclusions with reasons;
+   give each common omission `ordexa verify` lists (O10) a disposition (`ordexa help omissions`).
    Scope split: write scenarios for every requirement you include (`layer` is required for MUST).
    Mark a SHOULD/COULD `"deferred": "<reason>"` only with a reason; the owner decides on the page.
    `ordexa add --from ordexa.batch.jsonl`; repeat until `next` stops asking. Aliases (`"as"`) work

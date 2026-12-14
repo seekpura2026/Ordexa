@@ -224,8 +224,12 @@ def next_action(ctx):
             return action(current, "Cover the source: {} block(s) unreferenced, {} MUST without scenario.".format(
                 blocks, musts), batch, add, "ledger", details)
     if current == "INTAKE":
+        from ordexa import omissions
+        left = len(omissions.untreated(ctx.ledger, ctx.sources))
         return action(current, "Generate the scope page for the owner.", "nothing (the tool writes plan/SCOPE.md)",
-                       "ordexa plan --scope", "scope")
+                       "ordexa plan --scope", "scope", ["{} common omission(s) possibly missing have no disposition: "
+                                                        "ordexa verify lists them; ordexa help omissions".format(left)]
+                       * bool(left))
     if current == "SCOPE_PENDING":
         from ordexa import review as reviews
 

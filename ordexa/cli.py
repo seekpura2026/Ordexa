@@ -13,7 +13,7 @@ from pathlib import Path
 from ordexa import VERSION, build, coord, doctor, evidence, help as helppages, intake, plan, review, verify
 from ordexa.errors import OrdexaError
 from ordexa.classes import DEFAULT_CLASSES
-from ordexa.ledger import apply_batch
+from ordexa.ledger import apply_batch, as_list
 from ordexa.project import (DEFAULT_MODULE, WriteLock, compat_range, compatible, load_config, require_root, rules,
                             save_config)
 from ordexa.util import paths
@@ -23,7 +23,7 @@ COMMANDS = ("init", "intake", "add", "plan", "review", "next", "verify", "help",
 SHOW_LIMIT = 30
 BATCH_LIMIT = 50
 LIST_KINDS = ("requirement", "scenario", "task", "open", "reference", "external", "assumption", "decision",
-              "conflict", "exclusion")
+              "conflict", "exclusion", "omission")
 
 
 class Parser(argparse.ArgumentParser):
@@ -213,6 +213,9 @@ def summarize(entry):
         parts += [entry.get("requirement", ""), entry.get("layer", ""), entry.get("title", "")]
     elif kind == "task":
         parts += [",".join(entry.get("scenarios", [])) or "-", entry.get("outcome", "")]
+    elif kind == "omission":
+        parts += [entry.get("check", "")] + [w + " " + ",".join(as_list(entry.get(w))) for w in ("covered_by", "open")
+                                               if entry.get(w)] + (["na " + entry["na"]] if entry.get("na") else [])
     elif kind in ("open", "reference", "conflict"):
         parts += [",".join(entry.get("on", [])) or "-", entry.get("status", ""), entry.get("text", "")]
     else:

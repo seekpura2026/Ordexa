@@ -27,7 +27,9 @@ E23 regression at close.
 
 O01 requirement counts by priority; O03 every exclusion with its reason; O04 BLOCKED tasks and
 why; O05 requirements citing changed blocks; O06 tasks WAITING on a blocked dependency; O08
-rewritten statements; O11 a priority or risk set by the owner (`priority_source` or `risk_source`
+rewritten statements; O10 a common omission possibly missing with no disposition, or a lapsed one,
+plus lines for `na` counts, `covered_by` without a source, `na` on a question the sources now
+mention, and entries whose question left the list (`ordexa help omissions`); O11 a priority or risk set by the owner (`priority_source` or `risk_source`
 owner) with no scope decision `on` that requirement. The last lines summarise "N blocked, M waiting on blocked".
 O09 (in `verify`, `next` and the review package): mandatory observations of a BUILDING task, each
 with a key for `review task --dispose <key>=<disposition>`:
