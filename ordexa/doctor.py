@@ -38,7 +38,9 @@ def report(cwd, canary=True):
             lines.append("refspec WARNING remote {} lacks refs/ordexa/* fetch/push refspecs "
                          "(ordexa init adds them)".format(remote))
     run = runner.Runner(root, config)
-    lines.append("tmp     {} (canary, run reports, L1 extracts; ordexa init --tmp <dir>)".format(run.tmp))
+    lines.append("tmp     {} ({}; canary, run reports, L1 extracts; ordexa init --tmp <dir>)".format(run.tmp, (
+        "config tmp" if config.get("tmp") and run.tmp == os.path.realpath(os.path.join(str(root), config["tmp"]))
+        else "the system temp folder")))
     if canary:
         result = run.canary()
         evidence.write_canary(root, result)

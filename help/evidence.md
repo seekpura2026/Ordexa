@@ -54,9 +54,9 @@ that patch only while a test runs) is beyond L0/L1: that is for reviewers and th
 
 ## Temp folder and isolation
 
-Every temp file goes to config `tmp` (`ordexa init --tmp <dir>`; relative to the project root;
-default the system temp folder): the canary, run reports, and the checkouts. `ordexa doctor` prints
-it. The canary result is kept in `.ordexa/local/` (git-ignored, per machine).
+Temp files (canary, run reports, checkouts) go to config `tmp` (`ordexa init --tmp <dir>`, relative to
+the root) if it can be created here, else TMPDIR or the system folder; `ordexa doctor` prints which.
+The canary result is kept in `.ordexa/local/` (per machine).
 
 Every pytest run passes `--rootdir` and `--confcutdir` set to the run root and `-c` with the run
 root's own pytest config file or an empty one, so nothing above the run root takes part. The

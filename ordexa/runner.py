@@ -35,14 +35,14 @@ def interpreter(root, config):
 
 
 def temp_root(root, config):
-    """The folder for every tool temp file (config ``tmp``, relative to the project root; TMPDIR overrides an absolute
-    one; default the system temp folder)."""
-    folder = config.get("tmp") or tempfile.gettempdir()
-    if os.path.isabs(folder) and os.environ.get("TMPDIR"):
-        folder = os.environ["TMPDIR"]  # an absolute config tmp is one machine's: TMPDIR overrides it
-    folder = Path(folder) if os.path.isabs(folder) else Path(root) / folder
-    folder.mkdir(parents=True, exist_ok=True)
-    return str(folder)
+    """The folder for every tool temp file, resolved (no symlink in its path, PF-01): config ``tmp`` (relative to the
+    project root) when it exists or can be created here, else TMPDIR or the system temp folder (PF-02)."""
+    try:
+        folder = Path(root) / config["tmp"]  # an absolute tmp replaces the root
+        folder.mkdir(parents=True, exist_ok=True)
+    except (KeyError, TypeError, OSError):
+        folder = Path(tempfile.gettempdir())
+    return os.path.realpath(str(folder))
 
 
 def root_ini(run_root):
@@ -125,7 +125,8 @@ class Runner:
             result = report["results"].get("test_canary.py::test_canary", {})
             ok = result.get("outcome") == "failed" and (result.get("exc") or {}).get("type") == "AssertionError"
             return {"python": self.python, "pytest": report.get("pytest"), "ok": ok, "env": self.fingerprint(),
-                    "detail": "failure reported" if ok else "the failing canary was not reported as failed"}
+                    "detail": "failure reported" if ok else "the failing canary was reported as {}, not failed".format(
+                        sorted((k, v.get("outcome")) for k, v in report["results"].items()) or "no result")}
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 

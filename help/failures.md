@@ -37,4 +37,6 @@ If the test itself is wrong: change the test, commit, run red (needs a review); 
   machine, or it was not reported as failed. Run `ordexa doctor`. If an interpreter with pytest
   exists, `ordexa init --python <path>`; if installing is allowed, a venv with pytest; otherwise
   ask the owner. Never install what the owner has not allowed. `next` warns until this is fixed.
+  A canary reported as `::test_canary` points to a temp folder pytest cannot map: set
+  `ordexa init --tmp <a folder in or beside the project>`.
 - D02: pytest did not run or wrote no report. Check `<python> -m pytest --version`.
