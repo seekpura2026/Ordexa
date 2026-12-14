@@ -235,10 +235,11 @@ class P1fBuildTests(StateCase):
 
     def test_S2_U3_E_done_task_with_a_changed_basis_does_not_hold_up_others(self):
         self.use("DONE")
-        self.add([{"kind": "decision", "on": ["R-0001"], "channel": "chat", "text": "add also takes floats",
-                   "quote": "浮点也要"}])
+        out = self.add([{"kind": "decision", "on": ["R-0001"], "channel": "chat", "text": "add also takes floats",
+                         "quote": "浮点也要"}], expect=1)[1]
+        self.walk(out)  # P2b-1: a DONE task's basis changes through a one-line amendment
         self.rescope()
-        self.assertIn("T-0001 is DONE; its basis changed since (D-0001)", self.ordexa("verify")[1])
+        self.assertIn("T-0001 is STALE since AM-0001", self.ordexa("verify")[1])
         self.ordexa("begin", "T-0002", expect=0)
 
     def test_S2_U6_in_progress_dependency_and_write_scope(self):

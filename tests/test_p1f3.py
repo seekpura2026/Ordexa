@@ -127,8 +127,7 @@ class P1f3Tests(StateCase):
         self.use("DONE")
         for row in ({"id": "SC-0001", "requirement": "R-0002"}, {"id": "SC-0001", "then": "6"}):
             out = self.add([row], expect=1)[1]
-            self.assertIn("SC-0001 is held by DONE T-0001: read-only (§5.5.4); to change the behaviour, withdraw it, "
-                          "then write new scenarios and a new task", out)
+            self.assertIn("T-0001 is DONE and this batch changes it (SC-0001 ", out)  # P2b-1: the redirect
         self.add([{"id": "SC-0001", "withdrawn": True},
                   {"kind": "scenario", "as": "s", "requirement": "R-0001", "title": "两数相加（新）", "layer": "unit",
                    "given": "a=2, b=3", "when": "add", "then": "5"},
@@ -384,18 +383,19 @@ class P1f3Tests(StateCase):
 
     def test_H2_01_HF07_cards_word_DONE_lines_conditionally(self):
         self.use("DONE")
-        self.add([{"kind": "decision", "on": ["R-0001"], "channel": "chat", "text": "整数即可", "quote": "整数就行"}])
+        out = self.add([{"kind": "decision", "on": ["R-0001"], "channel": "chat", "text": "整数即可",
+                         "quote": "整数就行"}], expect=1)[1]
+        StateCase.walk(self, out)  # P2b-1: the amendment rewrites the DONE task's basis; the card notes why
         self.rescope()
         card = (self.root / "plan/tasks/T-0001.md").read_text("utf-8")
-        self.assertIn("（未完成时）需重新规划", card)
-        self.assertIn("已 DONE 的任务：依据变了只是标记，行为要变就撤回旧场景、写新场景和新任务", card)
-        self.assertIn("（依赖已 DONE 时不算等待）", (self.root / "plan/tasks/T-0002.md").read_text("utf-8"))
+        self.assertIn("AM-0001: walked", card)
+        self.assertNotIn("等待", (self.root / "plan/tasks/T-0002.md").read_text("utf-8"))  # P2b-1: no stale basis
         self.ordexa("begin", "T-0002", expect=0)
 
     def test_H2_07_replan_line_for_a_DONE_holder(self):
         self.use("DONE")
         out = self.add([{"id": "T-0001", "replan": "x"}], expect=1)[1]
-        self.assertIn("T-0001 is DONE: read-only; remove this line: DONE tasks take no replan", out)
+        self.assertIn("T-0001 is DONE and this batch changes it (replan)", out)  # P2b-1: the redirect
         self.assertIn("DONE holders take no `replan` line", self.ordexa("help", "open")[1])
 
     def test_H2_06_verify_marks_for_DONE_tasks(self):
@@ -433,8 +433,7 @@ class P1f3Tests(StateCase):
         example = next(x for x in opens.splitlines() if x.startswith('{"kind":"decision","closes"'))
         self.assertNotIn('"on"', example)
         self.assertIn("needs no replan (with `on` it does)", opens)
-        self.assertIn("To change its behaviour, withdraw its old\nscenarios, then write new scenarios and a new task",
-                      plans)
+        self.assertIn("A DONE task and the scenarios it holds change only through an amendment", plans)  # P2b-1
         self.assertIn("a deferred one keeps its blocks and needs no\nexclusion", plans)
 
 

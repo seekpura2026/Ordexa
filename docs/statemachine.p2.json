@@ -1,0 +1,46 @@
+{
+ "schema": "ordexa/statemachine@1",
+ "note": "PLAN v4.19 §8 P2b-1, docs/design/P2b-1.md §4 and §8: the cells, sub-states and paths P2b-1 adds or changes; every ID here must have a test whose name carries it (tests/test_flow.py reads this list and docs/statemachine.p1.json).",
+ "cells": [
+  "S0-P9",
+  "S0-P10",
+  "S1-I1",
+  "S1-I2",
+  "S1-I3",
+  "S1-I4",
+  "S1-I5",
+  "S1-I6",
+  "S1-I7",
+  "S1-I8",
+  "S2-U10"
+ ],
+ "substates": [
+  "S1-C2.reentry_pending",
+  "S1-D2.reentry_pending",
+  "S1-E2.reentry_pending",
+  "S1-F2.reentry_pending",
+  "S1-D5.reentry_pending",
+  "S1-E5.reentry_pending",
+  "S1-F8.reentry_pending",
+  "S1-F8.e17"
+ ],
+ "paths": [
+  "S3-Q21",
+  "S3-Q22",
+  "S3-Q23",
+  "S3-Q24",
+  "S3-Q25",
+  "S3-Q26",
+  "S3-Q27",
+  "S3-Q28",
+  "S3-Q29",
+  "S3-Q30",
+  "S3-Q31",
+  "S3-Q32",
+  "S3-Q33",
+  "S3-Q34",
+  "S3-Q35",
+  "S3-Q36",
+  "S3-Q37"
+ ]
+}

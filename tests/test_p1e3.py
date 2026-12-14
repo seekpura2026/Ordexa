@@ -227,6 +227,10 @@ class P1e3Tests(StateCase):
         self.ordexa("run", "green", expect=0)
         self.ordexa("submit", "T-0002", expect=0)
         out = self.ordexa("close", "T-0002", expect=1)[1]
+        self.assertIn("E17 T-0002 - accepted tests of other tasks changed without a test revision: tests/cases.py", out)
+        self.walk(out)  # P2b-1: the test revision, then the trigger stays
+        self.commit({}, "test revision")
+        out = self.ordexa("close", "T-0002", expect=1)[1]
         self.assertIn("shared test side: tests/cases.py changed or lost code since the last close", out)
 
     def test_N12_comments_outside_the_tests_are_no_test_change(self):

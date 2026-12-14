@@ -261,6 +261,10 @@ class PathTests(StateCase):
         self.next_step()
         self.next_step()
         out = self.ordexa("close", "T-0002", expect=1)[1]
+        self.assertIn("E17 T-0002", out)  # P2b-1: a test revision first
+        self.walk(out)
+        self.commit({}, "test revision")
+        out = self.ordexa("close", "T-0002", expect=1)[1]
         self.assertIn("test change: DONE test SC_0001 changed since the last close", out)
         self.review_round("T-0002")
         self.next_step()

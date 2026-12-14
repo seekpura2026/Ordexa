@@ -221,7 +221,7 @@ class FlowTests(ProjectCase):
     def test_doctor_basic(self):
         self.ordexa("init", "--python", sys.executable, expect=0)
         code, out = self.ordexa("doctor")
-        for word in ("python  3.", "git     ", "ordexa  0.1.0", "profile DELIVERY", "compatible", "canary  "):
+        for word in ("python  3.", "git     ", "ordexa  0.2.0", "profile DELIVERY", "compatible", "canary  "):
             self.assertIn(word, out)
         has_pytest = subprocess.run([sys.executable, "-c", "import pytest"], capture_output=True).returncode == 0
         self.assertEqual(code, 0 if has_pytest else 1, out)
@@ -256,7 +256,9 @@ class FlowTests(ProjectCase):
 
     def test_statemachine_cells_have_tests(self):
         import re
-        listed = json.loads((REPO / "docs" / "statemachine.p1.json").read_text("utf-8"))
+        lists = [json.loads((REPO / "docs" / name).read_text("utf-8")) for name in ("statemachine.p1.json",
+                                                                                    "statemachine.p2.json")]
+        listed = {k: [i for d in lists for i in d[k]] for k in ("cells", "substates", "paths")}
         names = set(re.findall(r"def (test_\w+)\(", "".join(p.read_text("utf-8")
                                                              for p in (REPO / "tests").glob("test_*.py"))))
         for ident in listed["cells"] + listed["substates"] + listed["paths"]:

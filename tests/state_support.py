@@ -4,6 +4,7 @@ One template project per task state (A TODO ... G DONE) is built once per test c
 state it needs. ``follow`` executes the commands a refusal or ``next`` names, until a success or a designed
 wait, failing on a repeated (state, reason) pair or after more than 6 steps.
 """
+import json
 import re
 import shlex
 import shutil
@@ -118,6 +119,51 @@ class StateCase(BuildCase):
             self.assertNotIn(reason, seen, "the hints go round in circles: {}".format(out))
             seen.add(reason)
             commands = dollar_lines(out)
+        self.fail("no ✓ or designed wait within {} steps".format(max_steps))
+
+    def batch_lines(self, text):
+        """(mode, [objects], commands) a message asks for: "with only {…}" replaces the batch, "add the line {…}"
+        and "add {…} and {…} to it" append; the commands are the message's "then run …" or ``next``'s Then line."""
+        decoder, found, mode = json.JSONDecoder(), [], None
+        for marker, kind in (("with only ", "replace"), ("add the line ", "append"), ("Write: ordexa.batch.jsonl with ",
+                                                                                     "replace")):
+            at = text.find(marker)
+            if at >= 0 and text[at + len(marker):].startswith("{"):
+                found.append(decoder.raw_decode(text, at + len(marker))[0])
+                mode = mode or kind
+                break
+        for match in re.finditer(r"add (\{.*?\}) to it", text):
+            found += [json.loads(x) for x in re.findall(r"\{[^{}]*\}", match.group(0))]
+            mode = mode or "append"
+        if not found:
+            return None, [], []
+        commands = re.findall(r"then run (ordexa amend propose --from \S+)", text)
+        if "then ordexa amend propose --from ordexa.batch.jsonl and ordexa amend apply" in text:
+            commands = ["ordexa amend propose --from ordexa.batch.jsonl", "ordexa amend apply"]
+        return mode, found, commands or then_commands(text)
+
+    def walk(self, out, max_steps=8):
+        """P2b-1 §8.1: ``follow``, and at a Write step write the batch lines the message gives (placeholders filled),
+        then run its commands. A Write step that names src or test files is a real wait ("wait")."""
+        seen = set()
+        for _ in range(max_steps):
+            mode, objects, commands = self.batch_lines(out)
+            if objects:
+                text = "\n".join(re.sub(r"<[^<>]*>", "walked", json.dumps(o, ensure_ascii=False)) for o in objects)
+                path = self.root / "ordexa.batch.jsonl"
+                old = path.read_text("utf-8").rstrip("\n") + "\n" if mode == "append" and path.exists() else ""
+                path.write_text(old + text + "\n", encoding="utf-8")
+                for command in commands:
+                    out = self.ordexa(*shlex.split(command)[1:])[1]
+                continue
+            if self.follow(out) == "ok":
+                return "ok"
+            out = self.ordexa("next")[1]
+            key = (self.state_line(), next((x for x in out.splitlines() if x.startswith("Do:")), ""))
+            self.assertNotIn(key, seen, "walk goes round in circles: " + out)
+            seen.add(key)
+            if not self.batch_lines(out)[1]:
+                return "wait"
         self.fail("no ✓ or designed wait within {} steps".format(max_steps))
 
     def refused(self, *args, code=None, text=None):

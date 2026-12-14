@@ -134,6 +134,10 @@ class P1e2Tests(StateCase):
         self.ordexa("run", "green", expect=0)
         self.ordexa("submit", "T-0002", expect=0)
         out = self.ordexa("close", "T-0002", expect=1)[1]
+        self.assertIn("E17 T-0002", out)  # P2b-1: a test revision first
+        self.walk(out)
+        self.commit({}, "test revision")
+        out = self.ordexa("close", "T-0002", expect=1)[1]
         self.assertIn("test change: DONE test SC_0001 changed since the last close", out)
         self.assertIn("shared test side: tests/test_add.py changed or lost code since the last close", out)
 
@@ -196,6 +200,7 @@ class P1e2Tests(StateCase):
         self.commit({"src/calc/div.py": DIV_SRC}, "green")
         self.ordexa("run", "green", expect=0)
         self.ordexa("submit", "T-0002", expect=0)
+        self.walk(self.ordexa("next")[1])  # P2b-1: the E17 test revision comes first
         text = self.ordexa("next")[1]
         self.assertIn("needs a review", text)
         self.assertIn("test change", text)
@@ -254,6 +259,8 @@ class P1e2Tests(StateCase):
         self.commit({"src/calc/div.py": DIV_SRC}, "green")
         self.ordexa("run", "green", expect=0)
         self.ordexa("submit", "T-0002", expect=0)
+        self.walk(self.ordexa("next")[1])  # P2b-1: the E17 test revision comes first
+        self.commit({}, "test revision")
         self.approve("T-0002")
         self.commit({}, "approve")
         self.ordexa("close", "T-0002", expect=1)
