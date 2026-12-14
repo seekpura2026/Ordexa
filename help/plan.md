@@ -55,6 +55,10 @@ pointed at another requirement, in the same batch; a deferred one keeps its bloc
 exclusion. Withdrawn scenarios cannot be restored. Their tokens retire: not inventoried, not run, and a
 DONE task stays DONE. A task left without a live scenario cannot begin; `next` asks to withdraw it.
 
+An open rejection or test change freezes a task's scenarios and write scope until a counting
+approval answers it; meanwhile edit, add, or withdraw or defer one with its requirement. To split
+it, withdraw the whole task.
+
 A DONE task and the scenarios it holds are read-only (I02). To change its behaviour, withdraw its old
 scenarios, then write new scenarios and a new task. A task's risk never drops below its risk at begin,
 or the begin risk of a task it took over (the card says 开工时).

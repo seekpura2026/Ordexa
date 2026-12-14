@@ -12,8 +12,9 @@ voids L1 (submit again); a failing run changes nothing, but its unrun changes bl
 
 ## What RED requires
 
-The required set is every test that is new or changed since the last ok RED (its own AST, not its
-name or docstring). Each must fail on HEAD (new: ASSERTION or NOT_IMPLEMENTED; changed: ASSERTION
+The required set is every test that is new or changed since the last ok RED: its own AST (not its
+name or docstring) and what runs around it (the fixtures it resolves to, setup/teardown, TestCase
+overrides). Each must fail on HEAD (new: ASSERTION or NOT_IMPLEMENTED; changed: ASSERTION
 only), or:
 
 - **counterexample**: when the code already passes the stronger test, commit a wrong implementation
@@ -26,8 +27,8 @@ only), or:
 - **`--unproven <token>`**: for a changed accepted test that cannot be shown stronger (a tidy-up, a
   loosened over-strict assertion). It is listed for the reviewer. New tests cannot use it.
 
-Unchanged tests are never pulled into the set by imports, helpers or fixtures; those changes are
-still recorded as a test change.
+Moving a fixture unchanged into conftest.py changes what its tests resolve to: a proof or
+`--unproven` and a review. New code used only by new tests is no change.
 
 ## Review triggers and the package
 
