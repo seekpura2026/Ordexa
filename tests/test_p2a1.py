@@ -174,7 +174,8 @@ class P2a1Tests(StateCase):
         self.assertEqual(listed, others[:5])
         self.assertIn("  and 1 more", out)
         self.assertNotIn(star, out, "an overlap only through \"*\" does not count")
-        self.assertIn("before ordexa plan --scope; add a replan line for T-0001; and tell the owner.", out)
+        self.assertIn("before ordexa plan --scope; when you change their wording, add a replan line for T-0001 in "
+                      "that same batch; and tell the owner.", out)
         self.assertNotIn("other assumptions", self.add([{"id": others[0], "text": "假设 2（已改）"},
                                                        {"id": "T-0001", "replan": "措辞改了"}])[1])
 

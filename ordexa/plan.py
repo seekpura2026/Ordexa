@@ -275,7 +275,7 @@ def scenario_row(ledger, sid, w):
         w["yes"] if sc.get("negative") else w["no"], marked["layer"], marked["env"], marked["repeat"])
 
 
-def affecting_lines(ledger, items, w):
+def affecting_lines(ledger, items, w, labels=True):
     """Lines for OPEN items, conflicts, references, assumptions and decisions, shared by cards and review packages."""
     out, closers, flipped = [], verify.closing_decisions(ledger), coord.overturned(ledger)
     for item in items:
@@ -288,14 +288,15 @@ def affecting_lines(ledger, items, w):
             state = " ({})".format(w["overturned"].format(flipped[item["id"]]["id"], "").rstrip("：: "))
         elif item["id"] in coord.answered(ledger) and set(as_list(item.get("covers"))) <= set(closers):
             state = w["answered"].format(coord.answered(ledger)[item["id"]]["id"])  # as the scope page (H4-07)
-        else:  # an assumption confirmed with the page, by which review (PF-07)
-            state = next((w["confirmed_by"].format(r["id"]) for r in reversed(coord.scope_reviews(ledger)) if r.get(
-                "verdict") == "confirmed" and item["id"] in r.get("covers", [])), "")
+        else:  # an assumption confirmed with the page, by which review (PF-07); not in the package digest (P2a-1b)
+            state = "" if not labels else next((w["confirmed_by"].format(r["id"]) for r in reversed(
+                coord.scope_reviews(ledger)) if r.get("verdict") == "confirmed" and item["id"] in r.get("covers", [])),
+                "")
         out.append("- {}{}: {}".format(item["id"], state, _cell(item["text"])))
     return out
 
 
-def requirement_groups(ctx, task):
+def requirement_groups(ctx, task, labels=True):
     """The review package's requirement section (P2a-1): per requirement of the task's scenarios and constraints, the
     statement with marks, each cited block in full (once), the scope decisions and assumptions in effect on it, then
     its scenarios. The package's .json keeps its digest; review task compares it."""
@@ -321,13 +322,21 @@ def requirement_groups(ctx, task):
                 else ""), ""] + ["  > " + line for line in block["text"].splitlines()] + [""]
         items = [i for i in coord.affecting(ledger, {"id": "", "constrained_by": [rid]}) if i["type"] == "assumption"
                  and i["id"] not in flipped or i["type"] == "decision" and i.get("class", "scope") == "scope"]
-        out += ["Decisions and assumptions in effect:", ""] + (affecting_lines(ledger, items, w) or ["- none"]) + [""]
+        items += [d for d in ledger.of("decision") if req.get("withdrawn") and rid in as_list(d.get("on")) and d.get(
+            "class", "scope") == "scope"]  # why a withdrawn requirement left (P2a-1b)
+        out += ["Decisions and assumptions in effect:", ""] + (affecting_lines(ledger, items, w, labels) or [
+            "- none"]) + [""]
         mine = [s for s in scenarios if s.get("requirement") == rid]
         rows = [scenario_row(ledger, s["id"], w) for s in mine] + [""] + ["- {}: {}".format(s["id"], w["gwt"].format(
             *(_cell(s.get(f) or "-") for f in ("given", "when", "then")))) for s in mine]
         out += [w["sc_head"], "|---|---|---|---|---|---|---|---|"] + rows + [""] if mine else [
             "(no scenarios of this task)", ""]
     return out
+
+
+def package_digest(ctx, task):
+    """sha256 of the package's requirement section without the confirmation labels (stored in the package .json)."""
+    return sha("\n".join(requirement_groups(ctx, task, labels=False)))
 
 
 def render_card(ctx, task, position, total, statuses):

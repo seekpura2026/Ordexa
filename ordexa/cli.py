@@ -95,10 +95,12 @@ def _line_key(finding):
     return (path, int(line)) if line.isdigit() else (finding.location, 0)
 
 
-def _fix_lines(code, out, found=()):
+def _fix_lines(code, out, found=(), by_line=False):
     imports = found and all("MISSING_DEPENDENCY" in f.message or "outside the write scope" in f.message for f in found)
     freeze = found and all("keeps its scenarios" in f.message for f in found)
-    fix = rules().get(code, {}).get("fix_import" if imports else "fix_freeze" if freeze else "fix", "")
+    general = code == "I02" and not by_line  # not a batch line: no "run add again" (P2a-1b)
+    fix = rules().get(code, {}).get("fix_import" if imports else "fix_freeze" if freeze else "fix_general" if general
+                                    else "fix", "")
     if fix:
         out.write("  fix: {}\n".format(fix))
     out.write("  help: ordexa help {}\n".format(code))
@@ -115,12 +117,12 @@ def print_findings(findings, out, limit=SHOW_LIMIT, by_line=False):
         groups.setdefault(finding.code, []).append(finding)
     for code in sorted(groups, key=str):
         for finding in groups[code][:limit]:
-            out.write("{} {} - {}\n".format(finding.code, finding.location, finding.message))
+            out.write("{} {} - {}\n".format(finding.code, finding.location, " ".join(finding.message.splitlines())))
         if len(groups[code]) > limit:
             out.write("{}... and {} more{}\n".format(code + " " if code else "", len(groups[code]) - limit,
                                                     " (ordexa verify --all)" if code else " error(s)"))
         for each in sorted({f.code for f in groups[code]}):
-            _fix_lines(each, out, [f for f in groups[code] if f.code == each])
+            _fix_lines(each, out, [f for f in groups[code] if f.code == each], by_line)
 
 
 def load_classes(cwd, path):
@@ -307,7 +309,7 @@ def cmd_review(args, ctx):
             ident = review.record_scope(ctx, args.verdict, args.channel, quote)
         else:
             ident = review.record_task(ctx, args.task, args.verdict, args.channel, args.by, quote, args.commit,
-                                       args.answers, args.dispose)
+                                       args.answers, args.dispose, args.quote_file)
     print("Recorded {} ({}, channel {}: recorded, not verified).".format(ident, args.verdict, args.channel))
     return 0
 

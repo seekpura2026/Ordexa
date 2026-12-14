@@ -12,8 +12,8 @@ from pathlib import Path
 from ordexa import coord, plan, verify
 from ordexa import evidence
 from ordexa.errors import Finding, OrdexaError
-from ordexa.ledger import Ledger
-from ordexa.project import DEFAULT_MODULE, git, sha
+from ordexa.ledger import ALL, Ledger, holds, one_line
+from ordexa.project import DEFAULT_MODULE, git
 from ordexa.util import paths
 
 
@@ -59,7 +59,7 @@ def record_scope(ctx, verdict, channel, quote):
 SOURCES = {"self": "self", "fresh-session": "fresh-session (self-reported)", "owner": "owner (self-reported)"}
 
 
-def record_task(ctx, ident, verdict, channel, by, quote, commit, answers=None, dispose=()):
+def record_task(ctx, ident, verdict, channel, by, quote, commit, answers=None, dispose=(), quote_path=None):
     """Append a task Review (D-13): verdict, channel, source label, quote, the commit the reviewer looked at,
     the rejection it answers and the disposition of each mandatory observation; recorded, not verified."""
     from ordexa import history
@@ -95,14 +95,18 @@ def record_task(ctx, ident, verdict, channel, by, quote, commit, answers=None, d
                           "next to write it again and have it reviewed again".format("; ".join(saw)),
                           hint=["ordexa next"] if shown != saw else [shlex.join(
                               ["ordexa", "review", "task", ident, "--verdict", verdict, "--channel", channel, "--by",
-                               by, "--commit", commit, "--quote", quote] + (["--answers", answers] if answers else [])
+                               by, "--commit", commit] + (["--quote-file", quote_path] if quote_path else [
+                                   "--quote", one_line(quote)]) + (["--answers", answers] if answers else [])
                               + [a for k, v in disposition.items() for a in ("--dispose", k + "=" + v)]
                               + [a for k in undisposed for a in ("--dispose", k + "=<disposition>")])])
-    if saw and package.is_file() and stored.get("requirements") != sha("\n".join(plan.requirement_groups(
-            ctx, ctx.ledger.get("task", ident)))):
+    if verdict == "approve" and saw and package.is_file() and stored.get("requirements") != plan.package_digest(
+            ctx, ctx.ledger.get("task", ident)):  # approvals only, as E16: a rejection is always recorded (P2a-1b)
+        held = holds(ctx.ledger)
         raise OrdexaError("I02", ident, "the requirements, source text or scenarios changed since the review package "
-                          "was written; run ordexa next to write it again and have it reviewed again",
-                          hint=["ordexa next"])
+                          "was written; {} to write it again and have it reviewed again".format(
+                              "{} is on HOLD: once the HOLD is released, run ordexa next".format(
+                                  ident if ident in held else "the project") if ident in held or ALL in held else
+                              "run ordexa next"), hint=["ordexa next"])
     review = {"id": ctx.ledger.next_id("review", set()), "scope": "task", "task": ident, "verdict": verdict,
               "channel": channel, "by": by, "source": SOURCES[by], "verified": False, "quote": quote,
               "commit": full, "answers": answers, "dispose": disposition, "saw": saw,
@@ -118,8 +122,8 @@ QUOTE_LIMIT = 16 * 1024
 def quote_file(root, given, command):
     """The owner's words from ``--quote-file`` (P2a-1): a UTF-8 file under ``.ordexa/local/`` (git-ignored, never
     dirty), recorded as is after removing a leading BOM and one trailing line ending."""
-    target, local = (os.path.realpath(p) for p in (os.path.join(os.getcwd(), given), os.path.join(
-        str(root), ".ordexa", "local")))
+    target, local = (os.path.realpath(p) for p in (os.path.join(str(root), given), os.path.join(
+        str(root), ".ordexa", "local")))  # a relative path is taken from the project root (P2a-1b)
     try:
         inside = os.path.commonpath([target, local]) == local and target != local
     except ValueError:  # another drive
@@ -128,12 +132,17 @@ def quote_file(root, given, command):
         raise OrdexaError("I02", "--quote-file", "--quote-file reads only files under .ordexa/local/ (git-ignored): "
                           "a file elsewhere counts as source and blocks later runs (E12); move it to "
                           ".ordexa/local/quote.txt", hint=[command])
-    if not os.path.isfile(target):
-        raise OrdexaError("I02", "--quote-file", "--quote-file {} does not exist".format(given))
-    with open(target, "rb") as handle:
-        data = handle.read()
-    if len(data) > QUOTE_LIMIT:
-        raise OrdexaError("I02", "--quote-file", "--quote-file is larger than 16 KB ({} bytes)".format(len(data)))
+    try:
+        if not os.path.isfile(target):
+            raise OrdexaError("I02", "--quote-file", "--quote-file {} does not exist".format(given))
+        size = os.path.getsize(target)
+        if size > QUOTE_LIMIT:
+            raise OrdexaError("I02", "--quote-file", "--quote-file is larger than 16 KB ({} bytes)".format(size))
+        with open(target, "rb") as handle:
+            data = handle.read(QUOTE_LIMIT + 1)
+    except OSError as exc:
+        raise OrdexaError("I02", "--quote-file", "--quote-file {} cannot be read: {}".format(
+            given, exc.strerror or exc))
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
@@ -144,3 +153,4 @@ def quote_file(root, given, command):
         raise OrdexaError("I02", "--quote-file", "--quote-file holds only whitespace; the owner's exact words are "
                           "required")
     return text
+

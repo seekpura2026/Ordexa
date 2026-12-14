@@ -188,6 +188,8 @@ def build():
                     "check": title, "fix": fix})
     for rule in [r for r in out if r["id"] in ("E09", "S03")]:
         rule["fix_import"] = FIX_IMPORT
+    next(r for r in out if r["id"] == "I02")["fix_general"] = (
+        "Fix what the message names, then run the same command again, or take the path listed below.")
     next(r for r in out if r["id"] == "I02")["fix_freeze"] = (
         "A frozen task (an open review obligation, or a hold) keeps its scenarios and write scope until the freeze "
         "lifts; the message says how. Meanwhile edit scenarios in place, add scenarios, or withdraw or defer a "

@@ -16,7 +16,7 @@ import tempfile
 from ordexa import coord, evidence, history, plan, runner, statics, verify
 from ordexa.classes import DEFAULT_CLASSES, TEST_SIDE, in_scope
 from ordexa.errors import Finding, OrdexaError
-from ordexa.ledger import ALL, as_list, effective_repeat, holds
+from ordexa.ledger import ALL, as_list, effective_repeat, holds, one_line
 from ordexa.history import IN_PROGRESS, all_histories, approval, last_close, lost, observations, triggers
 
 looks_like_test = runner.looks_like_test
@@ -87,8 +87,8 @@ def withdraw_line(ctx, task):
 
 def missing_details(ctx, task):
     """Scenario IDs of the task that lack given/when/then."""
-    return [sid for sid in task.get("scenarios", [])
-            if not all((ctx.ledger.get("scenario", sid) or {}).get(k) for k in ("given", "when", "then"))]
+    return [sid for sid in task.get("scenarios", []) if ctx.ledger.get("scenario", sid) and not all(
+        ctx.ledger.get("scenario", sid).get(k) for k in ("given", "when", "then"))]  # retired ones never (P2a-1b)
 
 
 def overlays(ctx, task):
@@ -104,7 +104,8 @@ def overlays(ctx, task):
     hold = held.get(ALL) or held.get(task["id"])
     if hold:
         refuse("S01", hold["id"], "{} is on HOLD by the owner's decision {}: “{}”; add, plan and review still work"
-               .format("the project" if ALL in held else task["id"], hold["id"], hold["quote"]), hint=["ordexa next"])
+               .format("the project" if ALL in held else task["id"], hold["id"], one_line(hold["quote"])),
+               hint=["ordexa next"])
     status, reason = coord.task_statuses(ctx.ledger, done=done)[task["id"]]
     if status != "TODO":
         refuse("S01", task["id"], "{} is {}: {} (blocked tasks cannot begin, run, submit or close)".format(
@@ -568,7 +569,7 @@ def _validate_against(ctx, task, classifier, against, head):
         if bad or not diff:
             refuse("I02", commit, "a counterexample may differ from HEAD only in write-scope src; it differs in "
                    + (", ".join(bad) or "nothing"), hint=["git diff --stat HEAD " + commit])
-    return [evidence.text(ctx.root, ["rev-parse", c + "^{commit}"]) for c in against]
+    return list(dict.fromkeys(evidence.text(ctx.root, ["rev-parse", c + "^{commit}"]) for c in against))  # once each
 
 
 def _record(ctx, phase, head, run, result, hists, classifier):

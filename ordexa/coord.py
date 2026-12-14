@@ -4,7 +4,7 @@ Project state is derived, never stored:
 INTAKE -> (plan --scope) SCOPE_PENDING -> (review scope confirmed) SCOPED -> (plan) PLANNED.
 """
 from ordexa import intake, plan, verify
-from ordexa.ledger import Ledger, as_list
+from ordexa.ledger import Ledger, as_list, one_line
 from ordexa.project import load_config
 from ordexa.util import paths
 from ordexa.words import WORDS
@@ -63,26 +63,27 @@ def overturn_hint(ledger, created, done=()):
     """Output only (P2a-1): after a new decision that overturns or amends assumptions, the other assumptions in
     effect that may be affected: covering the same item, or an item named on the same requirement (by ID: an overlap
     only through "*" or a module name does not count), and the tasks planned on them."""
-    out, flipped = [], overturned(ledger)
+    out, flipped, new = [], overturned(ledger), {i for i, _a in created}  # not the ones written in this batch
 
     def named(items):
         return {v for i in items for v in as_list((ledger.by_id.get(i) or {}).get("on")) if ledger.get(
             "requirement", v, withdrawn=True)}
     for decision in [ledger.by_id[i] for i, _a in created if ledger.by_id[i].get("type") == "decision"]:
-        mine = as_list(decision.get("overturns")) + as_list(decision.get("amends"))
+        mine = set(as_list(decision.get("overturns")) + as_list(decision.get("amends")))
         items = {i for a in mine for i in as_list((ledger.by_id.get(a) or {}).get("covers"))}
-        found = [a for a in ledger.of("assumption") if a["id"] not in mine and a["id"] not in flipped and (
+        found = [a for a in ledger.of("assumption") if a["id"] not in mine | new and a["id"] not in flipped and (
             items & set(as_list(a.get("covers"))) or named(items) & named(as_list(a.get("covers"))))] if mine else []
         if not found:
             continue
         tasks = sorted(t["id"] for t in ledger.of("task") if t["id"] not in done and set(ledger.basis(t)) & {
             a["id"] for a in found})
-        out.append("{} changes {}; other assumptions that may be affected:".format(decision["id"], ", ".join(mine)))
+        out.append("{} changes {}; other assumptions that may be affected:".format(decision["id"], ", ".join(sorted(
+            mine))))
         out += ["  {} (covers {}): {}".format(a["id"], ", ".join(as_list(a.get("covers"))), a["text"])
                 for a in found[:5]] + ["  and {} more".format(len(found) - 5)] * (len(found) > 5)
-        out.append("Check them and fix their wording in the next batch, before ordexa plan --scope; {}; and tell the "
-                   "owner.".format("add a replan line for " + ", ".join(tasks) if tasks else "no task is planned on "
-                                   "them yet"))
+        out.append("Check them in the next batch, before ordexa plan --scope; {}; and tell the owner.".format(
+            "when you change their wording, add a replan line for {} in that same batch".format(", ".join(tasks))
+            if tasks else "fix their wording if it is wrong (no task is planned on them yet)"))
     return out
 
 
@@ -178,6 +179,8 @@ def state(ctx):
 
 
 def action(current, do, write, then, topic, details=()):
+    """``next``'s lines; every part stays on its own line, whatever recorded words it holds (P2a-1b)."""
+    do, write, then, *details = (" ".join(str(x).splitlines()) for x in (do, write, then, *details))
     lines = ["State: {} (profile DELIVERY)".format(current), "Do:    " + do]
     lines += ["       " + line for line in details]
     lines += ["Write: " + write, "Then:  " + then, "Help:  ordexa help " + topic]
@@ -206,7 +209,8 @@ def next_action(ctx):
     review = latest_scope_review(ctx, plan.render_scope(ctx)[1]) if current == "SCOPE_PENDING" else None
     if review and review.get("verdict") == "rejected":
         return action(current, "The owner rejected the scope. Revise the ledger to answer:", batch,
-                       add + ", then ordexa plan --scope", "scope", ["\"{}\"".format(review.get("quote", ""))])
+                       add + ", then ordexa plan --scope", "scope", ["\"{}\"".format(one_line(review.get(
+                           "quote", "")))])
     if current in ("INTAKE", "SCOPE_PENDING"):
         open_rules = verify.run(ctx.ledger, ctx.sources, ("E05", "E06"))
         if open_rules:
@@ -232,7 +236,7 @@ def next_action(ctx):
                           "intake", ["review scope refuses while a source is uncommitted."])
         last = (scope_reviews(ctx.ledger) or [{}])[-1]
         note = ["The owner's latest review {} rejected the scope (“{}”); a page confirmed earlier does not count: "
-                "this page needs a new confirmation.".format(last["id"], last.get("quote", ""))] \
+                "this page needs a new confirmation.".format(last["id"], one_line(last.get("quote", "")))] \
             if last.get("verdict") == "rejected" else []
         return action(current, "Show plan/SCOPE.md to the owner; ask them to confirm or reject it.", "nothing",
                        "ordexa review scope --verdict confirmed|rejected --channel chat --quote \"<their words>\"",
