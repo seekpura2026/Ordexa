@@ -10,8 +10,8 @@ Measures:
   four characters per token and CJK about one token per character, so this over-counts
   slightly, which is the safe side for a cap. SKILL.md <= 2,500; each help page <= 1,200.
 - line length: <= 120 characters in every Python file and the launcher.
-- command count: top-level commands registered in ``ordexa.cli.COMMANDS`` <= 13 (P1).
-- block rules: entries in rules.json with level "block" <= 17 (P1: E01-E16 plus E23).
+- command count: top-level commands registered in ``ordexa.cli.COMMANDS`` <= 15 (PLAN §9.1 final).
+- block rules: entries in rules.json with level "block" <= 23 (the planned P2 total, E01-E23).
 """
 import json
 import math
@@ -20,7 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LIMITS = {"core_loc": 8200, "report_loc": 8000, "skill_tokens": 2500, "help_tokens": 1200,
-          "line": 120, "commands": 13, "block_rules": 17}
+          "line": 120, "commands": 15, "block_rules": 23}
 
 
 def tokens(text):
