@@ -17,7 +17,6 @@ from ordexa.project import TOOL_ROOT, sha
 
 PLUGIN_DIR = TOOL_ROOT / "ordexa_runtime"
 TOKEN_NAME = re.compile(r"__(SC_\d+)$")
-ACCEPTED_RED = ("ASSERTION", "NOT_IMPLEMENTED")
 SKIP_MARKS = {"skip", "skipif", "xfail"}
 
 

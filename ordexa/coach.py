@@ -333,6 +333,10 @@ def write_package(ctx, task, hist, found):
     out += ["- " + trigger for trigger in found]
     out += ["", "## Diff against the begin commit {}".format(begin["commit"][:12]), "", "```diff",
             _diff(ctx, begin["commit"], l1["commit"], counted), "```"]
+    for path in sorted({c["nodeid"].partition("::")[0] for t, c in (l1.get("collected") or {}).items() if t in
+                        expected(ctx, task)} - set(counted)):  # tests committed before begin (F2, PLAN v4.9 §5.5.3)
+        out += ["", "## Test file {} at the L1 commit (not in the diff)".format(path), "", "```python", evidence.text(
+            ctx.root, ["show", "{}:{}".format(l1["commit"], path)]) or "", "```"]
     reds = [r for r in hist.on if r["phase"] == "red" and r.get("ok")]
     for red in reds:
         for commit in red.get("against") or []:
