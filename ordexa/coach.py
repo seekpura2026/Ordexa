@@ -352,7 +352,7 @@ def write_package(ctx, task, hist, found):
                     _diff(ctx, before["commit"], after["commit"], sides), "```"]
     unproven = sorted({t for r in reds for t in r.get("unproven") or []})
     out += ["", "## --unproven", ""] + (["- " + t for t in unproven] or ["- none"])
-    before, reqs = begin_scenarios(ctx, begin["commit"]), begin_scenarios(ctx, begin["commit"], "requirement")
+    before = begin_scenarios(ctx, begin["commit"])
     out += ["", "## Scenario details changed after begin", ""]
     for sid in task.get("scenarios", []):
         old, new = before.get(sid, {}), ctx.ledger.get("scenario", sid) or {}
@@ -360,8 +360,8 @@ def write_package(ctx, task, hist, found):
             out.append("- {}: added after begin ({}, {}, layer {}, env {})".format(sid, new.get("title"), new.get(
                 "then"), new.get("layer"), new.get("env")))
             continue
-        old, new = dict(old, repeat=effective_repeat(old, reqs.get(old.get("requirement")))), dict(
-            new, repeat=effective_repeat(new, ctx.ledger.get("requirement", new.get("requirement"))))  # S1
+        req = ctx.ledger.get("requirement", new.get("requirement"))  # both under today's risk: a raise is no change
+        old, new = dict(old, repeat=effective_repeat(old, req)), dict(new, repeat=effective_repeat(new, req))  # S1
         for field in ("given", "when", "then", "layer", "env", "repeat"):
             if old.get(field) != new.get(field):
                 out.append("- {} {}: {} → {}".format(sid, field, old.get(field), new.get(field)))
