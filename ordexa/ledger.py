@@ -60,7 +60,7 @@ SPEC = {
     "reference": {"text": ("str", True, None), "target": ("str", True, None), "on": ("targets", False, []),
                   "blocks": ("blocks", False, []),
                   "blocking": ("bool", False, False), "status": ("enum:MISSING,PROVIDED", False, "MISSING")},
-    "omission": {"check": ("str", True, None), "covered_by": ("refs:requirement|external", False, []),
+    "omission": {"check": ("str", True, None), "covered_by": ("refs:requirement|reference", False, []),
                  "open": ("ref:open", False, None), "na": ("str", False, None)},  # D-16: history for E01
     "exclusion": {"heading": ("heading", False, None), "block": ("block", False, None),
                   "reason": ("str", True, None)},
@@ -649,8 +649,10 @@ def apply_batch(ledger, config, batch_name, text, done=(), begun=None, obliged=N
     batch.hold_check(rows)
     batch.bases(rows)
     from ordexa import omissions
-    batch.errors += omissions.batch_errors(batch.entries, batch.by_id, [(loc, r) for loc, r in rows if r[
+    refused = omissions.batch_errors(batch.entries, batch.by_id, [(loc, r) for loc, r in rows if r[
         "id"] not in batch.failed])
+    batch.errors += refused
+    batch.failed |= {r["id"] for loc, r in rows if any(f.location == loc for f in refused)}  # no E01 on top
     return Ledger(batch.entries), batch.created, batch.updated, batch.errors, batch.failed
 
 

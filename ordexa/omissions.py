@@ -10,12 +10,17 @@ import json
 import re
 import unicodedata
 
-from ordexa.ledger import as_list, one_line
+from ordexa.ledger import as_list, corrected, one_line
 from ordexa.project import TOOL_ROOT
 
 WILDCARDS = ("OM-ACT-*", "OM-DATA-*", "OM-PAGE-*")
 WAYS = ("covered_by", "open", "na")
 _LIST = []
+
+
+def _line(value):
+    """A batch line as messages print it."""
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
 def catalogue():
@@ -35,6 +40,7 @@ def stamp():
     return "v{} {}".format(catalogue()["version"], catalogue()["digest"][:8])
 
 
+# --- matching code (its digest is part of the list's "match" tag; tools/build_omissions.py) ---
 def found(word, text):
     """True when the (NFKC) text mentions the word: a substring for Chinese, an ASCII word with boundaries."""
     if word.isascii():
@@ -43,8 +49,10 @@ def found(word, text):
 
 
 def _drop(phrases, text):
-    for phrase in phrases:
-        text = re.sub(re.escape(unicodedata.normalize("NFKC", phrase)), " ", text, flags=re.I)
+    """Cut the not-counted phrases, with the same word boundary as ``found`` for ASCII ones."""
+    for phrase in [unicodedata.normalize("NFKC", p) for p in phrases]:
+        pattern = r"(?<![A-Za-z0-9_]){}(?![A-Za-z0-9_])" if phrase.isascii() else "{}"
+        text = re.sub(pattern.format(re.escape(phrase)), " ", text, flags=re.I)
     return text
 
 
@@ -54,12 +62,13 @@ def units(ledger, sources):
     from ordexa import verify
     _used, excluded, _u, _s = verify.coverage(ledger, sources)
     cited = {b for r in ledger.of("requirement") for b in r.get("blocks", [])}
-    heads = [h for x in ledger.of("exclusion") for s in sources for h in s["headings"] if x.get("heading") == (
-        "{}#{}".format(s["alias"], h["heading"]))]
+    heads = [(s["alias"], h) for x in ledger.of("exclusion") for s in sources for h in s["headings"] if x.get(
+        "heading") == "{}#{}".format(s["alias"], h["heading"])]
     out = []
     for source in sources:
-        for head in source["headings"]:
-            out_of = any(h["trail"] and head["trail"][:len(h["trail"])] == h["trail"] for h in heads)
+        for head in source["headings"]:  # a heading exclusion marks headings of its own source only (P2a-2b)
+            out_of = any(a == source["alias"] and h["trail"] and head["trail"][:len(h["trail"])] == h["trail"]
+                         for a, h in heads)
             out.append((2 if out_of else 1, source["alias"], head["line"], head["title"], out_of, source["kind"]))
         for block in source["blocks"]:
             rank = 0 if block["id"] in cited else 2 if block["id"] in excluded else 1
@@ -81,6 +90,7 @@ def judge(ledger, sources):
             if word:
                 hits[item["id"]].append((word, location, excluded))
     return hits, pages
+# --- end of the matching code ---
 
 
 def dispositions(ledger):
@@ -126,7 +136,7 @@ def status(ledger, sources):
         missing = applies and not hits[item["id"]]
         rows.append({"id": item["id"], "question": item["question"], "hits": hits[item["id"]], "applies": applies,
                      "entry": entry, "way": way, "shown": shown, "lapsed": lapsed,
-                     "untreated": bool(lapsed) or (missing and not entry)})
+                     "untreated": applies and (bool(lapsed) or (missing and not entry))})  # n/a never (P2a-2b)
     return rows
 
 
@@ -158,18 +168,25 @@ def section(ledger, sources, w):
 def findings(ctx):
     """O10 lines for verify: untreated questions, then the na count, unsourced covered_by, na on a mentioned
     question, and entries whose check left the list."""
-    from ordexa import coord
+    from ordexa import coord, plan
     from ordexa.errors import Finding
     ledger = ctx.ledger
     rows = status(ledger, ctx.sources)
     confirmed = [r for r in coord.scope_reviews(ledger) if r.get("verdict") == "confirmed"]
     seen = set((confirmed[-1].get("omissions") or {}).get("untreated", [])) if confirmed else set()
     out = []
+    building = bool(ledger.of("task")) and (coord.latest_scope_review(ctx, plan.render_scope(ctx)[1]) or {}).get(
+        "verdict") == "confirmed"
     for row in [r for r in rows if r["untreated"]]:
-        entry = row["entry"]
-        fix = 'update it: {{"id":"{}","{}":null,"open":"Q-…"}} or "na":"<why it cannot apply>"'.format(
-            entry["id"], row["way"]) if entry else 'add {{"kind":"omission","check":"{}","open":"Q-…"}} (or ' \
-            'covered_by, or na; ordexa help omissions)'.format(row["id"])
+        entry, other = row["entry"], "na" if row["way"] == "open" else "open"
+        fix = "update it: {} or {}".format(_line({"id": entry["id"], row["way"]: None, other: (
+            "<why it cannot apply>" if other == "na" else "Q-…")}), _line({
+                "id": entry["id"], row["way"]: "Q-…" if row["way"] == "open" else ["R-…"]})) \
+            if entry else 'add {{"kind":"omission","check":"{}","open":"Q-…"}} (or covered_by, or na; ordexa help ' \
+            'omissions)'.format(row["id"])
+        if building and row["id"] in seen:  # P2a-2b: a disposition now changes the confirmed page
+            fix = "handle it with the next scope change: a disposition added now changes the confirmed page, and " \
+                  "building stops until the owner confirms it again"
         out.append(Finding("O10", entry["_loc"] if entry else "omissions", "{} {}: {}; {}{}".format(
             row["id"], row["question"]["en"], "disposition lapsed: " + row["lapsed"] if row["lapsed"] else
             "possibly missing, no disposition", fix, " (untreated on the confirmed page)" if row["id"] in seen
@@ -177,17 +194,19 @@ def findings(ctx):
     na = [r["id"] for r in rows if r["way"] == "na"]
     out += [Finding("O10", "omissions", "{} question(s) answered na: {}".format(len(na), ", ".join(na)),
                     "observe")] if na else []
-    owned = {r for d in ledger.of("decision") if d.get("class", "scope") == "scope" for r in ledger.targets(
-        d.get("on"))}
+    void = corrected(ledger)
+    owned = {r for d in ledger.of("decision") if d.get("class", "scope") == "scope" and d["id"] not in void
+             for r in ledger.targets(d.get("on"))}
     for entry in ledger.of("omission"):
         for ref in as_list(entry.get("covered_by")):
-            req = ledger.get("requirement", ref)
-            if req and not req.get("blocks") and ref not in owned:
-                out.append(Finding("O10", entry["_loc"], "{} covered_by {}: it cites no source block and no owner "
-                                   "decision is on it".format(entry["id"], ref), "observe"))
+            target = ledger.get("requirement|reference", ref)
+            if target and not target.get("blocks") and (target.get("type") == "reference" or ref not in owned):
+                out.append(Finding("O10", entry["_loc"], "{} covered_by {}: it cites no source block{}".format(
+                    entry["id"], ref, "" if target.get("type") == "reference" else " and no owner decision is on it"),
+                    "observe"))
     out += [Finding("O10", r["entry"]["_loc"], "{} is na, but the sources now mention {} ({}): review it".format(
         r["entry"]["id"], r["id"], ", ".join(h[1] for h in r["hits"][:3])), "observe") for r in rows
-        if r["way"] == "na" and r["hits"] and r["entry"].get("check") == r["id"]]
+        if r["way"] == "na" and r["hits"]]  # a wildcard's na too (P2a-2b)
     out += [Finding("O10", e["_loc"], "{} names {}, which is no longer in the omission list ({})".format(
         e["id"], e.get("check"), stamp()), "observe") for e in dispositions(ledger)[1]]
     return out
@@ -195,40 +214,47 @@ def findings(ctx):
 
 def batch_errors(entries, by_id, rows):
     """I02 for omission lines of a batch (on its merged result): a known check, exactly one way, a wildcard only
-    with na, one live entry per check, live targets of the right kind."""
+    with na, one live entry per check, live targets of the right kind. Each message gives a line that works."""
     from ordexa.errors import Finding
-    errors = []
+    errors, new = [], {r["id"] for _l, r in rows if r.get("_new")}
     for location, row in [(loc, r) for loc, r in rows if r.get("kind") == "omission"]:
         entry = by_id[row["id"]]
         if entry.get("withdrawn"):
             continue
         ways, check = [f for f in WAYS if entry.get(f)], entry.get("check")
+        named = [f for f in WAYS if row.get(f)]  # the ways this line writes
         close = difflib.get_close_matches(check, ids() + list(WILDCARDS), 1)
         twin = next((e for e in entries if e.get("type") == "omission" and e.get("check") == check and e["id"] !=
                      entry["id"] and not e.get("withdrawn")), None)
         bad = [ref for ref in as_list(entry.get("covered_by")) if (by_id.get(ref) or {}).get("withdrawn") or (
-            by_id.get(ref) or {}).get("_entity") != "requirement" and (by_id.get(ref) or {}).get("type") != "external"]
+            by_id.get(ref) or {}).get("_entity") != "requirement" and (by_id.get(ref) or {}).get("type") != "reference"]
         bad += [entry["open"]] if entry.get("open") and ((by_id.get(entry["open"]) or {}).get("type") != "open" or
                                                         by_id[entry["open"]].get("withdrawn")) else []
+        keep = (named or ways or ["open"])[0]
         if check not in ids() and check not in WILDCARDS:
             why = "check {} is not in the omission list{}; the checks: {}, or {} (na only)".format(
                 check, " (did you mean {}?)".format(close[0]) if close else "", ", ".join(ids()), ", ".join(WILDCARDS))
-        elif len(ways) != 1:
-            why = "{} needs exactly one of covered_by, open, na (it has {}); clear the other with null, e.g. {}".format(
-                entry["id"], ", ".join(ways) or "none", json.dumps(dict({"id": entry["id"]}, **{f: None for f in
-                                                                                             ways[1:]}),
-                                                                   ensure_ascii=False) if ways else
-                '{"id":"%s","open":"Q-…"}' % entry["id"])
+        elif len(ways) != 1 and entry["id"] in new:  # P2a-2b: a new line keeps one way; null is for updates
+            why = "this line keeps exactly one way: covered_by, open or na (it has {}), e.g. {}".format(
+                ", ".join(ways) or "none", _line({"kind": "omission", "check": check, keep: row.get(
+                    keep) or "Q-…"}))
+        elif len(ways) != 1:  # an update: clear the old way this line does not name
+            why = "{} would have {}: keep exactly one, e.g. {}".format(
+                entry["id"], ", ".join(ways) or "no way", _line(dict({"id": entry["id"]}, **{
+                    f: None for f in ways if f != keep}, **{keep: entry.get(keep) or "Q-…"})))
         elif check in WILDCARDS and ways != ["na"]:
             why = "{} takes only na; name one question (e.g. {}) for covered_by or open".format(check, next(
                 i for i in ids() if i.startswith(check[:-1])))
+        elif twin and twin["id"] in new and entry["id"] in new:
+            why = "two lines of this batch write {} ({} and {}): keep one of them".format(
+                check, *sorted([location, twin["_loc"]], key=lambda x: int(x.rpartition(":")[2] or 0)))
         elif twin:
             why = "{} already has {}: remove this line and change {} instead, e.g. {}".format(
-                check, twin["id"], twin["id"], json.dumps(dict({"id": twin["id"]}, **{f: None for f in WAYS if twin.get(
-                    f) and f != ways[0]}, **{ways[0]: entry[ways[0]]}), ensure_ascii=False))
+                check, twin["id"], twin["id"], _line(dict({"id": twin["id"]}, **{f: None for f in WAYS if twin.get(
+                    f) and f != ways[0]}, **{ways[0]: entry[ways[0]]})))
         elif bad:
             why = "{} points to {}, which is missing, withdrawn or of the wrong kind (covered_by: requirements or " \
-                  "externals; open: an OPEN item)".format(entry["id"], ", ".join(bad))
+                  "references, RF-; open: an OPEN item)".format(entry["id"], ", ".join(bad))
         else:
             continue
         errors.append(Finding("I02", location, why))

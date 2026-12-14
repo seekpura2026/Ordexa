@@ -121,7 +121,7 @@ class MatchingTests(ProjectCase):
             self.assertIn(text, found)
         out = subprocess.run([sys.executable, "-I", str(REPO / "tools" / "check_budgets.py")], capture_output=True,
                              text=True).stdout
-        self.assertIn("omissions.json 1.0.0 (valid, current)", out)
+        self.assertIn("omissions.json {} (valid, current)".format(doc["version"]), out)
 
 
 class OmissionPathTests(ProjectCase):
@@ -188,7 +188,7 @@ class OmissionPathTests(ProjectCase):
         self.assertEqual(len(lapsed), 1, self.o10())
         self.assertIn("{} ".format(untreated[0]), lapsed[0])
         self.assertIn("disposition lapsed: R-0001 withdrawn; update it: {\"id\":\"M-0001\",\"covered_by\":null,"
-                      "\"open\":\"Q-…\"}", lapsed[0])
+                      "\"open\":\"Q-…\"} or {\"id\":\"M-0001\",\"covered_by\":[\"R-…\"]}", lapsed[0])
         self.assertIn("去向：已写在：R-0001（已撤回）", self.page())
         self.assertIn("去向失效：R-0001 withdrawn；未处理", self.page())
         self.add([{"id": "M-0001", "covered_by": None, "open": "Q-0001"}])
@@ -258,12 +258,13 @@ class OmissionPathTests(ProjectCase):
     def test_batch_refusals_name_a_line_that_works(self):
         self.covered()
         cases = [({"kind": "omission", "check": "OM-ACT-UNDO", "covered_by": ["R-0001"], "open": "Q-0001"},
-                  r'clear the other with null, e\.g\. (\{.*?\})'),
+                  r'this line keeps exactly one way: covered_by, open or na \(it has covered_by, open\), '
+                  r'e\.g\. (\{.*?\})\n'),
                  ({"kind": "omission", "check": "OM-ACT-*", "open": "Q-0001"}, None),
                  ({"kind": "omission", "check": "OM-ACT-UNDO", "covered_by": ["R-0099"]}, None)]
         out = self.add([cases[0][0]], expect=1)[1]
         fix = json.loads(re.search(cases[0][1], out).group(1))
-        self.assertEqual(fix, {"id": "M-0001", "open": None})
+        self.assertEqual(fix, {"kind": "omission", "check": "OM-ACT-UNDO", "covered_by": ["R-0001"]})  # P2a-2b
         self.assertIn(self.follow(out), ("ok", "wait"))
         self.assertIn("OM-ACT-* takes only na; name one question (e.g. OM-ACT-WHO)",
                       self.add([cases[1][0]], expect=1)[1])
@@ -324,7 +325,7 @@ class ListChangeTests(StateCase):
         self.assertEqual(self.run_with(launcher, "plan", "--scope")[0], 0)
         page = (self.root / "plan/SCOPE.md").read_text("utf-8")
         self.assertIn("遗漏清单 v1.0.1 ffffffff", page)
-        self.assertIn("- 遗漏清单从 v1.0.0 {} 变为 v1.0.1 ffffffff。".format(omissions.catalogue()["digest"][:8]), page)
+        self.assertIn("- 遗漏清单从 {} 变为 v1.0.1 ffffffff。".format(omissions.stamp()), page)
         self.commit({}, "page")
         self.assertEqual(self.run_with(launcher, "review", "scope", "--verdict", "confirmed", "--channel", "chat",
                                        "--quote", "确认")[0], 0)

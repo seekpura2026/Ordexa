@@ -62,7 +62,7 @@ WORDS = {
         "releases": "解除叫停", "r_wait": "依赖 {}（{}）",
         "om_lang": "zh", "om_head": "系统列出的常见遗漏",
         "om_intro": "遗漏清单 {}：工具自带的通用问题，逐项看源文件有没有提到（只看提到没有，不看对不对）。可能遗漏的每一项都要有去向："
-                    "已写在哪些需求或外部依赖里、提一个 OPEN 问负责人，或写明为什么不适用。",
+                    "已写在哪些需求或外部引用（RF-）里、提一个 OPEN 问负责人，或写明为什么不适用。",
         "om_no_pages": "源文件里没有页面词，页面类各项整类不适用。", "om_found": "已提到 ", "om_excluded": "（排除项里）",
         "om_more": " 等 {} 处", "om_missing": "可能遗漏", "om_covered_by": "去向：已写在", "om_open": "去向：提问",
         "om_na": "去向：不适用", "om_lapsed": "去向失效", "om_untreated": "未处理", "om_gone": "清单里已没有的项",
@@ -142,7 +142,7 @@ WORDS = {
         "om_lang": "en", "om_head": "Common omissions listed by the tool",
         "om_intro": "Omission list {}: general questions, each checked for a mention in the sources (a mention "
                     "only, not whether it is right). Each possibly missing one needs a disposition: the "
-                    "requirements or externals that cover it, an OPEN for the owner, or why it cannot apply.",
+                    "requirements or references (RF-) that cover it, an OPEN for the owner, or why it cannot apply.",
         "om_no_pages": "the sources name no page, so the page questions do not apply.", "om_found": "mentioned ",
         "om_excluded": " (in an exclusion)", "om_more": " and {} more", "om_missing": "possibly missing",
         "om_covered_by": "covered by", "om_open": "asked in", "om_na": "not applicable", "om_lapsed": "lapsed",
