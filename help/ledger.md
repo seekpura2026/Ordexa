@@ -6,10 +6,10 @@ Never edit `.ordexa/` (except a quote file in `.ordexa/local/`) or `plan/` by ha
 all-or-nothing; every error is listed with its batch line (up to 50): fix them all, run `add` again.
 
 - New entries need `"kind"`. The tool assigns IDs; do not invent them.
-- `"as": "name"` gives an entry an alias that any other line of **the same batch file** (before or
-  after it) uses as `"@name"`. Aliases do not survive the batch: later, use the IDs printed by `add` or
+- `"as": "name"` names an entry; any line of **the same batch file**, before or after it, refers
+  to it as `"@name"`. Aliases do not survive the batch: later, use the IDs printed by `add` or
   `ordexa add --list <kind>`.
-- `"id": "R-0003"` updates the listed fields; the kind follows from the ID. `null` clears an
+- `"id": "R-0003"` updates the listed fields (the kind follows from the ID); `null` clears an
   optional field (`{"id":"R-0003","deferred":null}`).
 - `{"id": "R-0003", "withdrawn": true}` withdraws an entry (never a decision).
 - `"module": "loans"` files the entry under `.ordexa/ledger/loans/` (default: first module).
@@ -28,24 +28,25 @@ all-or-nothing; every error is listed with its batch line (up to 50): fix them a
 | reference | RF- | text*, target*, on, blocks, blocking (default false), status (MISSING/PROVIDED) |
 | external | X- | text*, for, status (NOT_CONFIGURED/SANDBOX/LIVE_VERIFIED), deferred |
 | exclusion | EX- | reason*, and heading (ID from `intake blocks`) or block |
+| omission | M- | check*; one of covered_by, open, na (`ordexa help omissions`) |
 
-`on` takes requirement IDs, a module name, or `"*"` (the whole project). Defaults are shown on
-the task cards, marked （默认）.
+`on` takes requirement IDs, a module name, or `"*"` (the whole project). Task cards mark
+defaults （默认）.
 
 ## Writing requirements
 
 - `statement`: copy the source's words; never translate. It is compared with the cited
-  blocks, without labels such as "MUST R1：" or "OPEN Q1：". Units are sentences
+  blocks, minus labels such as "MUST R1：". Units are sentences
   (split at 。！？；!?;) of paragraphs and list items, and cells of table rows (number-only cells are
   optional). SCOPE.md marks a statement （节选） when it starts or ends inside a unit (the sentence is
   shown), （另引） when a cited block gives none of its units (the block is listed), and （改写） when it is
   not a substring at all (the original is shown). Marks never block.
-- `source_ids`: the labels the source gives its requirements (`R5`, `LIB-07`). If it gives none,
-  use the section number of the heading the text sits under (`3.2`). Never invent labels.
-- `priority_source`: `prd` when the source states the priority, `assumed` when you chose one,
-  `owner` when the owner set it in a review.
+- `source_ids`: the source's own labels (`R5`, `LIB-07`); if it gives none, the section number
+  of the heading above the text (`3.2`). Never invent labels.
+- `priority_source`: `prd` if the source states the priority, `assumed` if you chose it,
+  `owner` if the owner set it in a review.
 - Every requirement gets a scenario, unless it is a SHOULD/COULD the owner should defer: write
-  `deferred` with a reason. The owner decides on the scope page.
+  `deferred` with a reason; the owner decides on the scope page.
 
 ## Example (library book loans)
 

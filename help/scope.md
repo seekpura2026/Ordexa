@@ -6,7 +6,8 @@ by priority; every requirement with source IDs, priority (marked assumed or set 
 cited block lines, scenario count or 暂缓, and a mark when the statement is not whole source text
 (（节选）, （另引）, （改写）, see `ordexa help ledger`); the deferrals with reasons; exclusions; OPEN items and conflicts; the assumptions in
 effect; overturned assumptions; the owner's decisions with their quotes; references; external
-items; appendices with scenario titles and the marked statements beside the source text; and,
+items; the common omissions (`ordexa help omissions`) with each question's mention or 可能遗漏 and
+its disposition; appendices with scenario titles and the marked statements beside the source text; and,
 below the meta line, the changes since the last review: every page entry added, removed or
 changed, with old → new per field.
 
