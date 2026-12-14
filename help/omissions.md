@@ -16,8 +16,9 @@ one a disposition with an `omission` entry (ID `M-`), exactly one of three ways:
 {"kind":"omission","check":"OM-PAGE-*","na":"no user interface: a command-line batch job"}
 ```
 
-- `covered_by`: requirements or externals that already say it in other words. Point only at a
-  requirement that cites source blocks or has an owner decision `on` it, or at an external.
+- `covered_by`: requirements or references (`RF-`) that already say it in other words. Point only
+  at one that cites source blocks, or a requirement with an owner decision `on` it; never at an
+  external (`X-`).
 - `open`: an OPEN item for the owner. Several questions may share one collecting OPEN: list each
   concrete question in its text, write `on: "*"` and `"blocking": false`, and add no assumption.
   If one answer is needed before work can go on, give it its own OPEN with `on` naming the
