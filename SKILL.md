@@ -23,7 +23,7 @@ means that command.
    the owner's words verbatim; never write a confirmation or review they did not give.
 2. **Only the tool writes state.** Your only file in the tool's area is `ordexa.batch.jsonl` at the
    project root; load it with `ordexa add --from ordexa.batch.jsonl`. Never edit `.ordexa/` or `plan/`
-   by hand, never run pytest yourself to decide anything, never mark anything verified.
+   by hand (except a quote file in `.ordexa/local/` for `--quote-file`), never run pytest yourself to decide anything, never mark anything verified.
 3. **One rule, one fix.** When a command fails, read the code it prints and run `ordexa help <code>`.
    Fix that one thing. Do not read the tool's source code.
 
