@@ -8,7 +8,7 @@ since the last review and the stamp; they do not affect the confirmation.
 """
 from ordexa import coord, intake, verify
 from ordexa.errors import Finding, OrdexaError
-from ordexa.ledger import ALL, as_list, corrected
+from ordexa.ledger import ALL, as_list, corrected, effective_repeat
 from ordexa.project import canonical, sha
 from ordexa.util import paths
 from ordexa.words import words
@@ -224,8 +224,8 @@ def render_scope(ctx):
             item["id"], item["status"], kind, w["points_to"], _cell(item["target"]), w["on"],
             _targets(w, item.get("on")), _cell(item["text"]), cited))
     out += ["", "## " + w["externals"], ""] + ["- {} [{}] {} {}: {}".format(
-        item["id"], item["status"], w["for"], ", ".join(item.get("for", [])) or "-", _cell(item["text"]))
-        for item in ledger.of("external")]
+        item["id"], item["status"] + (", " + w["deferred_cell"] if item.get("deferred") else ""), w["for"], ", ".join(
+            item.get("for", [])) or "-", _cell(item["text"])) for item in ledger.of("external")]  # M5
     titles = {req["id"]: ["{} {}".format(sc["id"], _cell(sc["title"])) for sc in scenarios
                           if sc.get("requirement") == req["id"]] for req in requirements}
     out += ["", "## " + w["appendix"], ""] + ["- {}: {}".format(r, "; ".join(t)) for r, t in titles.items() if t]
@@ -276,7 +276,11 @@ def render_card(ctx, task, position, total, statuses):
     for sid in task.get("scenarios", []):
         sc = ledger.get("scenario", sid, withdrawn=True) or {}
         marked = {f: "{}{}".format(sc.get(f), w["default_mark"] if f in sc.get("defaulted", []) else "")
-                  for f in ("layer", "env", "repeat")}
+                  for f in ("layer", "env")}
+        req = ledger.get("requirement", sc.get("requirement"), withdrawn=True) or {}
+        marked["repeat"] = "{}{}".format(effective_repeat(sc, req), w["repeat_risk"] if req.get("risk") == "high" and (
+            effective_repeat(sc, req) > (sc.get("repeat") or 1) or "repeat" in sc.get("defaulted", [])) else w[
+                "default_mark"] if "repeat" in sc.get("defaulted", []) else w["repeat_set"])  # as runs use it (S1)
         out.append("| {} | {} | {} | {} | {} | {} | {} | {} |".format(
             sid, sc.get("token"), sc.get("requirement"), _cell(sc.get("title", "")) + (
                 w["retired"] if sc.get("withdrawn") else ""),

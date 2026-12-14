@@ -43,7 +43,7 @@ WORDS = {
         "card_note": "进度与状态见 `ordexa next`（卡片不显示进度）。",
         "card_BLOCKED": "阻塞（来自台账）", "card_WAITING": "等待（依赖被阻塞）", "default_mark": "（默认）",
         "order": "顺序", "depends": "依赖", "risk": "风险", "risk_from": "（来自 {}）",
-        "risk_begin": "（开工时）", "risk_begin_of": "（{} 开工时）",
+        "risk_begin": "（开工时）", "repeat_risk": "（来自风险）", "repeat_set": "（已设）", "risk_begin_of": "（{} 开工时）",
         "inherited": "接手 {}", "inherited_note": "它的非自评驳回和改测转到本任务，关闭前要评审（`ordexa next` 列出触发项）。",
         "answered": "（已由 {} 回答）", "confirmed_by": "（{} 已确认）", "if_open": "（未完成时）", "wait_done": "（依赖已 DONE 时不算等待）",
         "if_done": "；已 DONE 的任务：依据变了只是标记，行为要变就撤回旧场景、写新场景和新任务",
@@ -108,7 +108,8 @@ WORDS = {
         "answered": " (answered by {})", "confirmed_by": " (confirmed in {})", "if_open": "(while not DONE) ",
         "wait_done": " (a DONE dependency is no wait)", "if_done": "; a DONE task: a changed basis is only a mark; "
         "for new behaviour withdraw the old scenarios, then write new scenarios and a new task",
-        "risk_begin": " (at begin)", "risk_begin_of": " (at {}'s begin)", "inherited": "Taken over from {}",
+        "risk_begin": " (at begin)", "repeat_risk": " (from risk)", "repeat_set": " (set)",
+        "risk_begin_of": " (at {}'s begin)", "inherited": "Taken over from {}",
         "inherited_note": "Its non-self rejections and test changes come to this task; close needs a review "
                           "(`ordexa next` lists the triggers).",
         "write_scope": "Write scope", "test_support": "Test support", "constrained": "Constrained by", "none": "none",

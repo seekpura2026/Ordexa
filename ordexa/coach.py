@@ -9,7 +9,7 @@ import shlex
 from ordexa import coord, evidence, plan
 from ordexa.build import LEVEL, expected, looks_like_test, missing_details, restore, withdraw_line
 from ordexa.classes import TEST_SIDE, in_scope
-from ordexa.ledger import ALL, holds
+from ordexa.ledger import ALL, effective_repeat, holds
 from ordexa.history import IN_PROGRESS, all_histories, approval, begin_scenarios, flaky, last_close, \
     observations, open_rejection, triggers
 from ordexa.util import paths
@@ -352,7 +352,7 @@ def write_package(ctx, task, hist, found):
                     _diff(ctx, before["commit"], after["commit"], sides), "```"]
     unproven = sorted({t for r in reds for t in r.get("unproven") or []})
     out += ["", "## --unproven", ""] + (["- " + t for t in unproven] or ["- none"])
-    before = begin_scenarios(ctx, begin["commit"])
+    before, reqs = begin_scenarios(ctx, begin["commit"]), begin_scenarios(ctx, begin["commit"], "requirement")
     out += ["", "## Scenario details changed after begin", ""]
     for sid in task.get("scenarios", []):
         old, new = before.get(sid, {}), ctx.ledger.get("scenario", sid) or {}
@@ -360,6 +360,8 @@ def write_package(ctx, task, hist, found):
             out.append("- {}: added after begin ({}, {}, layer {}, env {})".format(sid, new.get("title"), new.get(
                 "then"), new.get("layer"), new.get("env")))
             continue
+        old, new = dict(old, repeat=effective_repeat(old, reqs.get(old.get("requirement")))), dict(
+            new, repeat=effective_repeat(new, ctx.ledger.get("requirement", new.get("requirement"))))  # S1
         for field in ("given", "when", "then", "layer", "env", "repeat"):
             if old.get(field) != new.get(field):
                 out.append("- {} {}: {} → {}".format(sid, field, old.get(field), new.get(field)))

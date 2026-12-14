@@ -16,7 +16,7 @@ import tempfile
 from ordexa import coord, evidence, history, plan, runner, statics, verify
 from ordexa.classes import DEFAULT_CLASSES, TEST_SIDE, in_scope
 from ordexa.errors import Finding, OrdexaError
-from ordexa.ledger import ALL, as_list, holds
+from ordexa.ledger import ALL, as_list, effective_repeat, holds
 from ordexa.history import IN_PROGRESS, all_histories, approval, last_close, lost, observations, triggers
 
 looks_like_test = runner.looks_like_test
@@ -45,7 +45,7 @@ def expected(ctx, task, hist=None):
         scenario = ctx.ledger.get("scenario", sid)
         if scenario:
             requirement = ctx.ledger.get("requirement", scenario.get("requirement")) or {}
-            repeat = max(scenario.get("repeat") or 1, 3 if requirement.get("risk") == "high" else 1)
+            repeat = effective_repeat(scenario, requirement)
             found[scenario["token"]] = max(3, 3 * repeat) if scenario["token"] in failed else repeat
     return found
 
@@ -431,6 +431,7 @@ def retired_tests(ctx, result):
 def _around_diff(before, now):
     """What now runs around a changed test, and what no longer does (D-05 v4.7, H4-02)."""
     was, new = set((before or {}).get("around") or []), set((now or {}).get("around") or [])
+    was, new = ({a for a in s if not a.startswith(("_xunit_", "_unittest_"))} or s for s in (was, new))  # N1
     parts = ["now runs " + ", ".join(sorted(new - was))] * bool(new - was) + [
         "no longer runs " + ", ".join(sorted(was - new))] * bool(was - new)
     return " ({})".format("; ".join(parts)) if parts else ""
