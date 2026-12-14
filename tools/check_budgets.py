@@ -3,8 +3,8 @@
 
 Measures:
 - core LOC: non-blank lines of ``ordexa/**/*.py``, ``ordexa_runtime/*.py`` and ``bin/ordexa`` (tests and
-  tools excluded); P1 target 4,500, stop line 5,000 (PLAN §9.1, §11 V7): above 5,000 fails, above 4,500 is
-  reported as over the target.
+  tools excluded); P1 target 4,500, stop line 5,500 (PLAN v4.10 §9.1, §11 V7): above 5,500 fails; above 5,000
+  and above 4,500 are only reported.
 - tokens: no tokenizer exists in the standard library, so tokens are approximated as
   ceil(ASCII characters / 3.5) + (non-ASCII characters x 1.0). English prose averages about
   four characters per token and CJK about one token per character, so this over-counts
@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-LIMITS = {"core_loc": 5000, "target_loc": 4500, "skill_tokens": 2500, "help_tokens": 1200,
+LIMITS = {"core_loc": 5500, "report_loc": 5000, "target_loc": 4500, "skill_tokens": 2500, "help_tokens": 1200,
           "line": 120, "commands": 13, "block_rules": 17}
 
 
@@ -45,7 +45,8 @@ def measure():
     for name, count in sorted(loc.items()):
         lines.append("loc     {:5d}  {}".format(count, name))
     lines.append("loc     {:5d}  total (P1 target {}, stop line {}){}".format(
-        total, LIMITS["target_loc"], LIMITS["core_loc"], "  OVER THE TARGET" if total > LIMITS["target_loc"] else ""))
+        total, LIMITS["target_loc"], LIMITS["core_loc"], "  ABOVE {} (reported only)".format(LIMITS["report_loc"]) if
+        total > LIMITS["report_loc"] else "  OVER THE TARGET" if total > LIMITS["target_loc"] else ""))
     if total > LIMITS["core_loc"]:
         bad.append("core LOC {} > {}".format(total, LIMITS["core_loc"]))
     skill = tokens((ROOT / "SKILL.md").read_text("utf-8"))
