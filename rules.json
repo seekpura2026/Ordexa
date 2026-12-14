@@ -101,9 +101,9 @@
    "phase": "P1",
    "status": "active",
    "title": "Source block neither cited nor excluded",
-   "check": "Every current source block is cited by the \"blocks\" of a requirement, a reference or an OPEN item, or lies in an exclusion.",
-   "fix": "Cite the block from the requirement, reference or OPEN it belongs to, or add an exclusion (heading range or block) with a reason; exclusions are listed on SCOPE.md.",
-   "help": "List uncovered blocks with `ordexa intake blocks --uncovered`. SCOPE.md splits the count: cited by requirements / references / OPEN items, excluded, uncovered. Under DELIVERY this blocks scope confirmation and planning.",
+   "check": "Every current source block is cited by the \"blocks\" of a requirement, a reference, an OPEN item or a conflict, or lies in an exclusion.",
+   "fix": "Cite the block from the requirement, reference, OPEN or conflict it belongs to, or add an exclusion (heading range or block) with a reason; exclusions are listed on SCOPE.md.",
+   "help": "List uncovered blocks with `ordexa intake blocks --uncovered`. SCOPE.md splits the count: cited by requirements / references / OPEN items and conflicts, excluded, uncovered. Under DELIVERY this blocks scope confirmation and planning.",
    "negative_example": "一个规范性段落没人引用",
    "positive_example": "全部段落被引用或按范围排除",
    "tests": [

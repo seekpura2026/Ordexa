@@ -182,7 +182,7 @@ class FixTests(ProjectCase):
 
     def test_F10_coverage_split_and_texts(self):
         self.start()
-        self.assertIn("not cited (requirement, reference, OPEN) or excluded", self.ordexa("verify")[1])
+        self.assertIn("not cited (requirement, reference, OPEN, conflict) or excluded", self.ordexa("verify")[1])
         self.add(self.fixture("meeting_scope.jsonl"))
         self.ordexa("plan", "--scope", expect=0)
         self.assertIn("覆盖：共 21 个块：需求引用 15，外部引用 0，待定问题引用 0，排除 6，未覆盖 0。", self.scope())

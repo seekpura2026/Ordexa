@@ -13,7 +13,7 @@ Exit code 1 means at least one blocking finding.
 | E02 | IDs and scenario tokens are unique |
 | E03 | task dependencies have no cycle |
 | E04 | once tasks exist, each scenario is in exactly one task |
-| E05 | each source block is cited by a requirement, a reference or an OPEN, or excluded |
+| E05 | each source block is cited by a requirement, a reference, an OPEN or a conflict, or excluded |
 | E06 | each requirement has a scenario, or is a deferred SHOULD/COULD without one |
 | E14 | plan views match their recomputation; sources match intake |
 | E15 | a closed OPEN or conflict has a closing decision |

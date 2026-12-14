@@ -135,9 +135,11 @@ def coverage(ledger, sources):
 
 
 def check_e05(ledger, sources):
-    """E05 (DELIVERY): every current block is cited by a requirement, a reference or an OPEN, or excluded."""
+    """E05 (DELIVERY): every current block is cited by a requirement, a reference, an OPEN or a conflict, or
+    excluded."""
     return [Finding("E05", "{}:{}".format(source["path"], block["line"]), "{} not cited (requirement, reference, "
-                    "OPEN) or excluded: \"{}\"".format(block["id"], intake.preview(block["text"])), entry=block["id"])
+                    "OPEN, conflict) or excluded: \"{}\"".format(block["id"], intake.preview(block["text"])),
+                    entry=block["id"])
             for block, source in coverage(ledger, sources)[2]]
 
 

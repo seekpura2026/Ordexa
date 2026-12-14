@@ -55,13 +55,13 @@ EN = {
     "E04": ("Scenario not in exactly one task", "Once tasks exist, every scenario belongs to exactly one task.",
             "Put the scenario into exactly one task's \"scenarios\" list (update the task by \"id\").", ""),
     "E05": ("Source block neither cited nor excluded",
-            "Every current source block is cited by the \"blocks\" of a requirement, a reference or an OPEN item, "
-            "or lies in an exclusion.",
-            "Cite the block from the requirement, reference or OPEN it belongs to, or add an exclusion (heading "
-            "range or block) with a reason; exclusions are listed on SCOPE.md.",
+            "Every current source block is cited by the \"blocks\" of a requirement, a reference, an OPEN item or a "
+            "conflict, or lies in an exclusion.",
+            "Cite the block from the requirement, reference, OPEN or conflict it belongs to, or add an exclusion "
+            "(heading range or block) with a reason; exclusions are listed on SCOPE.md.",
             "List uncovered blocks with `ordexa intake blocks --uncovered`. SCOPE.md splits the count: cited by "
-            "requirements / references / OPEN items, excluded, uncovered. Under DELIVERY this blocks scope "
-            "confirmation and planning."),
+            "requirements / references / OPEN items and conflicts, excluded, uncovered. Under DELIVERY this blocks "
+            "scope confirmation and planning."),
     "E06": ("Requirement scope not explicit",
             "Every active requirement has a scenario, unless it is SHOULD/COULD with \"deferred\" (a reason); a "
             "deferred requirement has no scenarios.",

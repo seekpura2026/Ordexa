@@ -33,7 +33,7 @@ If you edit a source without re-running intake, views are stale (E14).
 
 ## Coverage (E05)
 
-Every block must be cited by a requirement, a reference or an OPEN item (`"blocks": [...]`), or
+Every block must be cited by a requirement, a reference, an OPEN item or a conflict (`"blocks": [...]`), or
 excluded with a reason: `{"kind":"exclusion","heading":"prd#2d0e6b51","reason":"背景"}` covers a
 heading and everything under it; `{"kind":"exclusion","block":"prd#2d0e6b51@8c1f9a07","reason":"..."}`
 covers one block. All exclusions appear on SCOPE.md for the owner.
