@@ -1,0 +1,224 @@
+"""Coordination: the loaded project context, derived states, BLOCKED propagation and ``next``.
+
+Project state is derived, never stored:
+INTAKE -> (plan --scope) SCOPE_PENDING -> (review scope confirmed) SCOPED -> (plan) PLANNED.
+"""
+from ordexa import intake, plan, verify
+from ordexa.ledger import Ledger, as_list
+from ordexa.project import load_config
+from ordexa.util import paths
+from ordexa.words import WORDS
+
+BATCH = "ordexa.batch.jsonl"
+
+
+class Context:
+    """Everything a command reads: root, config, sources, ledger."""
+
+    def __init__(self, root):
+        self.root = root
+        self.config = load_config(root)
+        self.sources = intake.load_sources(root)
+        self.ledger = Ledger.load(root)
+
+
+def scope_reviews(ledger):
+    """Scope reviews in the order they were recorded."""
+    return [r for r in ledger.of("review") if r.get("scope") == "scope"]
+
+
+def confirmed_assumptions(ledger):
+    """Assumptions listed by any confirmed scope review (recorded, not verified)."""
+    return {a for r in scope_reviews(ledger) if r.get("verdict") == "confirmed" for a in r.get("covers", [])}
+
+
+def overturned(ledger):
+    """Map assumption ID -> the decision that overturned it. Overturning is one-way (D-07): correcting that decision
+    does not restore the assumption; a new assumption is written instead."""
+    return {a: d for d in ledger.of("decision") for a in d.get("overturns", [])}
+
+
+def answered(ledger):
+    """Assumption in effect -> the decision that closed an item it covers (S2-U2 v4.5, N07)."""
+    closers, flipped = verify.closing_decisions(ledger), overturned(ledger)
+    return {a["id"]: closers[i] for a in ledger.of("assumption") if a["id"] not in flipped
+            for i in as_list(a.get("covers")) if i in closers}
+
+
+def affecting(ledger, task):
+    """OPEN items, conflicts, references, assumptions and decisions that touch the task's requirements."""
+    reqs = ledger.requirements_of(task)
+    items = [i for kind in ("open", "conflict", "reference") for i in ledger.of(kind)
+             if ledger.targets(i.get("on")) & reqs]
+    asked = {item["id"] for item in items}
+    assumptions = [a for a in ledger.of("assumption") if asked & set(as_list(a.get("covers")))]
+    touched = asked | {a["id"] for a in assumptions}
+    decisions = [d for d in ledger.of("decision") if ledger.targets(d.get("on")) & reqs or d.get("task") == task["id"]
+                 or (d.get("class") == "process" and not d.get("task"))
+                 or touched & set(as_list(d.get("closes")) + d.get("overturns", []) + d.get("amends", []))]
+    return items + assumptions + decisions
+
+
+def covered(ledger, ident):
+    """True when a confirmed assumption that is in effect covers this OPEN, conflict or reference."""
+    confirmed, flipped = confirmed_assumptions(ledger), overturned(ledger)
+    return any(ident in as_list(a.get("covers")) and a["id"] in confirmed and a["id"] not in flipped
+               for a in ledger.of("assumption"))
+
+
+def blocking_items(ledger, task):
+    """Open blocking OPEN items and conflicts, and blocking MISSING references, on the task's requirements that no
+    confirmed assumption in effect covers."""
+    reqs, closers = ledger.requirements_of(task), verify.closing_decisions(ledger)
+    return [i for kind in ("open", "conflict", "reference") for i in ledger.of(kind)
+            if reqs & ledger.targets(i.get("on")) and not covered(ledger, i["id"]) and (
+                i.get("blocking") and i.get("status") == "MISSING" if kind == "reference"
+                else i.get("blocking", True) and i["id"] not in closers)]
+
+
+def blockers(ledger, task, w=None):
+    """Why a task is BLOCKED (D-07, PLAN 5.5), worded by ``w``; an empty list means it is not blocked.
+
+    Blocking: an open blocking OPEN or conflict, or a blocking MISSING reference, on the task's requirements,
+    unless a confirmed assumption in effect covers it; and a basis that changed since the task was planned (S2-U3).
+    """
+    w = w or WORDS["en"]
+    reasons = [w["r_ref"].format(i["id"], i["target"]) if i["type"] == "reference" else w["r_open"].format(i["id"])
+               for i in blocking_items(ledger, task)]
+    for gone in withdrawn_dependencies(ledger, task):
+        reasons.append(w["r_gone"].format(gone["id"], ", ".join(ledger.successors(gone)) or "-"))
+    if ledger.stale(task):
+        reasons.append(w["r_replan"].format(", ".join(ledger.stale(task)), task["id"]))
+    return reasons
+
+
+def withdrawn_dependencies(ledger, task):
+    return [t for t in (ledger.get("task", d, withdrawn=True) for d in task.get("depends_on", [])) if t and
+            t.get("withdrawn")]
+
+
+def task_statuses(ledger, w=None, done=()):
+    """Map task ID -> (TODO | BLOCKED | WAITING, reason). WAITING: a dependency that is not DONE is blocked, maybe
+    transitively; ``done`` (from the run records) are DONE tasks, which neither block nor wait (§5.5.2)."""
+    w = w or WORDS["en"]
+    tasks = {task["id"]: task for task in ledger.of("task")}
+    result = {}
+
+    def status(ident, trail):
+        if ident in result:
+            return result[ident]
+        reasons = blockers(ledger, tasks[ident], w) if ident not in done else []
+        result[ident] = ("BLOCKED", "; ".join(reasons)) if reasons else ("TODO", "")
+        deps = [d for d in tasks[ident].get("depends_on", []) if not reasons and d in tasks and d not in done
+                and d not in trail]
+        waits = [w["r_wait"].format(d, w["short"][result[d][0]]) for d in deps if status(d, trail | {d})[0] != "TODO"]
+        if waits:
+            result[ident] = ("WAITING", "; ".join(waits))
+        return result[ident]
+
+    for ident in sorted(tasks):
+        status(ident, {ident})
+    return result
+
+
+def summary(ledger, done=()):
+    """'N blocked, M waiting on blocked'; DONE tasks are neither."""
+    values = [state for t, (state, _reason) in task_statuses(ledger, done=done).items() if t not in done]
+    return "{} blocked, {} waiting on blocked".format(values.count("BLOCKED"), values.count("WAITING"))
+
+
+def latest_scope_review(ctx, body):
+    """The latest scope review, if it is bound to this SCOPE.md body hash; else None. Only the latest review counts:
+    going back to a page an earlier review confirmed needs a new confirmation (F03)."""
+    reviews = scope_reviews(ctx.ledger)
+    return reviews[-1] if reviews and reviews[-1].get("bound", {}).get("scope") == body else None
+
+
+def state(ctx):
+    """Derive the project state."""
+    if not ctx.sources:
+        return "INTAKE"
+    _text, body = plan.render_scope(ctx)
+    review = latest_scope_review(ctx, body)
+    if review and review.get("verdict") == "confirmed":
+        if ctx.ledger.of("task") and plan.has_cards(ctx) and not plan.check(ctx):
+            return "PLANNED"
+        return "SCOPED"
+    target = paths.contained(ctx.root, plan.SCOPE)
+    if target.is_file() and plan.body_hash(paths.read_text(ctx.root, plan.SCOPE)) == body:
+        return "SCOPE_PENDING"
+    return "INTAKE"
+
+
+def action(current, do, write, then, topic, details=()):
+    lines = ["State: {} (profile DELIVERY)".format(current), "Do:    " + do]
+    lines += ["       " + line for line in details]
+    lines += ["Write: " + write, "Then:  " + then, "Help:  ordexa help " + topic]
+    return lines
+
+
+def next_action(ctx):
+    """Exactly one next action as printable lines."""
+    current = state(ctx)
+    batch = "{} (one JSON object per line)".format(BATCH)
+    add = "ordexa add --from " + BATCH
+    drift = intake.source_drift(ctx.root, ctx.sources)
+    if drift:
+        source = next(s for s in ctx.sources if s["path"] == drift[0][0])
+        return action(current, "Source {} {}; register it again.".format(*drift[0]), "nothing",
+                       "ordexa intake add {} --kind {}".format(source["path"], source["kind"]), "intake")
+    broken = verify.run(ctx.ledger, ctx.sources, verify.INTEGRITY)
+    if broken:
+        first = broken[0]
+        detail = "{} {} {}".format(first.code, first.location, first.message)
+        return action(current, "Fix {} ledger error(s), starting with:".format(len(broken)),
+                       batch + " with \"id\" updates", add + ", then ordexa verify", first.code, [detail])
+    if current == "INTAKE" and not ctx.sources:
+        return action(current, "Register the requirements source (PRD).", "nothing",
+                       "ordexa intake add <path> --kind prd", "intake")
+    review = latest_scope_review(ctx, plan.render_scope(ctx)[1]) if current == "SCOPE_PENDING" else None
+    if review and review.get("verdict") == "rejected":
+        return action(current, "The owner rejected the scope. Revise the ledger to answer:", batch,
+                       add + ", then ordexa plan --scope", "scope", ["\"{}\"".format(review.get("quote", ""))])
+    if current in ("INTAKE", "SCOPE_PENDING"):
+        open_rules = verify.run(ctx.ledger, ctx.sources, ("E05", "E06"))
+        if open_rules:
+            blocks = sum(1 for f in open_rules if f.code == "E05")
+            musts = len(open_rules) - blocks
+            details = ["See the blocks: ordexa intake blocks --uncovered",
+                       "Write requirements (blocks, source_ids, priority), scenario placeholders, OPEN items, "
+                       "exclusions."]
+            if any(intake.POINTER.search(b["text"]) for s in ctx.sources for b in s["blocks"]):
+                details.append("Some blocks point outside the sources (见第…节, 详见…): see ordexa help references")
+            return action(current, "Cover the source: {} block(s) unreferenced, {} MUST without scenario.".format(
+                blocks, musts), batch, add, "ledger", details)
+    if current == "INTAKE":
+        return action(current, "Generate the scope page for the owner.", "nothing (the tool writes plan/SCOPE.md)",
+                       "ordexa plan --scope", "scope")
+    if current == "SCOPE_PENDING":
+        from ordexa import review as reviews
+
+        pending = reviews.uncommitted_sources(ctx)
+        if pending:
+            return action(current, "Commit the registered sources first (E12); then ask the owner.", "nothing",
+                          "git add {} .ordexa plan, git commit (git init first if needed)".format(" ".join(pending)),
+                          "intake", ["review scope refuses while a source is uncommitted."])
+        last = (scope_reviews(ctx.ledger) or [{}])[-1]
+        note = ["The owner's latest review {} rejected the scope (“{}”); a page confirmed earlier does not count: "
+                "this page needs a new confirmation.".format(last["id"], last.get("quote", ""))] \
+            if last.get("verdict") == "rejected" else []
+        return action(current, "Show plan/SCOPE.md to the owner; ask them to confirm or reject it.", "nothing",
+                       "ordexa review scope --verdict confirmed|rejected --channel chat --quote \"<their words>\"",
+                       "scope", ["Record their words verbatim; do not paraphrase."] + note)
+    if current == "SCOPED":
+        unassigned = verify.run(ctx.ledger, ctx.sources, ("E04",))
+        if not ctx.ledger.of("task") or unassigned:
+            count = len(unassigned) if ctx.ledger.of("task") else len(ctx.ledger.of("scenario"))
+            return action(current, "Group scenarios into tasks ({} not in exactly one task).".format(count), batch,
+                           add + ", then ordexa plan", "plan",
+                           ["Task fields: outcome, scenarios, write_scope, depends_on (see help)."])
+        return action(current, "Build the task plan and task cards.", "nothing (the tool writes plan/tasks/)",
+                       "ordexa plan", "plan")
+    from ordexa import coach
+
+    return coach.next_action(ctx)

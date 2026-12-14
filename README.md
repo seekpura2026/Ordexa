@@ -3,7 +3,60 @@
 Ordexa（原 engineering-delivery v7）：一个“需求 → 场景 → 任务 → 证据”的施工协调器 skill。
 agent 只写语义；工具决定下一步、亲自跑测试、记录证据，并如实标注可信等级与评审来源。
 
-- 状态：规划已批准（2026-12-12），P1 建设中。
+- 状态：规划第 4.3 版（2026-12-13）；P1 第二步（P1f，规划侧）完成，等待复核和阶段门。
 - 规划：`docs/PLAN.md`（唯一依据）。初版规则目录：`docs/rules.p1.json`。
-- 开发示例：`examples/meeting-room/PRD.md`。
+- 测试数据：`examples/` 下的示例 PRD（只用于测试，不是文档示例）。
 - 约束：Python 3.9+ 标准库，零依赖；不使用 POSIX 专用 API；单行 ≤ 120 字符。
+
+## P1 包含什么
+
+- 13 个命令：`init`、`intake add|blocks`、`add --from|--list`、`plan [--scope|--check]`、`review scope|task`、
+  `next`、`verify [--quick] [--all]`、`help`、`doctor`、`begin`、`run red|green|refactor`、`submit`、`close`。
+- 源文档切块（段落 / 列表项 / 表格行 / 代码块），块 ID 由标题文本路径 + 内容哈希组成；覆盖检查、排除、外部引用。
+- 台账（需求、场景、任务、OPEN / 假设 / 决定 / 冲突 / 外部依赖 / 外部引用、评审、排除），批量写入、别名、撤回。
+- 负责人语言（`lang`，默认 zh）的 SCOPE.md 与任务卡，范围确认绑定页面哈希，并显示自上次评审以来的变化。
+- 施工循环：RED / GREEN / REFACTOR 提交协议（区间按开工时记下的文件分类，不计入的文件：工具文件、源文件）、
+  pytest 插件（JSON 报告）、失败分类（ASSERTION 按最内层项目帧）、令牌清册、repeat、金丝雀（按环境指纹）、
+  证据存在 `refs/ordexa/runs/*`、进度只看 HEAD 历史上的运行、`submit` 在 HEAD 的干净检出里复跑得 L1（自验证）、
+  关闭时在干净检出里回归（E23）并记下测试身份基线。
+- 返工（第 4 版 S1 表）：GREEN 之后随时可以再跑 RED / GREEN；被拒的运行不写 Run，每个拒绝都给出现在走得通的命令；
+  反例（`run red --against`）、`--unproven`、改测、钩子检测、评审触发项、评审包（`.ordexa/local/review/`）和
+  算数的批准（`review task … --commit --answers --dispose`）。格子清单在 `docs/statemachine.p1.json`。
+- 规划侧（第 4 版 S0 / S2 表）：任务风险由需求推出、只能调高；工具在任务上写“依据”，依据变了任务转为需重新规划
+  （`add` 写 `replan`）；决定分范围类和过程类，只追加、用 `corrects` 更正，过程类决定可以 HOLD；任务撤下
+  （理由必填、不可撤销）和场景退役；WAITING 只看没 DONE 的依赖；陈述与原文的对照标记（节选 / 另引 / 改写）。
+- 运行时检测：钩子和 autouse fixture、被替换的写范围函数（导入后绑定快照）、测试身份（解包后的代码、闭包、
+  参数和标记）、文件摘要按 AST；所有运行都在提交的干净检出里做（直接写原始 blob）。
+- 17 条阻断规则（E01–E16、E23），观察项 O01–O09；每个代码都有 `ordexa help <code>`。
+- 只有 DELIVERY 一个 profile。L2、修订、交接、里程碑在 P2。
+
+## 运行
+
+- `python3 -I bin/ordexa <command>`（在项目目录里）。`-I` 会把当前目录移出 `sys.path`，
+  所以 `python3 -I -m ordexa` 只有在 ordexa 已安装到 `sys.path` 上时才可用；启动器 `bin/ordexa` 自己补路径。
+- 从 `ordexa next` 开始。项目的 Python（需带 pytest）由 config `python` 指定；`ordexa doctor` 检查并给出修法。
+- pytest 插件在 `ordexa_runtime/`，只加到子进程的 `PYTHONPATH` 上。
+
+## 测试
+
+```
+ORDEXA_TEST_PYTHON=<带 pytest 的 python> python3 -m unittest discover -s tests
+```
+
+- 临时项目建在 `TMPDIR` 下（本机用 `~/.local/.sys/.v2/ws/ordexa/.work/tmp`）。
+- 不设 `ORDEXA_TEST_PYTHON` 时，施工类测试（build、tamper、S1、路径、E09）带说明跳过。
+- 篡改语料的 P1 子集在 `tests/test_tamper.py` 和 `tests/test_tamper_v4.py`，按 `test_T04_…` 等命名；
+  S1 格子测试在 `tests/test_s1.py`（`test_S1_A1_…`），路径测试在 `tests/test_paths.py`（`test_S3_Q01_…`）。
+
+## 预算（`python3 tools/check_budgets.py`，测试里也会跑）
+
+| 项 | 上限 |
+|---|---|
+| 核心代码（`ordexa/`、`ordexa_runtime/`、`bin/ordexa`，非空行，不含测试和工具） | 目标 4,500，停止线 5,500（超过 5,500 失败；超过 5,000、超过 4,500 只报告） |
+| SKILL.md | 2,500 token（近似：ASCII 字符 / 3.5 + 每个非 ASCII 字符 1） |
+| 单个说明页 | 1,200 token |
+| 命令 | 13 |
+| 阻断规则 | 17 |
+| 单行长度 | 120 字符 |
+
+规则目录：`python3 tools/build_rules.py [--check]`，由 `docs/rules.p1.json` 生成 `rules.json`。

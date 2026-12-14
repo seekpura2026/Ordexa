@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+"""Thin launcher: ``python3 -I bin/ordexa <command>``.
+
+Isolated mode (-I) drops the current directory and PYTHONPATH from sys.path,
+so the launcher adds the directory that contains the ``ordexa`` package.
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from ordexa.cli import main  # noqa: E402
+
+sys.exit(main(sys.argv[1:]))

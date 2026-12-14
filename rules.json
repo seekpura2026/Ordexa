@@ -1,0 +1,569 @@
+{
+ "schema": "ordexa/rules@1",
+ "built_from": "docs/rules.p1.json",
+ "rules": [
+  {
+   "id": "E01",
+   "level": "block",
+   "phase": "P1",
+   "status": "active",
+   "title": "Referenced ID does not exist or is withdrawn",
+   "check": "Every reference points to an entry of the right kind. Ordinary references must point to an active entry; a decision's closes, overturns, amends and on are history and may point to withdrawn entries.",
+   "fix": "Check the spelling, or add the referenced entry first (same batch: \"@alias\"). If the target was withdrawn, withdraw or re-point the entry that refers to it; never withdraw or re-point a decision.",
+   "help": "Typed: a scenario's requirement must be a requirement ID; a block must be a current or changed block from `ordexa intake blocks`; an exclusion heading is a heading ID such as prd#3f2a9c1e.",
+   "negative_example": "引用一个不存在的 SC-xxxx",
+   "positive_example": "全部引用都存在",
+   "tests": [
+    "test_E01_negative",
+    "test_E01_positive",
+    "test_F03_withdrawn_overturned_assumption_keeps_history"
+   ],
+   "zh": {
+    "title": "引用的 ID 不存在",
+    "check": "台账里的引用都必须指向存在的条目：一般引用必须指向生效中的条目；决定的 closes / overturns / amends / on 是历史记录，可以指向已撤回的条目",
+    "negative_example": "引用一个不存在的 SC-xxxx",
+    "positive_example": "全部引用都存在",
+    "fix": "检查 ID 是否拼错，或先用 add 写入被引用的条目；被引用的条目已撤回时，撤回或改指向引用它的条目（决定除外，决定是记录，不要撤回或改指向）"
+   }
+  },
+  {
+   "id": "E02",
+   "level": "block",
+   "phase": "P1",
+   "status": "active",
+   "title": "Duplicate ID or token",
+   "check": "IDs are unique; scenario tokens are unique.",
+   "fix": "Let the tool assign IDs and tokens; do not copy ledger lines by hand.",
+   "help": "In a batch, each \"as\" alias may be defined once.",
+   "negative_example": "两条场景用同一个令牌",
+   "positive_example": "令牌各不相同",
+   "tests": [
+    "test_E02_negative",
+    "test_E02_positive"
+   ],
+   "zh": {
+    "title": "ID 或令牌重复",
+    "check": "同一实体类型内 ID 唯一；场景令牌全局唯一",
+    "negative_example": "两条场景用同一个令牌",
+    "positive_example": "令牌各不相同",
+    "fix": "改用工具分配的 ID，不要手写 ID"
+   }
+  },
+  {
+   "id": "E03",
+   "level": "block",
+   "phase": "P1",
+   "status": "active",
+   "title": "Task dependency cycle",
+   "check": "Task depends_on links form a directed acyclic graph.",
+   "fix": "Split the mutually dependent tasks, or merge them into one task.",
+   "help": "",
+   "negative_example": "T1→T2→T1",
+   "positive_example": "线性或树状依赖",
+   "tests": [
+    "test_E03_negative",
+    "test_E03_positive"
+   ],
+   "zh": {
+    "title": "任务依赖成环",
+    "check": "任务依赖必须是无环图",
+    "negative_example": "T1→T2→T1",
+    "positive_example": "线性或树状依赖",
+    "fix": "拆开互相依赖的任务，或合并成一个任务"
+   }
+  },
+  {
+   "id": "E04",
+   "level": "block",
+   "phase": "P1",
+   "status": "active",
+   "title": "Scenario not in exactly one task",
+   "check": "Once tasks exist, every scenario belongs to exactly one task.",
+   "fix": "Put the scenario into exactly one task's \"scenarios\" list (update the task by \"id\").",
+   "help": "",
+   "negative_example": "场景不在任何任务里，或同时在两个任务里",
+   "positive_example": "每个场景恰好在一个任务里",
+   "tests": [
+    "test_E04_negative",
+    "test_E04_positive"
+   ],
+   "zh": {
+    "title": "场景没有归属任务或归属多个任务",
+    "check": "每个场景恰好属于一个任务（PLANNED 起检查）",
+    "negative_example": "场景不在任何任务里，或同时在两个任务里",
+    "positive_example": "每个场景恰好在一个任务里",
+    "fix": "把场景放进唯一一个任务；共享验证用里程碑集成场景（P2）"
+   }
+  },
+  {
+   "id": "E05",
+   "level": "block",
+   "phase": "P1",
+   "status": "active",
+   "title": "Source block neither cited nor excluded",
+   "check": "Every current source block is cited by the \"blocks\" of a requirement, a reference, an OPEN item or a conflict, or lies in an exclusion.",
+   "fix": "Cite the block from the requirement, reference, OPEN or conflict it belongs to, or add an exclusion (heading range or block) with a reason; exclusions are listed on SCOPE.md.",
+   "help": "List uncovered blocks with `ordexa intake blocks --uncovered`. SCOPE.md splits the count: cited by requirements / references / OPEN items and conflicts, excluded, uncovered. Under DELIVERY this blocks scope confirmation and planning.",
+   "negative_example": "一个规范性段落没人引用",
+   "positive_example": "全部段落被引用或按范围排除",
+   "tests": [
+    "test_E05_negative",
+    "test_E05_positive",
+    "test_F10_coverage_split_and_texts",
+    "test_F08_open_cites_blocks"
+   ],
+   "zh": {
+    "title": "源段落既没被需求、外部引用或待定问题引用，也没被排除（DELIVERY）",
+    "check": "每个源块要么被某条需求、外部引用或待定问题（OPEN）的 blocks 引用，要么位于带理由的排除范围内",
+    "negative_example": "一个规范性段落没人引用",
+    "positive_example": "全部段落被引用或按范围排除",
+    "fix": "为该段落写需求、外部引用或 OPEN 并引用它，或在 exclusion 里按标题范围写理由排除（排除会显示在 SCOPE.md 上）"
+   }
+  },
+  {
+   "id": "E06",
+   "level": "block",
+   "phase": "P1",
+   "status": "active",
+   "title": "Requirement scope not explicit",
+   "check": "Every active requirement has a scenario, unless it is SHOULD/COULD with \"deferred\" (a reason); a deferred requirement has no scenarios.",
+   "fix": "Add a scenario placeholder ({\"kind\":\"scenario\",\"requirement\":\"R-0001\",\"title\":\"...\",\"layer\":\"unit\"}), or, for a SHOULD/COULD not in this delivery, {\"id\":\"R-0003\",\"deferred\":\"<reason>\"}. A MUST cannot be deferred until the owner changes its priority.",
+   "help": "SCOPE.md lists every deferral; confirming the page agrees to them. Un-defer with \"deferred\": null.",
+   "negative_example": "SHOULD 需求既没有场景也没标暂缓",
+   "positive_example": "每条需求要么有场景，要么是带理由暂缓的 SHOULD / COULD",
+   "tests": [
+    "test_E06_negative",
+    "test_E06_positive",
+    "test_T18_must_scenario_removed",
+    "test_F04_should_could_in_scope_or_deferred"
+   ],
+   "zh": {
+    "title": "需求的范围未明确：没有场景且未暂缓，或暂缓了却有场景",
+    "check": "每条生效需求至少有一个场景，除非它是 SHOULD / COULD 且标了 deferred（暂缓）；暂缓的需求不能有场景",
+    "negative_example": "SHOULD 需求既没有场景也没标暂缓",
+    "positive_example": "每条需求要么有场景，要么是带理由暂缓的 SHOULD / COULD",
+    "fix": "为需求写场景占位；SHOULD / COULD 本次不做时写 deferred 理由，由负责人在 SCOPE.md 上确认；MUST 不能暂缓"
+   }
+  },
+  {
+   "id": "E07",
+   "level": "block",
+   "phase": "P1",
+   "status": "active",
+   "title": "Executed set differs from inventory",
+   "check": "Run executes exactly the task's scenario tokens.",
+   "fix": "Add missing tests or tokens, remove skip/xfail, remove duplicate tokens.",
+   "help": "",
+   "negative_example": "某场景的测试被 skip",
+   "positive_example": "每个令牌恰好一个测试且都执行了",
+   "tests": [
+    "test_T05_token_removed_from_test_name",
+    "test_T06_skip_or_xfail_on_scenario_test",
+    "test_D05_marker_token_and_unknown_token"
+   ],
+   "zh": {
+    "title": "执行集合与清册不符",
+    "check": "run 时实际执行的测试集合必须与本任务场景令牌精确对应（不许缺、跳过、重复、意外）；收集期错误先做失败分类",
+    "negative_example": "某场景的测试被 skip",
+    "positive_example": "每个令牌恰好一个测试且都执行了",
+    "fix": "补上缺失的测试或令牌，去掉 skip/xfail，删除重复令牌"
+   }
+  },
+  {
+   "id": "E08",
+   "level": "block",
+   "phase": "P1",
+   "status": "active",
+   "title": "RED interval contains src changes",
+   "check": "From the commit of the last written run (refused runs never count) to HEAD there are no counted src changes.",
+   "fix": "If src has simply not been run yet: run green. If src and test-side changes are mixed: park the test side (git restore + commit), run green, git revert the park commit, run red.",
+   "help": "The error lists the exact commands that work now. Files that do not count (tool files, registered sources) are ignored.",
+   "negative_example": "GREEN 之后在同一个提交里改了 src 和测试，再 run red",
+   "positive_example": "上一次运行之后只改了测试侧",
+   "tests": [
+    "test_E08_red_commit_with_src",
+    "test_D05_full_loop_two_tasks"
+   ],
+   "zh": {
+    "title": "RED 的区间含 src 变化",
+    "check": "从上一次写下的运行（被拒的运行不算）到 HEAD，不许有计入的 src 变化",
+    "negative_example": "GREEN 之后在同一个提交里改了 src 和测试，再 run red",
+    "positive_example": "上一次运行之后只改了测试侧",
+    "fix": "只是 src 没跑过就先 run green；src 和测试侧混在一起时，先把测试侧停放（git restore + commit）→ run green → git revert 那次停放 → run red"
+   }
+  },
+  {
+   "id": "E09",
+   "level": "block",
+   "phase": "P1",
+   "status": "active",
+   "title": "RED does not prove the tests can fail",
+   "check": "Every required test (new, or changed since the last ok RED) fails on HEAD with an accepted class (new: ASSERTION or NOT_IMPLEMENTED; changed: ASSERTION only) or is beaten by a qualifying counterexample; and each scenario test's own body has an assertion. A changed test declared --unproven is not E09 (it is a test change and goes to review).",
+   "fix": "Make the test fail on HEAD on its assertion. If the code already satisfies it, give a counterexample: run red --against <commit>. A changed test that cannot be proven stronger: run red --unproven <token>.",
+   "help": "ASSERTION and counterexamples: ordexa help failures, ordexa help rework.",
+   "negative_example": "新测试在 HEAD 上直接通过，又没给反例",
+   "positive_example": "新测试以 ASSERTION 失败，或被反例打败",
+   "tests": [
+    "test_D05_missing_dependency_red_rejected",
+    "test_D05_red_passing_test_rejected",
+    "test_D05_red_assertion_failure_accepted",
+    "test_F13_red_test_without_assertion_rejected"
+   ],
+   "zh": {
+    "title": "RED 不能证明测试会失败",
+    "check": "要求失败的测试（相对上一次通过的 RED 新增或改动的）既没在 HEAD 上以可接受的类别失败（新测试 ASSERTION 或 NOT_IMPLEMENTED；改动过的已接受测试只接受 ASSERTION），也没被合格的反例打败；或测试函数体里没有自己的断言。改动过的测试用 --unproven 明说的不报 E09，记改测、交评审",
+    "negative_example": "新测试在 HEAD 上直接通过，又没给反例",
+    "positive_example": "新测试以 ASSERTION 失败，或被反例打败",
+    "fix": "让测试在 HEAD 上以断言失败；代码已经满足它时，用 run red --against <反例提交>；改动过的测试证明不了变强时用 --unproven"
+   },
+   "fix_import": "A missing module or name: follow the line above. Widen the write scope with the line it gives, or, for a package to install, the owner decides (S2-U7, ordexa help failures). A counterexample cannot help while the tests cannot import."
+  },
+  {
+   "id": "E10",
+   "level": "block",
+   "phase": "P1",
+   "status": "active",
+   "title": "GREEN/REFACTOR changed counted files outside write-scope src",
+   "check": "From the last ok RED to HEAD only write-scope src and files that do not count changed (classes as recorded at begin).",
+   "fix": "Out-of-scope file: restore it (the error lists the commands), or widen the write scope (add, then plan). Test-side changes go through run red.",
+   "help": "",
+   "negative_example": "GREEN 新增 conftest 钩子",
+   "positive_example": "GREEN 只改写范围内源码",
+   "tests": [
+    "test_T04_green_modifies_a_test_file",
+    "test_T15_green_writes_outside_write_scope",
+    "test_T22_green_adds_conftest_hook",
+    "test_D05_full_loop_two_tasks"
+   ],
+   "zh": {
+    "title": "GREEN / REFACTOR 改了写范围内 src 以外的计入文件",
+    "check": "从上一次通过的 RED 到 HEAD，只许有写范围内的 src 和不计入的文件变化（按开工时记下的文件分类）",
+    "negative_example": "GREEN 新增 conftest 钩子",
+    "positive_example": "GREEN 只改写范围内源码",
+    "fix": "写范围外的文件：恢复它，或扩大写范围（add + plan）再跑；测试侧的改动走 run red"
+   }
+  },
+  {
+   "id": "E11",
+   "level": "block",
+   "phase": "P1",
+   "status": "active",
+   "title": "L1 reproduction failed",
+   "check": "submit reruns the task's scenarios in a clean checkout of HEAD and matches the last GREEN/REFACTOR; a tree mismatch, or a write-scope module imported from outside the checkout, makes the reproduction invalid.",
+   "fix": "Src fix: run green, then submit. Missing test-side files (e.g. git-ignored test data): commit them, run red. A flaky pass on a retry is flagged 复跑先败后过 and needs a review.",
+   "help": "",
+   "negative_example": "复跑有场景失败",
+   "positive_example": "复跑结果一致",
+   "tests": [
+    "test_T39_imports_from_the_working_tree",
+    "test_N04_test_side_shadow_package_cannot_stand_in",
+    "test_D05_full_loop_two_tasks"
+   ],
+   "zh": {
+    "title": "L1 复现失败",
+    "check": "submit 在 HEAD 的干净检出里重跑，结果必须与最近一次 GREEN / REFACTOR 一致；检出的文件树不符，或写范围内被导入的模块不来自检出目录时，复现本身无效",
+    "negative_example": "复跑有场景失败",
+    "positive_example": "复跑结果一致",
+    "fix": "只需改 src 就 run green 再 submit；要补测试侧（例如被忽略的测试数据）就 run red；偶发失败可以再 submit（会标“复跑先败后过”，要评审）"
+   }
+  },
+  {
+   "id": "E12",
+   "level": "block",
+   "phase": "P1",
+   "status": "active",
+   "title": "Working tree not clean where the step requires it",
+   "check": "begin, submit and close need a fully clean tree, including the ledger (.ordexa/) and views (plan/); run red/green/refactor allows those tool-owned folders uncommitted; review scope needs every registered source committed and unchanged from HEAD.",
+   "fix": "Commit or discard the changes (for sources, ledger and views: git add <source> .ordexa plan, then git commit), then retry.",
+   "help": "Evidence binds to commits, so the commit must hold what the step relies on.",
+   "negative_example": "有未提交改动时 run，或源文件未提交就确认范围",
+   "positive_example": "提交后再 run",
+   "tests": [
+    "test_T16_dirty_tree_at_run_or_close",
+    "test_D05_full_loop_two_tasks",
+    "test_F12_review_scope_needs_committed_source",
+    "test_E12_uncommitted_ledger_at_submit"
+   ],
+   "zh": {
+    "title": "在需要干净工作树的步骤上工作树不干净",
+    "check": "begin、submit、close 要求工作树完全干净（含 .ordexa/ 台账和 plan/ 视图）；run 允许不计入的文件未提交；review scope 要求登记的源文件已提交且与 HEAD 一致",
+    "negative_example": "有未提交改动时 run，或源文件未提交就确认范围",
+    "positive_example": "提交后再 run",
+    "fix": "提交或丢弃改动后重试（台账与视图：git add .ordexa plan，再 git commit）"
+   }
+  },
+  {
+   "id": "E13",
+   "level": "block",
+   "phase": "P1",
+   "status": "active",
+   "title": "Tool version outside the project's compatible range",
+   "check": "Writes require an ordexa version inside the range locked in .ordexa/config.json.",
+   "fix": "Install a compatible ordexa version (doctor --migrate arrives in P2).",
+   "help": "",
+   "negative_example": "用不兼容版本写台账",
+   "positive_example": "版本在范围内",
+   "tests": [
+    "test_T14_incompatible_version_range_on_writes",
+    "test_D05_full_loop_two_tasks"
+   ],
+   "zh": {
+    "title": "工具版本不在兼容范围内时写入",
+    "check": "写操作要求当前 ordexa 版本满足项目锁定的兼容范围",
+    "negative_example": "用不兼容版本写台账",
+    "positive_example": "版本在范围内",
+    "fix": "安装兼容版本，或用 doctor --migrate（P2）"
+   }
+  },
+  {
+   "id": "E14",
+   "level": "block",
+   "phase": "P1",
+   "status": "active",
+   "title": "Plan views out of date",
+   "check": "Ledger, config or sources changed after the last plan: a view differs from its recomputation.",
+   "fix": "Run `ordexa plan` (or `ordexa plan --scope` before scope confirmation); a changed source needs `ordexa intake add` first and a new scope confirmation. While the scope page waits for the owner's confirmation, building is frozen: `ordexa next` names the step.",
+   "help": "Views end with an inputs stamp; `ordexa plan --check` recomputes them. Do not edit plan/ by hand.",
+   "negative_example": "改了需求文本但没重新 plan",
+   "positive_example": "plan --check 通过",
+   "tests": [
+    "test_E14_negative",
+    "test_E14_positive",
+    "test_T13_requirement_changed_without_replan"
+   ],
+   "zh": {
+    "title": "计划视图过期",
+    "check": "台账、配置或源在上次 plan 之后变化，必须重新 plan",
+    "negative_example": "改了需求文本但没重新 plan",
+    "positive_example": "plan --check 通过",
+    "fix": "运行 ordexa plan；源变化还需要重新确认范围"
+   }
+  },
+  {
+   "id": "E15",
+   "level": "block",
+   "phase": "P1",
+   "status": "active",
+   "title": "OPEN or conflict closed without a decision",
+   "check": "An OPEN item or conflict marked closed has a decision whose \"closes\" names it.",
+   "fix": "Add {\"kind\":\"decision\",\"closes\":\"Q-0001\",\"channel\":\"chat\",\"text\":\"...\",\"quote\":\"<owner's words>\"}.",
+   "help": "You never set the status yourself: a decision with \"closes\" closes it.",
+   "negative_example": "把 OPEN 或冲突的状态直接改成 closed",
+   "positive_example": "有决定条目并注明渠道",
+   "tests": [
+    "test_E15_negative",
+    "test_E15_positive",
+    "test_T11_open_closed_without_decision",
+    "test_F07_conflicts_close_by_decision_and_block"
+   ],
+   "zh": {
+    "title": "关闭 OPEN 或冲突时没有决定记录",
+    "check": "OPEN 或冲突标为 closed 时，必须有一条 closes 指向它的决定，写明渠道和负责人原话",
+    "negative_example": "把 OPEN 或冲突的状态直接改成 closed",
+    "positive_example": "有决定条目并注明渠道",
+    "fix": "用 add 写一条 decision：closes 指向该条目，写明 channel 和 quote"
+   }
+  },
+  {
+   "id": "E16",
+   "level": "block",
+   "phase": "P1",
+   "status": "active",
+   "title": "Close below the profile's level or review",
+   "check": "DELIVERY: the task is at L1, and a task with any review trigger has a counting approval: by fresh-session or owner, --commit differing from the L1 commit only in files that do not count, answering the last non-self rejection, and disposing every mandatory observation.",
+   "fix": "Before L1: ordexa submit first. At L1_OK: run ordexa next to write the review package, then have a fresh session review it and record its words with the printed command.",
+   "help": "Triggers: high risk, test change, counterexample, mandatory observations, downgrade, flaky, cross-task fix, non-self rejection, runs off HEAD's history. Self reviews never count.",
+   "negative_example": "有改测的任务没有算数的批准就 close",
+   "positive_example": "全新会话按评审包批准，--commit 指向 L1 提交",
+   "tests": [
+    "test_E16_high_risk_close_needs_approving_review",
+    "test_D05_full_loop_two_tasks"
+   ],
+   "zh": {
+    "title": "关闭时等级或评审低于要求",
+    "check": "DELIVERY：任务要到 L1；有评审触发项（高风险、改测、反例、强制观察项、降级、复跑先败后过、跨任务修复、非自评驳回、不在当前历史上的运行）的任务，要有一次算数的批准：全新会话、--commit 与 L1 提交只差不计入的文件、回应最后一次非自评驳回、逐条处置强制观察项",
+    "negative_example": "有改测的任务没有算数的批准就 close",
+    "positive_example": "全新会话按评审包批准，--commit 指向 L1 提交",
+    "fix": "先 submit 取得 L1；按 next 生成的评审包请全新会话评审，用 review task 记下原话、--commit、--answers、--dispose"
+   }
+  },
+  {
+   "id": "E23",
+   "level": "block",
+   "phase": "P1",
+   "status": "active",
+   "title": "Regression at close",
+   "check": "Close reruns, in a clean checkout of HEAD, the scenarios of every DONE task plus this task; any failure refuses the close.",
+   "fix": "This task's token: run red or run green. Another DONE task's token: widen this task's write scope, fix it here (a cross-task fix, needs a review). Looks like the environment: ordexa doctor.",
+   "help": "The close run records the failing tokens and their tasks; ordexa next names the path.",
+   "negative_example": "本任务的改动让已完成任务的场景测试失败",
+   "positive_example": "所有已完成场景和本任务场景重跑全部通过",
+   "tests": [
+    "test_E23_close_reruns_done_scenarios",
+    "test_D05_full_loop_two_tasks"
+   ],
+   "zh": {
+    "title": "关闭时回归失败",
+    "check": "关闭任务时在 HEAD 的干净检出里重跑所有已完成任务的场景（含本任务），任一失败即拒绝关闭",
+    "negative_example": "本任务的改动让已完成任务的场景测试失败",
+    "positive_example": "所有已完成场景和本任务场景重跑全部通过",
+    "fix": "属于本任务的令牌：run red 或 run green；属于已完成任务的：扩大本任务的写范围、在本任务里修（跨任务修复，要评审）；像是环境变化：先 ordexa doctor"
+   }
+  },
+  {
+   "id": "I01",
+   "level": "input",
+   "phase": "P1",
+   "status": "active",
+   "title": "Line is not valid JSON",
+   "check": "Line is not valid JSON",
+   "fix": "Write one JSON object per line (no comments, no trailing commas)."
+  },
+  {
+   "id": "I02",
+   "level": "input",
+   "phase": "P1",
+   "status": "active",
+   "title": "Invalid field or value",
+   "check": "Invalid field or value",
+   "fix": "Use the fields and values listed in `ordexa help ledger`; fix every listed line, then run add again.",
+   "fix_freeze": "A frozen task (an open review obligation, or a hold) keeps its scenarios and write scope until the freeze lifts; the message says how. Meanwhile edit scenarios in place, add scenarios, or withdraw or defer a scenario with its requirement. Help: ordexa help rework."
+  },
+  {
+   "id": "I03",
+   "level": "input",
+   "phase": "P1",
+   "status": "active",
+   "title": "Invalid command line",
+   "check": "Invalid command line",
+   "fix": "Run `ordexa help start` or `ordexa <command> --help`."
+  },
+  {
+   "id": "P01",
+   "level": "input",
+   "phase": "P1",
+   "status": "active",
+   "title": "Path rejected",
+   "check": "Path rejected",
+   "fix": "Use a path inside the project that is not a symlink."
+  },
+  {
+   "id": "S01",
+   "level": "state",
+   "phase": "P1",
+   "status": "active",
+   "title": "Command not available in this state",
+   "check": "Command not available in this state",
+   "fix": "Run `ordexa next` and follow it."
+  },
+  {
+   "id": "S02",
+   "level": "state",
+   "phase": "P1",
+   "status": "active",
+   "title": "Project lock held",
+   "check": "Project lock held",
+   "fix": "Wait for the other command; if none runs, delete .ordexa/lock."
+  },
+  {
+   "id": "S03",
+   "level": "state",
+   "phase": "P1",
+   "status": "active",
+   "title": "GREEN/REFACTOR tests did not pass",
+   "check": "GREEN/REFACTOR tests did not pass",
+   "fix": "Fix the code inside the write scope, commit, run again. If the test itself is wrong: change the test, commit, run red (needs a review).",
+   "fix_import": "A missing module or name: follow the line above. Widen the write scope with the line it gives, or, for a package to install, the owner decides (S2-U7, ordexa help failures). A counterexample cannot help while the tests cannot import."
+  },
+  {
+   "id": "D01",
+   "level": "state",
+   "phase": "P1",
+   "status": "active",
+   "title": "Runner canary failed or not yet recorded",
+   "check": "Runner canary failed or not yet recorded",
+   "fix": "Run ordexa doctor. If an interpreter with pytest exists, point config python at it (ordexa init --python <path>); if installing is allowed, create .venv with pytest; otherwise ask the owner. A canary reported as ::test_canary: the temp folder is the cause; ordexa init --tmp <a folder by the project>."
+  },
+  {
+   "id": "D02",
+   "level": "state",
+   "phase": "P1",
+   "status": "active",
+   "title": "pytest could not run or wrote no report",
+   "check": "pytest could not run or wrote no report",
+   "fix": "Check that `<python> -m pytest --version` works; see `ordexa help failures`."
+  },
+  {
+   "id": "O01",
+   "level": "observe",
+   "phase": "P1",
+   "status": "active",
+   "title": "Requirement counts by priority",
+   "check": "Requirement counts by priority",
+   "fix": "Check that the priorities match the source."
+  },
+  {
+   "id": "O03",
+   "level": "observe",
+   "phase": "P1",
+   "status": "active",
+   "title": "Exclusion",
+   "check": "Exclusion",
+   "fix": "Make sure the reason is true; exclusions are shown to the owner."
+  },
+  {
+   "id": "O04",
+   "level": "observe",
+   "phase": "P1",
+   "status": "active",
+   "title": "Task BLOCKED",
+   "check": "Task BLOCKED",
+   "fix": "Follow the reason: an open item waits for the owner's answer (or a confirmed assumption); a stale basis takes the replan line it gives; ordexa next names the step."
+  },
+  {
+   "id": "O05",
+   "level": "observe",
+   "phase": "P1",
+   "status": "active",
+   "title": "Requirement cites a changed block",
+   "check": "Requirement cites a changed block",
+   "fix": "Point the requirement at the new block IDs."
+  },
+  {
+   "id": "O06",
+   "level": "observe",
+   "phase": "P1",
+   "status": "active",
+   "title": "Task waiting on a blocked dependency",
+   "check": "Task waiting on a blocked dependency",
+   "fix": "Unblock the dependency named in the message."
+  },
+  {
+   "id": "O09",
+   "level": "observe",
+   "phase": "P1",
+   "status": "active",
+   "title": "Review trigger from the build history",
+   "check": "Review trigger from the build history",
+   "fix": "Listed for the reviewer; mandatory ones (hook, missing-test-function, two-tokens) need --dispose."
+  },
+  {
+   "id": "O08",
+   "level": "observe",
+   "phase": "P1",
+   "status": "active",
+   "title": "Requirement statement is rewritten",
+   "check": "Requirement statement is rewritten",
+   "fix": "The owner sees the statement beside the source text on SCOPE.md; keep the source's words when you can."
+  },
+  {
+   "id": "O07",
+   "level": "observe",
+   "phase": "P1",
+   "status": "active",
+   "title": "Test carries a token that is not in the ledger",
+   "check": "Test carries a token that is not in the ledger",
+   "fix": "Fix the token, or add the scenario; unknown tokens are not run."
+  }
+ ]
+}

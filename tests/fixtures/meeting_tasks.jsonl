@@ -1,0 +1,6 @@
+{"kind":"task","as":"t1","outcome":"管理员管理会议室","scenarios":["SC-0001","SC-0002"],"write_scope":["src/rooms/"]}
+{"kind":"task","as":"t2","outcome":"员工预订会议室且不冲突","scenarios":["SC-0003","SC-0004","SC-0005"],"write_scope":["src/booking/"],"depends_on":["@t1"],"risk":"high"}
+{"kind":"task","as":"t3","outcome":"取消与通知","scenarios":["SC-0006","SC-0007"],"write_scope":["src/booking/cancel.py","src/notify/"],"depends_on":["@t2"]}
+{"kind":"task","as":"t4","outcome":"时间轴与我的预订","scenarios":["SC-0008","SC-0009"],"write_scope":["src/views/"],"depends_on":["@t2"]}
+{"kind":"task","as":"t5","outcome":"登录与归属校验","scenarios":["SC-0010"],"write_scope":["src/auth/"]}
+{"kind":"task","as":"t6","outcome":"预订接口性能","scenarios":["SC-0011"],"write_scope":["src/booking/"],"depends_on":["@t2"]}

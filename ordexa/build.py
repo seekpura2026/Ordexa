@@ -1,0 +1,736 @@
+"""The construction loop (D-05, §5.5.2, §5.5.3): begin, run red|green|refactor, submit, close.
+
+Task progress is derived from the run records on HEAD's history (``history.py``); nothing hand-editable changes
+it. Refusals (state, overlays, E12, E08, E10, I02) write no Run and name a path that works now; results that do
+not meet the bar (failed tests, E07, E09, E11, E23) are written as failed Runs.
+TODO -> ACTIVE -> RED_OK -> GREEN_OK -> [REFACTOR_OK] -> L1_OK -> DONE (DONE@L1, self-verified); after the first
+GREEN attempt a task can run red or green again at any time (rework, §5.5.2).
+"""
+import json
+import os
+import re
+import shlex
+import shutil
+import tempfile
+
+from ordexa import coord, evidence, history, plan, runner, statics, verify
+from ordexa.classes import DEFAULT_CLASSES, TEST_SIDE, in_scope
+from ordexa.errors import Finding, OrdexaError
+from ordexa.ledger import ALL, as_list, effective_repeat, holds
+from ordexa.history import IN_PROGRESS, all_histories, approval, last_close, lost, observations, triggers
+
+looks_like_test = runner.looks_like_test
+RECORD_ONLY = ("pytest_addoption", "pytest_configure", "pytest_report_header", "pytest_terminal_summary",
+               "pytest_unconfigure")
+
+LEVEL = {"L0": "L0（自验证）", "L1": "L1（自验证）"}
+ALLOWED = {"red": IN_PROGRESS, "green": ("RED_OK", "GREEN_OK", "REFACTOR_OK", "L1_OK"),
+           "refactor": ("GREEN_OK", "REFACTOR_OK", "L1_OK")}
+ACCEPTED = {"new": ("ASSERTION", "NOT_IMPLEMENTED"), "changed": ("ASSERTION",)}
+
+
+def refuse(code, location, message, hint=None, findings=None):
+    raise OrdexaError(code, location, message, findings=findings, hint=hint)
+
+
+def _fail(findings, hint=None):
+    raise OrdexaError(findings[0].code, findings[0].location, findings[0].message, findings=findings, hint=hint)
+
+
+def expected(ctx, task, hist=None):
+    """Scenario token -> effective repeat: max(given, 3 for a high-risk requirement else 1); a token that failed in
+    an L1 or close run of the task runs 3x that, at least 3 (D-05, T51)."""
+    found, failed = {}, hist.failed_tokens() if hist else set()
+    for sid in task.get("scenarios", []):
+        scenario = ctx.ledger.get("scenario", sid)
+        if scenario:
+            requirement = ctx.ledger.get("requirement", scenario.get("requirement")) or {}
+            repeat = effective_repeat(scenario, requirement)
+            found[scenario["token"]] = max(3, 3 * repeat) if scenario["token"] in failed else repeat
+    return found
+
+
+def done_tasks(ctx):
+    """IDs of the DONE tasks, from the run records (empty without a repository)."""
+    return {t for t, h in all_histories(ctx).items() if h.state == "DONE"} if evidence.is_repo(ctx.root) else set()
+
+
+def begun_risks(ctx):
+    """Task ID -> its derived risk at begin, the floor of its risk, withdrawn tasks too (D-11 trigger 1 v4.6)."""
+    return {t: next((r.get("risk") for r in rs if r["phase"] == "begin"), None) for t, rs in evidence.read_runs(
+        ctx.root).items()} if evidence.is_repo(ctx.root) else {}
+
+
+def obligations(ctx):
+    """Task ID -> its open obligation: a non-self rejection no counting approval answers, or a recorded test change
+    or --unproven no counting approval covers (D-11 v4.7, W06)."""
+    found = {}
+    for ident, hist in (all_histories(ctx) if evidence.is_repo(ctx.root) else {}).items():
+        rejection, reviews = history.open_rejection(ctx, ident), history.task_reviews(ctx, ident)
+        changes = [c for r in hist.on if r["phase"] == "red" and r.get("ok") for c in (r.get("test_change") or []) + (
+            r.get("unproven") or [])]
+        if rejection or changes and not any(r.get("verdict") == "approve" and r.get("by") in history.COUNTING
+                                            for r in reviews):
+            found[ident] = "rejection " + rejection["id"] if rejection else "test change ({})".format(changes[0])
+    return found
+
+
+def withdraw_line(ctx, task):
+    """The batch line that withdraws a task with no live scenario; the reason comes from the decision on the
+    requirement that retired its scenarios, else a placeholder (JSON-escaped)."""
+    reqs = {(ctx.ledger.get("scenario", s, withdrawn=True) or {}).get("requirement") for s in task.get("scenarios", [])}
+    why = next((d["text"] for d in reversed(ctx.ledger.of("decision")) if reqs & set(as_list(d.get("on")))),
+               "<reason>")
+    return json.dumps({"id": task["id"], "withdrawn": True, "withdrawn_reason": why}, ensure_ascii=False,
+                      separators=(",", ":"))
+
+
+def missing_details(ctx, task):
+    """Scenario IDs of the task that lack given/when/then."""
+    return [sid for sid in task.get("scenarios", [])
+            if not all((ctx.ledger.get("scenario", sid) or {}).get(k) for k in ("given", "when", "then"))]
+
+
+def overlays(ctx, task):
+    """Repository, ledger integrity, BLOCKED/WAITING, ledger rules and views (checked before the tree)."""
+    if not evidence.is_repo(ctx.root):
+        refuse("S01", str(ctx.root), "building needs a git repository with at least one commit",
+               hint=["git init", "git add -A", "git commit -m project"])
+    ctx.ledger.done = done = done_tasks(ctx)
+    broken = verify.run(ctx.ledger, ctx.sources, verify.INTEGRITY)
+    if broken:
+        _fail(broken)
+    held = holds(ctx.ledger)
+    hold = held.get(ALL) or held.get(task["id"])
+    if hold:
+        refuse("S01", hold["id"], "{} is on HOLD by the owner's decision {}: “{}”; add, plan and review still work"
+               .format("the project" if ALL in held else task["id"], hold["id"], hold["quote"]), hint=["ordexa next"])
+    status, reason = coord.task_statuses(ctx.ledger, done=done)[task["id"]]
+    if status != "TODO":
+        refuse("S01", task["id"], "{} is {}: {} (blocked tasks cannot begin, run, submit or close)".format(
+            task["id"], status, reason), hint=["ordexa next"])
+    found = verify.run(ctx.ledger, ctx.sources, ("E04", "E05", "E06")) + plan.check(ctx)
+    if found:
+        _fail(found, hint=["ordexa next"])
+    if not expected(ctx, task):
+        refuse("S01", task["id"], "{} has no live scenario (all retired): withdraw it with this batch line: {}".format(
+            task["id"], withdraw_line(ctx, task)), hint=["ordexa add --from " + coord.BATCH])
+    if coord.state(ctx) != "PLANNED":
+        refuse("S01", plan.SCOPE, "the project is not PLANNED (scope or plan changed); building waits",
+               hint=["ordexa next"])
+
+
+def clean(ctx, classifier, whole, then):
+    """E12: begin/submit/close need everything committed; run allows files that do not count."""
+    changed = evidence.dirty(ctx.root)
+    if not whole:
+        changed = classifier.counted(changed)
+    if changed:
+        _fail([Finding("E12", path, "uncommitted change") for path in changed],
+              hint=["git add -A", "git commit -m wip", then])
+
+
+def ensure_canary(ctx, run):
+    """Run the canary once per environment fingerprint; refuse with D01 when it cannot report a failure."""
+    if canary_ok(ctx, run):
+        return
+    result = run.canary()
+    evidence.write_canary(ctx.root, result)
+    if not result["ok"]:
+        refuse("D01", run.python, "runner canary failed: {}".format(result["detail"]), hint=["ordexa doctor"])
+
+
+def canary_ok(ctx, run=None):
+    """True when a passing canary is recorded on this machine for the current environment fingerprint."""
+    run = run or runner.Runner(ctx.root, ctx.config)
+    recorded = evidence.read_canary(ctx.root)
+    return bool(recorded and recorded.get("ok") and recorded.get("env") and recorded["env"] == run.fingerprint())
+
+
+def active(ctx, hists):
+    """The task in progress, or refuse."""
+    tasks = [t for t in ctx.ledger.of("task") if hists[t["id"]].state in IN_PROGRESS]
+    if not tasks:
+        refuse("S01", "tasks", "no task is in progress", hint=["ordexa next"])
+    return tasks[0]
+
+
+def begin(ctx, ident):
+    """``begin <T>``: S1 row A. Records the base commit, the file classes, the branch and the environment."""
+    task, hists, _hist = _task(ctx, ident)
+    busy = [t for t, h in hists.items() if h.state in IN_PROGRESS]
+    if busy:
+        refuse("S01", busy[0], "{} is in progress; one task at a time".format(busy[0]), hint=["ordexa next"])
+    if hists[ident].state != "TODO":
+        refuse("S01", ident, "{} is already {}".format(ident, hists[ident].state), hint=["ordexa next"])
+    overlays(ctx, task)
+    waiting = [d for d in task.get("depends_on", []) if hists.get(d) and hists[d].state != "DONE"]
+    if waiting:
+        refuse("S01", ident, "dependencies are not DONE: " + ", ".join(waiting), hint=["ordexa next"])
+    lacking = missing_details(ctx, task)
+    if lacking:
+        refuse("S01", ident, "scenarios need given/when/then first: " + ", ".join(lacking), hint=["ordexa next"])
+    clean(ctx, hists[ident].classifier(), True, "ordexa begin " + ident)
+    run = runner.Runner(ctx.root, ctx.config)
+    ensure_canary(ctx, run)
+    commit = evidence.head(ctx.root)
+    return evidence.write_run(ctx.root, ident, {
+        "phase": "begin", "ok": True, "commit": commit, "tree": evidence.tree_of(ctx.root, commit), "level": "L0",
+        "classes": ctx.config.get("classes") or DEFAULT_CLASSES, "branch": evidence.branch(ctx.root),
+        "env": run.fingerprint(), "risk": ctx.ledger.risk(task)[0]})
+
+
+def progress_checks(ctx, merged):
+    """S2-U6 for the task in progress: a new dependency must be DONE, and the write scope cannot shrink past files
+    the task already changed (I02)."""
+    hists, found = all_histories(ctx) if evidence.is_repo(ctx.root) else {}, []
+    for ident, hist in hists.items():
+        old, new = ctx.ledger.get("task", ident), merged.get("task", ident)
+        if hist.state not in IN_PROGRESS or not new:
+            continue
+        found += [Finding("I02", new["_loc"], "{} is in progress: a new dependency {} must be DONE".format(ident, d))
+                  for d in set(new.get("depends_on", [])) - set(old.get("depends_on", []))
+                  if hists.get(d) is None or hists[d].state != "DONE"]
+        changed = hist.classifier().counted(evidence.changed_files(ctx.root, hist.begin["commit"], "HEAD"))
+        found += [Finding("I02", new["_loc"], "{} already changed {}, outside the new write scope".format(ident, p))
+                  for p in changed if hist.classifier().of(p) == "src" and in_scope(p, old["write_scope"])
+                  and not in_scope(p, new["write_scope"])]
+    return found
+
+
+def restore(base, files):
+    """Set files (added ones included) back to how they were at ``base``."""
+    return "git restore --source={} --staged --worktree -- {}".format(base, " ".join(shlex.quote(f) for f in files))
+
+
+def _park_hint(base, files, first, last):
+    """Set ``files`` back to ``base`` in a commit, run ``first``, revert that commit, run ``last`` (§5.5.3 RED 2)."""
+    return [restore(base, files), "git commit -m 'park changes'",
+            "ordexa run " + first, "git revert --no-edit HEAD"] + (["ordexa run " + last] if last else ["ordexa next"])
+
+
+def interval_rules(ctx, task, hist, classifier, phase, head):
+    """E08 (red: no src since the last written run) and E10 (green/refactor: only scope src since the last ok RED)."""
+    last_red = hist.last("red", ok=True)
+    if phase == "red":
+        base = hist.last()["commit"]
+        changed = classifier.counted(evidence.changed_files(ctx.root, base, head))
+        srcs = [p for p in changed if classifier.of(p) == "src"]
+        if not srcs:
+            return
+        tests = [p for p in changed if classifier.of(p) in TEST_SIDE]
+        looks = [Finding("E08", p, "a test file the classes recorded at begin count as src; move it under tests/ "
+                         "(ordexa init --classes applies to tasks begun later)") for p in srcs if looks_like_test(p)]
+        if looks:
+            _fail(looks, hint=["ordexa next"])
+        if last_red:
+            tests = [p for p in classifier.counted(evidence.changed_files(ctx.root, last_red["commit"], head))
+                     if classifier.of(p) in TEST_SIDE]
+        if not last_red:
+            hint = _park_hint(base, srcs, "red", "green") if tests else \
+                [restore(base, srcs), "git commit -m 'park changes'", "ordexa next"]
+        elif tests:
+            hint = _park_hint(last_red["commit"], tests, "green", "red")
+        else:
+            hint = ["ordexa run green"]
+        _fail([Finding("E08", p, "src changed since the last run ({}); RED takes test-side changes only".format(
+            base[:12])) for p in srcs], hint=hint)
+    base = last_red["commit"]
+    changed = classifier.counted(evidence.changed_files(ctx.root, base, head))
+    bad = [p for p in changed if not (classifier.of(p) == "src" and in_scope(p, task["write_scope"]))]
+    if not bad:
+        return
+    tests = [p for p in bad if classifier.of(p) in TEST_SIDE]
+    outside = [p for p in bad if p not in tests]
+    findings = [Finding("E10", p, "{} file changed since the last ok RED; test-side changes go through run red"
+                        .format(classifier.of(p))) for p in tests]
+    findings += [Finding("E10", p, "src outside the write scope {}; revert it, or widen the write scope (add, then "
+                         "plan)".format(", ".join(task["write_scope"]))) for p in outside]
+    srcs = [p for p in changed if p not in bad]
+    since_last = classifier.counted(evidence.changed_files(ctx.root, hist.last()["commit"], head))
+    if outside:
+        hint = [restore(base, outside), "git commit -m 'revert out-of-scope changes'", "ordexa run " + phase]
+    elif srcs and not all(classifier.of(p) in TEST_SIDE for p in since_last):
+        hint = _park_hint(base, tests, "green", "red")
+    else:
+        hint = ["ordexa run red"]
+    _fail(findings, hint=hint)
+
+
+class Checkout:
+    """A clean extract of a commit in the temp folder, optionally with the test side of another commit."""
+
+    def __init__(self, ctx, run, commit, test_side_from=None, classifier=None):
+        self.folder = tempfile.mkdtemp(prefix="ordexa-co-", dir=run.tmp)
+        self.problems = evidence.extract(ctx.root, commit, self.folder)
+        if test_side_from:
+            for path in evidence.changed_files(ctx.root, test_side_from, commit):
+                if classifier.of(path) not in TEST_SIDE:
+                    continue
+                target = os.path.join(self.folder, *path.split("/"))
+                data = evidence.git(ctx.root, ["show", "{}:{}".format(test_side_from, path)], check=False)
+                if data is None:
+                    if os.path.exists(target):
+                        os.unlink(target)
+                else:
+                    os.makedirs(os.path.dirname(target), exist_ok=True)
+                    with open(target, "wb") as handle:
+                        handle.write(data)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+
+def _same(path, other):
+    try:
+        return os.path.samefile(path, other)
+    except OSError:
+        return False
+
+
+def _inside(path, folder):
+    """True when ``path`` lies in ``folder``, compared with samefile on its ancestors (no string prefixes)."""
+    current = os.path.dirname(os.path.abspath(path))
+    while True:
+        try:
+            if os.path.samefile(current, folder):
+                return True
+        except OSError:
+            pass
+        parent = os.path.dirname(current)
+        if parent == current:
+            return False
+        current = parent
+
+
+def hook_entries(classifier, entries):
+    """The plugin's findings that matter: hooks, autouse fixtures, patched pytest functions, and replaced names of
+    write-scope modules. Returns (kept, flagged)."""
+    kept, flagged = [], []
+    for entry in sorted(entries):
+        kind, _sep, rest = entry.partition(":")
+        name, _at, rel = rest.rpartition("@")
+        if kind == "replaced" and not in_scope(rel, classifier.scopes):
+            continue
+        kept.append(entry)
+        if not (kind == "hook" and name in RECORD_ONLY):
+            flagged.append(entry)
+    return kept, flagged
+
+
+def exercise(ctx, run, commit, tokens, scopes, classifier, repeats, test_side_from=None):
+    """Run tests on a clean checkout of ``commit`` (D-05: the working tree is never evidence).
+
+    Returns a dict: by_token, results, argvs, findings (inventory, execution, tree, import origin), unknown,
+    env, collected identities of every scenario token, file digests, result-changing code (kept, flagged) and
+    the own-assert check of each selected test.
+    """
+    with Checkout(ctx, run, commit, test_side_from, classifier) as checkout:
+        folder = checkout.folder
+        frames = runner.project_frames(folder, classifier)
+        items, report, scope = runner.collect(run, folder, scopes, frames)
+        known = {sc.get("token") for sc in ctx.ledger.entries if sc["_entity"] == "scenario"}
+        by_token, found, unknown = runner.inventory(items, tokens, known)
+        rounds, argvs, meta = runner.execute(run, folder, by_token, repeats)
+        found += runner.outcome_findings(by_token, rounds)
+        found += [Finding("E11", p, "P1 cannot run tests with {} (ordexa help evidence)".format(r))
+                  for p, r in checkout.problems]
+        foreign, real = {}, meta.get("real") or report.get("real") or []
+        for name, path in sorted(dict(report.get("modules") or {}, **meta["modules"]).items()):
+            files = scope.files(name, folder) if path else []
+            if files and not any(_same(path, os.path.join(folder, *f.split("/"))) for f in files):
+                foreign[name] = "outside the checkout" if not _inside(path, folder) else os.path.relpath(
+                    path, folder).replace(os.sep, "/") + ", not " + files[0]
+            elif path and not files and scope.missing(name) and not _inside(path, folder) and not any(
+                    _inside(path, r) for r in real):
+                foreign[name] = "outside the checkout"
+        found += [Finding("E11", name, "write-scope module {} was loaded from {}".format(name, where))
+                  for name, where in foreign.items()]
+        missing = {e["exc"].get("module") for e in report.get("errors") or []} | {
+            (r.get("exc") or {}).get("module") for rs in rounds.values() for r in rs if r}
+        uncommitted = sorted({c for m in missing if m for c in scope.candidates(m) if os.path.isfile(
+            os.path.join(str(ctx.root), *c.split("/"))) and not os.path.exists(os.path.join(folder, *c.split("/")))})
+        own = {t: statics.find(folder, item["nodeid"]) for t, item in by_token.items()}
+        kept, flagged = hook_entries(classifier, set(report.get("hooks") or []) | meta["hooks"])
+        files = report.get("files") or {}
+        collected = {t: {"nodeid": item["nodeid"], "identity": item["identity"], "file": files.get(
+            item["nodeid"].partition("::")[0]), "around": item.get("around")} for item in items for t in item["tokens"]}
+    return {"by_token": by_token, "results": runner.summarize(by_token, rounds, scope, frames), "argvs": argvs,
+            "findings": found, "unknown": unknown, "env": meta.get("env") or report.get("env"), "own": own,
+            "collected": collected, "hooks": kept, "flagged": flagged, "foreign": sorted(foreign),
+            "unsupported": ["{} ({})".format(p, r) for p, r in checkout.problems], "uncommitted": uncommitted,
+            "scope": scope}
+
+
+def _import_hint(ctx, task, result, classifier, message, then):
+    """(hint, widen path) for an ImportError by where the missing module or name lives (D-05 v4.6, S2-U6); a module
+    that maps into no project package gets both ways out: project code to write, or a package to install (W05)."""
+    module = (re.findall(r"No module named '([\w.]+)'", message) or [""])[0]
+    folder = bool(module and evidence.text(ctx.root, ["grep", "-lE", "(from|import) +{}\\.".format(
+        re.escape(module)), "HEAD"]))
+    mapped = runner.import_home(message, result["scope"], ctx.root, folder=folder)
+    home = mapped or (runner.import_home(message, result["scope"], ctx.root, True, folder) if module else None)
+    owner = "if it is a package to install, it is not installed in {}: the owner decides (S2-U7)".format(
+        ctx.config.get("python"))
+    if home and not mapped and in_scope(home, task["write_scope"]):  # both ways out, in scope too (C2)
+        return "; if {} is project code to write, implement it in {}, commit, {}; {}".format(
+            module, home, then, owner), None
+    if not home or in_scope(home, task["write_scope"]):
+        return ("; implement it in {}, commit, {}".format(home, then) if home and then.endswith("green") else ""), None
+    if classifier.of(home) in TEST_SIDE:
+        return "; the missing name is on the test side ({}): fix it, commit, run red".format(home), None
+    line = json.dumps({"id": task["id"], "write_scope": task["write_scope"] + [home]}, separators=(",", ":"))
+    widen = "widen it ({} with {}, add, plan), then {}".format(coord.BATCH, line, then)
+    if not mapped:
+        return "; if {} is project code to write, it goes in {}, outside the write scope: {}; {}".format(
+            module, home, widen, owner), home
+    return "; {} is outside the write scope: {}".format(home, widen), home
+
+
+def new_hooks(hists, flagged):
+    """Flagged hooks that the last passing close did not record: mandatory observations (D-05, T47)."""
+    base = set((last_close(hists) or {}).get("hooks") or [])
+    return {entry: "result-changing code from a project file" for entry in flagged if entry not in base}
+
+
+def _beats(ctx, run, task, hist, classifier, against, required, prior, scopes):
+    """token -> counterexamples that beat it: the new test fails with ASSERTION on the counterexample's src, and the
+    old version (test side of the last ok RED) passes there. A counterexample whose write-scope modules load
+    from outside its checkout beats nothing."""
+    beaten, notes = {t: [] for t in required}, []
+    last_red = hist.last("red", ok=True)
+    for commit in against:
+        new = exercise(ctx, run, commit, {t: 1 for t in required}, scopes, classifier, {})
+        if new["foreign"]:
+            notes.append("counterexample {} invalid: {} loaded from outside its checkout".format(
+                commit[:12], ", ".join(new["foreign"])))
+            continue
+        winners = [t for t in required if new["results"].get(t, {}).get("outcome") == "failed"
+                   and new["results"][t].get("class") == "ASSERTION"]
+        olds = [t for t in winners if t in prior and last_red]
+        passed_old = set()
+        if olds:
+            old = exercise(ctx, run, commit, {t: 1 for t in olds}, scopes, classifier, {}, last_red["commit"])
+            if not old["foreign"]:
+                passed_old = {t for t in olds if old["results"].get(t, {}).get("outcome") == "passed"}
+        for token in winners:
+            if token not in prior or token in passed_old:
+                beaten[token].append(commit)
+    return beaten, notes
+
+
+def retired_tests(ctx, result):
+    """(token, node ID) of collected tests whose scenario was withdrawn (retired tokens are not run)."""
+    retired = {e.get("token") for e in ctx.ledger.entries if e["_entity"] == "scenario" and e.get("withdrawn")}
+    return [(t, v["nodeid"]) for t, v in result["collected"].items() if t in retired]
+
+
+def _around_diff(before, now):
+    """What now runs around a changed test, and what no longer does (D-05 v4.7, H4-02)."""
+    was, new = set((before or {}).get("around") or []), set((now or {}).get("around") or [])
+    was, new = ({a for a in s if not a.startswith(("_xunit_", "_unittest_"))} or s for s in (was, new))  # N1
+    parts = ["now runs " + ", ".join(sorted(new - was))] * bool(new - was) + [
+        "no longer runs " + ", ".join(sorted(was - new))] * bool(was - new)
+    return " ({})".format("; ".join(parts)) if parts else ""
+
+
+def prior_identities(hist, tokens):
+    """token -> {identity, file digest, node ID} at the last ok RED, for this task's tokens; what it could not collect
+    (import errors) comes from the first later non-RED run that collected it, ok or not, whose tests cannot differ
+    (E10). Still unknown is the baseline for this run: no change (RED 6)."""
+    last_red = hist.last("red", ok=True)
+    if not last_red:
+        return {}
+    later = [r for r in hist.records if r["phase"] != "red" and r["seq"] > last_red["seq"]]
+    prior = {}
+    for token in tokens:
+        if token in (last_red.get("collected") or {}) or token in (last_red.get("inventory") or {}):
+            infos = [(r.get("collected") or {}).get(token) or {} for r in [last_red] + later]
+            prior[token] = {k: next((i.get(k) for i in infos if i.get(k)), None)
+                            for k in ("identity", "file", "nodeid", "around")}
+    return prior
+
+
+def _red_judgement(ctx, run, task, hist, classifier, result, against, unproven, scopes):
+    """§5.5.3 RED rules 4-6: the required set, counterexamples, --unproven, test changes, static checks."""
+    tokens = expected(ctx, task)
+    by_token, results = result["by_token"], result["results"]
+    found, observations = [], {}
+    for token, item in sorted(by_token.items()):
+        if result["own"].get(token) is None:
+            observations["missing-test-function:" + token] = item["nodeid"]
+        elif not result["own"][token]:
+            found.append(Finding("E09", item["nodeid"], "test body has no assertion (assert, pytest.raises/warns, "
+                                                       "self.assert*, an assertion helper or chain)"))
+        if len(item["tokens"] & set(tokens)) > 1:
+            observations["two-tokens:" + item["nodeid"]] = ", ".join(sorted(item["tokens"]))
+    current = {t: (result["collected"].get(t) or {}).get("identity") for t in by_token}
+    prior = prior_identities(hist, tokens)
+    attempted = hist.green_attempted()
+    last_red = hist.last("red", ok=True)
+    changed = sorted(t for t in current if t in prior and (statics.edited(
+        ctx.root, last_red["commit"], by_token[t]["nodeid"]) if current[t] is None else None not in (
+            current[t], prior[t]["identity"]) and current[t] != prior[t]["identity"]))
+    required = sorted(t for t in current if t not in prior) + changed
+    kind = {t: "changed" if t in prior and attempted else "new" for t in required}
+    pending = [t for t in required if t not in unproven and not (
+        results.get(t, {}).get("outcome") in ("failed", "error") and results[t].get("class") in ACCEPTED[kind[t]])]
+    beaten, notes = _beats(ctx, run, task, hist, classifier, against, pending, prior, scopes) if against and \
+        pending else ({}, [])
+    widen, install = [], False
+    for token in [t for t in pending if not beaten.get(t) and t in by_token]:
+        outcome = results.get(token, {})
+        why = "passed on HEAD and no counterexample beat it (give one: run red --against <commit>)" \
+            if outcome.get("outcome") == "passed" else "failed with {} ({}{}; {} accepted for a {} test)".format(
+                outcome.get("class"), outcome.get("type") or outcome.get("message"), " at " + outcome["at"] if
+                outcome.get("at") else "",
+                " or ".join(ACCEPTED[kind[token]]), kind[token])
+        source = evidence.text(ctx.root, ["show", "HEAD:" + by_token[token]["nodeid"].partition("::")[0]]) or ""
+        if outcome.get("class") == "ERROR" and re.search(r"raises|Raises|expect\w*(error|raise)", source, re.I):
+            why += "; a negative test: use pytest.raises or assertRaises (a wrong exception type is ASSERTION)"
+        if kind[token] == "changed" and outcome.get("class") in ("ERROR", "NOT_IMPLEMENTED"):
+            why += "; it needs a new interface: revert the test change, run green to build it, then bring the " \
+                   "test back and run red"
+        if kind[token] == "changed":
+            why += "{}; if the change cannot be proven stronger: run red --unproven {}".format(_around_diff(
+                prior[token], result["collected"].get(token)), token)
+        hint, home = _import_hint(ctx, task, result, classifier, outcome.get("message") or "", "run red")
+        widen += [home] if home else []
+        install = install or "a package to install" in hint
+        found.append(Finding("E09", by_token[token]["nodeid"], why + hint))
+    test_change = []
+    if attempted and last_red:
+        test_change += ["accepted test {} changed{}".format(t, _around_diff(prior[t], result["collected"].get(t)))
+                        for t in changed]
+        test_change += ["accepted test {} removed".format(t) for t in prior if t not in current]
+        head, red = evidence.head(ctx.root), last_red["commit"]
+        for token in sorted(current):
+            now, before = result["collected"][token], prior.get(token, {})
+            path = now["nodeid"].partition("::")[0]
+            retired = [n.partition("::")[2].replace("::", ".") for t, n in retired_tests(ctx, result)
+                       if n.startswith(path + "::")]
+            if (not now.get("file") or (before.get("file") and now["file"] != before["file"])) and lost(
+                    ctx, red, head, (before.get("nodeid") or path).partition("::")[0], path, retired):
+                test_change.append("code outside the tests changed in " + path)
+        for path in classifier.counted(evidence.changed_files(ctx.root, red, head)):
+            new = evidence.text(ctx.root, ["show", "{}:{}".format(red, path)]) is None
+            if (classifier.of(path) in ("test-support", "config") or new and classifier.of(path) == "test") and lost(
+                    ctx, red, head, path, fresh=True):
+                test_change.append("{} {}: {} code that is not a pure addition".format(
+                    classifier.of(path), path, "new file with" if new else "changed or lost"))
+    return found, {"required": required, "changed": changed, "against": list(against),
+                   "beaten": {t: c for t, c in beaten.items() if c}, "unproven": sorted(unproven),
+                   "test_change": test_change, "observations": observations, "notes": notes,
+                   "widen": sorted(set(widen)), "install": install}
+
+
+def _validate_against(ctx, task, classifier, against, head):
+    """A counterexample differs from HEAD only in write-scope src (I02 otherwise); pin it under refs/ordexa/."""
+    for commit in against:
+        full = evidence.text(ctx.root, ["rev-parse", "--verify", "--quiet", commit + "^{commit}"])
+        if not full or full == head:
+            refuse("I02", commit, "--against needs a commit other than HEAD", hint=["git log --oneline --all"])
+        diff = evidence.changed_files(ctx.root, head, full)
+        bad = [p for p in diff if not (classifier.of(p) == "src" and in_scope(p, task["write_scope"]))]
+        if bad or not diff:
+            refuse("I02", commit, "a counterexample may differ from HEAD only in write-scope src; it differs in "
+                   + (", ".join(bad) or "nothing"), hint=["git diff --stat HEAD " + commit])
+    return [evidence.text(ctx.root, ["rev-parse", c + "^{commit}"]) for c in against]
+
+
+def _record(ctx, phase, head, run, result, hists, classifier):
+    """The fields every run record carries."""
+    return {"phase": phase, "commit": head, "tree": evidence.tree_of(ctx.root, head), "argv": result["argvs"],
+            "results": result["results"], "inventory": {t: i["nodeid"] for t, i in result["by_token"].items()},
+            "unknown_tokens": result["unknown"], "collected": result["collected"],
+            "hooks": result["hooks"], "observations": new_hooks(hists, result["flagged"]),
+            "failure_class": {t: r["class"] for t, r in result["results"].items() if r["class"]},
+            "dropped_env": run.dropped, "env": run.fingerprint(), "foreign_modules": result["foreign"],
+            "unsupported": result["unsupported"],
+            "uncommitted": result["uncommitted"], "plugins": (result["env"] or {}).get("plugins"),
+            "branch": evidence.branch(ctx.root)}
+
+
+def run(ctx, phase, against=(), unproven=()):
+    """``run red|green|refactor`` on the task in progress (S1 columns 2-4)."""
+    hists = all_histories(ctx)
+    task = active(ctx, hists)
+    hist = hists[task["id"]]
+    if hist.state not in ALLOWED[phase]:
+        first = "red" if phase in ("green", "refactor") and hist.state == "ACTIVE" else "green"
+        refuse("S01", task["id"], "{} is {}; run {} is not possible yet (run {} first)".format(
+            task["id"], hist.state, phase, first), hint=["ordexa run " + first])
+    if (against or unproven) and phase != "red":
+        refuse("I03", "--against/--unproven", "only run red takes --against or --unproven",
+               hint=["ordexa run " + phase])
+    overlays(ctx, task)
+    classifier = hist.classifier()
+    clean(ctx, classifier, False, "ordexa run " + phase)
+    head = evidence.head(ctx.root)
+    interval_rules(ctx, task, hist, classifier, phase, head)
+    against = _validate_against(ctx, task, classifier, against, head)
+    prior = prior_identities(hist, expected(ctx, task))
+    for token in unproven:
+        if token not in prior or not hist.green_attempted():
+            refuse("I03", "--unproven " + token, "--unproven is only for an accepted test changed after the first "
+                   "GREEN attempt; before that a changed test counts as new, so drop --unproven",
+                   hint=["ordexa next"])
+    hist.remember_off()
+    run_ = runner.Runner(ctx.root, ctx.config)
+    ensure_canary(ctx, run_)
+    scopes = [p for t in ctx.ledger.of("task") for p in t.get("write_scope", [])]
+    tokens = expected(ctx, task, hist)
+    result = exercise(ctx, run_, head, tokens, scopes, classifier, {} if phase == "red" else tokens)
+    found = result["findings"]
+    record = dict(_record(ctx, phase, head, run_, result, hists, classifier), level="L0")
+    if phase == "red":
+        more, extra = _red_judgement(ctx, run_, task, hist, classifier, result, against, set(unproven), scopes)
+        found += more
+        record["observations"].update(extra.pop("observations"))
+        record.update(extra)
+        for commit in against:
+            evidence.pin(ctx.root, task["id"], commit)
+    else:
+        base = hist.last("red", ok=True)["commit"]
+        record["src_changed"] = any(classifier.of(p) == "src" for p in classifier.counted(
+            evidence.changed_files(ctx.root, base, head)))
+        for token, outcome in sorted(result["results"].items()):
+            if outcome["outcome"] != "passed":
+                extra, home = _import_hint(ctx, task, result, classifier, outcome["message"], "run green")
+                extra = extra or ("; commit, run green" if outcome["message"].endswith("in the write scope") else "")
+                record["widen"] = sorted(set(record.get("widen", []) + [home] * bool(home)))
+                record["install"] = record.get("install") or "a package to install" in extra
+                gone = re.findall(r"No such file or directory: '([^']+)'", outcome["message"])
+                if gone and os.path.exists(os.path.join(str(ctx.root), gone[0])):
+                    extra = "; {} is in the working tree but not committed (git-ignored?): git add -f it, commit, " \
+                            "run red".format(gone[0])
+                    record["uncommitted"].append(gone[0])
+                if "on the test side" in extra:
+                    record["test_side_missing"] = re.findall(r"test side \(([^()]+)\)", extra)
+                if any(n.startswith(result["by_token"][token]["nodeid"].partition("::")[0] + "::")
+                       for _t, n in retired_tests(ctx, result)) and outcome.get("type") is None:
+                    extra += "; the file holds retired tests: delete the imports only they used (not a test change)"
+                found.append(Finding("S03", result["by_token"][token]["nodeid"], "{}/{} runs passed: {}{}".format(
+                    outcome["passed"], outcome["runs"], outcome["message"], extra)))
+    _write(ctx, task["id"], record, found)
+    return task, record
+
+
+def _write(ctx, ident, record, found):
+    record.update({"ok": not found, "findings": sorted({f.code for f in found})})
+    evidence.write_run(ctx.root, ident, record)
+    if found:
+        _fail(found, hint=["ordexa next"])
+
+
+def _unrun(ctx, classifier, record, head):
+    """Counted files that differ between a run's commit and HEAD are refused (S01, with the run to take)."""
+    files = classifier.counted(evidence.changed_files(ctx.root, record["commit"], head))
+    if files:
+        refuse("S01", files[0], "HEAD has changes not run since {}: {}".format(
+            record["phase"].replace("l1", "L1"), ", ".join(files)),
+            hint=["ordexa run red" if any(classifier.of(p) in TEST_SIDE for p in files) else "ordexa run green"])
+
+
+def _task(ctx, ident):
+    task, hists = ctx.ledger.get("task", ident), all_histories(ctx)
+    gone = ctx.ledger.get("task", ident, withdrawn=True)
+    if task is None and gone:
+        refuse("S01", ident, "{} is WITHDRAWN ({}); that cannot be undone: add a new task, which takes over its "
+               "scenarios".format(ident, gone.get("withdrawn_reason")), hint=["ordexa next"])
+    if task is None or ident not in hists:
+        refuse("E01", ident, "no task " + ident, hint=["ordexa add --list task"])
+    return task, hists, hists[ident]
+
+
+def submit(ctx, ident):
+    """``submit <T>``: L1 on a clean checkout of HEAD (§5.5.3 submit, S1 column 5)."""
+    task, hists, hist = _task(ctx, ident)
+    head = evidence.head(ctx.root) if evidence.is_repo(ctx.root) else None
+    classifier = hist.classifier()
+    if hist.state == "L1_OK":
+        _unrun(ctx, classifier, hist.last("l1", ok=True), head)
+        return {"already": True, "commit": hist.last("l1", ok=True)["commit"]}
+    if hist.state not in ("GREEN_OK", "REFACTOR_OK"):
+        refuse("S01", ident, "{} is {}; submit needs GREEN_OK or REFACTOR_OK".format(ident, hist.state),
+               hint=["ordexa next"])
+    overlays(ctx, task)
+    clean(ctx, classifier, True, "ordexa submit " + ident)
+    final = hist.last("green", "refactor", ok=True)
+    untested = sorted(set(expected(ctx, task)) - set(final.get("inventory") or {}))
+    if untested:
+        refuse("E07", untested[0], "scenario tokens without a test: {}; write a failing test, commit, run red".format(
+            ", ".join(untested)), hint=["ordexa next"])
+    _unrun(ctx, classifier, final, head)
+    run_ = runner.Runner(ctx.root, ctx.config)
+    if run_.fingerprint() != final.get("env"):
+        refuse("S01", run_.python, "the environment changed since {} ({} vs {}); run green in the new "
+               "environment first".format(final["phase"], run_.fingerprint(), final.get("env")),
+               hint=["ordexa run green"])
+    hist.remember_off()
+    tokens = expected(ctx, task, hist)
+    result = exercise(ctx, run_, head, tokens, list(task["write_scope"]), classifier, tokens)
+    found = [Finding("E11", f.location, "L1 rerun: " + f.message) if f.code != "E11" else f
+             for f in result["findings"]]
+    for token, outcome in sorted(final["results"].items()):
+        again = result["results"].get(token, {})
+        if (again.get("outcome"), again.get("passed") == again.get("runs")) != (outcome["outcome"], True):
+            found.append(Finding("E11", token, "L1 rerun gave {} ({}/{} passed), {} gave {}: {}".format(
+                again.get("outcome"), again.get("passed"), again.get("runs"), final["phase"], outcome["outcome"],
+                again.get("message") or "no failure message")))
+    record = dict(_record(ctx, "l1", head, run_, result, hists, classifier), level="L1", compared=final["seq"])
+    _write(ctx, ident, record, found)
+    return record
+
+
+def close(ctx, ident):
+    """``close <T>``: S1 column 8 (§5.5.3 close)."""
+    task, hists, hist = _task(ctx, ident)
+    if hist.state == "DONE":
+        refuse("S01", ident, "{} is already DONE@L1".format(ident), hint=["ordexa next"])
+    if hist.state == "TODO":
+        refuse("S01", ident, "{} has not begun".format(ident), hint=["ordexa begin " + ident])
+    if hist.state != "L1_OK":
+        refuse("E16", ident, "{} is {}; DELIVERY needs L1 before close".format(ident, hist.state),
+               hint=["ordexa next"])
+    overlays(ctx, task)
+    classifier = hist.classifier()
+    clean(ctx, classifier, True, "ordexa close " + ident)
+    head = evidence.head(ctx.root)
+    _unrun(ctx, classifier, hist.last("l1", ok=True), head)
+    hist.remember_off()
+    found_triggers = triggers(ctx, task, hist, hists)
+    approved, missing = approval(ctx, task, hist, found_triggers)
+    if not approved:
+        refuse("E16", ident, "review needed", hint=["ordexa next"],
+               findings=[Finding("E16", ident, "review trigger: " + t) for t in found_triggers]
+               + [Finding("E16", ident, "missing: " + m) for m in missing])
+    done = [t for t in ctx.ledger.of("task") if hists[t["id"]].state == "DONE"] + [task]
+    tokens, owners = {}, {}
+    for item in done:
+        for token, repeat in expected(ctx, item, hists[item["id"]]).items():
+            tokens[token], owners[token] = repeat, item["id"]
+    scopes = [p for item in done for p in item["write_scope"]]
+    run_ = runner.Runner(ctx.root, ctx.config)
+    result = exercise(ctx, run_, head, tokens, scopes, classifier, tokens)
+    found = [f if f.code == "E11" else Finding("E23", f.location, f.message) for f in result["findings"]]
+    missing_tokens = sorted(t for t in tokens if t not in result["by_token"])
+    failing = {}
+    for token, outcome in sorted(result["results"].items()):
+        if outcome["outcome"] != "passed":
+            failing[token] = owners[token]
+            found.append(Finding("E23", result["by_token"][token]["nodeid"], "regression in {} ({}): {}/{} runs "
+                                 "passed: {}".format(owners[token], token, outcome["passed"], outcome["runs"],
+                                                     outcome["message"])))
+    record = dict(_record(ctx, "close", head, run_, result, hists, classifier), level="L1",
+                  failing=failing, missing={t: owners[t] for t in missing_tokens},
+                  foreign=sorted(t for t, o in failing.items() if o != ident))
+    found += [Finding("E16", key, "the close rerun found result-changing code no review has seen: a review "
+                      "trigger now") for key in sorted(record["observations"]) if key not in observations(hist)]
+    if not found:
+        record["baseline"] = {t: v for t, v in result["collected"].items() if t in tokens}
+    _write(ctx, ident, record, found)
+    return record
