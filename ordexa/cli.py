@@ -95,7 +95,8 @@ def _line_key(finding):
 
 def _fix_lines(code, out, found=()):
     imports = found and all("MISSING_DEPENDENCY" in f.message or "outside the write scope" in f.message for f in found)
-    fix = rules().get(code, {}).get("fix_import" if imports else "fix", "")
+    freeze = found and all("keeps its scenarios" in f.message for f in found)
+    fix = rules().get(code, {}).get("fix_import" if imports else "fix_freeze" if freeze else "fix", "")
     if fix:
         out.write("  fix: {}\n".format(fix))
     out.write("  help: ordexa help {}\n".format(code))

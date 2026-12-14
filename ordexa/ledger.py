@@ -449,14 +449,15 @@ class _Batch:
             reqs = merged.live_requirements(merged.get("task", d["task"]))
             d["held_scope"] = {"work": {r: work_of(merged.by_id[r]) for r in sorted(reqs)}, "others": {
                 t["id"]: sorted(self.ledger.live_requirements(t)) for t in self.ledger.of("task")}}  # before (W03)
-        gone = {r["id"] for _l, r in rows if r.get("withdrawn") and r.get("kind") == "requirement"}
+        gone = {r["id"] for _l, r in rows if r.get("kind") == "requirement" and (r.get("withdrawn") or r.get(
+            "deferred"))}  # withdrawn or deferred, as in retire_check (H5-02)
         for ident, hold in [(k, v) for k, v in held.items() if k != ALL and v.get("held_scope")]:
             scope, task = hold["held_scope"], merged.by_id.get(ident, {})
             for location, row in [(loc, r) for loc, r in rows if r.get("kind") == "scenario" and not r.get("_new")
                                   and r["id"] in task.get("scenarios", [])]:
                 if set(row) - {"id", "kind", "withdrawn"} or self.by_id[row["id"]].get("requirement") not in gone:
                     self.errors.append(Finding("I02", location, "{} is held by {} on HOLD by {} (“{}”): read-only, "
-                                               "except withdrawing it with its requirement".format(
+                                               "except withdrawing or deferring it with its requirement".format(
                                                    row["id"], ident, hold["id"], hold.get("quote"))))
             for other in [t for t in merged.of("task") if t["id"] not in (ident, *self.done)]:
                 for sid in [s for s in other.get("scenarios", []) if merged.get("scenario", s)]:
@@ -467,9 +468,12 @@ class _Batch:
                                                    "scenario to {}".format(other["id"], sid, req, ident, hold["id"],
                                                                            hold.get("quote"), ident)))
         frozen = {t: "is on HOLD by {} (“{}”)".format(h["id"], h.get("quote")) for t, h in held.items() if t != ALL}
-        frozen.update({t: "has an open " + why for t, why in self.obliged.items() if t not in frozen})  # W06
-        keep = "it keeps its scenarios and write scope: edit scenarios in place, add scenarios, or withdraw a " \
-               "scenario together with its requirement"
+        lift = "it lifts when a counting approval {}: finish the task to its review, `ordexa next`, then add the " \
+               "same batch again"
+        frozen.update({t: "has an open {} ({})".format(why, lift.format("answers " + why[10:] if why.startswith(
+            "rejection ") else "covers it")) for t, why in self.obliged.items() if t not in frozen})
+        keep = "it keeps its scenarios and write scope: edit scenarios in place, add scenarios, or withdraw or " \
+               "defer a scenario together with its requirement"
         for location, row in [(loc, r) for loc, r in rows if not r.get("_new") and r["id"] in frozen or r.get(
                 "withdrawn") and ALL in held and r.get("kind") == "task"]:
             old, new, why = self.ledger.by_id.get(row["id"], {}), self.by_id[row["id"]], frozen.get(row["id"])
