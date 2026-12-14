@@ -6,6 +6,7 @@ Every error prints code, location and a one-line message, then the fix and
 import argparse
 import json
 import os
+import shlex
 import sys
 from pathlib import Path
 
@@ -67,7 +68,8 @@ def build_parser():
     rev.add_argument("--verdict", choices=("confirmed", "rejected", "approve", "reject"), required=True)
     rev.add_argument("--channel", choices=("chat", "document"), required=True)
     rev.add_argument("--by", choices=("self", "fresh-session", "owner"))
-    rev.add_argument("--quote", required=True)
+    rev.add_argument("--quote")
+    rev.add_argument("--quote-file", help="the exact words from a UTF-8 file under .ordexa/local/")
     rev.add_argument("--commit", help="task reviews: the commit the reviewer looked at")
     rev.add_argument("--answers", help="task reviews: the rejection (RV-…) this review answers")
     rev.add_argument("--dispose", action="append", default=[], help="task reviews: <observation>=<disposition>")
@@ -93,10 +95,12 @@ def _line_key(finding):
     return (path, int(line)) if line.isdigit() else (finding.location, 0)
 
 
-def _fix_lines(code, out, found=()):
+def _fix_lines(code, out, found=(), by_line=False):
     imports = found and all("MISSING_DEPENDENCY" in f.message or "outside the write scope" in f.message for f in found)
     freeze = found and all("keeps its scenarios" in f.message for f in found)
-    fix = rules().get(code, {}).get("fix_import" if imports else "fix_freeze" if freeze else "fix", "")
+    general = code == "I02" and not by_line  # not a batch line: no "run add again" (P2a-1b)
+    fix = rules().get(code, {}).get("fix_import" if imports else "fix_freeze" if freeze else "fix_general" if general
+                                    else "fix", "")
     if fix:
         out.write("  fix: {}\n".format(fix))
     out.write("  help: ordexa help {}\n".format(code))
@@ -113,12 +117,12 @@ def print_findings(findings, out, limit=SHOW_LIMIT, by_line=False):
         groups.setdefault(finding.code, []).append(finding)
     for code in sorted(groups, key=str):
         for finding in groups[code][:limit]:
-            out.write("{} {} - {}\n".format(finding.code, finding.location, finding.message))
+            out.write("{} {} - {}\n".format(finding.code, finding.location, " ".join(finding.message.splitlines())))
         if len(groups[code]) > limit:
             out.write("{}... and {} more{}\n".format(code + " " if code else "", len(groups[code]) - limit,
                                                     " (ordexa verify --all)" if code else " error(s)"))
         for each in sorted({f.code for f in groups[code]}):
-            _fix_lines(each, out, [f for f in groups[code] if f.code == each])
+            _fix_lines(each, out, [f for f in groups[code] if f.code == each], by_line)
 
 
 def load_classes(cwd, path):
@@ -255,6 +259,8 @@ def cmd_add(args, ctx):
         print("Added {}: {}".format(len(created), ", ".join(names) or "-"))
     if updated:
         print("Updated {}: {}".format(len(updated), ", ".join(updated)))
+    for line in coord.overturn_hint(merged, created, done):
+        print(line)
     from ordexa.classes import TEST_SIDE, Classifier
     side = [(t["id"], p) for t in merged.of("task") for p in t.get("write_scope", [])
             if Classifier(ctx).of(p.rstrip("/") + ("/x.py" if p.endswith("/") else "")) in TEST_SIDE]
@@ -289,12 +295,21 @@ def cmd_review(args, ctx):
         raise OrdexaError("I03", "review task", "use: ordexa review task <T> --verdict approve|reject "
                                                 "--channel chat|document --by self|fresh-session|owner --commit <sha> "
                                                 "--quote \"...\" [--answers RV-…] [--dispose <key>=<text>]")
+    if (args.quote is None) == (args.quote_file is None):
+        raise OrdexaError("I03", "--quote", "give the exact words with --quote or --quote-file (one of them)")
+    quote = args.quote
+    if args.quote_file is not None:
+        command = ["ordexa", "review", args.target] + [args.task] * bool(args.task) + [
+            "--verdict", args.verdict, "--channel", args.channel] + [x for k in ("by", "commit", "answers") for x in (
+                "--" + k, getattr(args, k)) if getattr(args, k)] + [x for d in args.dispose for x in ("--dispose", d)]
+        quote = review.quote_file(ctx.root, args.quote_file, shlex.join(command + [
+            "--quote-file", ".ordexa/local/quote.txt"]))
     with WriteLock(ctx.root):
         if args.target == "scope":
-            ident = review.record_scope(ctx, args.verdict, args.channel, args.quote)
+            ident = review.record_scope(ctx, args.verdict, args.channel, quote)
         else:
-            ident = review.record_task(ctx, args.task, args.verdict, args.channel, args.by, args.quote, args.commit,
-                                       args.answers, args.dispose)
+            ident = review.record_task(ctx, args.task, args.verdict, args.channel, args.by, quote, args.commit,
+                                       args.answers, args.dispose, args.quote_file)
     print("Recorded {} ({}, channel {}: recorded, not verified).".format(ident, args.verdict, args.channel))
     return 0
 

@@ -30,7 +30,8 @@ SPEC = {
     "requirement": {"statement": ("str", True, None), "priority": ("enum:MUST,SHOULD,COULD", True, None),
                     "priority_source": ("enum:prd,assumed,owner", False, "prd"),
                     "source_ids": ("strs", False, []), "blocks": ("blocks", False, []),
-                    "risk": ("enum:low,normal,high", False, "normal"), "deferred": ("str", False, None)},
+                    "risk": ("enum:low,normal,high", False, "normal"),
+                    "risk_source": ("enum:agent,owner", False, "agent"), "deferred": ("str", False, None)},
     "scenario": {"requirement": ("ref:requirement", True, None), "title": ("str", True, None),
                  "negative": ("bool", False, False), "layer": ("enum:unit,integration,e2e", False, None),
                  "env": ("enum:fake,sandbox,live", False, "fake"), "repeat": ("int", False, None),
@@ -67,6 +68,11 @@ SCOPE_ONLY = ("closes", "overturns", "amends", "on")
 DEFAULTED = ("layer", "env", "repeat")
 LIST_TYPES = ("strs", "paths", "blocks", "targets")
 RISKS = ("low", "normal", "high")
+
+
+def one_line(text):
+    """Recorded words as command output shows them: line breaks and runs of whitespace become one space (P2a-1b)."""
+    return " ".join(str(text).split())
 
 
 def corrected(ledger):
@@ -387,6 +393,17 @@ class _Batch:
                 raise OrdexaError("I02", location, "hold and task belong to process decisions (\"class\": \"process\")")
         if kind == "task" and not row.get("_new"):
             self.task_guards(location, row["id"], fields)
+        if kind == "requirement":  # P2a-1: who set the risk; null returns risk and risk_source to their defaults
+            target, reset = self.by_id.get(row["id"], {}), "risk" in cleared
+            fields.update({"risk": "normal"} if reset else {}, **{"risk_source": "agent"} if "risk_source" in cleared
+                          else {})
+            cleared = [f for f in cleared if f not in ("risk", "risk_source")]
+            if fields.get("risk_source") == "owner" and ("risk" not in fields or reset) and (
+                    row.get("_new") or reset or "risk" in target.get("defaulted", [])):
+                raise OrdexaError("I02", location, "{}: risk_source owner needs the owner's risk: set \"risk\" in the "
+                                  "same line".format(row["id"]))
+            if "risk" in fields and "risk_source" not in fields and (reset or fields["risk"] != target.get("risk")):
+                fields["risk_source"] = "agent"
         holders = sorted(t for t in self.done if row["id"] in (self.by_id.get(t) or {}).get("scenarios", []))
         if kind == "scenario" and holders and set(fields) != {"withdrawn"} and not row.get("_new"):
             raise OrdexaError("I02", location, "{} is held by DONE {}: read-only (§5.5.4); to change the behaviour, "
@@ -398,6 +415,8 @@ class _Batch:
             if "defaulted" in target:
                 target["defaulted"] = [f for f in target["defaulted"] if f not in fields]
             target.update(fields)
+            if kind == "requirement" and reset:
+                target["defaulted"] = sorted(set(target.get("defaulted", [])) | {"risk"})
             for field in cleared:
                 target.pop(field, None)
             target["_loc"] = location
@@ -465,7 +484,7 @@ class _Batch:
                 if set(row) - {"id", "kind", "withdrawn"} or self.by_id[row["id"]].get("requirement") not in gone:
                     self.errors.append(Finding("I02", location, "{} is held by {} on HOLD by {} (“{}”): read-only, "
                                                "except withdrawing or deferring it with its requirement".format(
-                                                   row["id"], ident, hold["id"], hold.get("quote"))))
+                                                   row["id"], ident, hold["id"], one_line(hold.get("quote")))))
             for other in [t for t in merged.of("task") if t["id"] not in (ident, *self.done)]:
                 for sid in [s for s in other.get("scenarios", []) if merged.get("scenario", s)]:
                     req = merged.get("scenario", sid).get("requirement")
@@ -473,8 +492,9 @@ class _Batch:
                         self.errors.append(Finding("I02", self.name, "{} would hold {} ({}), the same work as {} "
                                                    "holds on HOLD by {} (“{}”): wait for the release, or give the "
                                                    "scenario to {}".format(other["id"], sid, req, ident, hold["id"],
-                                                                           hold.get("quote"), ident)))
-        frozen = {t: "is on HOLD by {} (“{}”)".format(h["id"], h.get("quote")) for t, h in held.items() if t != ALL}
+                                                                           one_line(hold.get("quote")), ident)))
+        frozen = {t: "is on HOLD by {} (“{}”)".format(h["id"], one_line(h.get("quote"))) for t, h in held.items()
+                  if t != ALL}
         lift = "it lifts when a counting approval {}: finish the task to its review, `ordexa next`, then add the " \
                "same batch again"
         frozen.update({t: "has an open {} ({})".format(why, lift.format("answers " + why[10:] if why.startswith(
@@ -489,8 +509,8 @@ class _Batch:
             if row.get("withdrawn") and (ALL in held or row["id"] in held):
                 hold = held.get(ALL) or held[row["id"]]
                 self.errors.append(Finding("I02", location, "{} is on HOLD by {} (“{}”): it cannot be withdrawn; {}"
-                                           .format("the project" if ALL in held else row["id"], hold["id"], hold.get(
-                                               "quote"), keep)))
+                                           .format("the project" if ALL in held else row["id"], hold["id"], one_line(
+                                               hold.get("quote")), keep)))
             elif why and not row.get("withdrawn") and (lost or any(not in_scope(p, new.get("write_scope", []))
                                                                    for p in old.get("write_scope", []))):
                 self.errors.append(Finding("I02", location, "{} {}: {}".format(row["id"], why, keep.replace(

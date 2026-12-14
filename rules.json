@@ -427,6 +427,7 @@
    "title": "Invalid field or value",
    "check": "Invalid field or value",
    "fix": "Use the fields and values listed in `ordexa help ledger`; fix every listed line, then run add again.",
+   "fix_general": "Fix what the message names, then run the same command again, or take the path listed below.",
    "fix_freeze": "A frozen task (an open review obligation, or a hold) keeps its scenarios and write scope until the freeze lifts; the message says how. Meanwhile edit scenarios in place, add scenarios, or withdraw or defer a scenario with its requirement. Help: ordexa help rework."
   },
   {
@@ -564,6 +565,15 @@
    "title": "Test carries a token that is not in the ledger",
    "check": "Test carries a token that is not in the ledger",
    "fix": "Fix the token, or add the scenario; unknown tokens are not run."
+  },
+  {
+   "id": "O11",
+   "level": "observe",
+   "phase": "P1",
+   "status": "active",
+   "title": "Priority or risk set by the owner without a decision",
+   "check": "Priority or risk set by the owner without a decision",
+   "fix": "Record the owner's words as a scope decision with \"on\" naming the requirement."
   }
  ]
 }

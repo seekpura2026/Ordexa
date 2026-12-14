@@ -27,7 +27,8 @@ E23 regression at close.
 
 O01 requirement counts by priority; O03 every exclusion with its reason; O04 BLOCKED tasks and
 why; O05 requirements citing changed blocks; O06 tasks WAITING on a blocked dependency; O08
-rewritten statements. The last lines summarise "N blocked, M waiting on blocked".
+rewritten statements; O11 a priority or risk set by the owner (`priority_source` or `risk_source`
+owner) with no scope decision `on` that requirement. The last lines summarise "N blocked, M waiting on blocked".
 O09 (in `verify`, `next` and the review package): mandatory observations of a BUILDING task, each
 with a key for `review task --dispose <key>=<disposition>`:
 `hook:<hook>@<origin>` (from a project file, a file outside the project, or code without a file such

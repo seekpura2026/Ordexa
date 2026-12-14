@@ -23,7 +23,7 @@ means that command.
    the owner's words verbatim; never write a confirmation or review they did not give.
 2. **Only the tool writes state.** Your only file in the tool's area is `ordexa.batch.jsonl` at the
    project root; load it with `ordexa add --from ordexa.batch.jsonl`. Never edit `.ordexa/` or `plan/`
-   by hand, never run pytest yourself to decide anything, never mark anything verified.
+   by hand (except a quote file in `.ordexa/local/` for `--quote-file`), never run pytest yourself to decide anything, never mark anything verified.
 3. **One rule, one fix.** When a command fails, read the code it prints and run `ordexa help <code>`.
    Fix that one thing. Do not read the tool's source code.
 
@@ -53,7 +53,8 @@ after a break. The path it drives:
 4. **Scope.** Commit the source and ledger (`git add docs/PRD.md .ordexa .gitignore`, `git commit`),
    then `ordexa plan --scope` writes `plan/SCOPE.md`; commit it (`git add plan`, `git commit`).
    Show it to the owner and record their verdict:
-   `ordexa review scope --verdict confirmed|rejected --channel chat --quote "<their exact words>"`.
+   `ordexa review scope --verdict confirmed|rejected --channel chat --quote "<their exact words>"`
+   (long or multi-line words: `--quote-file .ordexa/local/quote.txt` instead of `--quote`).
 5. **Plan.** Write tasks (outcome, scenarios, write_scope, depends_on, risk), add them, `ordexa plan`.
 6. **Details.** Add `given`/`when`/`then` to the scenarios of the next task, `ordexa plan`. Use the
    source's concrete values (numbers, limits, wording); a negative scenario also says what must not

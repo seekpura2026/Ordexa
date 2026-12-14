@@ -19,7 +19,9 @@ ordexa review scope --verdict confirmed --channel chat --quote "<their exact wor
 ordexa review scope --verdict rejected  --channel chat --quote "<their exact words>"
 ```
 
-Use `--channel document` when the owner answered in a document (e.g. a signed-off copy).
+Use `--channel document` when the owner answered in a document (e.g. a signed-off copy), and
+`--quote-file .ordexa/local/quote.txt` instead of `--quote` for long or multi-line words (UTF-8; only
+that git-ignored folder).
 
 - Do not paraphrase, and never write a confirmation the owner did not give.
 - A chat or document confirmation is recorded with `verified: false` ("recorded, not verified").

@@ -1,24 +1,24 @@
 # Ledger and batches
 
 Write a batch file (one JSON object per line), then `ordexa add --from ordexa.batch.jsonl`.
-The batch file is yours: it sits at the project root and `init` puts it in `.gitignore`.
-Never edit `.ordexa/` or `plan/` by hand. The batch is all-or-nothing; every error is listed
-with its batch line (up to 50), so fix them all and run `add` again.
+The batch file sits at the project root; `init` puts it in `.gitignore`.
+Never edit `.ordexa/` (except a quote file in `.ordexa/local/`) or `plan/` by hand. The batch is
+all-or-nothing; every error is listed with its batch line (up to 50): fix them all, run `add` again.
 
 - New entries need `"kind"`. The tool assigns IDs; do not invent them.
 - `"as": "name"` gives an entry an alias that any other line of **the same batch file** (before or
-  after it) uses as `"@name"`. Aliases do not survive the batch: in a later batch use the IDs printed by `add`
-  or `ordexa add --list <kind>`.
+  after it) uses as `"@name"`. Aliases do not survive the batch: later, use the IDs printed by `add` or
+  `ordexa add --list <kind>`.
 - `"id": "R-0003"` updates the listed fields; the kind follows from the ID. `null` clears an
   optional field (`{"id":"R-0003","deferred":null}`).
-- `{"id": "R-0003", "withdrawn": true}` withdraws an entry. Decisions cannot be withdrawn.
+- `{"id": "R-0003", "withdrawn": true}` withdraws an entry (never a decision).
 - `"module": "loans"` files the entry under `.ordexa/ledger/loans/` (default: first module).
 
 ## Kinds and fields (* = required)
 
 | kind | ID | fields |
 |---|---|---|
-| requirement | R- | statement*, priority* (MUST/SHOULD/COULD), priority_source (prd/assumed/owner), source_ids, blocks, risk (low/normal/high), deferred (reason; SHOULD/COULD only) |
+| requirement | R- | statement*, priority* (MUST/SHOULD/COULD), priority_source (prd/assumed/owner), source_ids, blocks, risk (low/normal/high), risk_source (agent/owner), deferred (reason; SHOULD/COULD only) |
 | scenario | SC- | requirement*, title*, layer (unit/integration/e2e; required for MUST), negative, env (default fake), repeat (default 3 for a high-risk requirement, else 1), given, when, then, withdrawn |
 | task | T- | outcome*, write_scope*, scenarios, depends_on, test_support, risk, constrained_by, replan, withdrawn, withdrawn_reason |
 | open | Q- | on*, text*, blocks, blocking (default true) |
@@ -34,8 +34,8 @@ the task cards, marked （默认）.
 
 ## Writing requirements
 
-- `statement`: copy the source's words; never translate. The tool compares it with
-  the cited blocks, after taking off labels such as "MUST R1：" or "OPEN Q1：". Units are sentences
+- `statement`: copy the source's words; never translate. It is compared with the cited
+  blocks, without labels such as "MUST R1：" or "OPEN Q1：". Units are sentences
   (split at 。！？；!?;) of paragraphs and list items, and cells of table rows (number-only cells are
   optional). SCOPE.md marks a statement （节选） when it starts or ends inside a unit (the sentence is
   shown), （另引） when a cited block gives none of its units (the block is listed), and （改写） when it is
@@ -44,8 +44,8 @@ the task cards, marked （默认）.
   use the section number of the heading the text sits under (`3.2`). Never invent labels.
 - `priority_source`: `prd` when the source states the priority, `assumed` when you chose one,
   `owner` when the owner set it in a review.
-- Every requirement gets a scenario, unless it is a SHOULD/COULD the owner should defer: then
-  write `deferred` with a reason. The owner decides on the scope page.
+- Every requirement gets a scenario, unless it is a SHOULD/COULD the owner should defer: write
+  `deferred` with a reason. The owner decides on the scope page.
 
 ## Example (library book loans)
 

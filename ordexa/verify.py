@@ -285,6 +285,14 @@ def observations(ctx):
     found.append(Finding("O01", "ledger", "requirements by priority: " + summary, "observe"))
     for req, mark, detail in marks(ledger, ctx.sources):
         found.append(Finding("O08", req["_loc"], "{} statement: {} ({})".format(req["id"], mark, detail), "observe"))
+    void = corrected(ledger)
+    for req in [r for r in ledger.of("requirement") if "owner" in (r.get("priority_source"), r.get("risk_source"))]:
+        if not any(req["id"] in ledger.targets(d.get("on")) for d in ledger.of("decision") if d["id"] not in void
+                   and d.get("class", "scope") == "scope"):
+            found.append(Finding("O11", req["_loc"], "{}: {} set by the owner, but no scope decision is on it; record "
+                                 "the owner's words as a decision on {}".format(req["id"], " and ".join(
+                                     f for f in ("priority", "risk") if req.get(f + "_source") == "owner"), req["id"]),
+                                 "observe"))
     for item in ledger.of("exclusion"):
         target = item.get("heading") or item.get("block")
         found.append(Finding("O03", item["_loc"], "{} excludes {}: {}".format(item["id"], target, item["reason"]),

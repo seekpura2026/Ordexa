@@ -9,7 +9,8 @@ You write meaning (the ledger); the tool decides the next step and writes the vi
    the command to run afterwards, and the help page to read.
 2. Do that one thing. Run the command it names.
 3. Repeat. Never guess the next step; never edit `.ordexa/` or `plan/` by hand.
-   Your only file is the batch, `ordexa.batch.jsonl` at the project root.
+   Your only files are the batch, `ordexa.batch.jsonl` at the project root, and a quote file in
+   `.ordexa/local/` for `--quote-file`.
 
 ## Project states
 

@@ -18,7 +18,7 @@
 | your assumption A-0001 is wrong | decision `overturns: ["A-0001"]`; affected tasks need a replan (`ordexa help plan`) |
 | A-0001 is nearly right | update A-0001's text, and a decision `amends: ["A-0001"]` (shown 按 D-xxxx 修改) |
 | an extra detail for R-0002 | decision `on: ["R-0002"]` plus scenarios for it; the statement keeps the source text |
-| "R-0003 is MUST" / "R-0003 is high risk" | update `priority` and `priority_source: "owner"` (clear `deferred` with null), or `risk`; plus a decision `on` it |
+| "R-0003 is MUST" / "R-0003 is high risk" | update `priority` and `priority_source: "owner"` (clear `deferred` with null), or `risk` with `risk_source: "owner"`; plus a decision `on` it |
 | "skip R-0004 for now" / "do it after all" / "drop it" | SHOULD/COULD: set or clear `deferred`; dropping (any priority): withdraw it (`ordexa help plan`); plus a decision `on` it |
 | an interim answer for missing content | decision `on` the requirements; if the content is still missing, an assumption covering the reference |
 
@@ -45,8 +45,9 @@ or `on`, and stays off SCOPE.md. With `hold: true` it puts the task or project o
 run, submit and close are refused and `next` shows the owner's words; add, plan and review still
 work. A held task may gain scenarios, but cannot be withdrawn, lose scenarios or narrow its write
 scope; its scenarios change only by withdrawal with their requirement. No other task may take a
-scenario of the held work unless it already held that requirement (a release in the batch counts). Decisions are never updated: a later decision of the same class with `corrects: "D-…"` replaces one (its closes, overturns, on and hold become void; the page
-marks it 已被 D-… 更正). Release a HOLD with a process decision that `corrects` it and has `hold: false`.
+scenario of the held work unless it already held that requirement (a release in the batch counts).
+A later decision of the same class with `corrects: "D-…"` replaces one (its closes, overturns, on
+and hold become void; marked 已被 D-… 更正). Release a HOLD with a process decision that `corrects` it and has `hold: false`.
 To fix the wording of an OPEN item, update its `text`; to undo an answer, correct the decision.
 
 ```

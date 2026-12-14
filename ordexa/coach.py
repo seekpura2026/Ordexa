@@ -7,9 +7,9 @@ import json
 import shlex
 
 from ordexa import coord, evidence, plan
-from ordexa.build import LEVEL, expected, looks_like_test, missing_details, restore, withdraw_line
+from ordexa.build import LEVEL, expected, looks_like_test, missing_details, pair_line, restore, withdraw_line
 from ordexa.classes import TEST_SIDE, in_scope
-from ordexa.ledger import ALL, effective_repeat, holds
+from ordexa.ledger import ALL, effective_repeat, holds, one_line
 from ordexa.history import IN_PROGRESS, all_histories, approval, begin_scenarios, flaky, last_close, \
     observations, open_rejection, triggers
 from ordexa.util import paths
@@ -45,14 +45,14 @@ def next_action(ctx):
         stops = [] if hold.get("task") is None or not current else [
             "{} is in progress, so the whole project stops (one task at a time) until the hold is released.".format(
                 hold["task"])]
-        return act("HOLD", "{} is on HOLD by {}: “{}”.".format(hold.get("task") or "The project", hold["id"],
-                                                               hold["quote"]), "nothing", "wait for the owner: a "
+        return act("HOLD", "{} is on HOLD by {}: “{}”.".format(hold.get("task") or "The project", hold["id"], one_line(
+            hold["quote"])), "nothing", "wait for the owner: a "
                    "process decision with corrects {} and hold false releases it".format(hold["id"]), "open",
                    [counts] + stops)
     if ALL in held or current and current[0]["id"] in held:
         fix = None if ALL in held else blocked_step(ctx, current[0], label, [counts], waits=False)
         return fix or wait(held.get(ALL) or held[current[0]["id"]])
-    counts += "".join(" {} is on HOLD (“{}”).".format(t["id"], held[t["id"]]["quote"]) for t in waiting_on)
+    counts += "".join(" {} is on HOLD (“{}”).".format(t["id"], one_line(held[t["id"]]["quote"])) for t in waiting_on)
     if current:
         return in_progress(ctx, current[0], hists[current[0]["id"]], label)
     if done == len(tasks):
@@ -86,8 +86,8 @@ def blocked_step(ctx, task, label, details, waits=True):
     with ``waits``). A hold or an open item on the task is named beside the step (N12, O2). None: not blocked."""
     act, ident, batch = coord.action, task["id"], "ordexa add --from {}, then ordexa plan".format(coord.BATCH)
     items, hold = coord.blocking_items(ctx.ledger, task), holds(ctx.ledger).get(ident)
-    notes = details + ["{} is on HOLD by {} (“{}”).".format(ident, hold["id"], hold.get("quote")) for _ in [hold] if
-                       hold] + ["{} is also blocked by {}: “{}”.".format(ident, i["id"], i["text"]) for i in items[:1]]
+    notes = details + ["{} is on HOLD by {} (“{}”).".format(ident, hold["id"], one_line(hold.get("quote"))) for _ in [
+        hold] if hold] + ["{} is also blocked by {}: “{}”.".format(ident, i["id"], i["text"]) for i in items[:1]]
     if not expected(ctx, task) and not hold:
         return act(label, "{} has no live scenario (all retired); withdraw it.".format(ident), "{} with {}".format(
             coord.BATCH, withdraw_line(ctx, task)), batch, "plan", notes)
@@ -293,7 +293,7 @@ def in_progress(ctx, task, hist, label):
     rejection = open_rejection(ctx, ident)
     if rejection:
         details.append("Rejected by {} ({}): “{}”".format(rejection.get("by"), rejection["id"],
-                                                         rejection.get("quote", "")))
+                                                         one_line(rejection.get("quote", ""))))
     if hist.state in ("GREEN_OK", "REFACTOR_OK"):
         do = "{}: optionally refactor (commit src, ordexa run refactor); then submit for L1.".format(ident)
         return step(ctx, label, do, "ordexa submit " + ident, "evidence", details)
@@ -339,9 +339,11 @@ def write_package(ctx, task, hist, found):
             ctx.root, ["show", "{}:{}".format(l1["commit"], path)]) or "", "```"]
     reds = [r for r in hist.on if r["phase"] == "red" and r.get("ok")]
     for red in reds:
-        for commit in red.get("against") or []:
-            out += ["", "## Counterexample {}".format(commit[:12]), "", "```diff", _diff(ctx, red["commit"], commit),
-                    "```"]
+        for commit in dict.fromkeys(red.get("against") or []):
+            lines = [pair_line(p) for p in red["pairs"] if p["commit"] == commit] if "pairs" in red else [
+                "not recorded (older run)"]
+            out += ["", "## Counterexample {}".format(commit[:12]), "", "Per-pair results, L0 自跑（自验证）:", "",
+                    "```text"] + lines + ["```", "", "```diff", _diff(ctx, red["commit"], commit), "```"]
     for before, after in zip(reds, reds[1:]):
         if after.get("test_change") or after.get("changed"):
             sides = [p for p in classifier.counted(evidence.changed_files(ctx.root, before["commit"],
@@ -382,8 +384,11 @@ def write_package(ctx, task, hist, found):
         out += ["", "## DONE tests and shared test side since the last close {} (before → after)".format(
             base["commit"][:12]), "", "\n".join("- " + s for s in shared), "", "```diff",
             _diff(ctx, base["commit"], l1["commit"], files), "```"]
+    groups = plan.requirement_groups(ctx, task)
     rel = "{}/{}.md".format(REVIEW_DIR, task["id"])
-    paths.write_text(ctx.root, rel, "\n".join(out) + "\n")
-    paths.write_text(ctx.root, rel[:-3] + ".json", json.dumps({"triggers": found}) + "\n")
+    paths.write_text(ctx.root, rel, "\n".join(out[:out.index("## Triggers")] + groups + out[out.index(
+        "## Triggers"):]) + "\n")
+    paths.write_text(ctx.root, rel[:-3] + ".json", json.dumps({"triggers": found, "requirements": plan.package_digest(
+        ctx, task)}) + "\n")
     return rel
 
