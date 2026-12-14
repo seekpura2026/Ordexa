@@ -145,7 +145,8 @@ OTHER = {
             "again. If the test itself is wrong: change the test, commit, run red (needs a review)."),
     "D01": ("state", "Runner canary failed or not yet recorded",
             "Run ordexa doctor. If an interpreter with pytest exists, point config python at it (ordexa init "
-            "--python <path>); if installing is allowed, create .venv with pytest; otherwise ask the owner."),
+            "--python <path>); if installing is allowed, create .venv with pytest; otherwise ask the owner. A canary "
+            "reported as ::test_canary: the temp folder is the cause; ordexa init --tmp <a folder by the project>."),
     "D02": ("state", "pytest could not run or wrote no report",
             "Check that `<python> -m pytest --version` works; see `ordexa help failures`."),
     "O01": ("observe", "Requirement counts by priority", "Check that the priorities match the source."),

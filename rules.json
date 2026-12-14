@@ -482,7 +482,7 @@
    "status": "active",
    "title": "Runner canary failed or not yet recorded",
    "check": "Runner canary failed or not yet recorded",
-   "fix": "Run ordexa doctor. If an interpreter with pytest exists, point config python at it (ordexa init --python <path>); if installing is allowed, create .venv with pytest; otherwise ask the owner."
+   "fix": "Run ordexa doctor. If an interpreter with pytest exists, point config python at it (ordexa init --python <path>); if installing is allowed, create .venv with pytest; otherwise ask the owner. A canary reported as ::test_canary: the temp folder is the cause; ordexa init --tmp <a folder by the project>."
   },
   {
    "id": "D02",

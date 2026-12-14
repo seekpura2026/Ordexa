@@ -37,16 +37,17 @@ counterexample, a mandatory observation (a result-changing hook new since the la
 found, one test with two tokens), a downgrade of env/layer/repeat after begin, a flaky L1 or close (复跑先败后过: an L1 that failed and
 later passed, a close that failed on the task's own tests), a cross-task fix, a non-self rejection,
 runs off HEAD's history, grafted history, or a DONE task's test or a shared test-side file
-(test-support, conftest and pytest config, other tasks' test files) with code deleted or changed
-since the last close (compared by AST; additions, `.gitignore` and dependency files do not count).
+(test-support, conftest, pytest config, other tasks' tests) with code deleted or changed since the
+last close (by AST; additions, `.gitignore` and dependency files do not count).
 `next`, the package and `close` list the same triggers; new result-changing code that only the close
 rerun shows stops close and becomes a trigger. An approval is refused when the triggers differ from
-the package's (run `ordexa next` again and have the new package reviewed).
+the package's (rerun `ordexa next` for a new package).
 
-At that step `ordexa next` writes `.ordexa/local/review/<T>.md` (git-ignored): the L1 commit and its
-diff against begin, the triggers, test changes before and after, counterexample diffs, the
+At that step `ordexa next` writes `.ordexa/local/review/<T>.md` (git-ignored): the L1 commit, its
+diff against begin and the test files not in it, the triggers, test changes before and after, counterexample diffs, the
 `--unproven` list, scenario details changed after begin, the open rejection and the flaky
-records, and the DONE tests and shared test side since the last close. Record the reviewer's words:
+records, and the DONE tests and shared test side since the last close. Scenarios a reviewer asks for need
+the owner's confirmation. Record the reviewer's words:
 
 ```
 ordexa review task T-0001 --verdict approve|reject --channel chat --by fresh-session \

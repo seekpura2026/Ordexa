@@ -21,8 +21,9 @@ You write meaning (the ledger); the tool decides the next step and writes the vi
 | PLANNED | task DAG and task cards are current | `ordexa begin <T>` |
 | BUILDING | tasks are being built (`ordexa help build`) | every task DONE@L1（自验证） |
 
-Any change that alters the scope page (requirements, deferrals, exclusions, OPEN items, conflicts,
-assumptions, decisions, references, external items, sources) sends the project back to INTAKE and
+Any change that alters the scope page (requirements, scenarios added, withdrawn or retitled,
+deferrals, exclusions, OPEN items, conflicts, assumptions, decisions, references, external items,
+sources) sends the project back to INTAKE and
 needs a new confirmation. When every task is DONE, `next` says so.
 
 ## Commands in this version

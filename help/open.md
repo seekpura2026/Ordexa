@@ -13,13 +13,13 @@
 
 | The owner says… | Write |
 |---|---|
-| a full answer to Q-0001 | decision `closes: "Q-0001"`, `quote`, `text` (your one-line summary) |
+| a full answer to Q-0001 | decision `closes: "Q-0001"`, `quote`, `text` |
 | a partial answer | decision closing Q-0001, plus a new OPEN for what is still open |
 | your assumption A-0001 is wrong | decision `overturns: ["A-0001"]`; affected tasks need a replan (`ordexa help plan`) |
 | A-0001 is nearly right | update A-0001's text, and a decision `amends: ["A-0001"]` (shown 按 D-xxxx 修改) |
 | an extra detail for R-0002 | decision `on: ["R-0002"]` plus scenarios for it; the statement keeps the source text |
 | "R-0003 is MUST" | update `priority` and `priority_source: "owner"` (clear `deferred` with null), plus a decision `on` it |
-| "skip R-0004 for now" / "do it after all" | set or clear `deferred` (SHOULD/COULD), plus a decision `on` it |
+| "skip R-0004 for now" / "do it after all" / "drop it" | SHOULD/COULD: set or clear `deferred`; dropping (any priority): withdraw it (`ordexa help plan`); plus a decision `on` it |
 | an interim answer for missing content | decision `on` the requirements; if the content is still missing, an assumption covering the reference |
 
 Write an answer, an overturn or an amendment in the same batch as the `replan` lines of the tasks it
@@ -28,9 +28,7 @@ only `closes` an item needs no replan (with `on` it does). An assumption that co
 shown 已由 D-… 回答 beside the answer; when the answer differs from it, write `overturns` instead.
 Withdrawing a requirement: see `ordexa help plan` (DONE holders take no `replan` line).
 
-`quote` is required: the owner's exact words. Never put the owner's facts into an assumption as if
-they were your guess. Decisions are records: they cannot be withdrawn or edited, and they may name entries
-withdrawn later. Chat and document decisions are recorded, not verified; SCOPE.md lists them all
+`quote` is required: the owner's exact words. Never record the owner's facts as your assumption. Decisions are records: never withdrawn or edited; they may name entries withdrawn later. Chat and document decisions are recorded, not verified; SCOPE.md lists them all
 under 负责人的决定.
 
 ```

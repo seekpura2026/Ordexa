@@ -24,11 +24,13 @@ Use `--channel document` when the owner answered in a document (e.g. a signed-of
 - Do not paraphrase, and never write a confirmation the owner did not give.
 - A chat or document confirmation is recorded with `verified: false` ("recorded, not verified").
 - The review binds to the ledger digest and to the scope page the owner saw. If the page
-  changes later (a requirement, exclusion, OPEN item, assumption or source changes), the
-  confirmation no longer applies and the owner must confirm again.
+  changes later (a requirement, a scenario added, withdrawn or retitled, an exclusion, OPEN item,
+  assumption or source changes), the confirmation no longer applies and the owner must confirm again.
 - Confirming also confirms every assumption in effect, assumed priority, risk judgement and
   deferral on the page.
 - Confirmation needs full coverage (E05), an explicit scope for every requirement (E06), and every
   registered source committed (E12).
 - After a rejection, `ordexa next` shows the owner's words. Record what they said as decisions
-  (`ordexa help open`), change only what they asked, run `ordexa plan --scope` and ask again.
+  (`ordexa help open`), change only what they asked, run `ordexa plan --scope` and ask again. In
+  the same batch, also correct your own wording that their decision makes wrong, and tell them;
+  never change the owner's words or the PRD's.
