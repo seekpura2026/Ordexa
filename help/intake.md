@@ -10,7 +10,9 @@ The source must be a UTF-8 Markdown file inside the project (no symlinks).
 ## Blocks
 
 A source is split into blocks: one per paragraph, list item, table row and code fence.
-Table header and separator rows, HTML comments and horizontal rules are not blocks.
+Table header and separator rows, HTML comments and horizontal rules are not blocks. For a table
+with no lead-in sentence, cite its rows as the requirement's `blocks` and take the statement from the
+heading or a cell; the scope page marks how the statement differs from the rows.
 
 Block ID: `<alias>#<heading>@<content>`, for example `prd#5b1c0a2e@9f3d4c21`.
 - `<heading>` hashes the heading texts from the top down to the block's heading, with leading

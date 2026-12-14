@@ -12,8 +12,8 @@ one task (E04); dependencies must not form a cycle (E03).
 - `write_scope`: project-relative paths the task may change (no `..`).
 - `test_support`: fixtures and helpers the task's tests may add.
 - `risk` is derived: the highest risk of the requirements whose scenarios the task holds
-  (`constrained_by` does not count). A high-risk task needs a fresh-session review before close (E16),
-  and its scenarios run 3 times by default. The task's own `risk` may only raise it (lower is I02).
+  (`constrained_by` does not count). A high-risk task needs a fresh-session review (E16);
+  a high-risk requirement's scenarios run at least 3 times. The task's own `risk` may only raise it (lower is I02).
 
 `ordexa plan` checks E01-E06 and E15, then writes `plan/SCOPE.md` and one card per task,
 `plan/tasks/T-xxxx.md`, in dependency order. A card shows order, dependencies, write scope,
