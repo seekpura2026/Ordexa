@@ -138,6 +138,33 @@ class P1pTests(StateCase):
         card = (self.root / "plan/tasks/T-0001.md").read_text("utf-8")
         self.assertRegex(card, r"A-0001（RV-\d+ 已确认）: 照常相加", "PF-07")
 
+    # Path probes, batch 2
+
+    def test_F2_the_package_holds_tests_committed_before_begin(self):
+        self.use("TODO")
+        self.add([{"id": "R-0001", "risk": "high"}])
+        self.rescope()
+        self.commit({"tests/test_add.py": ADD_TEST}, "tests before begin")
+        self.ordexa("begin", "T-0001", expect=0)
+        self.ordexa("run", "red", expect=0)
+        self.commit({"src/calc/add.py": ADD_SRC}, "green")
+        self.ordexa("run", "green", expect=0)
+        self.ordexa("submit", "T-0001", expect=0)
+        self.assertIn("needs a review", self.ordexa("next")[1])
+        package = (self.root / ".ordexa/local/review/T-0001.md").read_text("utf-8")
+        self.assertIn("## Test file tests/test_add.py at the L1 commit (not in the diff)", package)
+        self.assertIn("def test_adds__SC_0001", package)
+
+    def test_F1_F3_F4_K1_help(self):
+        self.use("TODO")
+        self.assertIn("scenarios added, withdrawn or retitled", self.ordexa("help", "start")[1])
+        scope = self.ordexa("help", "scope")[1]
+        self.assertIn("a scenario added, withdrawn or retitled", scope)
+        self.assertIn("also correct your own wording that their decision makes wrong", scope)
+        self.assertIn("Scenarios a reviewer asks for need", self.ordexa("help", "rework")[1])
+        self.assertIn("dropping (any priority): withdraw it", self.ordexa("help", "open")[1])
+        self.assertIn("::test_canary: the temp folder is the cause", self.ordexa("help", "D01")[1])
+
 
 if __name__ == "__main__":
     unittest.main()
