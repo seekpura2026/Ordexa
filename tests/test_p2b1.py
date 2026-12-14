@@ -182,7 +182,7 @@ class AmendmentTests(P2b1Case):
                  ([{"kind": "amendment", "reason": "r", "reopen": ["T-0002"]}],
                   "T-0002 is not DONE: drop it from reopen"),
                  ([{"kind": "amendment", "reason": "r", "reopen": ["T-0001"], "tasks": {"T-0002": "why"}}],
-                  'T-0002 is not DONE: give it its own line {"id":"T-0002","replan":"why"}'),
+                  "T-0002 is not DONE: drop it from tasks"),  # P2b-1b item 9: its basis does not change
                  ([{"kind": "amendment", "reason": "r", "tests": ["SC_0001"]}], "tests takes only the keys E17"),
                  ([{"kind": "amendment", "reason": "r", "profile": "DEMO"}], "amendment.profile must be one of")]
         for rows, text in cases:
@@ -434,12 +434,9 @@ class WalkTests(P2b1Case):
         self.reopen_t1()
         self.commit({"src/calc/add.py": EXACT_SRC}, "src")
         self.ordexa("run", "green", expect=0)
-        out = self.refused("submit", "T-0001", code="S01")
-        out = self.ordexa("run", "red", expect=1)[1]
-        self.assertIn("its test is unchanged since then: change it so it fails on HEAD, or declare it: ordexa run red "
-                      "--unproven SC_0001", out)
-        self.assertNotIn("--against", out.splitlines()[0])
-        self.ordexa("run", "red", "--unproven", "SC_0001", expect=0)
+        self.refused("submit", "T-0001", code="S01")  # its path: run red (E09), then next's --unproven (P2b-1b)
+        failed = [r for r in self.progress() if r["phase"] == "red" and not r["ok"]][-1]
+        self.assertEqual(failed["offers"], {"SC_0001": ["unproven"]})
         red = [r for r in self.progress() if r["phase"] == "red"][-1]
         self.assertIn("scenario SC-0001 changed since the last close (then); its test was declared --unproven",
                       red["test_change"])
