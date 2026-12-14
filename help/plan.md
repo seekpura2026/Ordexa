@@ -59,8 +59,8 @@ An open rejection or test change freezes a task's scenarios and write scope unti
 approval answers it; meanwhile edit, add, or withdraw or defer one with its requirement. To split
 it, withdraw the whole task.
 
-A DONE task and the scenarios it holds are read-only (I02). To change its behaviour, withdraw its old
-scenarios, then write new scenarios and a new task. A task's risk never drops below its risk at begin,
+A DONE task and the scenarios it holds change only through an amendment (`ordexa help amend`);
+withdrawing a scenario still retires it. A task's risk never drops below its risk at begin,
 or the begin risk of a task it took over (the card says 开工时).
 
 When the project is PLANNED, `ordexa next` names the first ready task; see `ordexa help build`.

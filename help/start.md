@@ -31,7 +31,7 @@ needs a new confirmation. When every task is DONE, `next` says so.
 
 `init [--lang zh|en] [--python <path>] [--tmp <dir>]`, `intake add|blocks`, `add --from|--list`, `plan [--scope|--check]`,
 `review scope|task`, `next`, `verify [--quick] [--all]`, `help <code|topic>`, `doctor`,
-`begin <T>`, `run red|green|refactor`, `submit <T>`, `close <T>`.
+`begin <T>`, `run red|green|refactor`, `submit <T>`, `close <T>`, `amend propose|apply`, `doctor --migrate`.
 
 ## Errors
 
@@ -41,4 +41,4 @@ Read that help page; do not read the tool's source.
 ## Topics
 
 `intake`, `ledger`, `references`, `scope`, `open`, `plan`, `verify`, `build`, `rework`, `tokens`,
-`failures`, `evidence`.
+`failures`, `evidence`, `amend`.

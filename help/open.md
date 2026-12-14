@@ -7,7 +7,7 @@
   requirements, or that lists one of them in `constrained_by`.
 - To move on without an answer, propose an assumption that `covers` it (an OPEN, a conflict or a
   reference). It is listed on SCOPE.md; when the owner confirms the page it is confirmed and stops
-  blocking. Never set an OPEN's or conflict's status yourself (E15).
+  blocking. Never set an OPEN's status yourself (E15).
 
 ## Owner answers: always a decision with the owner's words
 
@@ -15,14 +15,14 @@
 |---|---|
 | a full answer to Q-0001 | decision `closes: "Q-0001"`, `quote`, `text` |
 | a partial answer | decision closing Q-0001, plus a new OPEN for what is still open |
-| your assumption A-0001 is wrong | decision `overturns: ["A-0001"]`; affected tasks need a replan (`ordexa help plan`) |
+| your assumption A-0001 is wrong | decision `overturns: ["A-0001"]`; affected tasks need a replan (`ordexa help plan`), DONE ones an amendment |
 | A-0001 is nearly right | update A-0001's text, and a decision `amends: ["A-0001"]` (shown 按 D-xxxx 修改) |
 | an extra detail for R-0002 | decision `on: ["R-0002"]` plus scenarios for it; the statement keeps the source text |
 | "R-0003 is MUST" / "R-0003 is high risk" | update `priority` and `priority_source: "owner"` (clear `deferred` with null), or `risk` with `risk_source: "owner"`; plus a decision `on` it |
 | "skip R-0004 for now" / "do it after all" / "drop it" | SHOULD/COULD: set or clear `deferred`; dropping (any priority): withdraw it (`ordexa help plan`); plus a decision `on` it |
 | an interim answer for missing content | decision `on` the requirements; if the content is still missing, an assumption covering the reference |
 
-Write an answer, an overturn or an amendment in the same batch as the `replan` lines of the tasks it
+Write an answer, an overturn or a correction (`amends`) in the same batch as the `replan` lines of the tasks it
 affects and any new scenarios it asks for: then the owner confirms the scope once. A decision that
 only `closes` an item needs no replan (with `on` it does). An assumption that covered the item is then
 shown 已由 D-… 回答 beside the answer; when the answer differs from it, write `overturns` instead.

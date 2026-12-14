@@ -8,6 +8,8 @@ refusal prints commands that work now. After GREEN you can go back at any time: 
 TODO → ACTIVE → RED_OK → GREEN_OK → [REFACTOR_OK] → L1_OK → DONE@L1（自验证）
 ```
 
+A DONE task an amendment reopens is REOPENED: `ordexa begin` takes it back (`ordexa help amend`).
+
 1. Scenario details: every scenario of the task needs `given`, `when`, `then`
    (`{"id":"SC-0001","given":"…","when":"…","then":"…"}` in `ordexa.batch.jsonl`, then
    `ordexa add --from ordexa.batch.jsonl` and `ordexa plan`).
@@ -23,7 +25,7 @@ TODO → ACTIVE → RED_OK → GREEN_OK → [REFACTOR_OK] → L1_OK → DONE@L1�
    every test passes; a scenario with `repeat: 3` must pass 3 times, each in a fresh process.
    Defaults: `repeat` is 3 for scenarios of high-risk requirements, otherwise 1; `env` is `fake`.
    Effective repeat = max(given, that default); lowering it or downgrading env/layer after begin
-   is a review trigger. Cards mark defaulted values （默认）.
+   is a review trigger.
 5. Optional: refactor `src`, commit, `ordexa run refactor` (same rules as green).
 6. Commit everything, then `ordexa submit T-0001`: HEAD may differ from the last GREEN/REFACTOR only
    in files that do not count, in the same environment; L1 reruns on a clean checkout of HEAD
@@ -31,7 +33,7 @@ TODO → ACTIVE → RED_OK → GREEN_OK → [REFACTOR_OK] → L1_OK → DONE@L1�
 7. A task with a review trigger (`ordexa help rework`) needs a counting approval: `next` writes the
    review package and prints `ordexa review task T-0001 --verdict approve|reject --channel chat
    --by fresh-session --commit <L1 commit> --quote "<words>"`. `--by` is `self`, `fresh-session` or `owner`;
-   all are self-reported in P1; self reviews never count. The reviewer judges test
+   all are self-reported; self reviews never count. The reviewer judges test
    strength: the runner does not. Commit the ledger afterwards.
 8. `ordexa close T-0001`: needs L1_OK and the approval (E16), a fully clean tree (E12), HEAD equal to
    L1 up to files that do not count; then reruns, in a clean checkout of HEAD, the scenarios of every
@@ -59,4 +61,4 @@ Files that do not count: tool files (`.ordexa/`, `plan/SCOPE.md`, `plan/tasks/`)
 
 The tool runs `<python> -m pytest` with its own plugin (config `python`; `ordexa doctor` checks it
 and lists the options when pytest is missing). Set import paths with pytest's `pythonpath` ini
-option, not PYTHONPATH. A BLOCKED or waiting task cannot begin, run, submit or close.
+option, not PYTHONPATH.

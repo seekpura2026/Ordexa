@@ -1,7 +1,6 @@
 # Ledger and batches
 
 Write a batch file (one JSON object per line), then `ordexa add --from ordexa.batch.jsonl`.
-The batch file sits at the project root; `init` puts it in `.gitignore`.
 Never edit `.ordexa/` (except a quote file in `.ordexa/local/`) or `plan/` by hand. The batch is
 all-or-nothing; every error is listed with its batch line (up to 50): fix them all, run `add` again.
 
@@ -28,10 +27,10 @@ all-or-nothing; every error is listed with its batch line (up to 50): fix them a
 | reference | RF- | text*, target*, on, blocks, blocking (default false), status (MISSING/PROVIDED) |
 | external | X- | text*, for, status (NOT_CONFIGURED/SANDBOX/LIVE_VERIFIED), deferred |
 | exclusion | EX- | reason*, and heading (ID from `intake blocks`) or block |
+| amendment | AM- | reason*, reopen, tasks, tests, profile (`ordexa help amend`) |
 | omission | M- | check*; one of covered_by, open, na (`ordexa help omissions`) |
 
-`on` takes requirement IDs, a module name, or `"*"` (the whole project). Task cards mark
-defaults （默认）.
+`on` takes requirement IDs, a module name, or `"*"` (the whole project).
 
 ## Writing requirements
 

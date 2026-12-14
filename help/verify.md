@@ -17,15 +17,17 @@ Exit code 1 means at least one blocking finding.
 | E06 | each requirement has a scenario, or is a deferred SHOULD/COULD without one |
 | E14 | plan views match their recomputation; sources match intake |
 | E15 | a closed OPEN or conflict has a closing decision |
+| E19 | a DONE task's basis changed outside an amendment (`begin` refuses too) |
+| E21 | the profile is the one amendments set |
 
 Building rules, checked by `begin`, `run`, `submit` and `close` (see `ordexa help build`):
 E07 inventory, E08 RED only tests/config, E09 RED proves a failure, E10 GREEN only src in scope,
-E11 L1 reproduction, E12 clean tree where required (also sources at review scope), E13 version range, E16 level and reviews at close,
+E11 L1 reproduction, E12 clean tree where required (also sources at review scope), E13 version range, E16 level and reviews at close, E17 DONE tests changed without a test revision,
 E23 regression at close.
 
 ## Observations (not blocking)
 
-O01 requirement counts by priority; O03 every exclusion with its reason; O04 BLOCKED tasks and
+O01 requirement counts by priority; O03 every exclusion with its reason; O04 BLOCKED, REOPENED and STALE tasks and
 why; O05 requirements citing changed blocks; O06 tasks WAITING on a blocked dependency; O08
 rewritten statements; O10 a common omission possibly missing with no disposition, or a lapsed one,
 plus lines for `na` counts, `covered_by` without a source, `na` on a question the sources now

@@ -64,7 +64,7 @@ after a break. The path it drives:
    optionally `ordexa run refactor`, `ordexa submit <T>` (L1), a review for high-risk tasks
    (`ordexa review task <T> --verdict approve|reject --channel chat --by fresh-session --quote "…"`),
    `ordexa close <T>` (reruns every DONE scenario). Then the next task.
-8. **Done.** `next` says plainly when every task is DONE@L1. Handoff and DELIVERY.md come in P2.
+8. **Done.** `next` says plainly when every task is DONE@L1.
 
 ## Commit rhythm
 
@@ -87,8 +87,14 @@ HEAD needs a counterexample (a wrong implementation on a side branch, `ordexa ru
 or, for a changed test that is not provably stronger, `--unproven <token>`. Test changes,
 counterexamples, flaky reruns, rewritten history and similar are review triggers: `next` writes the
 review package; record the fresh-session reviewer with `--commit <L1 commit>` (plus `--answers` after
-a rejection, `--dispose` for each mandatory observation). Never amend or rebase recorded commits.
+a rejection, `--dispose` for each mandatory observation). Never rewrite recorded commits (no rebase, no `git commit --amend`).
 `ordexa help rework` has the details.
+
+## Changing finished work
+
+A DONE task, its scenarios, its basis or its accepted tests change only through an amendment: add
+`{"kind":"amendment","reason":"<why>"}` to the batch, `ordexa amend propose --from ordexa.batch.jsonl`,
+read what it reopens and marks STALE, then `ordexa amend apply` (`ordexa help amend`).
 
 ## Owner answers
 
