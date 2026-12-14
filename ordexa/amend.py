@@ -11,7 +11,7 @@ import json
 from ordexa import build, coord, history, verify
 from ordexa.classes import in_scope
 from ordexa.errors import Finding, OrdexaError
-from ordexa.ledger import SPEC, Ledger, _check_value, apply_batch
+from ordexa.ledger import SPEC, Ledger, _check_value, apply_batch, one_line, public, withdraw_done, work_of
 from ordexa.project import DEFAULT_MODULE, canonical, git, save_config, sha
 from ordexa.util import paths
 
@@ -37,14 +37,17 @@ def compute(ctx, name, text):
     """Merge the batch in amend mode and return (merged ledger, amendment line, impact, deltas); refuse (I02) with
     the line to write."""
     rows = [(n, line) for n, line in enumerate(text.splitlines(), 1) if line.strip()]
-    lines = []
+    lines, broken = [], []
     for number, line in rows:
         try:
             row = json.loads(line)
-        except ValueError:
+        except ValueError as exc:  # reported at its line (P2b-1b item 12)
+            broken.append(Finding("I01", "{}:{}".format(name, number), "line is not valid JSON: {}".format(exc)))
             continue
         if isinstance(row, dict) and row.get("kind") == "amendment":
             lines.append((number, row))
+    if broken:
+        _refuse(broken)
     if len(lines) != 1:
         _refuse([Finding("I02", "{}:{}".format(name, lines[1][0]) if lines else name, "an amendment batch needs "
                          "exactly one {\"kind\":\"amendment\",\"reason\":\"<why>\"} line")])
@@ -67,6 +70,8 @@ def compute(ctx, name, text):
     found, deltas = list(errors), merged.deltas
     reopen = {t: [] for t in amendment.get("reopen", [])}
     for t, d in deltas.items():
+        if d["withdrawn"]:
+            found.append(Finding("I02", d["loc"], withdraw_done(t)))
         if d["behaviour"]:
             reopen.setdefault(t, []).append(", ".join(d["behaviour"]))
         if d["replan"]:
@@ -77,12 +82,6 @@ def compute(ctx, name, text):
             found.append(Finding("I02", where, "{} is not DONE: drop it from reopen and edit it in the batch".format(
                 t)))
     touched = {t for t, d in deltas.items() if any(d[k] for k in ("behaviour", "description", "basis", "drift"))}
-    for t in amendment.get("tasks", {}):
-        if t not in done:
-            found.append(Finding("I02", where, "{} is not DONE: give it its own line {}".format(t, _line(
-                {"id": t, "replan": amendment["tasks"][t]}))))
-        elif t not in touched | set(reopen):
-            found.append(Finding("I02", where, "{} is not affected: drop it, or list it in reopen".format(t)))
     current = [t for t, h in hists.items() if h.state in history.IN_PROGRESS]
     keys = {k: o for t in current for k, o in history.baseline_changes(ctx, ctx.ledger.get("task", t), hists, True)}
     bad = [k for k in amendment.get("tests", []) if k not in keys]
@@ -94,9 +93,30 @@ def compute(ctx, name, text):
                              "ordexa add --from {}".format(name)))
     merged.done = done - set(reopen)
     found += [f for f in verify.run(merged, ctx.sources, verify.INTEGRITY) if not any(i in f.message for i in failed)]
+    now = {(f.code, f.message) for f in verify.run(ctx.ledger, ctx.sources, ("E04", "E05", "E06"))}
+    found += [f for f in verify.run(merged, ctx.sources, ("E04", "E05", "E06")) if (f.code, f.message) not in now]
     found += build.progress_checks(ctx, merged) if not errors else []
     if found:
         _refuse(found)
+    impact = _impact(ctx, hists, merged, amendment, reopen, touched, deltas, keys)
+    affected = set(impact["reopen"]) | set(impact["stale"])
+    for t in amendment.get("tasks", {}):  # P2b-1b item 9
+        if t in impact["replans"] and t not in done:
+            found.append(Finding("I02", where, "{} is not DONE: give it its own line {}".format(t, _line(
+                {"id": t, "replan": amendment["tasks"][t]}))))
+        elif t not in done or t not in affected:
+            found.append(Finding("I02", where, "{} is {}: drop it from tasks{}".format(t, "not DONE" if t not in done
+                                                                                      else "not affected", "" if t
+                                                                                      not in done else
+                                                                                      ", or list it in reopen")))
+    if found:
+        _refuse(found)
+    return merged, amendment, impact, deltas
+
+
+def _impact(ctx, hists, merged, amendment, reopen, touched, deltas, keys):
+    """The impact (P2b-1 §3.3 step 5): reopen, stale, replans and candidates, each with a reason."""
+    done = {t for t, h in hists.items() if h.state == "DONE"}
     why = lambda t, cause: "{}: {}".format(cause, amendment.get("tasks", {}).get(t, amendment["reason"]))  # noqa
     impact = {"reopen": {t: why(t, "; ".join(c) or "listed in reopen") for t, c in reopen.items()}, "stale": {},
               "replans": {}, "candidates": {}}
@@ -122,14 +142,20 @@ def compute(ctx, name, text):
             impact["replans"][t["id"]] = "basis: {}{}".format(", ".join(merged.stale(t)) or "changed", (
                 " (replanned in the batch)" if t["id"] in lines_ else "; add {} or it becomes BLOCKED".format(_line(
                     {"id": t["id"], "replan": "<what changed, or why nothing needs to>"}))))
+    work = {r["id"]: work_of(ctx.ledger.by_id[r["id"]]) for r in merged.of("requirement") if r["id"] in
+            ctx.ledger.by_id and public(r) != public(ctx.ledger.by_id[r["id"]])}  # as recorded before the change
     for t, item in tasks.items():
         if t in reopen or t in impact["stale"] or hists.get(t) is None or hists[t].state == "TODO":
             continue
         shared = [r for r in reopen if any(in_scope(p, tasks[r]["write_scope"]) or in_scope(q, item["write_scope"])
                                            for p in item["write_scope"] for q in tasks[r]["write_scope"])]
-        if shared:
-            impact["candidates"][t] = "shares write scope with {} (reopened)".format(", ".join(shared))
-    return merged, amendment, impact, deltas
+        same = sorted({merged.get("scenario", s)["requirement"] for s in item.get("scenarios", []) if merged.get(
+            "scenario", s) and work and merged.same_work(merged.get("scenario", s)["requirement"], work)})
+        if shared or same:  # P2b-1b item 10: same work restored
+            impact["candidates"][t] = "; ".join(x for x in ("holds {}, the same work as a changed requirement".format(
+                ", ".join(same)) if same else "", "shares write scope with {} (reopened)".format(", ".join(
+                    shared)) if shared else "") if x)
+    return impact
 
 
 def _upstream(tasks, ident, seen=None):
@@ -146,7 +172,7 @@ def report(ident, impact):
     out = []
     for part, label in (("reopen", "reopens"), ("stale", "marks STALE"), ("replans", "replans"),
                         ("candidates", "candidates (check them)")):
-        out += ["{} {} {}: {}".format(ident, label, t, w) for t, w in sorted(impact[part].items())]
+        out += [one_line("{} {} {}: {}".format(ident, label, t, w)) for t, w in sorted(impact[part].items())]
     return out or ["{} reopens nothing and marks nothing STALE".format(ident)]
 
 
@@ -177,8 +203,13 @@ def proposal(ctx):
     target = paths.contained(ctx.root, PROPOSAL)
     if not target.is_file():
         return None
-    stored = json.loads(paths.read_text(ctx.root, PROPOSAL))
-    batch = paths.contained(ctx.root, stored["batch"])
+    try:  # a damaged proposal is no proposal (P2b-1b item 11)
+        stored = json.loads(paths.read_text(ctx.root, PROPOSAL))
+        assert isinstance(stored, dict) and all(isinstance(stored.get(k), str) for k in (
+            "batch", "text", "id", "ledger", "states")) and isinstance(stored.get("impact"), dict)
+        batch = paths.contained(ctx.root, stored["batch"])
+    except (ValueError, AssertionError, UnicodeDecodeError, OrdexaError):
+        return {"damaged": True, "current": False, "id": "the proposal", "batch": coord.BATCH}
     current = batch.is_file() and paths.read_text(ctx.root, stored["batch"]) == stored["text"] and \
         stored["ledger"] == ctx.ledger.digest() and stored["states"] == _states(history.all_histories(ctx))
     return dict(stored, current=current)
@@ -190,6 +221,9 @@ def apply(ctx):
     if stored is None:
         raise OrdexaError("I02", PROPOSAL, "there is no proposal: propose the amendment first",
                           hint=["ordexa amend propose --from " + coord.BATCH])
+    if stored.get("damaged"):
+        raise OrdexaError("I02", PROPOSAL, "the stored proposal is damaged: propose the amendment again",
+                          hint=["ordexa amend propose --from " + coord.BATCH])
     if not stored["current"]:
         raise OrdexaError("I02", stored["id"], "the ledger, the build state or the batch file changed since {} was "
                           "proposed: propose it again".format(stored["id"]),
@@ -199,9 +233,10 @@ def apply(ctx):
         raise OrdexaError("I02", stored["id"], "the impact changed since {} was proposed: propose it again".format(
             stored["id"]), hint=["ordexa amend propose --from " + stored["batch"]])
     ident = stored["id"]
-    for t in set(impact["reopen"]) | set(impact["stale"]):
+    for t in sorted(t for t, d in deltas.items() if t in amendment.get("reopen", []) or any(
+            d[k] for k in ("behaviour", "description", "basis", "drift"))):  # only what this batch changes (P2b-1b)
         task = merged.get("task", t)
-        if task and deltas.get(t) is not None:  # its card shows the note and the basis diff (P2b-1 §3.4)
+        if task:  # its card shows the note and the basis diff (P2b-1 §3.4)
             task["basis_before"], task["basis"] = task.get("basis"), merged.basis(task)
             task["replan"] = "{}: {}".format(ident, amendment.get("tasks", {}).get(t, amendment["reason"]))
     types = [k for k, on in (("behaviour", any(d["behaviour"] for d in deltas.values())), (

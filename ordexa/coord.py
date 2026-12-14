@@ -142,8 +142,15 @@ def task_statuses(ledger, w=None, done=(), begun=(), reopened=()):
         result[ident] = ("BLOCKED", "; ".join(reasons)) if reasons else ("TODO", "")
         deps = [d for d in tasks[ident].get("depends_on", []) if not reasons and d in tasks and d not in done
                 and d not in trail]
-        waits = [w["r_wait"].format(d, "REOPENED" if d in reopened else w["short"][result[d][0]]) for d in deps if (
-            d in reopened or status(d, trail | {d})[0] != "TODO")]
+        waits = [w["r_wait"].format(d, w["short"][result[d][0]]) for d in deps if d not in reopened and status(
+            d, trail | {d})[0] != "TODO"]
+        ups, frontier = set(), list(tasks[ident].get("depends_on", []))
+        while frontier:  # any task upstream, through DONE tasks too (P2b-1b item 7)
+            d = frontier.pop()
+            if d in tasks and d not in ups:
+                ups.add(d)
+                frontier += tasks[d].get("depends_on", [])
+        waits += [w["r_wait"].format(d, "REOPENED") for d in sorted(ups & set(reopened))]
         if waits and ident not in begun:
             result[ident] = ("WAITING", "; ".join(waits))
         return result[ident]
@@ -194,14 +201,12 @@ def action(current, do, write, then, topic, details=()):
 def next_action(ctx):
     """Exactly one next action as printable lines."""
     from ordexa import VERSION, build
-    from ordexa.project import compatible
-    if not compatible(ctx.config):  # P2b-1 §3.12 step 2
-        lock = ctx.config.get("ordexa", {})
-        older = [int(x) for x in str(lock.get("min", "0.0.0")).split(".")[:2]] < [
-            int(x) for x in VERSION.split(".")[:2]]
-        return action("INCOMPATIBLE", "The project is locked to ordexa {}; this is {}.".format(lock.get("series"),
-                                                                                           VERSION), "nothing",
-                      "ordexa doctor --migrate" if older else "wait: install ordexa " + str(lock.get("series")), "E13")
+    from ordexa.project import compatible, newer
+    if not compatible(ctx.config):  # P2b-1 §3.12 step 2; a lock that is no version migrates (P2b-1b item 11)
+        lock = ctx.config.get("ordexa") if isinstance(ctx.config.get("ordexa"), dict) else {}
+        return action("INCOMPATIBLE", "The project is locked to ordexa {}; this is {}.".format(one_line(lock.get(
+            "series")), VERSION), "nothing", "wait: install ordexa " + one_line(lock.get("series")) if newer(
+                ctx.config) else "ordexa doctor --migrate", "E13")
     current = state(ctx)
     batch = "{} (one JSON object per line)".format(BATCH)
     add = "ordexa add --from " + BATCH

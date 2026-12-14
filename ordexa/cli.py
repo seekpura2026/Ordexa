@@ -13,7 +13,7 @@ from pathlib import Path
 from ordexa import VERSION, build, coord, doctor, evidence, help as helppages, intake, plan, review, verify
 from ordexa.errors import OrdexaError
 from ordexa.classes import DEFAULT_CLASSES
-from ordexa.ledger import apply_batch, as_list
+from ordexa.ledger import apply_batch, as_list, one_line
 from ordexa.project import (DEFAULT_MODULE, WriteLock, compat_range, compatible, load_config, require_root, rules,
                             save_config)
 from ordexa.util import paths
@@ -113,7 +113,7 @@ def _fix_lines(code, out, found=(), by_line=False, key=None):
 
 
 AMEND_MARKS = ("changes only through an amendment", "this batch also changes the basis",
-               "amendments are written only by")
+               "amendments are written only by", "reopen it first with an amendment")
 
 
 def print_findings(findings, out, limit=SHOW_LIMIT, by_line=False, key=None):
@@ -340,7 +340,8 @@ def cmd_build(args, ctx):
     with WriteLock(ctx.root):
         if args.command == "begin":
             record = build.begin(ctx, args.task)
-            print("{} is ACTIVE; base commit {}.".format(args.task, record["commit"][:12]))
+            print("{} began again at RED_OK (reopened); base commit {}.".format(args.task, record["commit"][:12])
+                  if "reopen" in record else "{} is ACTIVE; base commit {}.".format(args.task, record["commit"][:12]))
         elif args.command == "run":
             task, record = build.run(ctx, args.phase, args.against, args.unproven)
             print_results(record)
@@ -374,7 +375,7 @@ def cmd_amend(args, ctx):
         else:
             ident, lines = amend.apply(ctx)
             print("Applied {}:".format(ident))
-    print("\n".join("  " + line for line in lines))
+    print("\n".join("  " + one_line(line) for line in lines))
     return 0
 
 
@@ -430,7 +431,7 @@ def dispatch(args, cwd):
         (args.command == "add" and args.source) or (args.command == "plan" and not args.check) or (
             args.command == "intake" and args.action == "add")
     if writes and not compatible(ctx.config):
-        lock = ctx.config.get("ordexa", {})
+        lock = ctx.config.get("ordexa") if isinstance(ctx.config.get("ordexa"), dict) else {}
         raise OrdexaError("E13", ".ordexa/config.json", "ordexa {} is outside the project's range {} >= {}".format(
             VERSION, lock.get("series"), lock.get("min")), hint=["ordexa next"])
     handler = {"intake": cmd_intake, "add": cmd_add, "plan": cmd_plan, "review": cmd_review, "verify": cmd_verify,

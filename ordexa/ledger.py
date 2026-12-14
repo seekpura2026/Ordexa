@@ -627,11 +627,17 @@ class _Batch:
 
     def done_deltas(self, rows, with_basis):
         """P2b-1 §3.1: for each DONE task, what this batch changes. {T: {"loc", "behaviour", "description", "basis",
-        "drift", "replan", "lines"}}; ``lines`` are the rows that edit its entry or a scenario it holds (other than
-        a withdrawal of the scenario alone)."""
+        "drift", "replan", "withdrawn", "lines"}}; ``lines`` are the rows that edit its entry or a scenario it holds;
+        only real changes count: a line that re-sends values, or touches only retired scenarios, is no change
+        (P2b-1b item 3)."""
         before, after, found = self.ledger, Ledger(self.entries), {}
         for ident in sorted(self.done):
             old, new = before.get("task", ident) or {}, after.get("task", ident) or {}
+            if self.by_id.get(ident, {}).get("withdrawn"):  # P2b-1b item 5: never through add or an amendment
+                found[ident] = {"behaviour": [], "description": [], "basis": [], "drift": [], "replan": None,
+                                "withdrawn": True, "lines": [], "loc": next((loc for loc, r in rows if r.get(
+                                    "id") == ident), self.name)}
+                continue
             olive = [s for s in old.get("scenarios", []) if before.get("scenario", s)]
             nlive = [s for s in new.get("scenarios", []) if after.get("scenario", s)]
             delta = {"behaviour": ["{} new".format(s) for s in nlive if s not in olive], "replan": None,
@@ -643,10 +649,13 @@ class _Batch:
                 a, b = before.get("scenario", sid), after.get("scenario", sid)
                 delta["behaviour"] += ["{} {}".format(sid, f) for f in BEHAVIOUR if a.get(f) != b.get(f)]
                 delta["description"] += ["{} title".format(sid)] * (a.get("title") != b.get("title"))
-            delta["replan"] = next((loc for loc, r in rows if r.get("id") == ident and "replan" in r), None)
+            delta["replan"] = next((loc for loc, r in rows if r.get("id") == ident and "replan" in r and r[
+                "replan"] != old.get("replan")), None)
+            delta["withdrawn"] = False
             if with_basis:
                 delta["drift"] = before.drift(old)
                 delta["basis"] = sorted(set(after.drift(new)) - set(delta["drift"]))
+            delta["lines"] = delta["lines"] if any(delta.get(k) for k in ("behaviour", "description", "replan")) else []
             delta["loc"] = (delta["lines"] or [self.name])[0]
             found[ident] = delta
         return found
@@ -656,7 +665,9 @@ class _Batch:
         DONE task, is refused with the one amendment line to add; the replan lines owed by other tasks are listed."""
         found, touched = [], []
         for ident, d in self.deltas.items():
-            if d["lines"] or d["basis"]:
+            if d["withdrawn"]:
+                found.append(Finding("I02", d["loc"], withdraw_done(ident)))
+            elif d["lines"] or d["basis"]:
                 what = ", ".join(d["behaviour"] + d["description"] + (["replan"] if d["replan"] else [])) or (
                     "basis: " + ", ".join(d["basis"]) if d["basis"] else "its entry")
                 touched.append(ident)
@@ -689,6 +700,13 @@ class _Batch:
                                            "changes its priority first (priority_source owner + a decision)".format(
                                                entry["id"])))
                 self.failed.add(entry["id"])
+
+
+def withdraw_done(ident):
+    """The refusal for withdrawing a DONE task (P2b-1b item 5)."""
+    return "{} is DONE and cannot be withdrawn: reopen it first with an amendment ({}), then withdraw it or let a " \
+           "new task take it over".format(ident, json.dumps({"kind": "amendment", "reason": "<why>", "reopen": [ident]},
+                                                         ensure_ascii=False, separators=(",", ":")))
 
 
 def apply_batch(ledger, config, batch_name, text, done=(), begun=None, obliged=None, amending=False, reopen=()):

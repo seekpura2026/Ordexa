@@ -31,14 +31,26 @@ def compat_range(version=VERSION):
     return {"series": "{}.{}.x".format(major, minor), "min": version}
 
 
+def version_tuple(text):
+    """(major, minor, patch) of a version string, or None when it is not one (P2b-1b item 11)."""
+    parts = str(text).split(".")
+    return tuple(int(x) for x in parts) if len(parts) == 3 and all(x.isdigit() for x in parts) else None
+
+
 def compatible(config, version=VERSION):
-    """True when ``version`` lies in the range locked in the project config."""
-    lock = config.get("ordexa", {})
-    series = lock.get("series", "")
-    if not series.endswith(".x") or not version.startswith(series[:-1]):
+    """True when ``version`` lies in the range locked in the project config (a lock that is no version: never)."""
+    lock = config.get("ordexa", {}) if isinstance(config.get("ordexa"), dict) else {}
+    series, least = str(lock.get("series", "")), version_tuple(lock.get("min"))
+    if not series.endswith(".x") or not version.startswith(series[:-1]) or least is None:
         return False
-    as_tuple = [int(x) for x in version.split(".")]
-    return as_tuple >= [int(x) for x in lock.get("min", "0.0.0").split(".")]
+    return version_tuple(version) >= least
+
+
+def newer(config, version=VERSION):
+    """True when the project was made with a newer ordexa than ``version`` (full versions, patch included)."""
+    lock = config.get("ordexa", {}) if isinstance(config.get("ordexa"), dict) else {}
+    least = version_tuple(lock.get("min"))
+    return bool(least and least > version_tuple(version))
 
 
 def load_config(root):

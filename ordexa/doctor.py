@@ -22,7 +22,7 @@ def report(cwd, canary=True):
         lines.append("project none here (run ordexa init)")
         return lines, ok
     config = load_config(root)
-    lock = config.get("ordexa", {})
+    lock = config.get("ordexa") if isinstance(config.get("ordexa"), dict) else {}
     fits = compatible(config)
     ok = ok and fits
     lines.append("project {} profile {}".format(root, config.get("profile")))
@@ -95,11 +95,11 @@ def migrate(root):
     from ordexa.project import WriteLock, compat_range, save_config
     with WriteLock(root):
         config = load_config(root)
-        lock = config.get("ordexa", {})
+        lock = config.get("ordexa") if isinstance(config.get("ordexa"), dict) else {}
         if compatible(config):
             return ["The project is already locked to ordexa {}: nothing to migrate.".format(lock.get("series"))]
-        made = [int(x) for x in str(lock.get("min", "0.0.0")).split(".")[:2]]
-        if made > [int(x) for x in VERSION.split(".")[:2]]:
+        from ordexa.project import newer
+        if newer(config):  # full versions, patch included (P2b-1b item 11)
             raise OrdexaError("I02", ".ordexa/config.json", "the project was made with ordexa {}, newer than {}: "
                               "install ordexa {}".format(lock.get("min"), VERSION, lock.get("series")))
         config["ordexa"] = compat_range()

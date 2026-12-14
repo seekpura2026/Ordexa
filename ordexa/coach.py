@@ -190,6 +190,13 @@ def in_progress(ctx, task, hist, label):
     head = evidence.head(ctx.root)
     classifier = hist.classifier()
     details = ["Card: plan/tasks/{}.md (scenarios, write scope)".format(ident)]
+    hists = all_histories(ctx)  # design §3.12 step 13: details only
+    details += ["{} is DONE but its basis changed outside an amendment ({}): after this task, ordexa next gives its "
+                "amendment line.".format(t, ", ".join(k)) for t, k in sorted(drifted(ctx, hists).items())][:1]
+    up = history.reopened_upstream(ctx.ledger, hists, task)
+    if up and hist.last() and not hist.last().get("ok"):
+        details.append("It depends on REOPENED {}: widen the write scope, or withdraw this task.".format(
+            ", ".join(up)))
     blocked = blocked_step(ctx, task, label, details)
     if blocked:
         return blocked
@@ -236,7 +243,7 @@ def in_progress(ctx, task, hist, label):
     tests = [p for p in since_red if classifier.of(p) in TEST_SIDE]
     srcs = [p for p in files if classifier.of(p) == "src"]
     owed = red_owed(hist)  # a RED is owed after re-entry: red first (P2b-1 §3.6)
-    if srcs and (tests or not last_red or owed):
+    if srcs and (tests or not last_red):  # src alone after a re-entry goes to run green (W3)
         park, base = (tests, last_red["commit"]) if last_red and not owed else (srcs, last["commit"])
         first, then = ("green", "red") if last_red and not owed else ("red", "green")
         steps = [restore(base, park), "git commit -m 'park changes'", "ordexa run " + first,
@@ -268,6 +275,20 @@ def in_progress(ctx, task, hist, label):
             "ordexa add --from {}, then ordexa plan, then ordexa run {}{}".format(coord.BATCH, "red" if hist.state ==
                                                                                "ACTIVE" else "green", (
                 ", or wait for the owner" if install else "")), "rework", details)
+    offers = last.get("offers") if last and not last.get("ok") and last["phase"] == "red" and not files else None
+    if offers and all(o == ["unproven"] for o in offers.values()):  # P2b-1b item 2: no futile --against
+        return act(label, "{}: the last RED failed ({}): {} changed since the last close but its test did not; "
+                   "change the test so it fails on HEAD, or declare it.".format(ident, ", ".join(
+                       last.get("findings") or []), ", ".join(sorted(offers))), "nothing (or the changed test, "
+                   "committed)", "ordexa run red " + " ".join("--unproven " + t for t in sorted(offers)), "rework",
+                   details)
+    if offers:
+        unproven = sorted(t for t, o in offers.items() if "unproven" in o)
+        return act(label, "{}: the last RED failed ({}); change the tests, or show they can fail.".format(
+            ident, ", ".join(last.get("findings") or [])), "a test that fails on HEAD, or a counterexample commit "
+            "on a side branch (only write-scope src changed)", "ordexa run red --against <commit>" + (
+                ", or for a changed test that is not provably stronger: ordexa run red " + " ".join(
+                    "--unproven " + t for t in unproven) if unproven else ""), "rework", details)
     if last and not last.get("ok") and last["phase"] == "red" and not files:
         return act(label, "{}: the last RED failed ({}); change the tests, or show they can fail.".format(
             ident, ", ".join(last.get("findings") or [])), "a test that fails on HEAD, or a counterexample commit "
@@ -336,14 +357,14 @@ def in_progress(ctx, task, hist, label):
     if hist.state in ("GREEN_OK", "REFACTOR_OK") and owed:
         return act(label, "{} came back: run red once before submit{}.".format(ident, "".join(
             "; {} changed since its last close ({})".format(s, ", ".join(f)) for s, f in pending.items())),
-            "nothing" if not pending else "the changed tests, committed (or --unproven)", "ordexa run red", "rework",
+            "nothing" if not pending else "nothing (or the changed tests, committed)", "ordexa run red", "rework",
             details)
     if hist.state in ("GREEN_OK", "REFACTOR_OK"):
         do = "{}: optionally refactor (commit src, ordexa run refactor); then submit for L1.".format(ident)
         return step(ctx, label, do, "ordexa submit " + ident, "evidence", details)
     if owed:  # L1_OK (MF-4)
         return act(label, "{} changed after L1: run red (L1 is voided), then run green and submit again.".format(
-            ", ".join(sorted(pending)) or ident), "the changed tests, committed (or --unproven)", "ordexa run red",
+            ", ".join(sorted(pending)) or ident), "nothing (or the changed tests, committed)", "ordexa run red",
             "rework", details)
     keys = e17_keys(ctx, task, all_histories(ctx))
     if keys:  # E17 at L1_OK, before the review (P2b-1 §3.8)
@@ -447,7 +468,9 @@ def write_package(ctx, task, hist, found):
             if a["id"] in hist.reentry()["reopen"]]
         out += ["", "## Changed since the last close", ""] + ["- {}: {}".format(s, ", ".join(f)) for s, f in sorted(
             hist.changed().items())] + ["- none"] * (not hist.changed())
-    revised = [k for a in ctx.ledger.of("amendment") for k in a.get("tests", [])]
+    newest = last_close(all_histories(ctx)) or {}  # since the last close only (P2b-1b item 12)
+    revised = [k for a in ctx.ledger.of("amendment") if a["id"] not in newest.get("amendments", [])
+               for k in a.get("tests", [])]
     out += ["", "## Test revisions", ""] + ["- " + k for k in revised] + ["- none"] * (not revised)
     rel = "{}/{}.md".format(REVIEW_DIR, task["id"])
     paths.write_text(ctx.root, rel, "\n".join(out[:out.index("## Triggers")] + groups + out[out.index(

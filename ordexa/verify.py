@@ -314,8 +314,8 @@ def observations(ctx):
     for task in ledger.of("task"):  # P2b-1 §2.5
         hist, close = hists[task["id"]], hists[task["id"]].last("close", ok=True)
         found += [Finding("O04", task["_loc"], "{} is REOPENED ({}): its L1 and close at {} no longer count".format(
-            task["id"], "; ".join(hist.reopened), close["commit"][:12]), "observe") for _ in [1] if hist.state ==
-            "REOPENED"]
+            task["id"], why, close["commit"][:12]), "observe") for why in hist.reopened if hist.state ==
+            "REOPENED"]  # one line per cause (P2b-1b item 12)
         found += [Finding("O04", task["_loc"], "{} is STALE {}".format(task["id"], w), "observe")
                   for w in hist.stale_why]
         found += [Finding("O04", task["_loc"], "{} is DONE, but the ledger in its close's tree cannot be read: whether "
