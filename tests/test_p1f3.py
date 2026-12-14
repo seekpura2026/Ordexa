@@ -176,7 +176,7 @@ class P1f3Tests(StateCase):
         self.add([{"kind": "scenario", "as": "s", "requirement": "R-0001", "title": "零加零", "layer": "unit",
                    "given": "a=0, b=0", "when": "add", "then": "0"}, {"id": "T-0001", "scenarios": ["SC-0001", "@s"]}])
         out = self.add([{"id": "T-0001", "scenarios": ["SC-0003"]}], expect=1)[1]
-        self.assertIn("T-0001 is on HOLD by D-0001 (“先停一下”): it cannot be withdrawn, lose scenarios", out)
+        self.assertIn("T-0001 is on HOLD by D-0001 (“先停一下”): it keeps its scenarios and write scope", out)
         self.add([{"kind": "decision", "class": "process", "task": "T-0001", "hold": False, "corrects": "D-0001",
                    "channel": "chat", "text": "go on", "quote": "继续"}, {"id": "T-0001", "scenarios": ["SC-0003"]}])
 

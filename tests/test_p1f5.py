@@ -107,6 +107,95 @@ class P1f5Tests(StateCase):
             outcome, out = self.rework(base, added)
             self.assertEqual(outcome, "DONE", "{}: {}".format(name, out))
 
+    # B. Freeze, don't follow
+
+    def scenario(self, req, title, alias="s", **more):
+        return dict({"kind": "scenario", "as": alias, "requirement": req, "title": title, "layer": "unit",
+                     "given": "a=2, b=3", "when": "add", "then": "5"}, **more)
+
+    def hold(self, task="T-0001"):
+        return {"kind": "decision", "class": "process", "task": task, "hold": True, "channel": "chat",
+                "text": "pause", "quote": "先停一下"}
+
+    def close_all(self, task, red, green):
+        self.commit(red, "red")
+        self.ordexa("run", "red", expect=0)
+        self.commit(green, "green")
+        self.ordexa("run", "green", expect=0)
+        self.ordexa("submit", task, expect=0)
+        return self.ordexa("close", task)[1]
+
+    def test_W03_a_hold_and_a_duplicate_in_one_batch(self):
+        self.use("TODO")
+        new = {"kind": "task", "outcome": "加法 2", "scenarios": ["@s"], "write_scope": ["src/calc/add.py"]}
+        out = self.add([self.hold(), self.scenario("R-0001", "两数相加"), new], expect=1)[1]
+        self.assertIn("T-0003 would hold SC-0003 (R-0001), the same work as T-0001 holds on HOLD by D-0001", out)
+        self.add([self.hold()])
+        self.add([self.scenario("R-0001", "两数相加"), new], expect=1)  # control: the next batch (N05)
+
+    def test_Q1_a_task_holding_the_same_work_under_another_id_goes_on(self):
+        for mode in ("hold", "other"):
+            self.use("TODO")
+            req = self.ledger("requirement")[0]
+            self.add([{"kind": "requirement", "as": "r", "priority": "MUST", "blocks": req["blocks"],
+                       "statement": "返回 a 与 b 的和。"}, self.scenario("@r", "和为整数"),
+                      {"kind": "task", "outcome": "加法（另一个模块）", "scenarios": ["@s"],
+                       "write_scope": ["src/calc/sum.py"]}])
+            self.rescope()
+            self.add([self.hold()])
+            if mode == "other":
+                self.add([{"id": "T-0003", "outcome": "加法（整数）"}])
+            self.ordexa("plan", expect=0)
+            self.commit({}, "hold")
+            self.assertIn("Begin T-0003", self.walk(), mode)
+
+    def test_W04_a_moved_baseline_scenario_still_counts(self):
+        for move in (True, False):
+            self.use("TODO")
+            self.add([{"id": "SC-0001", "env": "sandbox"}])
+            self.rescope()
+            self.ordexa("begin", "T-0001", expect=0)
+            rows = [self.scenario("R-0001", "两数相加", env="fake"),
+                    {"id": "T-0001", "scenarios": ["@s"], "replan": "the same scenario, faster"}]
+            rows += [{"kind": "task", "outcome": "加法沙箱验证", "scenarios": ["SC-0001"],
+                      "write_scope": ["src/calc/add_box.py"]}] if move else [{"id": "SC-0001", "withdrawn": True}]
+            self.add(rows)
+            self.rescope()
+            out = self.close_all("T-0001", {"tests/test_add.py": ADD_TEST.replace("SC_0001", "SC_0003")},
+                                 {"src/calc/add.py": ADD_SRC})
+            self.assertIn("downgrade: SC-0003 env sandbox -> fake (from SC-0001)", out, move)
+
+    def rejected(self):
+        self.use("RED_OK")
+        self.commit({"src/calc/add.py": ADD_SRC}, "green")
+        self.ordexa("run", "green", expect=0)
+        self.ordexa("submit", "T-0001", expect=0)
+        self.approve(verdict="reject")
+        self.commit({}, "rejected")
+
+    def test_W06_a_task_with_an_open_rejection_keeps_its_scenarios(self):
+        self.rejected()
+        move = [{"id": "T-0002", "scenarios": ["SC-0002", "SC-0001"], "write_scope": ["src/calc/div.py",
+                                                                                  "src/calc/add.py"]},
+                {"id": "T-0001", "scenarios": []}]
+        out = self.add(move, expect=1)[1]
+        self.assertIn("T-0001 has an open rejection RV-0002: it keeps its scenarios and write scope", out)
+        self.assertIn("or withdraw the whole task", out)
+        self.assertIn(self.follow(out), ("ok", "wait"))
+        out = self.add([{"id": "SC-0001", "withdrawn": True}, self.scenario("R-0001", "两数相加"),
+                        {"kind": "task", "outcome": "加法 2", "scenarios": ["@s"], "write_scope": ["src/calc/add.py"]}],
+                       expect=1)[1]
+        self.assertIn("T-0001 has an open rejection RV-0002", out, "the variant: a scenario withdrawn alone")
+        self.add([{"id": "SC-0001", "then": "5（整数）"}, self.scenario("R-0001", "零加零", given="a=0, b=0", then="0"),
+                  {"id": "T-0001", "scenarios": ["SC-0001", "@s"]}])  # editing in place and adding stay allowed
+        self.rejected()
+        self.add([{"id": "T-0001", "withdrawn": True, "withdrawn_reason": "redo"},
+                  {"kind": "task", "outcome": "加法", "scenarios": ["SC-0001"], "write_scope": ["src/calc/add.py"]}])
+        self.ordexa("plan", expect=0)
+        self.commit({}, "control: withdraw the whole task")
+        self.ordexa("begin", "T-0003", expect=0)
+        self.assertIn("(on withdrawn T-0001)", self.ordexa("verify")[1])
+
 
 if __name__ == "__main__":
     unittest.main()

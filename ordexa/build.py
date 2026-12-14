@@ -13,7 +13,7 @@ import shlex
 import shutil
 import tempfile
 
-from ordexa import coord, evidence, plan, runner, statics, verify
+from ordexa import coord, evidence, history, plan, runner, statics, verify
 from ordexa.classes import DEFAULT_CLASSES, TEST_SIDE, in_scope
 from ordexa.errors import Finding, OrdexaError
 from ordexa.ledger import ALL, as_list, holds
@@ -59,6 +59,20 @@ def begun_risks(ctx):
     """Task ID -> its derived risk at begin, the floor of its risk, withdrawn tasks too (D-11 trigger 1 v4.6)."""
     return {t: next((r.get("risk") for r in rs if r["phase"] == "begin"), None) for t, rs in evidence.read_runs(
         ctx.root).items()} if evidence.is_repo(ctx.root) else {}
+
+
+def obligations(ctx):
+    """Task ID -> its open obligation: a non-self rejection no counting approval answers, or a recorded test change
+    or --unproven no counting approval covers (D-11 v4.7, W06)."""
+    found = {}
+    for ident, hist in (all_histories(ctx) if evidence.is_repo(ctx.root) else {}).items():
+        rejection, reviews = history.open_rejection(ctx, ident), history.task_reviews(ctx, ident)
+        changes = [c for r in hist.on if r["phase"] == "red" and r.get("ok") for c in (r.get("test_change") or []) + (
+            r.get("unproven") or [])]
+        if rejection or changes and not any(r.get("verdict") == "approve" and r.get("by") in history.COUNTING
+                                            for r in reviews):
+            found[ident] = "rejection " + rejection["id"] if rejection else "test change ({})".format(changes[0])
+    return found
 
 
 def withdraw_line(ctx, task):

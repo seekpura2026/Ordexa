@@ -106,25 +106,28 @@ def begin_scenarios(ctx, commit, entity="scenario"):
 
 
 def downgrades(ctx, task, hist):
-    """Env or layer downgraded, or repeat lowered, after begin (D-11 trigger 5 v4.6). The earliest begin baseline of a
-    scenario ID wins (a predecessor's, N09). A scenario added after begin is compared only with the scenarios it
-    replaces: the task's own or its predecessors', retired since begin, of the same work (F11, N11, V05)."""
+    """Env or layer downgraded, or repeat lowered, after begin (D-11 trigger 5 v4.7). A scenario's baseline is the
+    earliest begin of any task that held it, project-wide (N09, W04). A scenario added after begin is compared only
+    with the begin-time scenarios it replaces: the task's own or its predecessors', of the same work, no longer in the
+    task (withdrawn or moved; F11, N11, V05)."""
     if not hist.begin:
         return []
     runs = evidence.read_runs(ctx.root)
     olds_held = set(begin_scenarios(ctx, hist.begin["commit"], "task").get(task["id"], {}).get("scenarios", []))
-    commits = [r["commit"] for p in ctx.ledger.predecessors(task) for r in runs.get(p["id"], [])[:1]]
     olds_held |= {s for p in ctx.ledger.predecessors(task) for s in p.get("scenarios", [])}
     before, reqs, found = {}, {}, []
-    for commit in commits + [hist.begin["commit"]]:
+    for _time, owner, commit in sorted((rs[0].get("time", 0), t, rs[0]["commit"]) for t, rs in (
+            (t, [r for r in rs if r["phase"] == "begin"]) for t, rs in runs.items()) if rs):
+        held = begin_scenarios(ctx, commit, "task").get(owner, {}).get("scenarios", [])
         for sid, entry in begin_scenarios(ctx, commit).items():
-            before.setdefault(sid, entry)
+            before.setdefault(sid, entry) if sid in held else None
         for rid, entry in begin_scenarios(ctx, commit, "requirement").items():
             reqs.setdefault(rid, work_of(entry))
     for sid in task.get("scenarios", []):
         new = ctx.ledger.get("scenario", sid) or {}
-        olds = [before[sid]] if sid in before else [o for o in before.values() if o.get("id") in olds_held and not (
-            ctx.ledger.get("scenario", o.get("id"))) and ctx.ledger.same_work(new.get("requirement"), {o.get(
+        live = [s for s in task.get("scenarios", []) if ctx.ledger.get("scenario", s)]
+        olds = [before[sid]] if sid in before else [o for o in before.values() if o.get("id") in olds_held and (
+            o.get("id") not in live) and ctx.ledger.same_work(new.get("requirement"), {o.get(
                 "requirement"): reqs.get(o.get("requirement")) or work_of({})})]
         for old in olds:
             source = "" if old.get("id") == sid else " (from {})".format(old.get("id"))

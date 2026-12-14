@@ -311,8 +311,9 @@ def _resolve(value, aliases, location):
 class _Batch:
     """Working state of one batch: a copy of the entries plus the errors found so far."""
 
-    def __init__(self, ledger, config, name, done=(), begun=None):
+    def __init__(self, ledger, config, name, done=(), begun=None, obliged=None):
         self.ledger, self.config, self.name, self.done, self.begun = ledger, config, name, set(done), begun or {}
+        self.obliged = obliged or {}  # task ID -> its open rejection or test change (D-11 v4.7)
         self.entries = [dict(entry) for entry in ledger.entries]
         self.by_id = {entry.get("id"): entry for entry in self.entries}
         self.aliases, self.taken, self.errors, self.failed = {}, set(), [], set()
@@ -447,7 +448,7 @@ class _Batch:
                 "task", d.get("task"))]:
             reqs = merged.live_requirements(merged.get("task", d["task"]))
             d["held_scope"] = {"work": {r: work_of(merged.by_id[r]) for r in sorted(reqs)}, "others": {
-                t["id"]: sorted(merged.live_requirements(t) & reqs) for t in merged.of("task")}}
+                t["id"]: sorted(self.ledger.live_requirements(t)) for t in self.ledger.of("task")}}  # before (W03)
         gone = {r["id"] for _l, r in rows if r.get("withdrawn") and r.get("kind") == "requirement"}
         for ident, hold in [(k, v) for k, v in held.items() if k != ALL and v.get("held_scope")]:
             scope, task = hold["held_scope"], merged.by_id.get(ident, {})
@@ -465,16 +466,31 @@ class _Batch:
                                                    "holds on HOLD by {} (“{}”): wait for the release, or give the "
                                                    "scenario to {}".format(other["id"], sid, req, ident, hold["id"],
                                                                            hold.get("quote"), ident)))
-        for location, row in [(loc, r) for loc, r in rows if r.get("kind") == "task" and not r.get("_new")]:
-            old, new, hold = self.ledger.by_id.get(row["id"], {}), self.by_id[row["id"]], held.get(ALL) if row.get(
-                "withdrawn") else None
-            hold = hold or held.get(row["id"])
-            if hold and (row.get("withdrawn") or set(old.get("scenarios", [])) - set(new.get("scenarios", [])) or any(
-                    not in_scope(p, new.get("write_scope", [])) for p in old.get("write_scope", []))):
-                self.errors.append(Finding("I02", location, "{} is on HOLD by {} (“{}”): it cannot be withdrawn, "
-                                           "lose scenarios or narrow its write scope; adding scenarios is fine".format(
-                                               "the project" if row.get("withdrawn") and ALL in held else row["id"],
-                                               hold["id"], hold.get("quote"))))
+        frozen = {t: "is on HOLD by {} (“{}”)".format(h["id"], h.get("quote")) for t, h in held.items() if t != ALL}
+        frozen.update({t: "has an open " + why for t, why in self.obliged.items() if t not in frozen})  # W06
+        keep = "it keeps its scenarios and write scope: edit scenarios in place, add scenarios, or withdraw a " \
+               "scenario together with its requirement"
+        for location, row in [(loc, r) for loc, r in rows if not r.get("_new") and r["id"] in frozen or r.get(
+                "withdrawn") and ALL in held and r.get("kind") == "task"]:
+            old, new, why = self.ledger.by_id.get(row["id"], {}), self.by_id[row["id"]], frozen.get(row["id"])
+            lost = [s for s in set(old.get("scenarios", [])) - set(new.get("scenarios", [])) if not (
+                self.by_id[s].get("withdrawn") and self.by_id[s].get("requirement") in gone)]
+            if row.get("withdrawn") and (ALL in held or row["id"] in held):
+                hold = held.get(ALL) or held[row["id"]]
+                self.errors.append(Finding("I02", location, "{} is on HOLD by {} (“{}”): it cannot be withdrawn; {}"
+                                           .format("the project" if ALL in held else row["id"], hold["id"], hold.get(
+                                               "quote"), keep)))
+            elif why and not row.get("withdrawn") and (lost or any(not in_scope(p, new.get("write_scope", []))
+                                                                   for p in old.get("write_scope", []))):
+                self.errors.append(Finding("I02", location, "{} {}: {}".format(row["id"], why, keep.replace(
+                    "edit scenarios in place, ", "") if row["id"] in held else keep + ", or withdraw the whole task "
+                    "(it goes to the successor)")))
+        for location, row in [(loc, r) for loc, r in rows if r.get("kind") == "scenario" and r.get("withdrawn")
+                              and self.by_id[r["id"]].get("requirement") not in gone]:
+            for ident in [t for t in self.obliged if row["id"] in self.by_id.get(t, {}).get("scenarios", [])
+                          and not self.by_id[t].get("withdrawn")]:
+                self.errors.append(Finding("I02", location, "{} {}: {}, or withdraw the whole task".format(
+                    ident, frozen[ident], keep)))
 
     def scenario_defaults(self, new_ids):
         """Token from the ID; ``repeat`` 3 for high-risk requirements; MUST scenarios need a layer (D-03)."""
@@ -566,11 +582,11 @@ class _Batch:
                 self.failed.add(entry["id"])
 
 
-def apply_batch(ledger, config, batch_name, text, done=(), begun=None):
+def apply_batch(ledger, config, batch_name, text, done=(), begun=None, obliged=None):
     """Merge a batch into a copy of the ledger. Returns (new ledger, created, updated, errors, failed IDs).
     ``done``: the DONE task IDs (from the run records), which are read-only (§5.5.4); ``begun``: task ID -> its risk
     at begin, the floor of its risk (D-11 trigger 1 v4.5)."""
-    batch = _Batch(ledger, config, batch_name, done, begun)
+    batch = _Batch(ledger, config, batch_name, done, begun, obliged)
     rows = []
     for number, line in enumerate(text.splitlines(), 1):
         if not line.strip():
