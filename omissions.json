@@ -1,7 +1,7 @@
 {
  "schema": "ordexa/omissions@1",
- "version": "1.0.0",
- "match": "nfkc+boundary@1",
+ "version": "1.1.0",
+ "match": "nfkc+boundary@1:5d28a1fee3fd",
  "page_words": [
   "页面",
   "界面",
@@ -26,20 +26,32 @@
     "只能",
     "仅限",
     "不允许",
-    "不得",
     "禁止",
     "不能操作",
-    "才能",
-    "才可以",
     "仅允许",
     "只允许",
+    "只有管理员",
+    "仅管理员",
+    "管理员才能",
+    "只有本人",
+    "本人才能",
+    "只有创建者",
+    "只有作者",
+    "只有登录用户",
+    "无权操作",
     "can only",
     "may only",
     "only allowed",
     "not allowed",
     "not permitted",
-    "must not",
-    "restricted to"
+    "restricted to",
+    "only admins",
+    "only administrators",
+    "only the owner",
+    "only the author",
+    "only the creator",
+    "only authorized",
+    "only signed-in"
    ],
    "not_counted": []
   },
@@ -65,14 +77,23 @@
     "fail",
     "fails",
     "failed",
+    "failing",
     "failure",
+    "failures",
     "exception",
+    "exceptions",
     "raise",
     "raises",
+    "raised",
     "retry",
+    "retries",
+    "retried",
     "rollback",
     "roll back",
-    "timeout"
+    "rolled back",
+    "timeout",
+    "timeouts",
+    "timed out"
    ],
    "not_counted": []
   },
@@ -93,10 +114,17 @@
     "cancels",
     "cancelled",
     "canceled",
+    "cancelling",
+    "canceling",
     "cancellation",
     "undo",
+    "undone",
     "refund",
-    "revert"
+    "refunds",
+    "refunded",
+    "revert",
+    "reverts",
+    "reverted"
    ],
    "not_counted": [
     "取消勾选",
@@ -125,15 +153,27 @@
     "concurrently",
     "concurrency",
     "simultaneous",
+    "simultaneously",
+    "at the same time",
     "race condition",
     "idempotent",
     "idempotency",
     "double submit",
     "duplicate submission",
-    "lock",
-    "locking"
+    "optimistic lock",
+    "optimistic locking",
+    "row lock"
    ],
-   "not_counted": []
+   "not_counted": [
+    "锁定账号",
+    "账号锁定",
+    "锁定账户",
+    "账户锁定",
+    "锁定屏幕",
+    "屏幕锁定",
+    "锁定帐号",
+    "帐号锁定"
+   ]
   },
   {
    "id": "OM-ACT-LIMIT",
@@ -163,10 +203,18 @@
     "minimum",
     "limit",
     "limits",
+    "limited",
+    "limiting",
     "rate limit",
-    "quota"
+    "rate limited",
+    "quota",
+    "quotas"
    ],
-   "not_counted": []
+   "not_counted": [
+    "up to date",
+    "up-to-date",
+    "up to now"
+   ]
   },
   {
    "id": "OM-ACT-AUDIT",
@@ -182,10 +230,13 @@
     "日志",
     "留痕",
     "audit",
+    "audited",
+    "auditing",
     "audit log",
     "audit trail",
     "log",
     "logs",
+    "logged",
     "logging"
    ],
    "not_counted": [
@@ -193,7 +244,13 @@
     "修订记录",
     "log in",
     "log out",
-    "log on"
+    "log on",
+    "logs in",
+    "logs out",
+    "logged in",
+    "logged out",
+    "logging in",
+    "logging out"
    ]
   },
   {
@@ -211,22 +268,38 @@
     "推送",
     "站内信",
     "notify",
+    "notifies",
+    "notified",
+    "notifying",
     "notification",
     "notifications",
     "email",
+    "emails",
+    "emailed",
     "e-mail",
     "sms",
     "push notification",
     "alert",
     "alerts",
-    "reminder"
+    "alerted",
+    "reminder",
+    "reminders",
+    "reminded"
    ],
    "not_counted": [
     "邮件地址",
     "邮箱地址",
     "短信验证码",
     "email address",
-    "e-mail address"
+    "e-mail address",
+    "email addresses",
+    "sign in with email",
+    "sign up with email",
+    "log in with email",
+    "email and password",
+    "邮箱登录",
+    "邮箱注册",
+    "邮箱和密码"
    ]
   },
   {
@@ -245,13 +318,28 @@
     "存档",
     "归档",
     "数据保留",
+    "自动清理",
+    "过期清理",
     "retention",
     "retain",
+    "retains",
+    "retained",
+    "kept for",
+    "keep for",
+    "stored for",
     "archive",
+    "archives",
     "archived",
     "archiving"
    ],
-   "not_counted": []
+   "not_counted": [
+    "留存率",
+    "用户留存",
+    "次日留存",
+    "user retention",
+    "customer retention",
+    "retention rate"
+   ]
   },
   {
    "id": "OM-DATA-DELETE",
@@ -264,20 +352,35 @@
     "删除",
     "注销",
     "销户",
-    "清除",
+    "清除数据",
     "抹除",
     "delete",
+    "deletes",
     "deleted",
+    "deleting",
     "deletion",
     "erase",
+    "erased",
     "purge",
+    "purged",
     "close the account",
     "delete account"
    ],
    "not_counted": [
     "注销登录",
     "清除筛选",
-    "清除缓存"
+    "清除缓存",
+    "删除行",
+    "删除一行",
+    "删除该行",
+    "删除这一行",
+    "添加或删除",
+    "新增或删除",
+    "增加或删除",
+    "增删行",
+    "delete row",
+    "delete a row",
+    "delete the row"
    ]
   },
   {
@@ -318,13 +421,18 @@
     "加载",
     "空状态",
     "无数据",
+    "暂无",
+    "为空时",
     "离线",
     "提交中",
     "骨架屏",
     "部分数据",
     "loading",
     "empty state",
+    "is empty",
+    "are empty",
     "no data",
+    "no results",
     "offline",
     "spinner",
     "skeleton"
@@ -342,7 +450,11 @@
     "en": "phone, tablet and desktop widths"
    },
    "words": [
-    "手机",
+    "手机端",
+    "手机上",
+    "手机浏览器",
+    "手机屏幕",
+    "手机版",
     "平板",
     "桌面",
     "移动端",
@@ -358,7 +470,10 @@
    ],
    "not_counted": [
     "手机号",
-    "手机验证码"
+    "手机验证码",
+    "mobile number",
+    "mobile phone number",
+    "mobile phone numbers"
    ]
   },
   {
@@ -385,5 +500,5 @@
    "not_counted": []
   }
  ],
- "digest": "dd74059c354a8bf72e5d3686591e4565ad00842cb83f20c6b738e46d56c74b1e"
+ "digest": "b44aab5251672dfe1da67230ca83691c3f33416dbfc72629da1b1721aa755119"
 }
