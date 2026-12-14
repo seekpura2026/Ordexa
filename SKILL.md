@@ -50,7 +50,8 @@ after a break. The path it drives:
    Mark a SHOULD/COULD `"deferred": "<reason>"` only with a reason; the owner decides on the page.
    `ordexa add --from ordexa.batch.jsonl`; repeat until `next` stops asking. Aliases (`"as"`) work
    inside one batch file only; later, use IDs from `ordexa add --list <kind>`.
-4. **Scope.** Commit the source, ledger and views, then `ordexa plan --scope` writes `plan/SCOPE.md`.
+4. **Scope.** Commit the source and ledger (`git add docs/PRD.md .ordexa .gitignore`, `git commit`),
+   then `ordexa plan --scope` writes `plan/SCOPE.md`; commit it (`git add plan`, `git commit`).
    Show it to the owner and record their verdict:
    `ordexa review scope --verdict confirmed|rejected --channel chat --quote "<their exact words>"`.
 5. **Plan.** Write tasks (outcome, scenarios, write_scope, depends_on, risk), add them, `ordexa plan`.
@@ -66,7 +67,9 @@ after a break. The path it drives:
 ## Commit rhythm
 
 - **Sources, ledger and views:** commit the source when you register it, and commit `.ordexa/` and
-  `plan/` after `add`, `plan` and `review` (`git add docs/PRD.md .ordexa plan`, `git commit`).
+  `plan/` after `add`, `plan` and `review`: `git add docs/PRD.md .ordexa .gitignore`, plus `plan` once
+  it exists (before the first `plan --scope` it does not), then `git commit`. `init` writes the
+  `.gitignore` lines that keep the batch file and `.ordexa/local/` out.
   `review scope` refuses while a source is uncommitted; `begin`, `submit` and `close` refuse while
   the ledger or views are (E12).
 - **Tests only:** one failing test per scenario token, named `test_<what>__SC_0001`, with its own
