@@ -458,9 +458,9 @@ class ScopeReviewTests(StateCase):
         self.assertIn("State: SCOPE_PENDING", self.ordexa("next")[1])
 
     def test_F03_change_and_revert_before_asking_keeps_the_confirmation(self):
-        self.use("TODO")
-        self.add([{"id": "R-0001", "risk": "high"}])
-        self.add([{"id": "R-0001", "risk": "normal"}])
+        self.use("TODO")  # R-0002's risk is set, so a revert restores the page exactly (PF-05 marks a default)
+        self.add([{"id": "R-0002", "risk": "normal"}])
+        self.add([{"id": "R-0002", "risk": "high"}])
         self.assertIn("State: PLANNED", self.ordexa("next")[1])
         self.ordexa("begin", "T-0001", expect=0)
 

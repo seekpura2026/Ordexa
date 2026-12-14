@@ -1,5 +1,6 @@
 """P1f: the planning side (PLAN v4.3 §5.5 S0/S2, S1 row H, S3 paths): replanning, withdrawal, decisions, WAITING,
 derived risk, statement marks and display. The meeting-room PRD is test data."""
+import os
 import unittest
 
 from build_support import DIV_TEST
@@ -143,11 +144,11 @@ class P1fPlanTests(ProjectCase):
             {"id": t["id"], "replan": "deferred"} for t in self.ledger("task") if set(t["scenarios"]) & {
                 s["id"] for s in self.ledger("scenario") if s["requirement"] == deferrable}])
 
-    def test_G_tmpdir_overrides_an_absolute_config_tmp(self):
+    def test_G_config_tmp_wins_over_tmpdir(self):  # reversed in PLAN v4.8 (PF-02)
         self.start()
         self.ordexa("init", "--tmp", str(self.root.parent / "elsewhere"), expect=0)
         out = self.ordexa("doctor", env={"TMPDIR": str(self.root / "t")})[1]
-        self.assertIn("tmp     {} (".format(self.root / "t"), out)
+        self.assertIn("tmp     {} (config tmp".format(os.path.realpath(str(self.root.parent / "elsewhere"))), out)
 
     # H. Cards and write commands
 

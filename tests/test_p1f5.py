@@ -179,7 +179,7 @@ class P1f5Tests(StateCase):
                                                                                   "src/calc/add.py"]},
                 {"id": "T-0001", "scenarios": []}]
         out = self.add(move, expect=1)[1]
-        self.assertIn("T-0001 has an open rejection RV-0002: it keeps its scenarios and write scope", out)
+        self.assertIn("T-0001 has an open rejection RV-0002 (it lifts when a counting approval answers RV-0002", out)
         self.assertIn("or withdraw the whole task", out)
         self.assertIn(self.follow(out), ("ok", "wait"))
         out = self.add([{"id": "SC-0001", "withdrawn": True}, self.scenario("R-0001", "两数相加"),
@@ -271,7 +271,7 @@ class P1f5Tests(StateCase):
         self.add([{"kind": "decision", "closes": "Q-0001", "channel": "chat", "text": "负数照常", "quote": "照常"}])
         self.rescope()
         card = (self.root / "plan/tasks/T-0001.md").read_text("utf-8")
-        self.assertIn("- A-0001: 照常相加", card)
+        self.assertRegex(card, r"- A-0001(（RV-\d+ 已确认）)?: 照常相加")  # not answered; PF-07 marks the review
 
     def test_H4_08_a_batch_file_that_is_not_utf8(self):
         self.use("TODO")

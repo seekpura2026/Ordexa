@@ -106,7 +106,7 @@ class FixTests(ProjectCase):
         self.assertIn("- 阻塞（来自台账）: RF-0001 指向缺失的内容", card)
         self.assertIn("- RF-0001: 详见第 10.1 节", card)
         self.assertIn("- Q-0001: SSO", card)
-        self.assertIn("- A-0001: 先用账号密码", card)
+        self.assertRegex(card, r"- A-0001(（RV-\d+ 已确认）)?: 先用账号密码")  # PF-07
         self.ordexa("help", "references", expect=0)
 
     def test_A7_cross_cutting_open_on_star_and_module(self):
@@ -142,7 +142,7 @@ class FixTests(ProjectCase):
         self.ordexa("plan", "--scope", expect=0)
         scope = self.scope()
         self.assertIn("| R-0005 | R5 | MUST | high | prd:19 | 1 |", scope)
-        self.assertIn("| R-0003 | R3 | SHOULD | normal | prd:15 | 暂缓 |", scope)
+        self.assertIn("| R-0003 | R3 | SHOULD | normal（默认） | prd:15 | 暂缓 |", scope)
         self.assertIn("- R-0005: SC-0004 重叠预订被拒绝", scope)
         self.assertIn("还没有评审记录。", scope)
         self.ordexa("review", "scope", "--verdict", "rejected", "--channel", "chat", "--quote", "R9 要改成 MUST",

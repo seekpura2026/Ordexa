@@ -100,7 +100,7 @@ class FixTests(ProjectCase):
         self.ordexa("plan", "--scope", expect=0)
         page = self.scope()
         self.assertIn("以及“暂缓”一节列出的暂缓项", page)
-        self.assertIn("| R-0003 | R3 | SHOULD | normal | prd:15 | 暂缓 |", page)
+        self.assertIn("| R-0003 | R3 | SHOULD | normal（默认） | prd:15 | 暂缓 |", page)
         deferred = section(page, "## 暂缓（本次不做；确认本页即同意暂缓）")
         self.assertEqual([line.split()[1] for line in deferred], ["R-0003", "R-0009", "R-0012", "R-0015", "X-0001"])
         self.assertIn("- X-0001 (外部依赖)：公司 SMTP 服务；理由：邮件第二期再接", deferred)
