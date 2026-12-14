@@ -117,7 +117,8 @@ class FindingTests(StateCase):
         self.use("DONE")
         for row in ({"id": "T-0001", "withdrawn": True, "withdrawn_reason": "split"},
                     {"id": "T-0001", "scenarios": ["SC-0001", "SC-0002"]}, {"id": "T-0001", "replan": "x"}):
-            self.assertIn("T-0001 is DONE and this batch changes it", self.add([row], expect=1)[1])  # P2b-1
+            self.assertIn("cannot be withdrawn: reopen it first" if row.get("withdrawn") else  # P2b-1b item 5
+                          "T-0001 is DONE and this batch changes it", self.add([row], expect=1)[1])  # P2b-1
 
     def test_F04_withdrawn_task_is_read_only_and_keeps_its_scope(self):
         self.done_t1_with_a_test_change()
