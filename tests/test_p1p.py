@@ -1,4 +1,5 @@
 """P1p regressions: the small fixes of the path-probe period (PLAN v4.8): C1, C2, H5-01, H5-02, H5-03."""
+import os
 import unittest
 
 from state_support import ADD_SRC, ADD_TEST, StateCase
@@ -101,6 +102,41 @@ class P1pTests(StateCase):
         text = self.ordexa("help", "rework")[1]
         self.assertIn("Moving a fixture unchanged into conftest.py changes what its tests resolve to", text)
         self.assertNotIn("never pulled into the set", text)
+
+    # Path probes, batch 1
+
+    def test_PF01_PF02_a_symlinked_temp_folder_and_config_tmp(self):
+        self.use("TODO")
+        real, link = self.root.parent / "real-tmp", self.root.parent / "link-tmp"
+        real.mkdir()
+        os.symlink(str(real), str(link))
+        out = self.ordexa("doctor", env={"TMPDIR": str(link)})[1]  # PF-01: no config tmp, a symlinked TMPDIR
+        self.assertIn("tmp     {} (the system temp folder".format(os.path.realpath(str(link))), out)
+        self.assertIn("canary  ok", out)
+        self.ordexa("init", "--tmp", str(link), expect=0)
+        self.commit({}, "config tmp")
+        out = self.ordexa("doctor", env={"TMPDIR": str(self.root.parent)})[1]  # PF-02: config tmp wins over TMPDIR
+        self.assertIn("tmp     {} (config tmp".format(os.path.realpath(str(link))), out)
+        self.ordexa("begin", "T-0001", expect=0)
+        self.commit({"tests/test_add.py": ADD_TEST}, "red")
+        self.ordexa("run", "red", expect=0)
+        self.commit({"src/calc/add.py": ADD_SRC}, "green")
+        self.ordexa("run", "green", expect=0)
+        self.ordexa("submit", "T-0001", expect=0)
+        self.assertIn("DONE", self.ordexa("close", "T-0001", expect=0)[1])
+
+    def test_PF03_to_PF07_small(self):
+        self.use("TODO")
+        self.assertIn("A canary reported as `::test_canary`", self.ordexa("help", "failures")[1])
+        self.assertIn("risk (low/normal/high)", self.ordexa("help", "ledger")[1])
+        self.add([{"kind": "open", "on": ["R-0001"], "text": "负数？"},
+                  {"kind": "assumption", "covers": "Q-0001", "text": "照常相加"}])
+        self.rescope()
+        page = (self.root / "plan/SCOPE.md").read_text("utf-8")
+        self.assertIn("| R-0001 | C1 | MUST | normal（默认） |", page, "PF-05: a default is marked")
+        self.assertIn("| R-0002 | C2 | MUST | high |", page, "a judgement is not")
+        card = (self.root / "plan/tasks/T-0001.md").read_text("utf-8")
+        self.assertRegex(card, r"A-0001（RV-\d+ 已确认）: 照常相加", "PF-07")
 
 
 if __name__ == "__main__":

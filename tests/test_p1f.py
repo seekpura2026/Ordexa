@@ -104,12 +104,12 @@ class P1fPlanTests(ProjectCase):
         out = self.ordexa("verify")[1]
         self.assertIn("statement: excerpt (SSO 用公司现有的 OIDC，还是先用账号密码？)", out)
         self.assertIn("statement: excerpt (行政管理员（ADMIN）：管理会议室（增删改、停用），查看全部预订，可代取消任何预订。)", out)
-        self.assertIn("statement: extra (1 docs/PRD.md:7)", out)
+        self.assertIn("statement: extra (1 docs/PRD.md:7 “", out)  # PF-06: with the block's text
         self.assertNotIn("R-0004 statement", out, "a verbatim statement after its label is not marked")
         self.ordexa("plan", "--scope", expect=0)
         page = (self.root / "plan" / "SCOPE.md").read_text("utf-8")
         self.assertIn("SSO 用公司现有的 OIDC（节选）", page)
-        self.assertIn("另引 1 块，未写进陈述：docs/PRD.md:7", page)
+        self.assertIn("另引 1 块，未写进陈述：docs/PRD.md:7 “", page)
 
     # G. Hints, display and doc gaps
 
