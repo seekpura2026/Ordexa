@@ -22,7 +22,7 @@ with its batch line (up to 50), so fix them all and run `add` again.
 | scenario | SC- | requirement*, title*, layer (unit/integration/e2e; required for MUST), negative, env (default fake), repeat (default 3 for a high-risk requirement, else 1), given, when, then, withdrawn |
 | task | T- | outcome*, write_scope*, scenarios, depends_on, test_support, risk, constrained_by, replan, withdrawn, withdrawn_reason |
 | open | Q- | on*, text*, blocks, blocking (default true) |
-| conflict | C- | on*, text*, blocking (default true) |
+| conflict | C- | on*, text*, blocks, blocking (default true) |
 | assumption | A- | covers* (OPEN, conflict or reference IDs), text* |
 | decision | D- | text*, channel* (chat/document), quote* (owner's words), closes, overturns, amends, on, class (scope/process), task, hold, corrects |
 | reference | RF- | text*, target*, on, blocks, blocking (default false), status (MISSING/PROVIDED) |

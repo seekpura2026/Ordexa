@@ -97,7 +97,7 @@ def check_e04(ledger, _sources):
     return found
 
 
-CITERS = ("requirement", "reference", "open")
+CITERS = ("requirement", "reference", "open", "conflict")  # a conflict cites like an OPEN (G2)
 
 
 def coverage(ledger, sources):
@@ -130,6 +130,7 @@ def coverage(ledger, sources):
     for kind in CITERS:
         split[kind] = len((cited[kind] & used) - seen)
         seen |= cited[kind]
+    split["open"] += split.pop("conflict")  # counted with the OPEN items
     return used, excluded, uncovered, split
 
 
@@ -320,8 +321,7 @@ def observations(ctx):
             if not trigger.startswith("high risk"):
                 found.append(Finding("O09", task["_loc"], "{} review trigger: {}".format(task["id"], trigger),
                                      "observe"))
-        if hist.state == "DONE" and any(r.get("verdict") == "reject" and r.get("by") != "self"
-                                        for r in history.task_reviews(ctx, task["id"])):
+        if hist.state == "DONE" and history.open_rejection(ctx, task["id"]):  # not one answered before close (S3)
             found.append(Finding("O09", task["_loc"], "{} is DONE but was rejected (已完成的任务被驳回)".format(
                 task["id"]), "observe"))
     index = intake.block_index(ctx.sources)

@@ -12,9 +12,9 @@ attachment. Choose the entry by what the text is:
 
 ## Coverage
 
-A block is accounted for when a requirement, a reference or an OPEN cites it in `blocks`, or when
-an exclusion covers it (E05). SCOPE.md counts each block once: cited by requirements, then
-references, then OPEN items; then excluded; then uncovered.
+A block is accounted for when a requirement, a reference, an OPEN or a conflict cites it in `blocks`,
+or when an exclusion covers it (E05). SCOPE.md counts each block once: cited by requirements, then
+references, then OPEN items and conflicts; then excluded; then uncovered.
 
 ## Reference fields
 

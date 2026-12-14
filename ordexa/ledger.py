@@ -50,7 +50,7 @@ SPEC = {
                  "on": ("targets", False, []), "class": ("enum:scope,process", False, "scope"),
                  "task": ("ref:task", False, None), "hold": ("bool", False, None),
                  "corrects": ("ref:decision", False, None)},
-    "conflict": {"on": ("targets", True, None), "text": ("str", True, None),
+    "conflict": {"on": ("targets", True, None), "text": ("str", True, None), "blocks": ("blocks", False, []),
                  "blocking": ("bool", False, True), "status": ("enum:open,closed", False, "open")},
     "external": {"text": ("str", True, None), "for": ("refs:requirement", False, []),
                  "status": ("enum:NOT_CONFIGURED,SANDBOX,LIVE_VERIFIED", False, "NOT_CONFIGURED"),
@@ -72,6 +72,11 @@ RISKS = ("low", "normal", "high")
 def corrected(ledger):
     """Decision ID -> the decision that corrects it (a corrected decision's closes, overturns, on and hold are void)."""
     return {d["corrects"]: d for d in ledger.of("decision") if d.get("corrects")}
+
+
+def effective_repeat(scenario, requirement):
+    """A scenario's repeat as runs use it: the given one, at least 3 for a high-risk requirement (D-05)."""
+    return max(scenario.get("repeat") or 1, 3 if (requirement or {}).get("risk") == "high" else 1)
 
 
 def holds(ledger):
