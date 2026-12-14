@@ -225,7 +225,10 @@ def cmd_add(args, ctx):
     if not paths.contained(ctx.root, rel).is_file():
         raise OrdexaError("I03", rel, "no such batch file; write it first (one JSON object per line), then run "
                           "ordexa add --from {} again".format(rel))
-    text = paths.read_text(ctx.root, rel)
+    try:
+        text = paths.read_text(ctx.root, rel)
+    except UnicodeDecodeError:
+        raise OrdexaError("I03", rel, "the batch file is not UTF-8 text; save it as UTF-8, then run add again")
     done = build.done_tasks(ctx)
     merged, created, updated, errors, failed = apply_batch(ctx.ledger, ctx.config, rel, text, done,
                                                                build.begun_risks(ctx), build.obligations(ctx))

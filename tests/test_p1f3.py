@@ -66,7 +66,8 @@ class P1f3Tests(StateCase):
 
     def test_N02_F20_N03_new_test_side_file_is_judged_statement_by_statement(self):
         patch = "import calc.add\n\ncalc.add.LIMIT = 10\n"
-        self.assertIn("test-support added: tests/conftest.py", self.red_after_green({"tests/conftest.py": patch}))
+        self.assertIn("test-support tests/conftest.py: new file with code that is not a pure addition",
+                      self.red_after_green({"tests/conftest.py": patch}))
         plain = "import pytest\n\n\n@pytest.fixture\ndef two():\n    return 2\n"
         self.assertEqual(self.red_after_green({"tests/conftest.py": plain}), [], "control: a new plain fixture")
 
@@ -254,7 +255,8 @@ class P1f3Tests(StateCase):
             self.ordexa("run", "green", expect=1)
             self.commit({"tests/conftest.py": "import calc.add\n\n" + patch + "\n"}, "the patch")
             self.ordexa("run", "red")
-            self.assertIn("test-support added: tests/conftest.py", self.progress()[-1].get("test_change") or [], mode)
+            self.assertIn("test-support tests/conftest.py: new file with code that is not a pure addition",
+                          self.progress()[-1].get("test_change") or [], mode)
 
     # D. next and hints
 

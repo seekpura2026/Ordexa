@@ -239,6 +239,59 @@ class P1f5Tests(StateCase):
         self.assertIn("src/calc/pricing.py is outside the write scope: widen it", out)
         self.assertNotIn("give a counterexample", out)
 
+    # C2-C4. Smaller fixes
+
+    def test_H4_05_an_open_pointed_elsewhere_in_the_batch(self):
+        self.use("TODO")
+        self.add([{"kind": "open", "on": ["R-0002"], "text": "除数为负？", "blocking": False},
+                  {"kind": "assumption", "covers": "Q-0001", "text": "照常相除"}])
+        block = self.ledger("requirement")[1]["blocks"][0]
+        self.add([{"id": "R-0002", "withdrawn": True}, {"id": "SC-0002", "withdrawn": True},
+                  {"id": "T-0002", "withdrawn": True, "withdrawn_reason": "out"},
+                  {"kind": "exclusion", "block": block, "reason": "out"}, {"id": "Q-0001", "on": ["R-0001"]}])
+
+    def test_H4_06_the_E10_write_line_is_complete(self):
+        self.use("RED_OK")
+        self.commit({"src/calc/add.py": ADD_SRC, "src/calc/extra.py": "X = 1\n"}, "green")
+        self.assertIn("E10", self.ordexa("run", "green", expect=1)[1])
+        text = self.ordexa("next")[1]
+        self.assertIn('{"id":"T-0001","write_scope":["src/calc/add.py","src/calc/extra.py"]}', text)
+        self.assertNotIn("[...]", text)
+        self.add([{"id": "T-0001", "write_scope": ["src/calc/add.py", "src/calc/extra.py"]}])
+        self.ordexa("plan", expect=0)
+        self.commit({}, "widen")
+        self.assertEqual(self.follow(self.ordexa("next")[1]), "ok")
+
+    def test_H4_07_the_card_shows_a_partly_answered_assumption_like_the_page(self):
+        self.use("TODO")
+        self.add([{"kind": "open", "on": ["R-0001"], "text": "负数？"}, {"kind": "open", "on": ["R-0001"],
+                                                                        "text": "小数？"},
+                  {"kind": "assumption", "covers": ["Q-0001", "Q-0002"], "text": "照常相加"}])
+        self.rescope()
+        self.add([{"kind": "decision", "closes": "Q-0001", "channel": "chat", "text": "负数照常", "quote": "照常"}])
+        self.rescope()
+        card = (self.root / "plan/tasks/T-0001.md").read_text("utf-8")
+        self.assertIn("- A-0001: 照常相加", card)
+
+    def test_H4_08_a_batch_file_that_is_not_utf8(self):
+        self.use("TODO")
+        (self.root / "batch.jsonl").write_bytes('{"kind":"open","on":["R-0001"],"text":"负数？"}\n'.encode("gb18030"))
+        code, out = self.ordexa("add", "--from", "batch.jsonl")
+        self.assertEqual(code, 1)
+        self.assertIn("I03 batch.jsonl - the batch file is not UTF-8 text", out)
+
+    def test_H4_10_the_successor_card_and_trigger_name_what_was_inherited(self):
+        self.rejected()
+        self.add([{"id": "R-0001", "risk": "high"}])
+        self.rescope()
+        self.add([{"id": "T-0001", "withdrawn": True, "withdrawn_reason": "redo"},
+                  {"kind": "task", "outcome": "加法", "scenarios": ["SC-0001"], "write_scope": ["src/calc/add.py"]}])
+        self.ordexa("plan", expect=0)
+        self.commit({}, "redo")
+        card = (self.root / "plan/tasks/T-0003.md").read_text("utf-8")
+        self.assertIn("## 接手 T-0001", card)
+        self.assertIn("RV-0002 (fresh-session): “看过了”", card)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -558,8 +558,9 @@ class _Batch:
         replanned = {r["id"] for _loc, r in rows if r.get("kind") == "task" and ("replan" in r or r.get("withdrawn"))}
         for location, row in [(loc, r) for loc, r in rows if r["id"] in gone]:
             items = [i["id"] for k in ("open", "conflict", "reference") for i in self.ledger.of(k) if row.get(
-                "withdrawn") and row["id"] in as_list(i.get("on")) and not self.by_id[i["id"]].get("withdrawn")]
-            items += [a["id"] for a in self.ledger.of("assumption") if set(items) & set(as_list(a.get(
+                "withdrawn") and row["id"] in as_list(self.by_id[i["id"]].get("on")) and not self.by_id[i["id"]].get(
+                "withdrawn")]  # read from the batch's result: an item pointed elsewhere is done (H4-05)
+            items += [a["id"] for a in self.ledger.of("assumption") if set(items) & set(as_list(self.by_id[a["id"]].get(
                 "covers"))) and not self.by_id[a["id"]].get("withdrawn")]  # one round for all of them (H2-09)
             retiring = {s["id"] for s in self.ledger.of("scenario") if s.get("requirement") == row["id"]}
             live = sorted(s for s in retiring if not self.by_id[s].get("withdrawn"))

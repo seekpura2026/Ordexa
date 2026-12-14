@@ -257,7 +257,8 @@ def in_progress(ctx, task, hist, label):
     outside = [p for p in srcs if not in_scope(p, task["write_scope"])]
     if outside:
         return act(label, "{}: src outside the write scope: {} (E10); widen the scope, or revert it.".format(
-            ident, ", ".join(outside)), (WIDEN + " (or: {}, commit)").format(coord.BATCH, ident, restore(
+            ident, ", ".join(outside)), "{} with {} (or: {}, commit)".format(coord.BATCH, json.dumps({
+                "id": ident, "write_scope": task["write_scope"] + outside}, separators=(",", ":")), restore(
                 (last_red or last)["commit"], outside)), WIDEN_THEN, "rework", details)
     if srcs:
         return step(ctx, label, "{}: src changes are committed; run GREEN.".format(ident), "ordexa run green",

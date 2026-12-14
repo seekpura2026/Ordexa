@@ -329,7 +329,9 @@ def triggers(ctx, task, hist, hists=None):
     begun = [r.get("risk") for t in ctx.ledger.predecessors(task) for r in runs.get(t["id"], [])
              if r["phase"] == "begin"]
     if "high" in [ctx.ledger.risk(task)[0], (hist.begin or {}).get("risk")] + begun:  # risk only rises after begin
-        found.append("high risk: task risk is high")
+        source = ctx.ledger.risk(task)[1] or ""
+        found.append("high risk: " + ("a begin risk inherited from " + source[6:] if source.startswith("begin ") and
+                                      source != "begin " + task["id"] else "task risk is high"))
     for record in hist.on:
         if record["phase"] == "red" and record.get("ok"):
             found += ["test change: " + item for item in record.get("test_change") or []]

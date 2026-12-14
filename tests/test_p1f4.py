@@ -142,7 +142,8 @@ class P1f4Tests(StateCase):
         self.rescope()
         self.assertIn("风险: high（T-0001 开工时）", (self.root / "plan/tasks/T-0003.md").read_text("utf-8"))
         self.ordexa("begin", "T-0003", expect=0)
-        self.assertIn("high risk", self.build("T-0003", {"tests/test_add.py": ADD_TEST}, {"src/calc/add.py": ADD_SRC}))
+        out = self.build("T-0003", {"tests/test_add.py": ADD_TEST}, {"src/calc/add.py": ADD_SRC})
+        self.assertIn("high risk: a begin risk inherited from T-0001", out)
 
     def test_V06_H3_03_another_requirement_on_the_block_is_no_successor(self):
         self.use("GREEN_OK")

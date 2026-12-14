@@ -514,7 +514,8 @@ def _red_judgement(ctx, run, task, hist, classifier, result, against, unproven, 
             new = evidence.text(ctx.root, ["show", "{}:{}".format(red, path)]) is None
             if (classifier.of(path) in ("test-support", "config") or new and classifier.of(path) == "test") and lost(
                     ctx, red, head, path, fresh=True):
-                test_change.append("{} {}: {}".format(classifier.of(path), "added" if new else "changed", path))
+                test_change.append("{} {}: {} code that is not a pure addition".format(
+                    classifier.of(path), path, "new file with" if new else "changed or lost"))
     return found, {"required": required, "changed": changed, "against": list(against),
                    "beaten": {t: c for t, c in beaten.items() if c}, "unproven": sorted(unproven),
                    "test_change": test_change, "observations": observations, "notes": notes,

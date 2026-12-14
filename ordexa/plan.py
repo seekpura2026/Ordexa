@@ -308,11 +308,15 @@ def render_card(ctx, task, position, total, statuses):
                 state = " ({})".format(w["closed"].format(closers[item["id"]]["id"], "").rstrip("：: "))
             elif item["id"] in flipped:
                 state = " ({})".format(w["overturned"].format(flipped[item["id"]]["id"], "").rstrip("：: "))
-            elif item["id"] in coord.answered(ledger):
-                state = w["answered"].format(coord.answered(ledger)[item["id"]]["id"])
+            elif item["id"] in coord.answered(ledger) and set(as_list(item.get("covers"))) <= set(closers):
+                state = w["answered"].format(coord.answered(ledger)[item["id"]]["id"])  # as the scope page (H4-07)
             else:
                 state = ""
             out.append("- {}{}: {}".format(item["id"], state, _cell(item["text"])))
+    for old in ledger.predecessors(task):  # what a successor inherits (H4-10)
+        out += ["", "## " + w["inherited"].format(old["id"]), ""] + ["- {} ({}): “{}”".format(
+            r["id"], r.get("by"), _cell(r.get("quote", ""))) for r in ledger.of("review") if r.get("task") == old[
+                "id"] and r.get("verdict") == "reject" and r.get("by") != "self"] + [w["inherited_note"]]
     later = [t for t in ledger.of("task") if task["id"] in t.get("depends_on", [])]
     if later:
         out += ["", "## " + w["later_head"], ""] + ["- {}: {}".format(t["id"], _cell(t["outcome"])) for t in later]
