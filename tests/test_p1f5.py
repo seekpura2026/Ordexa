@@ -196,6 +196,49 @@ class P1f5Tests(StateCase):
         self.ordexa("begin", "T-0003", expect=0)
         self.assertIn("(on withdrawn T-0001)", self.ordexa("verify")[1])
 
+    # C1. Import errors for modules that do not map into the project
+
+    def red_import(self, src, test):
+        self.use("TODO")
+        if src:
+            self.commit({"src/calc/add.py": src}, "skeleton")
+        self.ordexa("begin", "T-0001", expect=0)
+        self.commit({"tests/test_add.py": test}, "red")
+        return self.ordexa("run", "red", expect=1)[1]
+
+    def widen_and_red(self, scope):
+        self.add([{"id": "T-0001", "write_scope": scope}])
+        self.ordexa("plan", expect=0)
+        self.commit({}, "widen")
+        self.assertIn("RED_OK", self.ordexa("run", "red", expect=0)[1])
+
+    def test_Q3_W05_H4_03_a_module_outside_every_project_package(self):
+        cases = {"Q3 module / W05": ("from settings import PRECISION\n\n\n" + ADD_SRC, ADD_TEST, "settings",
+                                     "src/settings.py"),
+                 "H4-03 billing": (None, "from billing.tax import vat\n" + ADD_TEST, "billing", "src/billing/"),
+                 "H4-03 yaml": (None, "import yaml\n" + ADD_TEST, "yaml", "src/yaml.py")}
+        for name, (src, test, module, home) in cases.items():
+            out = self.red_import(src, test)
+            self.assertIn("if {} is project code to write, it goes in {}, outside the write scope".format(module, home),
+                          out, name)
+            self.assertIn("if it is a package to install, it is not installed in", out, name)
+            self.assertIn("A missing module or name: follow the line above", out, name)
+            self.assertNotIn("give a counterexample", out, name)
+            text = self.ordexa("next")[1]
+            self.assertIn("if it is a package to install, the owner decides (S2-U7)", text, name)
+            self.assertNotIn("--against", text, name)
+            self.assertEqual(self.follow(text), "wait", "{}: the decision stays with the owner".format(name))
+            if module != "yaml":
+                self.widen_and_red(["src/calc/add.py", home])
+
+    def test_H4_04_H4_03_pricing_a_missing_package_folder_and_a_mapped_module(self):
+        out = self.red_import(None, "from calc.tax.rates import VAT\n" + ADD_TEST)
+        self.assertIn('"write_scope":["src/calc/add.py","src/calc/tax/"]', out)
+        self.widen_and_red(["src/calc/add.py", "src/calc/tax/"])
+        out = self.red_import(None, "from calc.pricing import with_tax\n" + ADD_TEST)
+        self.assertIn("src/calc/pricing.py is outside the write scope: widen it", out)
+        self.assertNotIn("give a counterexample", out)
+
 
 if __name__ == "__main__":
     unittest.main()

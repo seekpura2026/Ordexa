@@ -163,6 +163,11 @@ OTHER = {
 }
 
 
+FIX_IMPORT = ("A missing module or name: follow the line above. Widen the write scope with the line it gives, or, "
+              "for a package to install, the owner decides (S2-U7, ordexa help failures). A counterexample cannot help "
+              "while the tests cannot import.")
+
+
 def build():
     """Return the rules.json document."""
     source = json.loads((ROOT / "docs" / "rules.p1.json").read_text(encoding="utf-8"))
@@ -178,6 +183,8 @@ def build():
     for code, (level, title, fix) in OTHER.items():
         out.append({"id": code, "level": level, "phase": "P1", "status": "active", "title": title,
                     "check": title, "fix": fix})
+    for rule in [r for r in out if r["id"] in ("E09", "S03")]:
+        rule["fix_import"] = FIX_IMPORT
     return {"schema": "ordexa/rules@1", "built_from": "docs/rules.p1.json", "rules": out}
 
 

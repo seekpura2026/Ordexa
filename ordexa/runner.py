@@ -161,17 +161,21 @@ def conftest_failure(root, text):
         "inner": inner, "line": line}}]}
 
 
-def import_home(text, scope, root):
+def import_home(text, scope, root, guess=False, folder=False):
     """The project file where the module or name an ImportError misses lives or would live, from the message
-    (D-05 v4.6); None when it lies outside the project."""
+    (D-05 v4.6); None when it does not map into an existing project package, unless ``guess`` (then the first import
+    root that exists). ``folder``: the import continues below it, so it is a package folder (H4-04)."""
     named = re.search(r"cannot import name '\w+' from '[\w.]+' \(([^()]+\.py)\)", text)
     if named:
         path = os.path.relpath(named.group(1), str(root)) if os.path.isabs(named.group(1)) else named.group(1)
         return None if path.startswith("..") else path.replace(os.sep, "/")
     module = (re.findall(r"No module named '([\w.]+)'", text) or [""])[0]
     parent = module.rpartition(".")[0].replace(".", "/")
-    return next((base + module.replace(".", "/") + ".py" for base in scope.roots if parent and os.path.isdir(
-        os.path.join(str(root), *(base + parent).split("/")))), None)
+    base = next((b for b in scope.roots if parent and os.path.isdir(os.path.join(str(root), *(b + parent).split(
+        "/")))), None) if module else None
+    base = base if base is not None or not (guess and module) else next(
+        (b for b in scope.roots if b and "test" not in b and os.path.isdir(os.path.join(str(root), b))), "")
+    return None if base is None else base + module.replace(".", "/") + ("/" if folder else ".py")
 
 
 def looks_like_test(path):

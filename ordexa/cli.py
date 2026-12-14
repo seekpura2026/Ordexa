@@ -93,8 +93,9 @@ def _line_key(finding):
     return (path, int(line)) if line.isdigit() else (finding.location, 0)
 
 
-def _fix_lines(code, out):
-    fix = rules().get(code, {}).get("fix", "")
+def _fix_lines(code, out, found=()):
+    imports = found and all("MISSING_DEPENDENCY" in f.message or "outside the write scope" in f.message for f in found)
+    fix = rules().get(code, {}).get("fix_import" if imports else "fix", "")
     if fix:
         out.write("  fix: {}\n".format(fix))
     out.write("  help: ordexa help {}\n".format(code))
@@ -116,7 +117,7 @@ def print_findings(findings, out, limit=SHOW_LIMIT, by_line=False):
             out.write("{}... and {} more{}\n".format(code + " " if code else "", len(groups[code]) - limit,
                                                     " (ordexa verify --all)" if code else " error(s)"))
         for each in sorted({f.code for f in groups[code]}):
-            _fix_lines(each, out)
+            _fix_lines(each, out, [f for f in groups[code] if f.code == each])
 
 
 def load_classes(cwd, path):

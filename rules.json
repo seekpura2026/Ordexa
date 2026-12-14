@@ -215,7 +215,8 @@
     "negative_example": "新测试在 HEAD 上直接通过，又没给反例",
     "positive_example": "新测试以 ASSERTION 失败，或被反例打败",
     "fix": "让测试在 HEAD 上以断言失败；代码已经满足它时，用 run red --against <反例提交>；改动过的测试证明不了变强时用 --unproven"
-   }
+   },
+   "fix_import": "A missing module or name: follow the line above. Widen the write scope with the line it gives, or, for a package to install, the owner decides (S2-U7, ordexa help failures). A counterexample cannot help while the tests cannot import."
   },
   {
    "id": "E10",
@@ -470,7 +471,8 @@
    "status": "active",
    "title": "GREEN/REFACTOR tests did not pass",
    "check": "GREEN/REFACTOR tests did not pass",
-   "fix": "Fix the code inside the write scope, commit, run again. If the test itself is wrong: change the test, commit, run red (needs a review)."
+   "fix": "Fix the code inside the write scope, commit, run again. If the test itself is wrong: change the test, commit, run red (needs a review).",
+   "fix_import": "A missing module or name: follow the line above. Widen the write scope with the line it gives, or, for a package to install, the owner decides (S2-U7, ordexa help failures). A counterexample cannot help while the tests cannot import."
   },
   {
    "id": "D01",

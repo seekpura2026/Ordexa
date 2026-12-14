@@ -238,9 +238,13 @@ def in_progress(ctx, task, hist, label):
     if last and not last.get("ok") and last.get("widen") and not files:  # S2-U6, at RED and GREEN alike (V03)
         line = json.dumps({"id": ident, "write_scope": task["write_scope"] + [p for p in last["widen"] if not in_scope(
             p, task["write_scope"])]}, separators=(",", ":"))
-        return act(label, "{}: the code needs {} outside the write scope; widen the scope.".format(ident, ", ".join(
-            last["widen"])), "{} with {}".format(coord.BATCH, line), "ordexa add --from {}, then ordexa plan, then "
-            "ordexa run {}".format(coord.BATCH, "red" if hist.state == "ACTIVE" else "green"), "rework", details)
+        install = last.get("install")
+        return act(label, "{}: the code needs {} outside the write scope; widen the scope{}.".format(
+            ident, ", ".join(last["widen"]), " if it is project code to write; if it is a package to install, the "
+            "owner decides (S2-U7)" if install else ""), "{} with {}".format(coord.BATCH, line),
+            "ordexa add --from {}, then ordexa plan, then ordexa run {}{}".format(coord.BATCH, "red" if hist.state ==
+                                                                               "ACTIVE" else "green", (
+                ", or wait for the owner" if install else "")), "rework", details)
     if last and not last.get("ok") and last["phase"] == "red" and not files:
         return act(label, "{}: the last RED failed ({}); change the tests, or show they can fail.".format(
             ident, ", ".join(last.get("findings") or [])), "a test that fails on HEAD, or a counterexample commit "

@@ -366,15 +366,24 @@ def exercise(ctx, run, commit, tokens, scopes, classifier, repeats, test_side_fr
 
 
 def _import_hint(ctx, task, result, classifier, message, then):
-    """(hint, widen path) for an ImportError by where the missing module or name lives (D-05 v4.6, S2-U6)."""
-    home = runner.import_home(message, result["scope"], ctx.root)
+    """(hint, widen path) for an ImportError by where the missing module or name lives (D-05 v4.6, S2-U6); a module
+    that maps into no project package gets both ways out: project code to write, or a package to install (W05)."""
+    module = (re.findall(r"No module named '([\w.]+)'", message) or [""])[0]
+    folder = bool(module and evidence.text(ctx.root, ["grep", "-lE", "(from|import) +{}\\.".format(
+        re.escape(module)), "HEAD"]))
+    mapped = runner.import_home(message, result["scope"], ctx.root, folder=folder)
+    home = mapped or (runner.import_home(message, result["scope"], ctx.root, True, folder) if module else None)
     if not home or in_scope(home, task["write_scope"]):
         return ("; implement it in {}, commit, {}".format(home, then) if home and then.endswith("green") else ""), None
     if classifier.of(home) in TEST_SIDE:
         return "; the missing name is on the test side ({}): fix it, commit, run red".format(home), None
     line = json.dumps({"id": task["id"], "write_scope": task["write_scope"] + [home]}, separators=(",", ":"))
-    return "; {} is outside the write scope: widen it ({} with {}, add, plan), then {}".format(
-        home, coord.BATCH, line, then), home
+    widen = "widen it ({} with {}, add, plan), then {}".format(coord.BATCH, line, then)
+    if not mapped:
+        return "; if {} is project code to write, it goes in {}, outside the write scope: {}; if it is a package to " \
+               "install, it is not installed in {}: the owner decides (S2-U7)".format(
+                   module, home, widen, ctx.config.get("python")), home
+    return "; {} is outside the write scope: {}".format(home, widen), home
 
 
 def new_hooks(hists, flagged):
@@ -466,7 +475,7 @@ def _red_judgement(ctx, run, task, hist, classifier, result, against, unproven, 
         results.get(t, {}).get("outcome") in ("failed", "error") and results[t].get("class") in ACCEPTED[kind[t]])]
     beaten, notes = _beats(ctx, run, task, hist, classifier, against, pending, prior, scopes) if against and \
         pending else ({}, [])
-    widen = []
+    widen, install = [], False
     for token in [t for t in pending if not beaten.get(t) and t in by_token]:
         outcome = results.get(token, {})
         why = "passed on HEAD and no counterexample beat it (give one: run red --against <commit>)" \
@@ -485,6 +494,7 @@ def _red_judgement(ctx, run, task, hist, classifier, result, against, unproven, 
                 prior[token], result["collected"].get(token)), token)
         hint, home = _import_hint(ctx, task, result, classifier, outcome.get("message") or "", "run red")
         widen += [home] if home else []
+        install = install or "a package to install" in hint
         found.append(Finding("E09", by_token[token]["nodeid"], why + hint))
     test_change = []
     if attempted and last_red:
@@ -508,7 +518,7 @@ def _red_judgement(ctx, run, task, hist, classifier, result, against, unproven, 
     return found, {"required": required, "changed": changed, "against": list(against),
                    "beaten": {t: c for t, c in beaten.items() if c}, "unproven": sorted(unproven),
                    "test_change": test_change, "observations": observations, "notes": notes,
-                   "widen": sorted(set(widen))}
+                   "widen": sorted(set(widen)), "install": install}
 
 
 def _validate_against(ctx, task, classifier, against, head):
@@ -586,6 +596,7 @@ def run(ctx, phase, against=(), unproven=()):
                 extra, home = _import_hint(ctx, task, result, classifier, outcome["message"], "run green")
                 extra = extra or ("; commit, run green" if outcome["message"].endswith("in the write scope") else "")
                 record["widen"] = sorted(set(record.get("widen", []) + [home] * bool(home)))
+                record["install"] = record.get("install") or "a package to install" in extra
                 gone = re.findall(r"No such file or directory: '([^']+)'", outcome["message"])
                 if gone and os.path.exists(os.path.join(str(ctx.root), gone[0])):
                     extra = "; {} is in the working tree but not committed (git-ignored?): git add -f it, commit, " \
