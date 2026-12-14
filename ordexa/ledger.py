@@ -413,6 +413,8 @@ class _Batch:
                 entry[field] = default
         if kind == "scenario":
             entry["defaulted"] = [f for f in DEFAULTED if f not in fields]
+        elif kind == "requirement" and "risk" not in fields:
+            entry["defaulted"] = ["risk"]  # the page tells a default from a judgement (PF-05)
         entry.update({"_module": module, "_entity": entity_of(kind), "_loc": location})
         self.entries.append(entry)
         self.by_id[entry["id"]] = entry

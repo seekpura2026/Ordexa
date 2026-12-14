@@ -18,7 +18,7 @@ with its batch line (up to 50), so fix them all and run `add` again.
 
 | kind | ID | fields |
 |---|---|---|
-| requirement | R- | statement*, priority* (MUST/SHOULD/COULD), priority_source (prd/assumed/owner), source_ids, blocks, risk, deferred (reason; SHOULD/COULD only) |
+| requirement | R- | statement*, priority* (MUST/SHOULD/COULD), priority_source (prd/assumed/owner), source_ids, blocks, risk (low/normal/high), deferred (reason; SHOULD/COULD only) |
 | scenario | SC- | requirement*, title*, layer (unit/integration/e2e; required for MUST), negative, env (default fake), repeat (default 3 for a high-risk requirement, else 1), given, when, then, withdrawn |
 | task | T- | outcome*, write_scope*, scenarios, depends_on, test_support, risk, constrained_by, replan, withdrawn, withdrawn_reason |
 | open | Q- | on*, text*, blocks, blocking (default true) |
@@ -43,7 +43,7 @@ the task cards, marked （默认）.
 - `source_ids`: the labels the source gives its requirements (`R5`, `LIB-07`). If it gives none,
   use the section number of the heading the text sits under (`3.2`). Never invent labels.
 - `priority_source`: `prd` when the source states the priority, `assumed` when you chose one,
-  `owner` when the owner set it in a review. `risk` is your judgement.
+  `owner` when the owner set it in a review.
 - Every requirement gets a scenario, unless it is a SHOULD/COULD the owner should defer: then
   write `deferred` with a reason. The owner decides on the scope page.
 

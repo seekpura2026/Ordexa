@@ -179,7 +179,8 @@ def render_scope(ctx):
         statement = _cell(req.get("statement")) + (w[marked[req["id"]][0]] if req["id"] in marked else "") + (
             w["withdrawn"] if req.get("withdrawn") else "")
         out.append("| {} | {} | {} | {} | {} | {} | {} |".format(
-            req["id"], _cell(", ".join(req.get("source_ids", [])) or "-"), priority, req.get("risk"),
+            req["id"], _cell(", ".join(req.get("source_ids", [])) or "-"), priority, req.get("risk") + (
+                w["default_mark"] if "risk" in req.get("defaulted", []) else ""),
             _lines(ctx, req.get("blocks", []), w), count, statement))
     out += ["", "## " + w["deferrals"], ""] + ["- {} ({})：{}；{}：{}".format(
         item["id"], item.get("priority") or w["external_label"],
@@ -310,8 +311,9 @@ def render_card(ctx, task, position, total, statuses):
                 state = " ({})".format(w["overturned"].format(flipped[item["id"]]["id"], "").rstrip("：: "))
             elif item["id"] in coord.answered(ledger) and set(as_list(item.get("covers"))) <= set(closers):
                 state = w["answered"].format(coord.answered(ledger)[item["id"]]["id"])  # as the scope page (H4-07)
-            else:
-                state = ""
+            else:  # an assumption confirmed with the page, by which review (PF-07)
+                state = next((w["confirmed_by"].format(r["id"]) for r in reversed(coord.scope_reviews(ledger)) if r.get(
+                    "verdict") == "confirmed" and item["id"] in r.get("covers", [])), "")
             out.append("- {}{}: {}".format(item["id"], state, _cell(item["text"])))
     for old in ledger.predecessors(task):  # what a successor inherits (H4-10)
         out += ["", "## " + w["inherited"].format(old["id"]), ""] + ["- {} ({}): “{}”".format(

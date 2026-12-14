@@ -254,7 +254,7 @@ def marks(ledger, sources):
                 pos += len(plain)
             found.append((req, "excerpt", " ".join(spans)))
         elif hits:
-            extra = ["{}:{}".format(s["path"], b["line"]) for b, s, _st in cited if not any(
+            extra = ["{}:{} “{}”".format(s["path"], b["line"], b["text"].strip()) for b, s, _st in cited if not any(
                 p.rstrip(END) and not p.isdigit() and p.rstrip(END) in statement for p, _u, blk in units if blk is b)]
             if extra:
                 found.append((req, "extra", "{} {}".format(len(extra), ", ".join(extra))))
