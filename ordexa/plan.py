@@ -21,7 +21,7 @@ VISIBLE = {  # owner-visible fields per kind: what the review snapshot keeps and
     "requirement": ("statement", "priority", "priority_source", "risk", "source_ids", "blocks", "deferred"),
     "scenario": ("requirement", "title"),
     "open": ("text", "on", "blocking", "blocks", "status"),
-    "conflict": ("text", "on", "blocking", "status"),
+    "conflict": ("text", "on", "blocks", "blocking", "status"),
     "assumption": ("text", "covers"),
     "decision": ("text", "quote", "channel", "closes", "overturns", "amends", "on"),
     "external": ("text", "status", "for", "deferred"),

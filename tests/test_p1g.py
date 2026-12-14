@@ -99,6 +99,23 @@ class P1gTests(StateCase):
         self.assertIn('"R-0003 is high risk"', self.ordexa("help", "open")[1])
         self.assertIn("For a table\nwith no lead-in sentence", self.ordexa("help", "intake")[1])
 
+    # P1g-2
+
+    def test_R1_a_conflicts_changed_citation_is_in_the_change_list(self):
+        self.use("TODO")
+        self.write("PRD.md", (self.root / "PRD.md").read_text("utf-8") + "- 附注甲：负数另议。\n- 附注乙：小数另议。\n")
+        self.ordexa("intake", "add", "PRD.md", "--kind", "prd", expect=0)
+        a, b = (next(x["id"] for x in self.blocks() if word in x["text"]) for word in ("附注甲", "附注乙"))
+        self.add([{"kind": "conflict", "on": ["R-0001"], "blocks": [a], "text": "附注甲与 C1 冲突", "blocking": False},
+                  {"kind": "open", "on": ["R-0001"], "blocks": [b], "text": "小数怎么算？", "blocking": False}])
+        self.rescope()
+        self.add([{"id": "C-0001", "blocks": [a, b]}, {"id": "Q-0001", "blocks": [a, b]}])
+        self.ordexa("plan", "--scope", expect=0)
+        page = (self.root / "plan/SCOPE.md").read_text("utf-8")
+        self.assertIn("变化 C-0001：引用块", page)
+        self.assertIn("变化 Q-0001：引用块", page)
+        self.assertIn("State: SCOPE_PENDING", self.ordexa("next")[1])
+
 
 if __name__ == "__main__":
     unittest.main()
