@@ -148,8 +148,9 @@ XUNIT = {"module": ("setup_module", "teardown_module", "setUpModule", "tearDownM
 
 
 def _where(name, func):
+    """name@file:qualname; code outside the project is kept by name (D-05 v4.8, C1)."""
     rel = _project(getattr(getattr(_unwrapped(func), "__code__", None), "co_filename", None))
-    return "{}@{}:{}".format(name, rel, getattr(_unwrapped(func), "__qualname__", "?")) if rel else None
+    return "{}@{}:{}".format(name, rel or "-", getattr(_unwrapped(func), "__qualname__", repr(func)))
 
 
 def around(item):
