@@ -61,7 +61,7 @@ class P1f4Tests(StateCase):
         }
         for name, (base, added) in cases.items():
             self.assertTrue(self.rework(base, added), name)
-        self.assertIn("fixture override: tol in tests/calc/conftest.py", self.progress()[-1]["test_change"])
+        self.assertIn("now runs tol@tests/calc/conftest.py:tol", " ".join(self.progress()[-1]["test_change"]))
         controls = {
             "a new test": TOL_TEST + "\n\ndef test_more(tol):\n    assert add(1, 1) == 2\n",
             "a new helper": TOL_TEST + "\n\ndef helper():\n    return 1\n",

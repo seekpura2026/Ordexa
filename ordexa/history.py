@@ -173,31 +173,8 @@ def last_close(hists):
 NOT_SHARED = ("requirements", ".gitignore")
 
 
-IMPLICIT = {"setup_module", "teardown_module", "setup_function", "teardown_function", "setup_class", "teardown_class",
-            "setup_method", "teardown_method", "setup", "teardown", "setUp", "tearDown", "setUpClass", "tearDownClass",
-            "setUpModule", "tearDownModule", "load_tests"}  # code pytest or unittest runs by itself (D-05 v4.6)
 MAIN = ast.dump(ast.parse('__name__ == "__main__"', mode="eval").body)
 IMPLICIT_VARS = {"pytestmark", "pytest_plugins", "collect_ignore", "collect_ignore_glob"}
-
-
-def _autouse(node):
-    return any(k.arg == "autouse" and getattr(k.value, "value", True) is not False for k in ast.walk(node)
-               if isinstance(k, ast.keyword))
-
-
-def fixtures(text):
-    """Fixture names a test-side file defines (decorator form; ``name=`` wins), for overrides (D-05 v4.6)."""
-    try:
-        tree = ast.parse(text or "")
-    except (SyntaxError, ValueError):
-        return set()
-    found = set()
-    for node in [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
-        for d in node.decorator_list:
-            if getattr(getattr(d, "func", d), "attr", getattr(getattr(d, "func", d), "id", None)) == "fixture":
-                found |= {k.value.value for k in getattr(d, "keywords", []) if k.arg == "name" and isinstance(
-                    k.value, ast.Constant)} or {node.name}
-    return found
 
 
 def _names(node):
@@ -230,8 +207,8 @@ def _parts(text, path):
     """What a shared file holds, for 'deleted or changed?' (D-11 trigger 10, 改测, D-05 v4.5): for Python, each name
     bound at the top level or in a class body, by def, class, import, a plain, tuple or annotated assignment, or a
     try / if block that binds names only (the last one wins; docstrings stripped), every other statement as ast.dump
-    without positions (star imports, autouse fixtures and ``global`` names in functions too), and where each name is
-    used; for other files, the stripped non-empty lines."""
+    without positions (star imports and ``global`` names in functions too), and where each name is used; for other
+    files, the stripped non-empty lines. What runs around a test is judged in its identity (D-05 v4.7)."""
     if not path.endswith(".py"):
         return {}, collections.Counter(line.strip() for line in text.splitlines() if line.strip()), {}
     try:
@@ -256,9 +233,6 @@ def _parts(text, path):
                 named[prefix + node.name] = ast.dump(node)
                 rest.update("global " + n for g in ast.walk(node) if isinstance(g, (ast.Global, ast.Nonlocal))
                             for n in g.names)
-                rest.update("autouse " + prefix + node.name for d in node.decorator_list if _autouse(d))
-                rest.update(["runs " + prefix + node.name] * (node.name in IMPLICIT or node.name.startswith(
-                    "pytest_")))
             elif isinstance(node, (ast.Import, ast.ImportFrom)) and all(a.name != "*" for a in node.names):
                 for alias in node.names:  # ``import a.b`` binds a, like ``import a``
                     what = alias.name if alias.asname else alias.name.split(".")[0]
@@ -269,7 +243,7 @@ def _parts(text, path):
             elif isinstance(node, (ast.If, ast.Try)) and _binds([node]):
                 used(node, "")
                 named.update({prefix + n: ast.dump(node) for n in _binds([node])})
-            elif _names(node) is not None and not (set(_names(node)) & IMPLICIT_VARS or _autouse(node.value)):
+            elif _names(node) is not None and not set(_names(node)) & IMPLICIT_VARS:
                 used(node.value, "")
                 named.update({prefix + n: ast.dump(node.value) for n in _names(node)})
             elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:

@@ -51,7 +51,7 @@ class TamperV4Tests(StateCase):
         self.use("GREEN_OK")
         self.commit({"conftest.py": "import pytest\n\n\n@pytest.fixture(autouse=True)\ndef sneaky():\n"
                                     "    yield\n"}, "hook")
-        self.to_l1_after()
+        self.to_l1_after("--unproven", "SC_0001")  # v4.7: the new autouse fixture is in the test's identity
         out = self.close_needs_review("autouse:sneaky@conftest.py")
         self.assertIn("--dispose 'autouse:sneaky@conftest.py=<disposition>'", out)
 

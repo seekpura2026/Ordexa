@@ -293,11 +293,12 @@ def collect(run, root, paths, frame_class=None):
     for item in report["items"]:
         base = item["nodeid"].split("[")[0]
         entry = functions.setdefault(base, {"nodeid": base, "nodeids": [], "tokens": set(), "skip": False,
-                                            "error": None, "parts": []})
+                                            "error": None, "parts": [], "around": []})
         entry["nodeids"].append(item["nodeid"])
         entry["tokens"] |= tokens_of(item["function"], item["sc"])
         entry["skip"] = entry["skip"] or bool(SKIP_MARKS & set(item["markers"]))
         entry["parts"].append(item.get("identity") or "")
+        entry["around"] = sorted(set(entry["around"]) | set(item.get("around") or []))
     items = []
     for entry in functions.values():
         entry["identity"] = sha("".join(sorted(entry.pop("parts"))))[:16]

@@ -17,7 +17,7 @@ from ordexa import coord, evidence, plan, runner, statics, verify
 from ordexa.classes import DEFAULT_CLASSES, TEST_SIDE, in_scope
 from ordexa.errors import Finding, OrdexaError
 from ordexa.ledger import ALL, as_list, holds
-from ordexa.history import IN_PROGRESS, all_histories, approval, fixtures, last_close, lost, observations, triggers
+from ordexa.history import IN_PROGRESS, all_histories, approval, last_close, lost, observations, triggers
 
 looks_like_test = runner.looks_like_test
 RECORD_ONLY = ("pytest_addoption", "pytest_configure", "pytest_report_header", "pytest_terminal_summary",
@@ -343,7 +343,7 @@ def exercise(ctx, run, commit, tokens, scopes, classifier, repeats, test_side_fr
         kept, flagged = hook_entries(classifier, set(report.get("hooks") or []) | meta["hooks"])
         files = report.get("files") or {}
         collected = {t: {"nodeid": item["nodeid"], "identity": item["identity"], "file": files.get(
-            item["nodeid"].partition("::")[0])} for item in items for t in item["tokens"]}
+            item["nodeid"].partition("::")[0]), "around": item.get("around")} for item in items for t in item["tokens"]}
     return {"by_token": by_token, "results": runner.summarize(by_token, rounds, scope, frames), "argvs": argvs,
             "findings": found, "unknown": unknown, "env": meta.get("env") or report.get("env"), "own": own,
             "collected": collected, "hooks": kept, "flagged": flagged, "foreign": sorted(foreign),
@@ -401,6 +401,14 @@ def retired_tests(ctx, result):
     return [(t, v["nodeid"]) for t, v in result["collected"].items() if t in retired]
 
 
+def _around_diff(before, now):
+    """What now runs around a changed test, and what no longer does (D-05 v4.7, H4-02)."""
+    was, new = set((before or {}).get("around") or []), set((now or {}).get("around") or [])
+    parts = ["now runs " + ", ".join(sorted(new - was))] * bool(new - was) + [
+        "no longer runs " + ", ".join(sorted(was - new))] * bool(was - new)
+    return " ({})".format("; ".join(parts)) if parts else ""
+
+
 def prior_identities(hist, tokens):
     """token -> {identity, file digest, node ID} at the last ok RED, for this task's tokens; what it could not collect
     (import errors) comes from the first later non-RED run that collected it, ok or not, whose tests cannot differ
@@ -414,7 +422,7 @@ def prior_identities(hist, tokens):
         if token in (last_red.get("collected") or {}) or token in (last_red.get("inventory") or {}):
             infos = [(r.get("collected") or {}).get(token) or {} for r in [last_red] + later]
             prior[token] = {k: next((i.get(k) for i in infos if i.get(k)), None)
-                            for k in ("identity", "file", "nodeid")}
+                            for k in ("identity", "file", "nodeid", "around")}
     return prior
 
 
@@ -459,13 +467,15 @@ def _red_judgement(ctx, run, task, hist, classifier, result, against, unproven, 
             why += "; it needs a new interface: revert the test change, run green to build it, then bring the " \
                    "test back and run red"
         if kind[token] == "changed":
-            why += "; if the change cannot be proven stronger: run red --unproven " + token
+            why += "{}; if the change cannot be proven stronger: run red --unproven {}".format(_around_diff(
+                prior[token], result["collected"].get(token)), token)
         hint, home = _import_hint(ctx, task, result, classifier, outcome.get("message") or "", "run red")
         widen += [home] if home else []
         found.append(Finding("E09", by_token[token]["nodeid"], why + hint))
     test_change = []
     if attempted and last_red:
-        test_change += ["accepted test {} changed".format(t) for t in changed]
+        test_change += ["accepted test {} changed{}".format(t, _around_diff(prior[t], result["collected"].get(t)))
+                        for t in changed]
         test_change += ["accepted test {} removed".format(t) for t in prior if t not in current]
         head, red = evidence.head(ctx.root), last_red["commit"]
         for token in sorted(current):
@@ -476,15 +486,7 @@ def _red_judgement(ctx, run, task, hist, classifier, result, against, unproven, 
             if (not now.get("file") or (before.get("file") and now["file"] != before["file"])) and lost(
                     ctx, red, head, (before.get("nodeid") or path).partition("::")[0], path, retired):
                 test_change.append("code outside the tests changed in " + path)
-        changed_paths = classifier.counted(evidence.changed_files(ctx.root, red, head))
-        sides = [p for p in evidence.blobs(ctx.root, red) if p.endswith(".py") and classifier.of(p) in TEST_SIDE]
-        known = set().union(*[fixtures(evidence.text(ctx.root, ["show", "{}:{}".format(red, p)]))
-                              for p in sides])  # an override of a fixture a test could see (D-05 v4.6)
-        for path in [p for p in changed_paths if p.endswith(".py") and classifier.of(p) in TEST_SIDE]:
-            added = fixtures(evidence.text(ctx.root, ["show", "{}:{}".format(head, path)])) - fixtures(
-                evidence.text(ctx.root, ["show", "{}:{}".format(red, path)]))
-            test_change += ["fixture override: {} in {}".format(n, path) for n in sorted(added & known)]
-        for path in changed_paths:
+        for path in classifier.counted(evidence.changed_files(ctx.root, red, head)):
             new = evidence.text(ctx.root, ["show", "{}:{}".format(red, path)]) is None
             if (classifier.of(path) in ("test-support", "config") or new and classifier.of(path) == "test") and lost(
                     ctx, red, head, path, fresh=True):

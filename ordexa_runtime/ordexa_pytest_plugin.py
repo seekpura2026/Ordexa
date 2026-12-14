@@ -21,6 +21,7 @@ import site
 import sys
 import sysconfig
 import types
+import unittest
 
 import pytest
 
@@ -142,9 +143,38 @@ def _cells(function):
     return out
 
 
+XUNIT = {"module": ("setup_module", "teardown_module", "setUpModule", "tearDownModule", "setup_function",
+                    "teardown_function"), "cls": ("setup_class", "teardown_class", "setup_method", "teardown_method")}
+
+
+def _where(name, func):
+    rel = _project(getattr(getattr(_unwrapped(func), "__code__", None), "co_filename", None))
+    return "{}@{}:{}".format(name, rel, getattr(_unwrapped(func), "__qualname__", "?")) if rel else None
+
+
+def around(item):
+    """What pytest and unittest run around a test from project files (D-05 v4.7), as name@file:qualname: each fixture
+    of its closure as it resolves, the module's and class's xunit functions, and every TestCase attribute the class or
+    a project base overrides, in any form."""
+    info, found = getattr(item, "_fixtureinfo", None), set()
+    for name in getattr(item, "fixturenames", []):
+        defs = (info.name2fixturedefs.get(name) if info else None) or []
+        found.add(_where(name, defs[-1].func) if defs else None)
+    for attr, names in XUNIT.items():
+        owner = getattr(item, attr, None)
+        found |= {_where(n, getattr(owner, n)) for n in names if owner is not None and getattr(owner, n, None)}
+    cls = getattr(item, "cls", None)
+    for name in set(dir(unittest.TestCase)) | {"asyncSetUp", "asyncTearDown"} if isinstance(cls, type) and issubclass(
+            cls, unittest.TestCase) else ():
+        owner = next((k for k in cls.__mro__ if name in vars(k)), None)
+        rel = _project(getattr(sys.modules.get(getattr(owner, "__module__", "")), "__file__", None))
+        found.add("{}@{}:{}".format(name, rel, owner.__qualname__) if rel else None)
+    return sorted(f for f in found if f)
+
+
 def identity(item):
     """Hash of the test as collected, unwrapped (functools.wraps, mock.patch): code object (without name and
-    docstring), closure cells, patchings, defaults, params, markers."""
+    docstring), closure cells, patchings, defaults, params, markers, and what runs around it (``around``)."""
     obj = getattr(item, "obj", None)
     function = _unwrapped(obj)
     code = getattr(function, "__code__", None)
@@ -156,7 +186,7 @@ def identity(item):
     marks = sorted((m.name, repr(m.args), repr(sorted(m.kwargs.items()))) for m in item.iter_markers())
     text = "\n".join([_code(code, skip), repr(_cells(obj)), repr(function.__defaults__),
                       repr(function.__kwdefaults__), repr(sorted((callspec.params if callspec else {}).items())),
-                      repr(marks)])
+                      repr(marks), repr(around(item))])
     return hashlib.sha256(ADDRESS.sub("0x", text).encode("utf-8")).hexdigest()[:16]
 
 
@@ -340,7 +370,8 @@ def pytest_collection_finish(session):
         sc = [str(mark.args[0]) for mark in item.iter_markers("sc") if mark.args]
         REPORT["items"].append({
             "nodeid": item.nodeid, "name": item.name, "function": function, "path": str(item.fspath),
-            "markers": sorted({mark.name for mark in item.iter_markers()}), "sc": sc, "identity": identity(item)})
+            "markers": sorted({mark.name for mark in item.iter_markers()}), "sc": sc, "identity": identity(item),
+            "around": around(item)})
         if sc or TOKEN.search(function):
             scenario.append((str(item.fspath), getattr(_unwrapped(getattr(item, "obj", None)), "__name__", "")))
             scenario.append((str(item.fspath), function))
