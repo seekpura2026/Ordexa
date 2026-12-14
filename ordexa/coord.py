@@ -59,6 +59,33 @@ def affecting(ledger, task):
     return items + assumptions + decisions
 
 
+def overturn_hint(ledger, created, done=()):
+    """Output only (P2a-1): after a new decision that overturns or amends assumptions, the other assumptions in
+    effect that may be affected: covering the same item, or an item named on the same requirement (by ID: an overlap
+    only through "*" or a module name does not count), and the tasks planned on them."""
+    out, flipped = [], overturned(ledger)
+
+    def named(items):
+        return {v for i in items for v in as_list((ledger.by_id.get(i) or {}).get("on")) if ledger.get(
+            "requirement", v, withdrawn=True)}
+    for decision in [ledger.by_id[i] for i, _a in created if ledger.by_id[i].get("type") == "decision"]:
+        mine = as_list(decision.get("overturns")) + as_list(decision.get("amends"))
+        items = {i for a in mine for i in as_list((ledger.by_id.get(a) or {}).get("covers"))}
+        found = [a for a in ledger.of("assumption") if a["id"] not in mine and a["id"] not in flipped and (
+            items & set(as_list(a.get("covers"))) or named(items) & named(as_list(a.get("covers"))))] if mine else []
+        if not found:
+            continue
+        tasks = sorted(t["id"] for t in ledger.of("task") if t["id"] not in done and set(ledger.basis(t)) & {
+            a["id"] for a in found})
+        out.append("{} changes {}; other assumptions that may be affected:".format(decision["id"], ", ".join(mine)))
+        out += ["  {} (covers {}): {}".format(a["id"], ", ".join(as_list(a.get("covers"))), a["text"])
+                for a in found[:5]] + ["  and {} more".format(len(found) - 5)] * (len(found) > 5)
+        out.append("Check them and fix their wording in the next batch, before ordexa plan --scope; {}; and tell the "
+                   "owner.".format("add a replan line for " + ", ".join(tasks) if tasks else "no task is planned on "
+                                   "them yet"))
+    return out
+
+
 def covered(ledger, ident):
     """True when a confirmed assumption that is in effect covers this OPEN, conflict or reference."""
     confirmed, flipped = confirmed_assumptions(ledger), overturned(ledger)

@@ -18,7 +18,8 @@ TASKS = "plan/tasks"
 STAMP = "<!-- ordexa:inputs "
 META = "<!-- ordexa:meta (not part of the confirmed page) -->"
 VISIBLE = {  # owner-visible fields per kind: what the review snapshot keeps and the change list compares
-    "requirement": ("statement", "priority", "priority_source", "risk", "source_ids", "blocks", "deferred"),
+    "requirement": ("statement", "priority", "priority_source", "risk", "risk_source", "source_ids", "blocks",
+                    "deferred"),
     "scenario": ("requirement", "title"),
     "open": ("text", "on", "blocking", "blocks", "status"),
     "conflict": ("text", "on", "blocks", "blocking", "status"),
@@ -153,6 +154,12 @@ def _decision_line(ledger, decision, w):
                                          "；" + "；".join(effects) if effects else "")
 
 
+def risk_text(req, w):
+    """A requirement's risk, marked （默认） when defaulted and （负责人定） when the owner set it (P2a-1)."""
+    return "{}{}{}".format(req.get("risk"), w["default_mark"] if "risk" in req.get("defaulted", []) else "",
+                           w["owner_set"] if req.get("risk_source") == "owner" else "")
+
+
 def render_scope(ctx):
     """SCOPE.md text and its body hash."""
     ledger, w = ctx.ledger, words(ctx.config)
@@ -179,8 +186,7 @@ def render_scope(ctx):
         statement = _cell(req.get("statement")) + (w[marked[req["id"]][0]] if req["id"] in marked else "") + (
             w["withdrawn"] if req.get("withdrawn") else "")
         out.append("| {} | {} | {} | {} | {} | {} | {} |".format(
-            req["id"], _cell(", ".join(req.get("source_ids", [])) or "-"), priority, req.get("risk") + (
-                w["default_mark"] if "risk" in req.get("defaulted", []) else ""),
+            req["id"], _cell(", ".join(req.get("source_ids", [])) or "-"), priority, risk_text(req, w),
             _lines(ctx, req.get("blocks", []), w), count, statement))
     out += ["", "## " + w["deferrals"], ""] + ["- {} ({})：{}；{}：{}".format(
         item["id"], item.get("priority") or w["external_label"],
@@ -254,6 +260,76 @@ def topo_order(ledger):
     return order
 
 
+def scenario_row(ledger, sid, w):
+    """One scenario's table row, shared by cards and review packages: the effective repeat with its source (S1)."""
+    sc = ledger.get("scenario", sid, withdrawn=True) or {}
+    marked = {f: "{}{}".format(sc.get(f), w["default_mark"] if f in sc.get("defaulted", []) else "")
+              for f in ("layer", "env")}
+    req = ledger.get("requirement", sc.get("requirement"), withdrawn=True) or {}
+    marked["repeat"] = "{}{}".format(effective_repeat(sc, req), w["repeat_risk"] if req.get("risk") == "high" and (
+        effective_repeat(sc, req) > (sc.get("repeat") or 1) or "repeat" in sc.get("defaulted", [])) else w[
+            "default_mark"] if "repeat" in sc.get("defaulted", []) else w["repeat_set"])  # as runs use it (S1)
+    return "| {} | {} | {} | {} | {} | {} | {} | {} |".format(
+        sid, sc.get("token"), sc.get("requirement"), _cell(sc.get("title", "")) + (
+            w["retired"] if sc.get("withdrawn") else ""),
+        w["yes"] if sc.get("negative") else w["no"], marked["layer"], marked["env"], marked["repeat"])
+
+
+def affecting_lines(ledger, items, w):
+    """Lines for OPEN items, conflicts, references, assumptions and decisions, shared by cards and review packages."""
+    out, closers, flipped = [], verify.closing_decisions(ledger), coord.overturned(ledger)
+    for item in items:
+        if item["type"] == "decision":
+            out.append(_decision_line(ledger, item, w))
+            continue
+        if item["id"] in closers:
+            state = " ({})".format(w["closed"].format(closers[item["id"]]["id"], "").rstrip("：: "))
+        elif item["id"] in flipped:
+            state = " ({})".format(w["overturned"].format(flipped[item["id"]]["id"], "").rstrip("：: "))
+        elif item["id"] in coord.answered(ledger) and set(as_list(item.get("covers"))) <= set(closers):
+            state = w["answered"].format(coord.answered(ledger)[item["id"]]["id"])  # as the scope page (H4-07)
+        else:  # an assumption confirmed with the page, by which review (PF-07)
+            state = next((w["confirmed_by"].format(r["id"]) for r in reversed(coord.scope_reviews(ledger)) if r.get(
+                "verdict") == "confirmed" and item["id"] in r.get("covers", [])), "")
+        out.append("- {}{}: {}".format(item["id"], state, _cell(item["text"])))
+    return out
+
+
+def requirement_groups(ctx, task):
+    """The review package's requirement section (P2a-1): per requirement of the task's scenarios and constraints, the
+    statement with marks, each cited block in full (once), the scope decisions and assumptions in effect on it, then
+    its scenarios. The package's .json keeps its digest; review task compares it."""
+    ledger, w = ctx.ledger, words(ctx.config)
+    index, marked = intake.block_index(ctx.sources), {r["id"]: m for r, m, _d in verify.marks(ledger, ctx.sources)}
+    scenarios = [ledger.get("scenario", s, withdrawn=True) or {"id": s} for s in task.get("scenarios", [])]
+    flipped, printed = coord.overturned(ledger), {}
+    out = ["## Requirements, source text and scenarios", ""]
+    for rid in sorted({s.get("requirement") for s in scenarios} - {None} | set(task.get("constrained_by", []))):
+        req = ledger.get("requirement", rid, withdrawn=True) or {}
+        out += ["### {} ({}, {}, risk {}){}".format(rid, _cell(", ".join(req.get("source_ids", [])) or "-"), req.get(
+            "priority"), risk_text(req, w), w["withdrawn"] if req.get("withdrawn") else ""), "",
+                "Statement: " + _cell(req.get("statement", "")) + (w[marked[rid]] if rid in marked else ""), ""]
+        for ref in req.get("blocks", []):
+            if ref in printed or ref not in index:
+                out += ["- Block {}: {}".format(ref, "printed under {} above".format(printed[ref]) if ref in printed
+                                                  else "not in the registered sources"), ""]
+                continue
+            block, source, status = index[ref]
+            printed[ref] = rid
+            out += ["- Block {} ({}:{}){}:".format(ref, source["path"], block["line"] if block["end"] <= block[
+                "line"] else "{}-{}".format(block["line"], block["end"]), w["changed_block"] if status == "changed"
+                else ""), ""] + ["  > " + line for line in block["text"].splitlines()] + [""]
+        items = [i for i in coord.affecting(ledger, {"id": "", "constrained_by": [rid]}) if i["type"] == "assumption"
+                 and i["id"] not in flipped or i["type"] == "decision" and i.get("class", "scope") == "scope"]
+        out += ["Decisions and assumptions in effect:", ""] + (affecting_lines(ledger, items, w) or ["- none"]) + [""]
+        mine = [s for s in scenarios if s.get("requirement") == rid]
+        rows = [scenario_row(ledger, s["id"], w) for s in mine] + [""] + ["- {}: {}".format(s["id"], w["gwt"].format(
+            *(_cell(s.get(f) or "-") for f in ("given", "when", "then")))) for s in mine]
+        out += [w["sc_head"], "|---|---|---|---|---|---|---|---|"] + rows + [""] if mine else [
+            "(no scenarios of this task)", ""]
+    return out
+
+
 def render_card(ctx, task, position, total, statuses):
     """One task card."""
     ledger, w = ctx.ledger, words(ctx.config)
@@ -264,7 +340,8 @@ def render_card(ctx, task, position, total, statuses):
         out.append("- {}: {}{}".format(w["card_" + state], reason, w["wait_done"] if state == "WAITING" else ""))
     risk, source = ledger.risk(task)
     source = (w["risk_begin"] if source == "begin " + task["id"] else w["risk_begin_of"].format(source[6:])) if (
-        source or "").startswith("begin ") else w["risk_from"].format(source) if source else ""
+        source or "").startswith("begin ") else w["risk_from"].format(source) + (w["owner_set"] if (ledger.get(
+            "requirement", source) or {}).get("risk_source") == "owner" else "") if source else ""
     out += ["- {}: {} / {}".format(w["order"], position, total),
            "- {}: {}".format(w["depends"], ", ".join(task.get("depends_on", [])) or w["none"]),
            "- {}: {}{}".format(w["risk"], risk, source),
@@ -273,18 +350,7 @@ def render_card(ctx, task, position, total, statuses):
                              ", ".join("`{}`".format(p) for p in task.get("test_support", [])) or w["none"])]
     out += ["- {}: {}".format(w["constrained"], ", ".join(c)) for c in [task.get("constrained_by")] if c]
     out += ["", "## " + w["scenarios"], "", w["sc_head"], "|---|---|---|---|---|---|---|---|"]
-    for sid in task.get("scenarios", []):
-        sc = ledger.get("scenario", sid, withdrawn=True) or {}
-        marked = {f: "{}{}".format(sc.get(f), w["default_mark"] if f in sc.get("defaulted", []) else "")
-                  for f in ("layer", "env")}
-        req = ledger.get("requirement", sc.get("requirement"), withdrawn=True) or {}
-        marked["repeat"] = "{}{}".format(effective_repeat(sc, req), w["repeat_risk"] if req.get("risk") == "high" and (
-            effective_repeat(sc, req) > (sc.get("repeat") or 1) or "repeat" in sc.get("defaulted", [])) else w[
-                "default_mark"] if "repeat" in sc.get("defaulted", []) else w["repeat_set"])  # as runs use it (S1)
-        out.append("| {} | {} | {} | {} | {} | {} | {} | {} |".format(
-            sid, sc.get("token"), sc.get("requirement"), _cell(sc.get("title", "")) + (
-                w["retired"] if sc.get("withdrawn") else ""),
-            w["yes"] if sc.get("negative") else w["no"], marked["layer"], marked["env"], marked["repeat"]))
+    out += [scenario_row(ledger, sid, w) for sid in task.get("scenarios", [])]
     details = [ledger.get("scenario", sid) or {} for sid in task.get("scenarios", [])]
     lines = ["- {}: {}".format(sc["id"], w["gwt"].format(_cell(sc["given"]), _cell(sc["when"]), _cell(sc["then"])))
              for sc in details if sc.get("given") and sc.get("when") and sc.get("then")]
@@ -303,22 +369,7 @@ def render_card(ctx, task, position, total, statuses):
             for k in sorted(set(before) | set(now)) if before.get(k) != now.get(k)]
     items = coord.affecting(ledger, task)
     if items:
-        out += ["", "## " + w["affecting"], ""]
-        closers, flipped = verify.closing_decisions(ledger), coord.overturned(ledger)
-        for item in items:
-            if item["type"] == "decision":
-                out.append(_decision_line(ledger, item, w))
-                continue
-            if item["id"] in closers:
-                state = " ({})".format(w["closed"].format(closers[item["id"]]["id"], "").rstrip("：: "))
-            elif item["id"] in flipped:
-                state = " ({})".format(w["overturned"].format(flipped[item["id"]]["id"], "").rstrip("：: "))
-            elif item["id"] in coord.answered(ledger) and set(as_list(item.get("covers"))) <= set(closers):
-                state = w["answered"].format(coord.answered(ledger)[item["id"]]["id"])  # as the scope page (H4-07)
-            else:  # an assumption confirmed with the page, by which review (PF-07)
-                state = next((w["confirmed_by"].format(r["id"]) for r in reversed(coord.scope_reviews(ledger)) if r.get(
-                    "verdict") == "confirmed" and item["id"] in r.get("covers", [])), "")
-            out.append("- {}{}: {}".format(item["id"], state, _cell(item["text"])))
+        out += ["", "## " + w["affecting"], ""] + affecting_lines(ledger, items, w)
     for old in ledger.predecessors(task):  # what a successor inherits (H4-10)
         out += ["", "## " + w["inherited"].format(old["id"]), ""] + ["- {} ({}): “{}”".format(
             r["id"], r.get("by"), _cell(r.get("quote", ""))) for r in ledger.of("review") if r.get("task") == old[

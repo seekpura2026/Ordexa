@@ -30,7 +30,8 @@ SPEC = {
     "requirement": {"statement": ("str", True, None), "priority": ("enum:MUST,SHOULD,COULD", True, None),
                     "priority_source": ("enum:prd,assumed,owner", False, "prd"),
                     "source_ids": ("strs", False, []), "blocks": ("blocks", False, []),
-                    "risk": ("enum:low,normal,high", False, "normal"), "deferred": ("str", False, None)},
+                    "risk": ("enum:low,normal,high", False, "normal"),
+                    "risk_source": ("enum:agent,owner", False, "agent"), "deferred": ("str", False, None)},
     "scenario": {"requirement": ("ref:requirement", True, None), "title": ("str", True, None),
                  "negative": ("bool", False, False), "layer": ("enum:unit,integration,e2e", False, None),
                  "env": ("enum:fake,sandbox,live", False, "fake"), "repeat": ("int", False, None),
@@ -387,6 +388,14 @@ class _Batch:
                 raise OrdexaError("I02", location, "hold and task belong to process decisions (\"class\": \"process\")")
         if kind == "task" and not row.get("_new"):
             self.task_guards(location, row["id"], fields)
+        if kind == "requirement":  # P2a-1: who set the risk
+            target = self.by_id.get(row["id"], {})
+            if fields.get("risk_source") == "owner" and "risk" not in fields and (
+                    row.get("_new") or "risk" in target.get("defaulted", [])):
+                raise OrdexaError("I02", location, "{}: risk_source owner needs the owner's risk: set \"risk\" in the "
+                                  "same line".format(row["id"]))
+            if "risk" in fields and "risk_source" not in fields and fields["risk"] != target.get("risk"):
+                fields["risk_source"] = "agent"
         holders = sorted(t for t in self.done if row["id"] in (self.by_id.get(t) or {}).get("scenarios", []))
         if kind == "scenario" and holders and set(fields) != {"withdrawn"} and not row.get("_new"):
             raise OrdexaError("I02", location, "{} is held by DONE {}: read-only (§5.5.4); to change the behaviour, "

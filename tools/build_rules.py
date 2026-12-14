@@ -161,6 +161,8 @@ OTHER = {
             "The owner sees the statement beside the source text on SCOPE.md; keep the source's words when you can."),
     "O07": ("observe", "Test carries a token that is not in the ledger",
             "Fix the token, or add the scenario; unknown tokens are not run."),
+    "O11": ("observe", "Priority or risk set by the owner without a decision",
+            "Record the owner's words as a scope decision with \"on\" naming the requirement."),
 }
 
 

@@ -396,30 +396,57 @@ def new_hooks(hists, flagged):
     return {entry: "result-changing code from a project file" for entry in flagged if entry not in base}
 
 
+OLD_WHY = {"new": "new test, no old version", "class": "not run: the new test did not fail with ASSERTION",
+           "head": "not run: it already failed on HEAD", "unproven": "not run: --unproven",
+           "foreign": "not run: loaded from outside the checkout"}
+
+
+def _pair(token, commit, new, old, why, reason):
+    """One token x counterexample result (P2a-1), as the Run record stores it."""
+    return {"token": token, "commit": commit, "new": (new or {}).get("outcome"), "class": (new or {}).get("class"),
+            "old": old, "old_why": None if old else OLD_WHY[why], "counts": reason == "beats", "reason": reason}
+
+
+def pair_line(pair):
+    """The printed line of a stored pair; run red and the review package show the same text."""
+    return "counterexample {} {}: new {}{}, old {} -> {}".format(
+        pair["commit"][:12], pair["token"], pair["new"] or "not run", " " + pair["class"] if pair["class"] else "",
+        pair["old"] or "- ({})".format(pair["old_why"]), "counts" if pair["counts"] else "does not count: " + pair[
+            "reason"])
+
+
 def _beats(ctx, run, task, hist, classifier, against, required, prior, scopes):
-    """token -> counterexamples that beat it: the new test fails with ASSERTION on the counterexample's src, and the
-    old version (test side of the last ok RED) passes there. A counterexample whose write-scope modules load
-    from outside its checkout beats nothing."""
-    beaten, notes = {t: [] for t in required}, []
+    """(token -> counterexamples that beat it, notes, pairs): the new test fails with ASSERTION on the
+    counterexample's src, and the old version (test side of the last ok RED) passes there. A counterexample whose
+    write-scope modules load from outside its checkout beats nothing."""
+    beaten, notes, pairs = {t: [] for t in required}, [], []
     last_red = hist.last("red", ok=True)
     for commit in against:
         new = exercise(ctx, run, commit, {t: 1 for t in required}, scopes, classifier, {})
         if new["foreign"]:
             notes.append("counterexample {} invalid: {} loaded from outside its checkout".format(
                 commit[:12], ", ".join(new["foreign"])))
+            pairs += [_pair(t, commit, new["results"].get(t), None, "foreign", "foreign") for t in required]
             continue
         winners = [t for t in required if new["results"].get(t, {}).get("outcome") == "failed"
                    and new["results"][t].get("class") == "ASSERTION"]
         olds = [t for t in winners if t in prior and last_red]
-        passed_old = set()
-        if olds:
-            old = exercise(ctx, run, commit, {t: 1 for t in olds}, scopes, classifier, {}, last_red["commit"])
-            if not old["foreign"]:
-                passed_old = {t for t in olds if old["results"].get(t, {}).get("outcome") == "passed"}
-        for token in winners:
-            if token not in prior or token in passed_old:
+        old = exercise(ctx, run, commit, {t: 1 for t in olds}, scopes, classifier, {}, last_red["commit"]) if olds \
+            else {"foreign": [], "results": {}}
+        for token in required:
+            result, was = new["results"].get(token), old["results"].get(token, {}).get("outcome")
+            if token not in winners:
+                pairs.append(_pair(token, commit, result, None, "class" if token in prior else "new", "new-passed" if (
+                    result or {}).get("outcome") == "passed" else "wrong-class"))
+            elif token not in prior:
+                pairs.append(_pair(token, commit, result, None, "new", "beats"))
+            elif old["foreign"]:
+                pairs.append(_pair(token, commit, result, None, "foreign", "foreign"))
+            else:
+                pairs.append(_pair(token, commit, result, was, None, "beats" if was == "passed" else "old-failed"))
+            if pairs[-1]["counts"]:
                 beaten[token].append(commit)
-    return beaten, notes
+    return beaten, notes, pairs
 
 
 def retired_tests(ctx, result):
@@ -478,8 +505,11 @@ def _red_judgement(ctx, run, task, hist, classifier, result, against, unproven, 
     kind = {t: "changed" if t in prior and attempted else "new" for t in required}
     pending = [t for t in required if t not in unproven and not (
         results.get(t, {}).get("outcome") in ("failed", "error") and results[t].get("class") in ACCEPTED[kind[t]])]
-    beaten, notes = _beats(ctx, run, task, hist, classifier, against, pending, prior, scopes) if against and \
-        pending else ({}, [])
+    beaten, notes, pairs = _beats(ctx, run, task, hist, classifier, against, pending, prior, scopes) if against and \
+        pending else ({}, [], [])
+    pairs += [_pair(t, c, None, None, "unproven" if t in unproven else "head", "not-run") for c in against
+              for t in required if t not in pending]
+    pairs.sort(key=lambda p: (against.index(p["commit"]), p["token"]))
     widen, install = [], False
     for token in [t for t in pending if not beaten.get(t) and t in by_token]:
         outcome = results.get(token, {})
@@ -523,7 +553,7 @@ def _red_judgement(ctx, run, task, hist, classifier, result, against, unproven, 
                     classifier.of(path), path, "new file with" if new else "changed or lost"))
     return found, {"required": required, "changed": changed, "against": list(against),
                    "beaten": {t: c for t, c in beaten.items() if c}, "unproven": sorted(unproven),
-                   "test_change": test_change, "observations": observations, "notes": notes,
+                   "test_change": test_change, "observations": observations, "notes": notes, "pairs": pairs,
                    "widen": sorted(set(widen)), "install": install}
 
 
@@ -593,6 +623,8 @@ def run(ctx, phase, against=(), unproven=()):
         record.update(extra)
         for commit in against:
             evidence.pin(ctx.root, task["id"], commit)
+        for pair in record["pairs"]:  # printed for passing and failing REDs alike (P2a-1)
+            print(pair_line(pair))
     else:
         base = hist.last("red", ok=True)["commit"]
         record["src_changed"] = any(classifier.of(p) == "src" for p in classifier.counted(

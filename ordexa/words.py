@@ -14,7 +14,7 @@ WORDS = {
         "deferred_cell": "暂缓", "rewritten": "（改写）", "excerpt": "（节选）", "extra": "（另引）", "unsourced": "（无出处）",
         "extra_note": "另引 {} 块，未写进陈述：{}",
         "req_note": "“假定”表示源文档没有给出优先级，由 agent 选定；“负责人定”表示负责人在评审中设定或修改；"
-                    "风险一栏是 agent 的判断，高风险：该需求的任务要全新会话评审，场景默认跑 3 次；“（节选）”表示陈述截自"
+                    "风险一栏是 agent 的判断，标“负责人定”的除外；高风险：该需求的任务要全新会话评审，场景默认跑 3 次；“（节选）”表示陈述截自"
                     "句中，“（另引）”表示有引用块没写进陈述，“（改写）”表示陈述不是原文摘录，对照见附录。",
         "deferrals": "暂缓（本次不做；确认本页即同意暂缓）", "reason": "理由", "external_label": "外部依赖",
         "exclusions": "排除（非需求）",
@@ -25,7 +25,8 @@ WORDS = {
         "decisions": "负责人的决定（已记录、未验证）", "quote_label": "原话",
         "d_closes": "关闭", "d_overturns": "推翻", "d_amends": "修改", "d_on": "适用于", "withdrawn": "（已撤回）",
         "fields": {"statement": "陈述", "priority": "优先级", "priority_source": "优先级来源", "risk": "风险",
-                   "source_ids": "源编号", "blocks": "引用块", "block": "块", "deferred": "暂缓", "title": "标题",
+                   "risk_source": "风险来源", "source_ids": "源编号", "blocks": "引用块", "block": "块",
+                   "deferred": "暂缓", "title": "标题",
                    "requirement": "需求", "text": "内容", "on": "涉及", "blocking": "阻塞", "status": "状态",
                    "covers": "覆盖", "quote": "原话", "closes": "关闭", "overturns": "推翻", "amends": "修改",
                    "target": "指向", "for": "用于", "heading": "标题块", "reason": "理由", "closed_by": "关闭于",
@@ -74,8 +75,9 @@ WORDS = {
         "deferred_cell": "deferred", "rewritten": " (rewritten)", "excerpt": " (excerpt)", "unsourced": " (no source)",
         "extra": " (also cites)", "extra_note": "also cites {} block(s) not in the statement: {}",
         "req_note": "\"Assumed\" means the source gives no priority and the agent chose one; \"set by owner\" "
-                    "means the owner set or changed it in a review; risk is the agent's judgement (high risk: the "
-                    "requirement's tasks need a fresh-session review, scenarios run 3 times by default); "
+                    "means the owner set or changed it in a review; risk is the agent's judgement except where "
+                    "marked set by owner (high risk: the requirement's tasks need a fresh-session review, scenarios "
+                    "run 3 times by default); "
                     "\"(excerpt)\" means the statement is cut from inside a sentence, \"(also cites)\" that a "
                     "cited block is not in it, \"(rewritten)\" that it is not the source text (see appendix).",
         "deferrals": "Deferred (not in this delivery; confirming the page agrees)", "reason": "reason",

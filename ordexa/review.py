@@ -5,6 +5,7 @@ binds to the ledger digest and to the hash of the SCOPE.md body the owner saw, a
 snapshot of requirements and items so the next scope page can show what changed since.
 """
 import json
+import os
 import shlex
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from ordexa import coord, plan, verify
 from ordexa import evidence
 from ordexa.errors import Finding, OrdexaError
 from ordexa.ledger import Ledger
-from ordexa.project import DEFAULT_MODULE, git
+from ordexa.project import DEFAULT_MODULE, git, sha
 from ordexa.util import paths
 
 
@@ -84,7 +85,8 @@ def record_task(ctx, ident, verdict, channel, by, quote, commit, answers=None, d
     hists = history.all_histories(ctx)
     saw = history.triggers(ctx, ctx.ledger.get("task", ident), hists[ident], hists)
     package = Path(ctx.root, ".ordexa", "local", "review", ident + ".json")
-    shown = json.loads(package.read_text(encoding="utf-8")).get("triggers") if package.is_file() else None
+    stored = json.loads(package.read_text(encoding="utf-8")) if package.is_file() else {}
+    shown = stored.get("triggers") if package.is_file() else None
     undisposed = sorted(k for k in history.observations(hists[ident]) if k not in disposition)
     if verdict == "approve" and saw and (shown != saw or undisposed):
         raise OrdexaError("E16", ident, "no review package yet: run ordexa next" if shown is None else
@@ -96,6 +98,11 @@ def record_task(ctx, ident, verdict, channel, by, quote, commit, answers=None, d
                                by, "--commit", commit, "--quote", quote] + (["--answers", answers] if answers else [])
                               + [a for k, v in disposition.items() for a in ("--dispose", k + "=" + v)]
                               + [a for k in undisposed for a in ("--dispose", k + "=<disposition>")])])
+    if saw and package.is_file() and stored.get("requirements") != sha("\n".join(plan.requirement_groups(
+            ctx, ctx.ledger.get("task", ident)))):
+        raise OrdexaError("I02", ident, "the requirements, source text or scenarios changed since the review package "
+                          "was written; run ordexa next to write it again and have it reviewed again",
+                          hint=["ordexa next"])
     review = {"id": ctx.ledger.next_id("review", set()), "scope": "task", "task": ident, "verdict": verdict,
               "channel": channel, "by": by, "source": SOURCES[by], "verified": False, "quote": quote,
               "commit": full, "answers": answers, "dispose": disposition, "saw": saw,
@@ -103,3 +110,37 @@ def record_task(ctx, ident, verdict, channel, by, quote, commit, answers=None, d
               "_module": (ctx.config.get("modules") or [DEFAULT_MODULE])[0], "_entity": "review", "_loc": "new"}
     Ledger(ctx.ledger.entries + [review]).save(ctx.root)
     return review["id"]
+
+
+QUOTE_LIMIT = 16 * 1024
+
+
+def quote_file(root, given, command):
+    """The owner's words from ``--quote-file`` (P2a-1): a UTF-8 file under ``.ordexa/local/`` (git-ignored, never
+    dirty), recorded as is after removing a leading BOM and one trailing line ending."""
+    target, local = (os.path.realpath(p) for p in (os.path.join(os.getcwd(), given), os.path.join(
+        str(root), ".ordexa", "local")))
+    try:
+        inside = os.path.commonpath([target, local]) == local and target != local
+    except ValueError:  # another drive
+        inside = False
+    if not inside:
+        raise OrdexaError("I02", "--quote-file", "--quote-file reads only files under .ordexa/local/ (git-ignored): "
+                          "a file elsewhere counts as source and blocks later runs (E12); move it to "
+                          ".ordexa/local/quote.txt", hint=[command])
+    if not os.path.isfile(target):
+        raise OrdexaError("I02", "--quote-file", "--quote-file {} does not exist".format(given))
+    with open(target, "rb") as handle:
+        data = handle.read()
+    if len(data) > QUOTE_LIMIT:
+        raise OrdexaError("I02", "--quote-file", "--quote-file is larger than 16 KB ({} bytes)".format(len(data)))
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise OrdexaError("I02", "--quote-file", "--quote-file is not UTF-8 text; save it as UTF-8")
+    text = text[1:] if text.startswith("\ufeff") else text
+    text = text[:-2] if text.endswith("\r\n") else text[:-1] if text.endswith("\n") else text
+    if not text.strip():
+        raise OrdexaError("I02", "--quote-file", "--quote-file holds only whitespace; the owner's exact words are "
+                          "required")
+    return text

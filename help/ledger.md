@@ -1,14 +1,14 @@
 # Ledger and batches
 
 Write a batch file (one JSON object per line), then `ordexa add --from ordexa.batch.jsonl`.
-The batch file is yours: it sits at the project root and `init` puts it in `.gitignore`.
+The batch file sits at the project root; `init` puts it in `.gitignore`.
 Never edit `.ordexa/` or `plan/` by hand. The batch is all-or-nothing; every error is listed
 with its batch line (up to 50), so fix them all and run `add` again.
 
 - New entries need `"kind"`. The tool assigns IDs; do not invent them.
 - `"as": "name"` gives an entry an alias that any other line of **the same batch file** (before or
-  after it) uses as `"@name"`. Aliases do not survive the batch: in a later batch use the IDs printed by `add`
-  or `ordexa add --list <kind>`.
+  after it) uses as `"@name"`. Aliases do not survive the batch: later, use the IDs printed by `add` or
+  `ordexa add --list <kind>`.
 - `"id": "R-0003"` updates the listed fields; the kind follows from the ID. `null` clears an
   optional field (`{"id":"R-0003","deferred":null}`).
 - `{"id": "R-0003", "withdrawn": true}` withdraws an entry. Decisions cannot be withdrawn.
@@ -18,7 +18,7 @@ with its batch line (up to 50), so fix them all and run `add` again.
 
 | kind | ID | fields |
 |---|---|---|
-| requirement | R- | statement*, priority* (MUST/SHOULD/COULD), priority_source (prd/assumed/owner), source_ids, blocks, risk (low/normal/high), deferred (reason; SHOULD/COULD only) |
+| requirement | R- | statement*, priority* (MUST/SHOULD/COULD), priority_source (prd/assumed/owner), source_ids, blocks, risk (low/normal/high), risk_source (agent/owner), deferred (reason; SHOULD/COULD only) |
 | scenario | SC- | requirement*, title*, layer (unit/integration/e2e; required for MUST), negative, env (default fake), repeat (default 3 for a high-risk requirement, else 1), given, when, then, withdrawn |
 | task | T- | outcome*, write_scope*, scenarios, depends_on, test_support, risk, constrained_by, replan, withdrawn, withdrawn_reason |
 | open | Q- | on*, text*, blocks, blocking (default true) |

@@ -564,6 +564,15 @@
    "title": "Test carries a token that is not in the ledger",
    "check": "Test carries a token that is not in the ledger",
    "fix": "Fix the token, or add the scenario; unknown tokens are not run."
+  },
+  {
+   "id": "O11",
+   "level": "observe",
+   "phase": "P1",
+   "status": "active",
+   "title": "Priority or risk set by the owner without a decision",
+   "check": "Priority or risk set by the owner without a decision",
+   "fix": "Record the owner's words as a scope decision with \"on\" naming the requirement."
   }
  ]
 }

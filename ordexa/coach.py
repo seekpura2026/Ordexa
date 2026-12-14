@@ -7,11 +7,12 @@ import json
 import shlex
 
 from ordexa import coord, evidence, plan
-from ordexa.build import LEVEL, expected, looks_like_test, missing_details, restore, withdraw_line
+from ordexa.build import LEVEL, expected, looks_like_test, missing_details, pair_line, restore, withdraw_line
 from ordexa.classes import TEST_SIDE, in_scope
 from ordexa.ledger import ALL, effective_repeat, holds
 from ordexa.history import IN_PROGRESS, all_histories, approval, begin_scenarios, flaky, last_close, \
     observations, open_rejection, triggers
+from ordexa.project import sha
 from ordexa.util import paths
 
 REVIEW_DIR = ".ordexa/local/review"
@@ -340,8 +341,10 @@ def write_package(ctx, task, hist, found):
     reds = [r for r in hist.on if r["phase"] == "red" and r.get("ok")]
     for red in reds:
         for commit in red.get("against") or []:
-            out += ["", "## Counterexample {}".format(commit[:12]), "", "```diff", _diff(ctx, red["commit"], commit),
-                    "```"]
+            lines = [pair_line(p) for p in red["pairs"] if p["commit"] == commit] if "pairs" in red else [
+                "not recorded (older run)"]
+            out += ["", "## Counterexample {}".format(commit[:12]), "", "Per-pair results, L0 自跑（自验证）:", "",
+                    "```text"] + lines + ["```", "", "```diff", _diff(ctx, red["commit"], commit), "```"]
     for before, after in zip(reds, reds[1:]):
         if after.get("test_change") or after.get("changed"):
             sides = [p for p in classifier.counted(evidence.changed_files(ctx.root, before["commit"],
@@ -382,8 +385,11 @@ def write_package(ctx, task, hist, found):
         out += ["", "## DONE tests and shared test side since the last close {} (before → after)".format(
             base["commit"][:12]), "", "\n".join("- " + s for s in shared), "", "```diff",
             _diff(ctx, base["commit"], l1["commit"], files), "```"]
+    groups = plan.requirement_groups(ctx, task)
     rel = "{}/{}.md".format(REVIEW_DIR, task["id"])
-    paths.write_text(ctx.root, rel, "\n".join(out) + "\n")
-    paths.write_text(ctx.root, rel[:-3] + ".json", json.dumps({"triggers": found}) + "\n")
+    paths.write_text(ctx.root, rel, "\n".join(out[:out.index("## Triggers")] + groups + out[out.index(
+        "## Triggers"):]) + "\n")
+    paths.write_text(ctx.root, rel[:-3] + ".json", json.dumps({"triggers": found, "requirements": sha(
+        "\n".join(groups))}) + "\n")
     return rel
 

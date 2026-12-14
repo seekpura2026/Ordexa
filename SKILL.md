@@ -53,7 +53,8 @@ after a break. The path it drives:
 4. **Scope.** Commit the source and ledger (`git add docs/PRD.md .ordexa .gitignore`, `git commit`),
    then `ordexa plan --scope` writes `plan/SCOPE.md`; commit it (`git add plan`, `git commit`).
    Show it to the owner and record their verdict:
-   `ordexa review scope --verdict confirmed|rejected --channel chat --quote "<their exact words>"`.
+   `ordexa review scope --verdict confirmed|rejected --channel chat --quote "<their exact words>"`
+   (long or multi-line words: `--quote-file .ordexa/local/quote.txt` instead of `--quote`).
 5. **Plan.** Write tasks (outcome, scenarios, write_scope, depends_on, risk), add them, `ordexa plan`.
 6. **Details.** Add `given`/`when`/`then` to the scenarios of the next task, `ordexa plan`. Use the
    source's concrete values (numbers, limits, wording); a negative scenario also says what must not
