@@ -10,8 +10,8 @@ The source must be a UTF-8 Markdown file inside the project (no symlinks).
 ## Blocks
 
 A source is split into blocks: one per paragraph, list item, table row and code block. Table headers,
-separators, HTML comments and rules are not blocks. A table with no lead-in: cite its rows and take the
-statement from the heading or a cell.
+separators, HTML comments and rules are not blocks. For a table
+with no lead-in sentence, cite its rows and take the statement from the heading or a cell.
 
 Block ID: `<alias>#<heading>@<content>`, for example `prd#5b1c0a2e@9f3d4c21`.
 - `<heading>` hashes the heading path without section numbers ("3.2 ", "一、"), so renumbering sections
