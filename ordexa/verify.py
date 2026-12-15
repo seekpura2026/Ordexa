@@ -212,6 +212,25 @@ def stale_citations(ledger, sources):
                 else:
                     found.append(dict(row, case="moved", end=end, text=head + "moved from {} to {}".format(
                         _place(index, first), _place(index, new))))
+    return found + _under_heading(ledger, sources, index, excluder)
+
+
+def _under_heading(ledger, sources, index, excluder):
+    """A block under an excluded heading whose keyword changed between a priority and a non-priority, and that no
+    citer or block exclusion covers yet: the owner decides (P2b-2d item 6)."""
+    covered = {e for k in CITERS + ("exclusion",) for item in ledger.of(k) for ref in as_list(item.get(
+        "block" if k == "exclusion" else "blocks")) for e in (ref, ledger.chain(ref)[0])}
+    found = []
+    for c in [c for s in sources for c in s.get("changed", []) if intake.edited(c.get("how", ""))]:
+        new = index.get(c.get("successor"), (None,))[0]
+        ex = excluder.get(new["id"]) if new else None
+        was, now = intake.texts(c)[3], intake.texts(new)[3] if new else ""
+        if ex and ex.get("heading") and new["id"] not in covered and (was in intake.PRIORITIES) != (
+                now in intake.PRIORITIES):
+            text = "{} excludes {} under its heading, priority keyword changed: {} → {}".format(
+                ex["id"], _where(new), was or "-", now or "-")
+            found.append({"entry": ex, "ref": c["id"], "end": None, "point": new["id"], "case": "keyword-out",
+                          "keyword": (was, now), "text": text})
     return found
 
 

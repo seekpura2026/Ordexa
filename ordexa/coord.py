@@ -269,13 +269,18 @@ def stale_step(ctx, current, stale, open_rules):
             "citation".format(item["id"])
         keep = verify.repoint_lines(ledger, [dict(row, end=row["point"], keyword=None)]).get(item["id"]) if row.get(
             "point") else None
-        if row["case"] == "keyword-out" and item["_entity"] != "requirement":  # P2b-2c item 6
-            cover = [{"id": item["id"], "withdrawn": True}] * (item["_entity"] == "exclusion") + [
+        if row["case"] == "keyword-out" and item["_entity"] != "requirement":  # P2b-2c item 6, P2b-2d item 6
+            rest = [b for b in as_list(item.get("blocks")) if b != row["ref"]]
+            clear = [] if item.get("heading") else [{"id": item["id"], "withdrawn": True}] if (
+                item["_entity"] == "exclusion" or not rest) else [{"id": item["id"], "blocks": rest}]
+            keep = {"kind": "exclusion", "block": row["point"], "reason": "<why>"} if item.get("heading") else keep
+            cover = clear + [
                 {"kind": "requirement", "as": "new", "blocks": [row["point"]], "priority": row["keyword"][1],
                  "statement": "<the item>"}, {"kind": "scenario", "requirement": "@new", "title": "<title>",
                                               "layer": "unit"}] if row["keyword"][1] in intake.PRIORITIES else []
             details += ["  The owner decides: keep it{}.".format(", or cover the block with a requirement" + (
-                " instead of the exclusion" if item["_entity"] == "exclusion" else "") if cover else ""),
+                " instead of the exclusion" if item["_entity"] == "exclusion" and not item.get("heading") else "")
+                if cover else ""),
                         "  To keep it: {} with {}, then ordexa add --from {}".format(BATCH, compact(keep), BATCH)]
             details += ["  To cover it: {} with {}, then ordexa add --from {}".format(BATCH, " and ".join(
                 compact(x) for x in cover), BATCH)] if cover else []

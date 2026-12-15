@@ -111,8 +111,8 @@ class _Splitter:
             following = lines[number] if number < len(lines) else ""
             if not stripped.startswith("|"):
                 self.numbered = False  # the row-number column ends with its table (P2b-2c item 7)
-            if fence:
-                if stripped.startswith(fence):
+            if fence:  # closed only by the same character, at least as long (CommonMark; P2b-2d item 1)
+                if re.fullmatch(re.escape(fence[0]) + "{" + str(len(fence)) + ",}", stripped):
                     self.add(fence_start, number, "code", "\n".join(fence_body) or "[empty code block]")
                     fence = None
                 else:
@@ -121,13 +121,16 @@ class _Splitter:
             if in_comment:
                 in_comment = "-->" not in stripped
                 continue
+            if stripped and not line[0].isspace() and (stripped.startswith(("<!--", "|", "```", "~~~")) or (
+                    RULE_LINE.match(stripped) and not self.buf)):
+                self.items = []  # a margin comment, table, fence or thematic break ends a list (P2b-2d item 1)
             if stripped.startswith("<!--"):
                 self.flush(number - 1)
                 in_comment = "-->" not in stripped[4:]
                 continue
             if stripped.startswith("```") or stripped.startswith("~~~"):
                 self.flush(number - 1)
-                fence, fence_start, fence_body = stripped[:3], number, []
+                fence, fence_start, fence_body = re.match(r"`+|~+", stripped).group(0), number, []
                 continue
             match = HEADING.match(line)
             if match:
@@ -184,8 +187,10 @@ INDENTED = ("    ", "\t")
 
 def _code(text):
     """A code block's lines as rendered: trailing whitespace and the lines' common indentation removed (the list or
-    fence around it is no part of the code, P2b-2c item 3); its relative indentation and line breaks are kept."""
-    return textwrap.dedent("\n".join(line.rstrip() for line in text.splitlines()))
+    fence around it is no part of the code, P2b-2c item 3), tabs in the indentation first expanded to 4-column stops
+    (P2b-2d item 1); its relative indentation and line breaks are kept."""
+    return textwrap.dedent("\n".join(re.sub(r"^[ \t]+", lambda m: m.group(0).expandtabs(4), line.rstrip())
+                                     for line in text.splitlines()))
 
 
 def _content(block):
@@ -201,13 +206,14 @@ def parse(text, alias):
     headings, blocks = _Splitter(text.splitlines()).run()
     if headings and headings[0]["level"] == 1 and sum(1 for h in headings if h["level"] == 1) == 1:
         headings, blocks = _Splitter(text.splitlines(), skip_title=True).run()
-    bases = []
+    bases, chains = [], []
     for block in blocks:
-        parent = bases[block["parent"]] if block.get("parent") is not None else ""
+        up = block.get("parent")
+        parent = bases[up] if up is not None else ""
         bases.append("{}#{}@{}".format(alias, block["heading"], hash8(_content(block) + (
             "\x1f" + parent if parent else ""))))
-        if block["kind"] == "item":
-            block["up"] = parent or None  # the whole chain of enclosing items (P2b-2c item 4)
+        chains.append(hash8(_content(blocks[up]) + "\x1f" + (chains[up] or "")) if up is not None else None)
+        block["up"] = chains[-1]  # the enclosing items' text, all levels, not the heading (P2b-2d item 3)
     total, seen = {b: bases.count(b) for b in set(bases)}, {}
     section = {h: hash8("\n".join(b for b, x in zip(bases, blocks) if x["heading"] == h)) for h in {
         x["heading"] for x in blocks}}
@@ -373,22 +379,24 @@ def _copies(blocks, t):
     return {b["id"] for b in blocks if seen[(b["heading"], t[b["id"]][0])] > 1}
 
 
-def _diff(a, b, similar):
-    """[(i, j, same)]: an edit-distance alignment of two sequences. A substitution costs 2 × (1 - similarity), an
-    insertion or a deletion 1, so an edited block pairs with its own edit and an edited copy is never matched to an
-    identical copy elsewhere (difflib takes the first long match)."""
-    big, memo = len(a) * len(b) > 2500, {}
+def _gap(a, b, similar):
+    """[(i, j, same)] for one gap between anchors: an edit distance where a substitution costs 2 × (1 - similarity)
+    and an insertion or a deletion 1, so an edited block pairs with its own edit; on a tie the earlier blocks keep
+    their matches. A gap too big for that pairs only text that occurs once in each side of it (P2b-2d item 2)."""
+    if len(a) * len(b) > 2500:
+        return [(i, b.index(x), True) for i, x in enumerate(a) if a.count(x) == 1 and b.count(x) == 1]
+    memo = {}
 
     def sub(x, y):
         if (x, y) not in memo:
-            memo[x, y] = 0 if a[x] == b[y] else 1.5 if big else 2 * (1 - similar(x, y))
+            memo[x, y] = 0 if a[x] == b[y] else 2 * (1 - similar(x, y))
         return memo[x, y]
     cost = [[i + j if not i or not j else 0 for j in range(len(b) + 1)] for i in range(len(a) + 1)]
     for i in range(1, len(a) + 1):
         for j in range(1, len(b) + 1):
             cost[i][j] = min(cost[i - 1][j - 1] + sub(i - 1, j - 1), cost[i - 1][j] + 1, cost[i][j - 1] + 1)
     out, i, j = [], len(a), len(b)
-    while i and j:  # on a tie, a gap at the end: earlier blocks keep their matches
+    while i and j:
         if cost[i][j] == cost[i][j - 1] + 1:
             j -= 1
         elif cost[i][j] == cost[i - 1][j] + 1:
@@ -396,6 +404,24 @@ def _diff(a, b, similar):
         else:
             out.append((i - 1, j - 1, a[i - 1] == b[j - 1]))
             i, j = i - 1, j - 1
+    return out
+
+
+def _diff(a, b, similar):
+    """[(i, j, same)]: anchors first (text that occurs once in each version, in order), then ``_gap`` between them
+    (P2b-2d item 2), so an edited copy is never matched to an identical copy elsewhere, under a heading of any size."""
+    both = [(i, b.index(x)) for i, x in enumerate(a) if a.count(x) == 1 and b.count(x) == 1]
+    chains = []  # the longest run of anchors in the same order in both versions
+    for i, j in both:
+        best = max((c for c in chains if c[-1][1] < j), key=len, default=[])
+        chains.append(best + [(i, j)])
+    anchors = max(chains, key=len, default=[])
+    out, last = [], (-1, -1)
+    for i, j in anchors + [(len(a), len(b))]:
+        out += [(last[0] + 1 + x, last[1] + 1 + y, same) for x, y, same in _gap(
+            a[last[0] + 1:i], b[last[1] + 1:j], lambda x, y, o=last: similar(o[0] + 1 + x, o[1] + 1 + y))]
+        out += [(i, j, True)] if i < len(a) else []
+        last = (i, j)
     return out
 
 
@@ -418,11 +444,19 @@ def _align(old_blocks, blocks, t, carried, equiv, replaced, copies):
             if g["id"] in news or g["id"] in carried or n["id"] in carried.values() or n["id"] in {
                     x["id"] for x in old_blocks}:
                 continue
-            legacy = g["kind"] == "para" and n["kind"] == "code" and norm(n["text"], "para") == t[g["id"]][0]
+            legacy = g["kind"] == "para" and n["kind"] == "code" and " ".join(n["text"].split()) == " ".join(
+                g["text"].split())  # the raw texts identical, markup included (P2b-2d item 1)
             if same or legacy:
                 carried[g["id"]] = n["id"]
             else:
                 replaced.setdefault(g["id"], n["id"])
+        where = {x["id"]: k for k, x in enumerate(b)}
+        for i, g in [(i, g) for i, g in enumerate(a) if i and g["id"] in copies and g["id"] not in news and g[
+                "id"] not in carried]:  # a copy follows the block before it when that block moved (P2b-2d item 5)
+            k = where.get(a[i - 1]["id"] if a[i - 1]["id"] in news else carried.get(a[i - 1]["id"]), -2) + 1
+            if 0 < k < len(b) and t[b[k]["id"]][0] == t[g["id"]][0] and b[k]["id"] not in carried.values() and b[k][
+                    "id"] not in {x["id"] for x in old_blocks}:
+                carried[g["id"]] = b[k]["id"]
 
 
 def _rule1(gone, appeared, t, carried, equiv, keyword, copies=frozenset()):
@@ -469,9 +503,11 @@ def _rule2(old_blocks, blocks, gone, appeared, t, carried, renumbered):
         return (sib[k - 1] if k else None, sib[k + 1] if k + 1 < len(sib) else None)
     old_n, new_n = count(old_blocks), count(blocks)
     mapped = dict({b["id"]: b["id"] for b in blocks}, **carried)
+    was = {t[b["id"]][4]: t[b["id"]][0] for b in old_blocks if t[b["id"]][4]}
     for g in [g for g in gone if g["id"] not in carried and t[g["id"]][4]]:  # the similarity veto (P2b-2c item 5)
         n = next((n for n in appeared if n["id"] not in carried.values() and t[n["id"]][4] == t[g["id"]][4]), None)
-        others = [x for x in appeared if x is not n and x["kind"] == g["kind"] and x["id"] not in carried.values()]
+        others = [x for x in appeared if x is not n and x["kind"] == g["kind"] and x["id"] not in carried.values()
+                  and was.get(t[x["id"]][4], t[x["id"]][0]) != t[x["id"]][0]]  # only a reused ID (P2b-2d item 4)
         best = _closest(g, others, t)[0] if n else 0
         if best >= FLOOR and best > _closest(g, [n], t)[0]:
             renumbered.add(re.match(r"[A-Z]+", t[g["id"]][4]).group(0))

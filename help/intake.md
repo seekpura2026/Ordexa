@@ -36,17 +36,17 @@ file. Each block that disappeared is anchored to at most one new block, in this 
   save renumbered that prefix;
 - otherwise none: the closest new block is only a suggestion.
 
-A citation of a block whose chain is all `exact` stays current. Every other citation is stale (E05 on the
-citing entry): edited, moved, under an exclusion or deleted. `ordexa next` prints one batch with a re-point line for each edit or move (with `priority` when the
-keyword changed; to or from WONT, OPEN or MAY it is the owner's choice); so is a line `add` would
-refuse, with the reason. If the meaning changed, update the statement and scenarios in the same batch. Under an
+A citation whose chain is all `exact` stays current; any other is stale (E05): edited, moved, under an
+exclusion or deleted. `ordexa next` prints one batch with a re-point line for each edit or move (with
+`priority` when the keyword changed; to or from WONT, OPEN or MAY it is the owner's choice); so is a line
+`add` would refuse, with the reason. If the meaning changed, update the statement and scenarios too. Under an
 exclusion, or deleted, the owner decides: retire the requirement, narrow the exclusion, or re-point by hand.
 A renamed heading that an exclusion names gets an E01 re-point line. Then confirm the scope again.
 
 Limits: anchoring is per source; text deleted and later restored is not anchored again; an ID at the end
 of an item or followed by a bare space is not read; table headers are not blocks (a new column makes
-every row an edit); NFKC folds some forms (superscripts, full-width digits); indented code inside a list
-item is read as text; re-pointing `blocks` at a
+every row an edit); NFKC folds some forms; indented code inside a list item is read as text; an item moved
+between two parent items with the same text under one heading is not seen; re-pointing `blocks` at a
 registered copy of the old text restores the stored hash without an amendment, visible only on the
 confirmed page. If you edit a source without re-running intake, views are stale (E14).
 
