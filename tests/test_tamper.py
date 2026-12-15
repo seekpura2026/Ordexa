@@ -64,10 +64,10 @@ class TamperTests(BuildCase):
     def test_T14_incompatible_version_range_on_writes(self):
         path = self.root / ".ordexa/config.json"
         config = json.loads(path.read_text("utf-8"))
-        config["ordexa"] = {"series": "0.3.x", "min": "0.3.0"}  # newer than the tool (0.2.0 since P2b-1)
+        config["ordexa"] = {"series": "0.4.x", "min": "0.4.0"}  # newer than the tool (0.3.0 since P2b-2)
         path.write_text(json.dumps(config), encoding="utf-8")
         for args in (["begin", "T-0001"], ["add", "--from", self.batch([{"id": "R-0001", "risk": "low"}])]):
-            self.assertIn("E13 .ordexa/config.json - ordexa 0.2.0 is outside", self.ordexa(*args, expect=1)[1])
+            self.assertIn("E13 .ordexa/config.json - ordexa 0.3.0 is outside", self.ordexa(*args, expect=1)[1])
         self.ordexa("next", expect=0)
 
     def test_T15_green_writes_outside_write_scope(self):

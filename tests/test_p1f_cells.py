@@ -124,7 +124,7 @@ class CellTests(StateCase):
         self.use("TODO")
         path = self.root / ".ordexa/config.json"
         config = json.loads(path.read_text("utf-8"))
-        config["ordexa"] = {"series": "0.3.x", "min": "0.3.0"}  # newer than the tool
+        config["ordexa"] = {"series": "0.4.x", "min": "0.4.0"}  # newer than the tool
         path.write_text(json.dumps(config), encoding="utf-8")
         self.assertIn("E13", self.ordexa("plan", expect=1)[1])
 

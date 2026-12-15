@@ -202,11 +202,12 @@ class AmendmentTests(P2b1Case):
         import sys
         from support import REPO
         sys.path.insert(0, str(REPO))
+        from ordexa.intake import load_sources
         from ordexa.ledger import Ledger
         self.reopen_t1()
-        loaded = Ledger.load(self.root)
-        self.assertEqual(loaded.digest(False), Ledger([e for e in loaded.entries if e["_entity"] != "amendment"])
-                         .digest(False))
+        loaded = Ledger.load(self.root, load_sources(self.root))
+        self.assertEqual(loaded.digest(False), Ledger([e for e in loaded.entries if e["_entity"] != "amendment"],
+                                                      loaded.sources).digest(False))
         self.assertIn("AM-0001", self.ordexa("add", "--list", "amendment")[1])
 
 
@@ -223,7 +224,8 @@ class CellTests(P2b1Case):
         self.assertIn("E13", self.ordexa("plan", expect=1)[1])
         self.assertIn("Then:  ordexa doctor --migrate", self.ordexa("next")[1])
         out = self.ordexa("doctor", "--migrate", expect=0)[1]
-        for text in ("from ordexa 0.1.x to 0.2.x", "Commit .ordexa/, then ordexa plan", "now raise E19"):
+        for text in ("from ordexa 0.1.x to 0.3.x", "Commit .ordexa/, then ordexa plan", "now raise E19",
+                     "Pending review packages go stale once"):
             self.assertIn(text, out)
         self.assertIn("nothing to migrate", self.ordexa("doctor", "--migrate", expect=0)[1])
         self.ordexa("plan", expect=0)

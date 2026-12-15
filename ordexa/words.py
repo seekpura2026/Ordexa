@@ -11,6 +11,10 @@ WORDS = {
         "requirements": "需求",
         "req_head": "| ID | 源编号 | 优先级 | 风险 | 引用块（行） | 场景数 | 陈述 |",
         "assumed": "（假定）", "owner_set": "（负责人定）", "changed_block": "（已变化）",
+        "carried": "（沿用 {}）", "changed_to": "（已变化 → {}）", "renamed_mark": "（标题已改：“{}” → “{}”）",
+        "under_ex": "（在排除范围内：{}）", "src_changes": "自上次确认以来的源变化",
+        "src_edited": "改写 {}：“{}” → “{}”", "src_moved": "挪动 {} → {}：“{}”", "src_deleted": "删除 {}：“{}”",
+        "src_renamed": "标题改名：“{}” → “{}”", "src_new_ex": "本次新增、落在排除标题下：{} “{}”",
         "deferred_cell": "暂缓", "rewritten": "（改写）", "excerpt": "（节选）", "extra": "（另引）", "unsourced": "（无出处）",
         "extra_note": "另引 {} 块，未写进陈述：{}",
         "req_note": "“假定”表示源文档没有给出优先级，由 agent 选定；“负责人定”表示负责人在评审中设定或修改；"
@@ -81,6 +85,11 @@ WORDS = {
         "requirements": "Requirements",
         "req_head": "| ID | Source IDs | Priority | Risk | Cited blocks (lines) | Scenarios | Statement |",
         "assumed": " (assumed)", "owner_set": " (set by owner)", "changed_block": " (changed)",
+        "carried": " (carried {})", "changed_to": " (changed → {})", "renamed_mark": " (heading renamed: “{}” → “{}”)",
+        "under_ex": " (under exclusion: {})", "src_changes": "Source changes since the last confirmation",
+        "src_edited": "edited {}: “{}” → “{}”", "src_moved": "moved {} → {}: “{}”", "src_deleted": "deleted {}: “{}”",
+        "src_renamed": "heading renamed: “{}” → “{}”", "src_new_ex": "new at this registration, under an excluded "
+                                                                     "heading: {} “{}”",
         "deferred_cell": "deferred", "rewritten": " (rewritten)", "excerpt": " (excerpt)", "unsourced": " (no source)",
         "extra": " (also cites)", "extra_note": "also cites {} block(s) not in the statement: {}",
         "req_note": "\"Assumed\" means the source gives no priority and the agent chose one; \"set by owner\" "

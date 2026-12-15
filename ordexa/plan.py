@@ -91,18 +91,56 @@ def _targets(w, values):
     return ", ".join(shown) or "-"
 
 
+def _span(block, source):
+    return "{}:{}".format(source["alias"], block["line"] if block["end"] <= block["line"] else "{}-{}".format(
+        block["line"], block["end"]))
+
+
 def _lines(ctx, block_ids, w):
-    """Cited blocks as ``alias:line`` ranges."""
-    index = intake.block_index(ctx.sources)
+    """Cited blocks as ``alias:line`` ranges; a changed block shows its successor's location, a heading renamed on its
+    way, and a chain end under an exclusion (P2b-2 §3.6)."""
+    index, excluder = intake.block_index(ctx.sources), verify.excluding(ctx.ledger, ctx.sources)
+    names = {r["old"]: r for s in ctx.sources for r in s.get("renamed", [])}
     parts = []
     for ref in block_ids:
         if ref not in index:
             parts.append(ref)
             continue
         block, source, status = index[ref]
-        span = str(block["line"]) if block["end"] <= block["line"] else "{}-{}".format(block["line"], block["end"])
-        parts.append("{}:{}{}".format(source["alias"], span, w["changed_block"] if status == "changed" else ""))
+        end, links = ctx.ledger.chain(ref)
+        mark = w["changed_block"] if status == "changed" and not links else w["changed_to"].format(
+            _span(*index[end][:2]) if end in index else "-") if status == "changed" else ""
+        mark += "".join(w["renamed_mark"].format(names[x["heading"]]["old_title"], names[x["heading"]]["new_title"])
+                        for x in links[:1] if x["heading"] in names)
+        mark += w["under_ex"].format(excluder[end]["id"]) if end in excluder and links else ""
+        parts.append(_span(block, source) + mark)
     return ", ".join(parts) or "-"
+
+
+def source_changes(ctx, w):
+    """What was registered after the last confirmed page (P2b-2 §3.6): edited, moved and deleted blocks, renamed
+    headings and new blocks under excluded headings; [] when nothing (or no confirmation stored the hashes)."""
+    confirmed = [r for r in coord.scope_reviews(ctx.ledger) if r.get("verdict") == "confirmed"]
+    seen = (confirmed[-1].get("bound") or {}).get("sources") if confirmed else None
+    excluder, index, out = verify.excluding(ctx.ledger, ctx.sources), intake.block_index(ctx.sources), []
+    for source in [s for s in ctx.sources if seen is not None and seen.get(s["alias"]) != s["sha256"]]:
+        order = source.get("registrations") or [source["sha256"]]
+        after = set(order[order.index(seen[source["alias"]]) + 1:] if seen.get(source["alias"]) in order else order)
+        for c in [c for c in source.get("changed", []) if c.get("at") in after]:
+            new = index.get(c.get("successor"), (None,))[0]
+            if new and c["how"].startswith("id "):
+                out.append(w["src_edited"].format(_span(c, source), _cell(intake.preview(c["text"], 60)), _cell(
+                    intake.preview(new["text"], 60))))
+            elif new and c["how"] == "exact-moved":
+                out.append(w["src_moved"].format(_span(c, source), _span(new, source), _cell(intake.preview(
+                    c["text"], 60))))
+            elif not new:
+                out.append(w["src_deleted"].format(_span(c, source), _cell(intake.preview(c["text"], 60))))
+        out += [w["src_renamed"].format(_cell(r["old_title"]), _cell(r["new_title"])) for r in source.get(
+            "renamed", []) if r.get("at") in after]
+        out += [w["src_new_ex"].format(_span(b, source), _cell(intake.preview(b["text"], 60))) for b in source[
+            "blocks"] if b.get("since") in after and b["id"] in excluder]
+    return ["- " + x for x in out]
 
 
 def _changes(ctx, w):
@@ -177,7 +215,8 @@ def render_scope(ctx):
     out += ["- {} = `{}` ({}, sha256:{}, {} {})".format(s["alias"], s["path"], s["kind"], s["sha256"][:12],
                                                        len(s["blocks"]), w["blocks"]) for s in ctx.sources]
     out += ["", w["coverage"].format(total, split["requirement"], split["reference"], split["open"], len(excluded),
-                                     len(uncovered)), "",
+                                     len(uncovered)) + (w["carried"].format(split["carried"]) if split["carried"]
+                                                        else ""), "",
             "## " + w["by_priority"], "", "| {} | {} |".format(w["priority"], w["count"]), "|---|---|"]
     out += ["| {} | {} |".format(p, sum(1 for r in requirements if r.get("priority") == p)) for p in PRIORITIES]
     out += ["", "## " + w["requirements"], "", w["req_note"], "", w["req_head"], "|---|---|---|---|---|---|---|"]
@@ -198,9 +237,13 @@ def render_scope(ctx):
         w["reason"], _cell(item["deferred"])) for item in requirements + ledger.of("external") if item.get("deferred")]
     out += ["", "## " + w["exclusions"], ""]
     headings = intake.heading_index(ctx.sources)
+    names = {r["old"]: r for s in ctx.sources for r in s.get("renamed", [])}
     for item, target in [(x, x.get("heading") or x.get("block")) for x in ledger.of("exclusion")]:
-        out.append("- {} `{}`{}: {}".format(item["id"], target, " ({})".format(headings[target]["title"]) if target
-                                            in headings else "", _cell(item["reason"])))
+        links = ledger.chain(item["block"])[1][:1] if item.get("block") else []
+        out.append("- {} `{}`{}{}: {}".format(item["id"], target, " ({})".format(headings[target]["title"]) if target
+                                              in headings else "", "".join(w["renamed_mark"].format(
+                                                  names[x["heading"]]["old_title"], names[x["heading"]]["new_title"])
+                                                  for x in links if x["heading"] in names), _cell(item["reason"])))
     out += ["", "## " + w["opens"], ""]
     answers = coord.answered(ledger)
     for item in ledger.of("open") + ledger.of("conflict"):
@@ -247,7 +290,9 @@ def render_scope(ctx):
             w["source_label"], _cell(detail))
         out.append("- {}{}：{}“{}”；{}".format(req["id"], w[mark], w["statement_label"], _cell(req["statement"]), source))
     body = "\n".join(out) + "\n"
-    text = body + "\n" + META + "\n\n" + "\n".join(_changes(ctx, w)) + "\n" + _stamp(ctx)
+    moved = source_changes(ctx, w)  # after the marker: a confirmation would empty it (P2b-2 §3.6)
+    text = body + "\n" + META + "\n\n" + "\n".join(_changes(ctx, w) + (["", "## " + w["src_changes"], ""] + moved if
+                                                                       moved else [])) + "\n" + _stamp(ctx)
     return text, body_hash(body)
 
 
@@ -301,10 +346,11 @@ def affecting_lines(ledger, items, w, labels=True):
     return out
 
 
-def requirement_groups(ctx, task, labels=True):
+def requirement_groups(ctx, task, labels=True, content=False):
     """The review package's requirement section (P2a-1): per requirement of the task's scenarios and constraints, the
-    statement with marks, each cited block in full (once), the scope decisions and assumptions in effect on it, then
-    its scenarios. The package's .json keeps its digest; review task compares it."""
+    statement with marks, each cited block in full (once; its effective text, and for an edit the old text under
+    it), the scope decisions and assumptions in effect on it, then its scenarios. The package's .json keeps its
+    digest; review task compares it. ``content``: each block as its hashed text only (P2b-2 §3.7)."""
     ledger, w = ctx.ledger, words(ctx.config)
     index, marked = intake.block_index(ctx.sources), {r["id"]: m for r, m, _d in verify.marks(ledger, ctx.sources)}
     scenarios = [ledger.get("scenario", s, withdrawn=True) or {"id": s} for s in task.get("scenarios", [])]
@@ -316,15 +362,22 @@ def requirement_groups(ctx, task, labels=True):
             "priority"), risk_text(req, w), w["withdrawn"] if req.get("withdrawn") else ""), "",
                 "Statement: " + _cell(req.get("statement", "")) + (w[marked[rid]] if rid in marked else ""), ""]
         for ref in req.get("blocks", []):
-            if ref in printed or ref not in index:
-                out += ["- Block {}: {}".format(ref, "printed under {} above".format(printed[ref]) if ref in printed
-                                                  else "not in the registered sources"), ""]
+            end, links = ledger.chain(ref)
+            key = end if end in index else ref
+            if key in printed or key not in index:
+                out += ["- Block {}: {}".format("" if content else ref, "printed under {} above".format(printed[
+                    key]) if key in printed else "not in the registered sources"), ""]
                 continue
-            block, source, status = index[ref]
-            printed[ref] = rid
-            out += ["- Block {} ({}:{}){}:".format(ref, source["path"], block["line"] if block["end"] <= block[
+            block, source, status = index[key]
+            printed[key] = rid
+            if content:
+                out += ["- " + intake.texts(block)[2], ""]
+                continue
+            out += ["- Block {} ({}:{}){}:".format(key, source["path"], block["line"] if block["end"] <= block[
                 "line"] else "{}-{}".format(block["line"], block["end"]), w["changed_block"] if status == "changed"
                 else ""), ""] + ["  > " + line for line in block["text"].splitlines()] + [""]
+            if any(link["how"].startswith("id ") for link in links):
+                out += ["  Old text ({}):".format(ref), ""] + ["  > " + x for x in links[0]["text"].splitlines()] + [""]
         items = [i for i in coord.affecting(ledger, {"id": "", "constrained_by": [rid]}) if i["type"] == "assumption"
                  and i["id"] not in flipped or i["type"] == "decision" and i.get("class", "scope") == "scope"]
         items += [d for d in ledger.of("decision") if req.get("withdrawn") and rid in as_list(d.get("on")) and d.get(
@@ -341,7 +394,7 @@ def requirement_groups(ctx, task, labels=True):
 
 def package_digest(ctx, task):
     """sha256 of the package's requirement section without the confirmation labels (stored in the package .json)."""
-    return sha("\n".join(requirement_groups(ctx, task, labels=False) + [
+    return sha("\n".join(requirement_groups(ctx, task, labels=False, content=True) + [
         a["id"] for a in ctx.ledger.of("amendment")]))  # and the amendments (P2b-1 §4.4)
 
 
@@ -379,8 +432,9 @@ def render_card(ctx, task, position, total, statuses):
             "priority"), _cell(req.get("statement", "")), _lines(ctx, req.get("blocks", []), w)))
     if task.get("replan"):
         before, now = task.get("basis_before") or {}, task.get("basis") or {}
+        was, new = ledger.shown(task, "basis_before"), ledger.shown(task, "basis")  # texts, not hashes (P2b-2 §3.5)
         out += ["", "## " + w["replan_head"], "", _cell(task["replan"]), "", w["basis_diff"] + ":"] + [
-            "- {}: {} → {}".format(k, " ".join(str(before.get(k, "-")).split()), " ".join(str(now.get(k, "-")).split()))
+            "- {}: {} → {}".format(k, " ".join(str(was.get(k, "-")).split()), " ".join(str(new.get(k, "-")).split()))
             for k in sorted(set(before) | set(now)) if before.get(k) != now.get(k)]
     items = coord.affecting(ledger, task)
     if items:

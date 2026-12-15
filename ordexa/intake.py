@@ -425,7 +425,9 @@ def register(root, target, kind, alias=None):
     changed = [c for c in (old or {}).get("changed", []) if c["id"] not in ids and c["id"] not in {
         f["id"] for f in fresh}] + fresh
     record = {"alias": alias, "path": rel, "kind": kind, "sha256": sha, "headings": headings, "blocks": blocks,
-              "changed": changed, "renamed": (old or {}).get("renamed", []) + renamed}
+              "changed": changed, "renamed": (old or {}).get("renamed", []) + renamed,
+              "registrations": [x for x in ((old or {}).get("registrations") or [(old or {}).get("sha256")]) if x and x
+                                != sha] + [sha]}  # in order, so a page can list what came after a confirmation
     paths.write_text(root, "{}/{}.json".format(SOURCES, alias), json.dumps(record, ensure_ascii=False, indent=1) + "\n")
     old_ids = {block["id"] for block in old["blocks"]} if old else set()
     return {"alias": alias, "path": rel, "blocks": len(blocks), "new": len(ids - old_ids),

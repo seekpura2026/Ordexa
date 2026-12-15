@@ -107,9 +107,10 @@ def amend_line(extra=None):
 
 
 def drifted(ctx, hists):
-    """E19(a): DONE tasks whose basis changed outside an amendment, {T: keys} (P2b-1 §5.3)."""
-    return {t["id"]: ctx.ledger.drift(t) for t in ctx.ledger.of("task") if hists[t["id"]].state == "DONE"
-            and ctx.ledger.drift(t)}
+    """E19(a): DONE tasks whose basis changed outside an amendment, {T: keys as messages name them} (P2b-1 §5.3,
+    P2b-2 §3.5)."""
+    return {t["id"]: ctx.ledger.named(t, ctx.ledger.drift(t)) for t in ctx.ledger.of("task") if hists[
+        t["id"]].state == "DONE" and ctx.ledger.drift(t)}
 
 
 def overlays(ctx, task, phase="run"):

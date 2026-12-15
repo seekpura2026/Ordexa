@@ -122,14 +122,19 @@ class StateCase(BuildCase):
         self.fail("no ✓ or designed wait within {} steps".format(max_steps))
 
     def batch_lines(self, text):
-        """(mode, [objects], commands) a message asks for: "with only {…}" replaces the batch, "add the line {…}"
-        and "add {…} and {…} to it" append; the commands are the message's "then run …" or ``next``'s Then line."""
+        """(mode, [objects], commands) a message asks for: "with only {…}" and "with {…} and {…}" (P2b-2 §3.5)
+        replace the batch, "add the line {…}" and "add {…} and {…} to it" append; the commands are the message's
+        "then run …" or ``next``'s Then line."""
         decoder, found, mode = json.JSONDecoder(), [], None
         for marker, kind in (("with only ", "replace"), ("add the line ", "append"), ("Write: ordexa.batch.jsonl with ",
                                                                                      "replace")):
             at = text.find(marker)
             if at >= 0 and text[at + len(marker):].startswith("{"):
-                found.append(decoder.raw_decode(text, at + len(marker))[0])
+                item, end = decoder.raw_decode(text, at + len(marker))
+                found.append(item)
+                while text.startswith(" and {", end):
+                    item, end = decoder.raw_decode(text, end + 5)
+                    found.append(item)
                 mode = mode or kind
                 break
         for match in re.finditer(r"add (\{.*?\}) to it", text):

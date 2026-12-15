@@ -22,7 +22,7 @@ NOTE = "common omission(s) possibly missing have no disposition"
 def judged(text, kind="prd"):
     """{item ID: mentioned?} and page applicability for a Markdown text (no ledger)."""
     headings, blocks = intake.parse(text, "prd")
-    rows = omissions.status(Ledger([]), [{"alias": "prd", "kind": kind, "headings": headings, "blocks": blocks}])
+    rows = omissions.status(Ledger([], []), [{"alias": "prd", "kind": kind, "headings": headings, "blocks": blocks}])
     return {r["id"]: bool(r["hits"]) for r in rows}, rows
 
 

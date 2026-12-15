@@ -18,6 +18,8 @@ from ordexa.util import paths
 PROPOSAL = ".ordexa/local/amend/proposal.json"
 FIX = "fix_amend_batch"
 
+TOOL_FIELDS = ("basis", "basis_before", "basis_src", "basis_src_before", "defaulted")
+
 
 def _refuse(findings):
     error = OrdexaError(findings[0].code, findings[0].location, findings[0].message, findings=findings)
@@ -193,9 +195,14 @@ def propose(ctx, source):
     _merged, amendment, impact, _deltas = compute(ctx, name, text)
     ident = ctx.ledger.next_id("amendment", set())
     paths.write_text(ctx.root, PROPOSAL, json.dumps({
-        "batch": name, "text": text, "id": ident, "ledger": ctx.ledger.digest(),
+        "batch": name, "text": text, "id": ident, "ledger": ctx.ledger.digest(), "sources": source_hashes(ctx),
         "states": _states(history.all_histories(ctx)), "impact": impact}, ensure_ascii=False) + "\n")
     return ident, report(ident, impact)
+
+
+def source_hashes(ctx):
+    """Each registered alias's sha256 (P2b-2 §3.8)."""
+    return {s["alias"]: s["sha256"] for s in ctx.sources}
 
 
 def proposal(ctx):
@@ -212,7 +219,8 @@ def proposal(ctx):
         return {"damaged": True, "current": False, "id": "the proposal", "batch": coord.BATCH}
     current = batch.is_file() and paths.read_text(ctx.root, stored["batch"]) == stored["text"] and \
         stored["ledger"] == ctx.ledger.digest() and stored["states"] == _states(history.all_histories(ctx))
-    return dict(stored, current=current)
+    moved = stored.get("sources") != source_hashes(ctx)  # a proposal without hashes predates P2b-2: it lapses
+    return dict(stored, current=current and not moved, moved=moved)
 
 
 def apply(ctx):
@@ -224,6 +232,9 @@ def apply(ctx):
     if stored.get("damaged"):
         raise OrdexaError("I02", PROPOSAL, "the stored proposal is damaged: propose the amendment again",
                           hint=["ordexa amend propose --from " + coord.BATCH])
+    if stored.get("moved"):
+        raise OrdexaError("I02", stored["id"], "the sources changed since {} was proposed: propose it again".format(
+            stored["id"]), hint=["ordexa amend propose --from " + stored["batch"]])
     if not stored["current"]:
         raise OrdexaError("I02", stored["id"], "the ledger, the build state or the batch file changed since {} was "
                           "proposed: propose it again".format(stored["id"]),
@@ -238,6 +249,7 @@ def apply(ctx):
         task = merged.get("task", t)
         if task:  # its card shows the note and the basis diff (P2b-1 §3.4)
             task["basis_before"], task["basis"] = task.get("basis"), merged.basis(task)
+            task["basis_src_before"], task["basis_src"] = task.get("basis_src") or {}, merged.basis_src(task)
             task["replan"] = "{}: {}".format(ident, amendment.get("tasks", {}).get(t, amendment["reason"]))
     types = [k for k, on in (("behaviour", any(d["behaviour"] for d in deltas.values())), (
         "description", any(d["description"] for d in deltas.values())), ("basis", any(
@@ -251,18 +263,19 @@ def apply(ctx):
             changed[entry["id"]] = {"new": True}
             continue
         diff = {k: [before.get(k), entry.get(k)] for k in sorted(set(before) | set(entry)) if not k.startswith(
-            "_") and k not in ("basis", "basis_before", "defaulted") and before.get(k) != entry.get(k)}
+            "_") and k not in TOOL_FIELDS and before.get(k) != entry.get(k)}
         if diff:
             changed[entry["id"]] = diff
     record = dict(amendment, id=ident, types=types, changed=changed, impact=impact,
-                  bound={"ledger": "sha256:" + ctx.ledger.digest(), "commit": git(ctx.root, "rev-parse", "HEAD")},
+                  bound={"ledger": "sha256:" + ctx.ledger.digest(), "commit": git(ctx.root, "rev-parse", "HEAD"),
+                         "sources": source_hashes(ctx)},
                   _module=(ctx.config.get("modules") or [DEFAULT_MODULE])[0], _entity="amendment", _loc="new")
     record.setdefault("tasks", {})
-    Ledger(merged.entries + [record]).save(ctx.root)
+    Ledger(merged.entries + [record], merged.sources).save(ctx.root)
     if amendment.get("profile"):
         ctx.config["profile"] = amendment["profile"]
         save_config(ctx.root, ctx.config)
     paths.remove(ctx.root, PROPOSAL)
-    return ident, report(ident, impact) + coord.overturn_hint(Ledger(merged.entries), [
+    return ident, report(ident, impact) + coord.overturn_hint(Ledger(merged.entries, merged.sources), [
         (e["id"], None) for e in merged.entries if e.get("id") not in old], build.done_tasks(ctx))
 

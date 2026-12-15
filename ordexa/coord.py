@@ -21,7 +21,7 @@ class Context:
         self.root = root
         self.config = load_config(root)
         self.sources = intake.load_sources(root)
-        self.ledger = Ledger.load(root)
+        self.ledger = Ledger.load(root, self.sources)
 
 
 def scope_reviews(ledger):
@@ -118,7 +118,7 @@ def blockers(ledger, task, w=None):
     for gone in withdrawn_dependencies(ledger, task):
         reasons.append(w["r_gone"].format(gone["id"], ", ".join(ledger.successors(gone)) or "-"))
     if ledger.stale(task):
-        reasons.append(w["r_replan"].format(", ".join(ledger.stale(task)), task["id"]))
+        reasons.append(w["r_replan"].format(", ".join(ledger.named(task, ledger.stale(task))), task["id"]))
     return reasons
 
 
@@ -198,6 +198,82 @@ def action(current, do, write, then, topic, details=()):
     return lines
 
 
+def compact(line):
+    return json.dumps(line, ensure_ascii=False, separators=(",", ":"))
+
+
+def stale_step(ctx, current, stale, open_rules):
+    """The coverage step with stale citations (P2b-2 §3.5): every re-point line in one batch, the amendment line only
+    when a DONE holder's drift() holds a requirement in it, and the owner's choices where nothing is mechanical."""
+    from ordexa import build
+    from ordexa.ledger import holds
+    ledger, details = ctx.ledger, []
+    lines = verify.repoint_lines(ledger, stale)
+    hists = build.all_histories(ctx)
+    done = [t for t in ledger.of("task") if hists[t["id"]].state == "DONE"]
+    amending = any(set(ledger.drift(t)) & set(lines) for t in done)
+    held = holds(ledger)
+    for row in stale:
+        item = row["entry"]
+        other = item["_entity"] == "exclusion" or item.get("type") in ("open", "conflict", "reference")
+        details.append(row["text"] + ("; check that the reason still holds" if other else ""))
+        if row["end"]:
+            continue
+        holders = [t["id"] for t in done if item["id"] in ledger.requirements_of(t)]
+        retire = "retire {} (withdraw or defer it with its scenarios{})".format(item["id"], "; {} is DONE: through an "
+                                                                                       "amendment".format(", ".join(
+                                                                                           holders)) if holders else "")
+        if row["case"] == "excluded":
+            details.append("  The owner decides: {}, or narrow the exclusion (block exclusions that leave this block "
+                           "out).".format(retire))
+        else:
+            details.append("  The owner decides: {} if the PRD dropped the item, or compare with the closest block and "
+                           "re-point by hand.".format(retire))
+            rest = [b for b in as_list(item.get("blocks")) if b != row["ref"]]
+            if rest:
+                details.append("  Or drop the deleted block: " + compact({"id": item["id"], "blocks": rest}))
+    if any(row["case"] == "edited" for row in stale):
+        details.append("If the meaning changed, update the statement and the scenarios in the same batch.")
+    for task in ledger.of("task"):
+        hold = held.get(task["id"]) or held.get("*")
+        if hold and ledger.requirements_of(task) & set(lines):
+            details.append("{} is on HOLD ({}): its scenarios wait for the release.".format(task["id"], hold["id"]))
+    batch = [compact(x) for x in lines.values()] + ([AMEND_LINE] if amending and lines else [])
+    blocks = sum(1 for f in open_rules if f.code == "E05" and not f.message.startswith("stale citation"))
+    musts = sum(1 for f in open_rules if f.code == "E06")
+    write = "{} with {}".format(BATCH, " and ".join(batch)) if batch else BATCH + " with the owner's choice for each " \
+        "citation above"
+    return action(current, "Cover the source: {} block(s) unreferenced, {} stale citation(s), {} MUST without "
+                  "scenario.".format(blocks, len(stale), musts), write,
+                  "ordexa amend propose --from {}, then ordexa amend apply".format(BATCH) if amending and lines else
+                  "ordexa add --from " + BATCH, "intake", details)
+
+
+def heading_step(ctx, current, broken):
+    """E01 on heading exclusions whose heading was renamed (P2b-2 §3.4, S4): one batch with every re-point line."""
+    lines, details = [], []
+    for source in ctx.sources:
+        moves = {r["old"]: r for r in source.get("renamed", [])}
+        for item in [x for x in ctx.ledger.of("exclusion") if str(x.get("heading", "")).startswith(
+                source["alias"] + "#")]:
+            here, seen, last = item["heading"].split("#", 1)[1], set(), None
+            while here in moves and here not in seen:
+                seen.add(here)
+                last, here = moves[here], moves[here]["new"]
+            key = "{}#{}".format(source["alias"], here)
+            if last and key != item["heading"] and key in intake.heading_index(ctx.sources):
+                lines.append(compact({"id": item["id"], "heading": key}))
+                fresh = [b for b in source["blocks"] if b["heading"] == here and b.get("since") == source["sha256"]]
+                details.append("{}: “{}” → “{}”{}".format(item["id"], last["old_title"], last["new_title"], "; new "
+                               "under it: " + ", ".join("{}:{} “{}”".format(source["alias"], b["line"], intake.preview(
+                                   b["text"], 40)) for b in fresh) if fresh else ""))
+    if not lines:
+        return None
+    return action(current, "Fix {} ledger error(s): excluded headings were renamed.".format(len(broken)),
+                  "{} with {}".format(BATCH, " and ".join(lines)), "ordexa add --from {}, then ordexa verify".format(
+                      BATCH), "E01", details)
+
+
 def next_action(ctx):
     """Exactly one next action as printable lines."""
     from ordexa import VERSION, build
@@ -214,9 +290,15 @@ def next_action(ctx):
     drift = intake.source_drift(ctx.root, ctx.sources)
     if drift:
         source = next(s for s in ctx.sources if s["path"] == drift[0][0])
+        moved = ["If it moved: ordexa intake add <new path> --kind {} --as {}".format(source["kind"], source[
+            "alias"])] if drift[0][1] == "missing or unreadable" else []
         return action(current, "Source {} {}; register it again.".format(*drift[0]), "nothing",
-                       "ordexa intake add {} --kind {}".format(source["path"], source["kind"]), "intake")
+                       "ordexa intake add {} --kind {}".format(source["path"], source["kind"]), "intake", moved)
     broken = verify.run(ctx.ledger, ctx.sources, verify.INTEGRITY)
+    renamed = heading_step(ctx, current, broken) if any(f.code == "E01" and "unknown heading" in f.message
+                                                        for f in broken) else None
+    if renamed:
+        return renamed
     if broken:
         first = broken[0]
         detail = "{} {} {}".format(first.code, first.location, first.message)
@@ -244,6 +326,9 @@ def next_action(ctx):
                            "quote", "")))])
     if current in ("INTAKE", "SCOPE_PENDING"):
         open_rules = verify.run(ctx.ledger, ctx.sources, ("E05", "E06"))
+        stale = verify.stale_citations(ctx.ledger, ctx.sources) if open_rules else []
+        if stale:
+            return stale_step(ctx, current, stale, open_rules)
         if open_rules:
             blocks = sum(1 for f in open_rules if f.code == "E05")
             musts = len(open_rules) - blocks
@@ -263,10 +348,13 @@ def next_action(ctx):
     if current == "INTAKE":
         from ordexa import omissions
         left = len(omissions.untreated(ctx.ledger, ctx.sources))
+        w = WORDS["en"]  # the renames and the new blocks under excluded headings since the last confirmation (§3.6)
+        moved = [x[2:] for x in plan.source_changes(ctx, w) if x[2:].startswith((w["src_renamed"][:8], w[
+            "src_new_ex"][:8]))]
         return action(current, "Generate the scope page for the owner.", "nothing (the tool writes plan/SCOPE.md)",
                        "ordexa plan --scope", "scope", ["{} common omission(s) possibly missing have no disposition: "
                                                         "ordexa verify lists them; ordexa help omissions".format(left)]
-                       * bool(left))
+                       * bool(left) + moved)
     if current == "SCOPE_PENDING":
         from ordexa import review as reviews
 

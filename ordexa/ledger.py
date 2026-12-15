@@ -10,6 +10,7 @@ batch line, and nothing is written unless the batch is clean.
 import json
 import re
 
+from ordexa import intake
 from ordexa.classes import in_scope
 from ordexa.errors import Finding, OrdexaError
 from ordexa.project import DEFAULT_MODULE, canonical, sha
@@ -135,8 +136,9 @@ def as_list(value):
 class Ledger:
     """All ledger entries in memory, with their file locations. Withdrawn entries are kept but inactive."""
 
-    def __init__(self, entries):
-        self.entries = entries
+    def __init__(self, entries, sources):
+        self.entries, self.sources = entries, sources  # the source registry (P2b-2 §2.2): no default
+        self._chains, self._hashes = None, {}
         self.done = None  # DONE task IDs, when a caller knows the run records (E01 history, §5.5.4)
         self.active = [entry for entry in entries if not entry.get("withdrawn")]
         self.by_id = {}
@@ -144,12 +146,12 @@ class Ledger:
             self.by_id.setdefault(entry.get("id"), entry)
 
     @classmethod
-    def load(cls, root):
+    def load(cls, root, sources):
         """Read every ``<module>/<entity>.jsonl`` file."""
         entries = []
         folder = paths.contained(root, LEDGER)
         if not folder.is_dir():
-            return cls(entries)
+            return cls(entries, sources)
         files = [("{}/{}/{}.jsonl".format(LEDGER, d.name, e), d.name, e)
                  for d in sorted(p for p in folder.iterdir() if p.is_dir()) for e in ENTITIES]
         for rel, module, entity in [f for f in files if paths.contained(root, f[0]).is_file()]:
@@ -162,7 +164,78 @@ class Ledger:
                 if not isinstance(entry, dict):
                     raise OrdexaError("I01", location, "ledger line is not a JSON object")
                 entries.append(dict(entry, _module=module, _entity=entity, _loc=location))
-        return cls(entries)
+        return cls(entries, sources)
+
+    def chain(self, block_id):
+        """(end, links) of a cited block (P2b-2 §2.1, §2.4): end is a current block ID, the ID itself for a P1-era
+        changed block (no ``how``), ``gone:<ID>`` or ``unknown:<ID>``; links are the changed records followed."""
+        if self._chains is None:
+            self._chains = ({b["id"]: b for s in self.sources for b in s["blocks"]},
+                            {b["id"]: b for s in self.sources for b in s.get("changed", [])})
+        current, changed = self._chains
+        here, links, seen = block_id, [], set()
+        while here not in current:
+            record = changed.get(here)
+            if record is None or here in seen:  # hand-edited loops stop at an already-visited ID
+                return ("unknown:" + block_id if not links else "gone:" + block_id), links
+            seen.add(here)
+            if "how" not in record:
+                return here, links
+            links.append(record)
+            if not record.get("successor"):
+                return "gone:" + block_id, links
+            here = record["successor"]
+        return here, links
+
+    def block(self, key):
+        """The registry record of a chain end (current, or a P1-era changed block), or None for gone/unknown."""
+        self.chain(key)
+        return self._chains[0].get(key) or self._chains[1].get(key)
+
+    def with_ends(self, refs):
+        """Block IDs plus their chain ends (P2b-2 §3.6); gone and unknown markers are never members."""
+        return set(refs) | {e for e in (self.chain(r)[0] for r in refs) if ":" not in e.split("#")[0]}
+
+    def key_text(self, key):
+        """The registry text of a resolved block key."""
+        block = self.block(key)
+        return block["text"] if block else "(deleted)" if key.startswith("gone:") else "(unknown block)"
+
+    def named(self, task, keys):
+        """Basis keys as messages name them (P2b-2 §3.5): a requirement whose source text alone changed reads
+        "R-0004 (source text: “old” → “new”)", the old text from the stored ``basis_src``."""
+        before, now, found = task.get("basis") or {}, self.basis(task), []
+        for key in keys:
+            was, new = str(before.get(key, "")), str(now.get(key, ""))
+            if key.startswith("R-") and was != new and was.rsplit(" | src ", 1)[0] == new.rsplit(" | src ", 1)[0]:
+                old = " ".join(self.key_text(k) for k in (task.get("basis_src") or {}).get(key, []))
+                key += " (source text: “{}” → “{}”)".format(intake.preview(old, 40), intake.preview(" ".join(
+                    self.key_text(k) for k in self.basis_src(task).get(key, [])), 40))
+            found.append(key)
+        return found
+
+    def shown(self, task, field):
+        """A task's ``basis`` or ``basis_before`` with each source hash shown as the text it stands for (§3.5)."""
+        src = task.get("basis_src_before" if field == "basis_before" else "basis_src") or {}
+
+        def text(key):
+            return " | “{}”".format(intake.preview(" ".join(self.key_text(x) for x in src[key]), 60)) if src.get(
+                key) else ""
+        return {k: re.sub(r" \| src (?:[0-9a-f]{8}|-)$", lambda _m: text(k), v) if isinstance(v, str) else v
+                for k, v in (task.get(field) or {}).items()}
+
+    def src_hash(self, req):
+        """sha8 over the sorted hashed texts of a requirement's resolved blocks (P2b-2 §2.4), or "-" without blocks."""
+        key = tuple(req.get("blocks") or ())
+        if key not in self._hashes:
+            ends = sorted({self.chain(b)[0] for b in key})
+            found = [intake.texts(self.block(e))[2] if self.block(e) else e for e in ends]
+            self._hashes[key] = (sha("\x1f".join(sorted(found)))[:8] if key else "-", ends)
+        return self._hashes[key]
+
+    def basis_src(self, task):
+        """{requirement ID: [resolved block keys]} for the requirements in a task's basis (S6)."""
+        return {r: self.src_hash(self.by_id[r])[1] for r in sorted(self.requirements_of(task)) if r in self.by_id}
 
     def of(self, kind):
         """Active entries of one batch kind, in file order."""
@@ -201,8 +274,8 @@ class Ledger:
         (title), assumptions on those requirements' items (text, overturned), and the scope decisions on those
         requirements or items with the decisions correcting them."""
         reqs = self.requirements_of(task)
-        found = {r: "{} | {}".format(self.by_id[r].get("statement"), self.by_id[r].get("deferred") or "")
-                 for r in reqs if r in self.by_id}
+        found = {r: "{} | {} | src {}".format(self.by_id[r].get("statement"), self.by_id[r].get("deferred") or "",
+                                               self.src_hash(self.by_id[r])[0]) for r in reqs if r in self.by_id}
         found.update({s: (self.get("scenario", s) or {}).get("title") for s in task.get("scenarios", [])})
         items = {i["id"] for kind in ("open", "conflict", "reference") for i in self.of(kind)
                  if self.targets(i.get("on")) & reqs}
@@ -232,7 +305,8 @@ class Ledger:
         """True when a requirement is the same work as a recorded one ({ID: work_of}): the same ID, or it cites one
         of its blocks and one statement contains the other (D-11 v4.6)."""
         mine = work_of(self.by_id.get(req_id) or {})
-        return req_id in work or any(set(mine["blocks"]) & set(w["blocks"]) and mine["statement"] and w["statement"]
+        return req_id in work or any(self.with_ends(mine["blocks"]) & self.with_ends(w["blocks"]) and mine[
+            "statement"] and w["statement"]
                                      and (mine["statement"] in w["statement"] or w["statement"] in mine["statement"])
                                      for w in work.values())
 
@@ -488,7 +562,7 @@ class _Batch:
         change only by being withdrawn with their requirement; gaining scenarios is fine. No other unfinished task
         may come to hold a live scenario of the same work, unless it held that requirement when the hold was made.
         A project HOLD refuses withdrawals."""
-        merged = Ledger(self.entries)
+        merged = Ledger(self.entries, self.ledger.sources)
         merged.done, held = self.done, holds(merged)
         created = {i for i, _a in self.created}
         for d in [d for d in merged.of("decision") if d["id"] in created and d.get("hold") and merged.get(
@@ -563,7 +637,7 @@ class _Batch:
     def bases(self, rows):
         """The tool writes each task's basis at creation and at replan; a task's own changes (its scenarios, its
         constraints) update only those elements. Editing a task whose basis changed needs ``replan`` (I02)."""
-        ledger, created = Ledger(self.entries), {ident for ident, _alias in self.created}
+        ledger, created = Ledger(self.entries, self.ledger.sources), {ident for ident, _alias in self.created}
         for task in [t for t in ledger.of("task") if t["id"] not in self.done]:  # risk only rises after begin
             floors = [(self.begun.get(t["id"]) or "low", t["id"]) for t in [task] + ledger.predecessors(task)]
             floor, source = max(floors, key=lambda f: RISKS.index(f[0]))  # a successor's from its predecessors (V04)
@@ -584,12 +658,13 @@ class _Batch:
                                            "task's risk may only raise it".format(task["id"], row["risk"], derived)))
             before, now = task.get("basis"), ledger.basis(task)
             if task["id"] in created or before is None:
-                task["basis"] = now
+                task["basis"], task["basis_src"] = now, ledger.basis_src(task)
             elif "replan" in row and now == before:
                 self.errors.append(Finding("I02", location, "{}: replan is accepted only when its basis changed; "
                                            "nothing changed".format(task["id"])))
             elif "replan" in row:
-                task["basis_before"], task["basis"] = before, now
+                task["basis_before"], task["basis"], task["basis_src"] = before, now, ledger.basis_src(task)
+                task["basis_src_before"] = (self.ledger.by_id.get(task["id"]) or {}).get("basis_src") or {}
             else:
                 old = self.ledger.by_id.get(task["id"], {})
                 fields = ("scenarios", "constrained_by")
@@ -598,6 +673,9 @@ class _Batch:
                 fresh, tied = ledger.basis(added), set(self.ledger.basis(removed)) - set(now)
                 task["basis"] = dict({k: v for k, v in before.items() if k not in tied},
                                      **{k: v for k, v in fresh.items() if k not in before})
+                src = dict(task.get("basis_src") or {}, **{k: v for k, v in ledger.basis_src(task).items() if k not in (
+                    task.get("basis_src") or {})})
+                task["basis_src"] = {k: v for k, v in src.items() if k in task["basis"]}
                 if ledger.stale(task):
                     self.errors.append(Finding("I02", location, "{}: its basis changed ({}); add \"replan\": "
                                                "\"<what changed, or why nothing needs to>\" to this line".format(
@@ -630,7 +708,7 @@ class _Batch:
         "drift", "replan", "withdrawn", "lines"}}; ``lines`` are the rows that edit its entry or a scenario it holds;
         only real changes count: a line that re-sends values, or touches only retired scenarios, is no change
         (P2b-1b item 3)."""
-        before, after, found = self.ledger, Ledger(self.entries), {}
+        before, after, found = self.ledger, Ledger(self.entries, self.ledger.sources), {}
         for ident in sorted(self.done):
             old, new = before.get("task", ident) or {}, after.get("task", ident) or {}
             if self.by_id.get(ident, {}).get("withdrawn"):  # P2b-1b item 5: never through add or an amendment
@@ -680,7 +758,7 @@ class _Batch:
 
     def owed_replans(self, rows, mark=False):
         """TODO and in-progress tasks whose basis this batch changes and that carry no replan line in it."""
-        after, lines = Ledger(self.entries), {r.get("id") for _l, r in rows if "replan" in r}
+        after, lines = Ledger(self.entries, self.ledger.sources), {r.get("id") for _l, r in rows if "replan" in r}
         owed = [t for t in after.of("task") if t["id"] not in self.done | lines and set(after.stale(t)) - set(
             self.ledger.stale(self.ledger.get("task", t["id"]) or t))]
         if mark or not owed:
@@ -750,7 +828,7 @@ def apply_batch(ledger, config, batch_name, text, done=(), begun=None, obliged=N
         "id"] not in batch.failed])
     batch.errors += refused
     batch.failed |= {r["id"] for loc, r in rows if any(f.location == loc for f in refused)}  # no E01 on top
-    merged = Ledger(batch.entries)
+    merged = Ledger(batch.entries, ledger.sources)
     merged.deltas, merged.replanned = batch.deltas, {r.get("id") for _l, r in rows if "replan" in r}
     return merged, batch.created, batch.updated, batch.errors, batch.failed
 

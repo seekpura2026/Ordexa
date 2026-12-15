@@ -221,7 +221,7 @@ class FlowTests(ProjectCase):
     def test_doctor_basic(self):
         self.ordexa("init", "--python", sys.executable, expect=0)
         code, out = self.ordexa("doctor")
-        for word in ("python  3.", "git     ", "ordexa  0.2.0", "profile DELIVERY", "compatible", "canary  "):
+        for word in ("python  3.", "git     ", "ordexa  0.3.0", "profile DELIVERY", "compatible", "canary  "):
             self.assertIn(word, out)
         has_pytest = subprocess.run([sys.executable, "-c", "import pytest"], capture_output=True).returncode == 0
         self.assertEqual(code, 0 if has_pytest else 1, out)

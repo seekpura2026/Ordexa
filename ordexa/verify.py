@@ -7,7 +7,7 @@ from ordexa.errors import Finding
 import re
 import unicodedata
 
-from ordexa.ledger import ALL, HISTORY, SPEC, as_list, corrected, location_finding
+from ordexa.ledger import ALL, HISTORY, SPEC, as_list, corrected, location_finding, one_line
 
 INTEGRITY = ("E01", "E02", "E03", "E15")
 
@@ -100,29 +100,49 @@ def check_e04(ledger, _sources):
 CITERS = ("requirement", "reference", "open", "conflict")  # a conflict cites like an OPEN (G2)
 
 
+def carried(ledger, ref):
+    """The chain end of a cited block whose whole chain is ``exact`` (it carries coverage, P2b-2 §3.4), else None."""
+    end, links = ledger.chain(ref)
+    return end if links and all(link.get("how") == "exact" for link in links) else None
+
+
+def _under(block, source, head):
+    trail = head["trail"]
+    return head["alias"] == source["alias"] and (block["trail"] == trail if not trail else block["trail"][
+        :len(trail)] == trail)
+
+
+def excluding(ledger, sources):
+    """Current block ID -> the exclusion that covers it (a heading, or a block through an exact chain)."""
+    index, found = intake.heading_index(sources), {}
+    for item in ledger.of("exclusion"):
+        if item.get("block"):
+            for ref in (item["block"], carried(ledger, item["block"])):
+                found.setdefault(ref, item)
+        elif item.get("heading") in index:
+            for source in sources:
+                found.update({b["id"]: found.get(b["id"], item) for b in source["blocks"] if _under(
+                    b, source, index[item["heading"]])})
+    return found
+
+
 def coverage(ledger, sources):
     """Account for every current block: cited by a requirement, a reference or an OPEN, or excluded.
 
-    Returns (cited IDs, excluded IDs, uncovered (block, source) pairs, {citer kind: count}); a block
-    counts once, in the first category of requirement, reference, OPEN.
+    Returns (cited IDs, excluded IDs, uncovered (block, source) pairs, {citer kind: count, "carried": n}); a block
+    counts once, in the first category of requirement, reference, OPEN; "carried" counts the blocks covered only
+    through an exact chain (P2b-2 §3.4).
     """
-    cited = {kind: {ref for item in ledger.of(kind) for ref in item.get("blocks", [])} for kind in CITERS}
-    referenced = set().union(*cited.values())
-    index = intake.heading_index(sources)
-    heads = [index[x["heading"]] for x in ledger.of("exclusion") if x.get("heading") in index]
-    single = {x["block"] for x in ledger.of("exclusion") if x.get("block")}
+    raw = {kind: {ref for item in ledger.of(kind) for ref in item.get("blocks", [])} for kind in CITERS}
+    cited = {kind: raw[kind] | {carried(ledger, ref) for ref in raw[kind]} - {None} for kind in CITERS}
+    referenced, direct = set().union(*cited.values()), set().union(*raw.values())
+    excluder = excluding(ledger, sources)
     used, excluded, uncovered = set(), set(), []
-
-    def under(block, source, head):
-        trail = head["trail"]
-        same = head["alias"] == source["alias"]
-        return same and (block["trail"] == trail if not trail else block["trail"][:len(trail)] == trail)
-
     for source in sources:
         for block in source["blocks"]:
             if block["id"] in referenced:
                 used.add(block["id"])
-            elif block["id"] in single or any(under(block, source, head) for head in heads):
+            elif block["id"] in excluder:
                 excluded.add(block["id"])
             else:
                 uncovered.append((block, source))
@@ -131,16 +151,92 @@ def coverage(ledger, sources):
         split[kind] = len((cited[kind] & used) - seen)
         seen |= cited[kind]
     split["open"] += split.pop("conflict")  # counted with the OPEN items
+    split["carried"] = len(used - direct)
     return used, excluded, uncovered, split
+
+
+def _where(record):
+    return "{}:{}".format(record["id"].split("#")[0], record["line"])
+
+
+def _one(text, width=60):
+    return intake.preview(text, width)
+
+
+def stale_citations(ledger, sources):
+    """P2b-2 §3.4: every stale citation, as dicts {entry, ref, case, text, end, choices}. ``end`` is the block a
+    re-point line puts in place of ``ref`` (None: the owner decides)."""
+    index, excluder, found = intake.block_index(sources), excluding(ledger, sources), []
+    for kind in CITERS + ("exclusion",):
+        for item in ledger.of(kind):
+            for ref in as_list(item.get("block" if kind == "exclusion" else "blocks")):
+                end, links = ledger.chain(ref)
+                if not links or all(link.get("how") == "exact" for link in links):
+                    continue
+                first, last = links[0], links[-1]
+                head = "{} cites {}, ".format(item["id"], _where(first))
+                row = {"entry": item, "ref": ref, "end": None, "choices": []}
+                if end.startswith("gone:"):
+                    base = re.sub(r"-\d+$", "", last["id"])
+                    copies = [b["id"] for s in sources for b in s["blocks"] if re.sub(r"-\d+$", "", b["id"]) == base]
+                    if copies:
+                        found.append(dict(row, case="copies", end=copies, text=head + "one of {} identical copies "
+                                          "was removed; the remaining: {}".format(len(copies) + 1, ", ".join(copies))))
+                        continue
+                    ident = intake.texts(last)[4] or ""
+                    why = "edited or deleted (the IDs of {} changed in this save)".format(re.sub(
+                        r"[^A-Z].*", "", ident)) if last.get("how") == "renumbered" else "deleted"
+                    near = index.get(last.get("closest"))
+                    hint = "; closest: {} ({}) “{}”".format(_where(near[0]) if near else "", last.get("ratio"), _one(
+                        near[0]["text"])) if near else ""
+                    found.append(dict(row, case="gone", text=head + "{}: “{}”{}".format(why, _one(first["text"]),
+                                                                                      hint)))
+                    continue
+                new = index[end][0]
+                if kind != "exclusion" and end in excluder:
+                    ex = excluder[end]
+                    found.append(dict(row, case="excluded", text=head + "moved under “{}” ({}: {})".format(
+                        new.get("title") or "-", ex["id"], one_line(ex.get("reason")))))
+                    continue
+                if any(link["how"].startswith("id ") for link in links):
+                    was, now = intake.texts(first)[3], intake.texts(new)[3]
+                    text = "edited (by ID {}): “{}” → “{}”{}".format(last["how"][3:], _one(first["text"]), _one(
+                        new["text"]), "; {} → {}".format(was or "-", now or "-") if was != now else "")
+                    found.append(dict(row, case="edited", end=end, text=head + text, keyword=(was, now)))
+                else:
+                    found.append(dict(row, case="moved", end=end, text=head + "moved from “{}” to “{}”".format(
+                        first.get("title") or "-", new.get("title") or "-")))
+    return found
+
+
+def repoint_lines(ledger, stale):
+    """The pasteable re-point line of each citing entry with at least one mechanical fix (§3.4), {ID: line}."""
+    lines = {}
+    for row in [r for r in stale if r["end"]]:
+        item = row["entry"]
+        field = "block" if item["_entity"] == "exclusion" else "blocks"
+        line = lines.setdefault(item["id"], {"id": item["id"], field: as_list(item.get(field))})
+        if field == "block":
+            line["block"] = row["end"][0] if isinstance(row["end"], list) else row["end"]
+            continue
+        ends = row["end"] if isinstance(row["end"], list) else [row["end"]]
+        refs = [x for r in line["blocks"] for x in (ends if r == row["ref"] else [r])]
+        line["blocks"] = [r for k, r in enumerate(refs) if r not in refs[:k]]
+        now = (row.get("keyword") or ("", ""))[1]
+        if now in ("MUST", "SHOULD", "COULD") and item.get("priority_source") == "prd" and now != item.get("priority"):
+            line["priority"] = now
+    return lines
 
 
 def check_e05(ledger, sources):
     """E05 (DELIVERY): every current block is cited by a requirement, a reference, an OPEN or a conflict, or
-    excluded."""
+    excluded; and no citation is stale (P2b-2 §3.4)."""
     return [Finding("E05", "{}:{}".format(source["path"], block["line"]), "{} not cited (requirement, reference, "
                     "OPEN, conflict) or excluded: \"{}\"".format(block["id"], intake.preview(block["text"])),
                     entry=block["id"])
-            for block, source in coverage(ledger, sources)[2]]
+            for block, source in coverage(ledger, sources)[2]] + [
+        location_finding("E05", row["entry"], "stale citation: " + row["text"]) for row in stale_citations(
+            ledger, sources)]
 
 
 def check_e06(ledger, _sources):
@@ -234,7 +330,10 @@ def marks(ledger, sources):
     unit)."""
     index, found = intake.block_index(sources), []
     for req in ledger.of("requirement"):
-        cited = [index[b] for b in req.get("blocks", []) if b in index]
+        ends = [ledger.chain(b)[0] for b in req.get("blocks", [])]
+        cited = [index[e] for k, e in enumerate(ends) if e in index and e not in ends[:k]]  # chain ends (P2b-2 §3.6)
+        if req.get("blocks") and not cited:  # every citation gone or unknown: E05 or E01 says so, no mark
+            continue
         label = LABEL.match(req.get("statement", ""))
         raw = req.get("statement", "")[label.end():] if label and label.group(0).strip(" ：:") else \
             req.get("statement", "")
@@ -345,5 +444,28 @@ def observations(ctx):
     for req in ledger.of("requirement"):
         for ref in req.get("blocks", []):
             if ref in index and index[ref][2] == "changed":
-                found.append(Finding("O05", req["_loc"], "{} cites changed block {}".format(req["id"], ref), "observe"))
+                found.append(Finding("O05", req["_loc"], "{} cites changed block {}{}".format(req["id"], ref, _o05(
+                    ledger, ctx.sources, index, ref)), "observe"))
     return found
+
+
+def _o05(ledger, sources, index, ref):
+    """O05's ending (P2b-2 §3.6); "" for a block that changed before P2b-2."""
+    end, links = ledger.chain(ref)
+    if not links:
+        return ""
+    renumbered = any(link.get("how") == "renumbered" for link in links) or (end in index and intake.texts(
+        links[0])[4] != intake.texts(index[end][0])[4])
+    tail = "; its source_ids may be out of date (the IDs changed)" if renumbered else ""
+    if end.startswith("gone:"):
+        near = index.get(links[-1].get("closest"))
+        return ", deleted{}{}".format(" (closest {} {})".format(_where(near[0]), links[-1]["ratio"]) if near else "",
+                                      tail)
+    if any(link["how"].startswith("id ") for link in links):
+        return ", re-anchored to {} (by ID {}){}".format(_where(index[end][0]), links[-1]["how"][3:], tail)
+    if any(link["how"] == "exact-moved" for link in links):
+        return ", moved to {}{}".format(_where(index[end][0]), tail)
+    names = {(r["old"], r["new"]): r for s in sources for r in s.get("renamed", [])}
+    renames = [names[k] for k in names if any(link["heading"] == k[0] for link in links)]
+    return (", heading renamed “{}” → “{}”".format(renames[-1]["old_title"], renames[-1]["new_title"]) if renames
+            else ", carried to {}".format(_where(index[end][0]))) + tail

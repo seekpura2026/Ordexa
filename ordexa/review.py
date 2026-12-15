@@ -50,9 +50,10 @@ def record_scope(ctx, verdict, channel, quote):
               "verified": False, "quote": quote, "covers": covers, "snapshot": plan.snapshot(ctx.ledger),
               "omissions": {"list": omissions.stamp(), "untreated": omissions.untreated(ctx.ledger, ctx.sources)},
               "bound": {"ledger": "sha256:" + ctx.ledger.digest(), "scope": body,
-                        "commit": git(ctx.root, "rev-parse", "HEAD")},
+                        "commit": git(ctx.root, "rev-parse", "HEAD"), "sources": {
+                            s["alias"]: s["sha256"] for s in ctx.sources}},  # what the page showed (P2b-2 §3.6)
               "_module": (ctx.config.get("modules") or [DEFAULT_MODULE])[0], "_entity": "review", "_loc": "new"}
-    Ledger(ctx.ledger.entries + [review]).save(ctx.root)
+    Ledger(ctx.ledger.entries + [review], ctx.sources).save(ctx.root)
     paths.write_text(ctx.root, plan.SCOPE, plan.render_scope(coord.Context(ctx.root))[0])
     return review["id"]
 
@@ -113,7 +114,7 @@ def record_task(ctx, ident, verdict, channel, by, quote, commit, answers=None, d
               "commit": full, "answers": answers, "dispose": disposition, "saw": saw,
               "bound": {"ledger": "sha256:" + ctx.ledger.digest(), "commit": git(ctx.root, "rev-parse", "HEAD")},
               "_module": (ctx.config.get("modules") or [DEFAULT_MODULE])[0], "_entity": "review", "_loc": "new"}
-    Ledger(ctx.ledger.entries + [review]).save(ctx.root)
+    Ledger(ctx.ledger.entries + [review], ctx.sources).save(ctx.root)
     return review["id"]
 
 

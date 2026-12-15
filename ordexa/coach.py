@@ -125,7 +125,8 @@ def blocked_step(ctx, task, label, details, waits=True):
         return act(label, "{} depends on withdrawn {}.".format(ident, ", ".join(g["id"] for g in gone)),
                    "{} with {}".format(coord.BATCH, line), batch, "plan", notes)
     if ctx.ledger.stale(task):
-        return act(label, "{} needs replan: its basis changed ({}).".format(ident, ", ".join(ctx.ledger.stale(task))),
+        named = ctx.ledger.named(task, ctx.ledger.stale(task))
+        return act(label, "{} needs replan: its basis changed ({}).".format(ident, ", ".join(named)),
                    "{} with {{\"id\":\"{}\",\"replan\":\"<what changed, or why nothing needs to>\"}}".format(
                        coord.BATCH, ident), batch, "plan", notes)
     if items and waits:
@@ -464,7 +465,8 @@ def write_package(ctx, task, hist, found):
                 out.append("- {} {}: {} → {}".format(sid, field, old.get(field), new.get(field)))
     if task.get("replan"):
         was, now = task.get("basis_before") or {}, task.get("basis") or {}
-        out += ["", "## Replanning", "", task["replan"], ""] + ["- {}: {} → {}".format(k, was.get(k, "-"), now.get(
+        old, new = ctx.ledger.shown(task, "basis_before"), ctx.ledger.shown(task, "basis")
+        out += ["", "## Replanning", "", task["replan"], ""] + ["- {}: {} → {}".format(k, old.get(k, "-"), new.get(
             k, "-")) for k in sorted(set(was) | set(now)) if was.get(k) != now.get(k)]
     rejections = [r for r in [open_rejection(ctx, task["id"])] if r]
     out += ["", "## Open rejection", ""] + (["“{}” ({} by {}{})".format(r.get("quote"), r["id"], r.get("by"), (

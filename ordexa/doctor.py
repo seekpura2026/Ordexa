@@ -88,11 +88,32 @@ def fix_lines(root, python):
     return lines
 
 
+def src_step(root):
+    """Migration step 2 (P2b-2 §4): append " | src <hash now>" to every task's requirement basis elements that lack
+    it, in ``basis`` and ``basis_before``, and write ``basis_src``; keys whose requirement is gone are skipped. The
+    registry is not touched. Idempotent."""
+    import re
+    from ordexa.intake import load_sources
+    from ordexa.ledger import Ledger
+    ledger = Ledger.load(root, load_sources(root))
+    done = re.compile(r" \| src (?:[0-9a-f]{8}|-)$")
+    for task in [e for e in ledger.entries if e["_entity"] == "task"]:
+        for field in ("basis", "basis_before"):
+            for key, value in sorted((task.get(field) or {}).items()):
+                if key.startswith("R-") and key in ledger.by_id and isinstance(value, str) and not done.search(value):
+                    task[field][key] = value + " | src " + ledger.src_hash(ledger.by_id[key])[0]
+        if task.get("basis") is not None and "basis_src" not in task:
+            task["basis_src"] = {k: v for k, v in ledger.basis_src(task).items() if k in task["basis"]}
+    ledger.save(root)
+
+
 def migrate(root):
-    """``doctor --migrate`` (P2b-1 §2.8): move the lock of a project made with an older ordexa to this version; it
-    holds the write lock, is idempotent, and refuses a project newer than the tool."""
+    """``doctor --migrate`` (P2b-1 §2.8, P2b-2 §4): move a project made with an older ordexa to this version, step by
+    step (each idempotent, the ledger written before the lock); it holds the write lock and refuses a newer
+    project. Step 1 (the lock series) runs for 0.1.x, step 2 (the source hash in the basis) for 0.1.x and 0.2.x; a
+    lock that is no version runs every step."""
     from ordexa.errors import OrdexaError
-    from ordexa.project import WriteLock, compat_range, save_config
+    from ordexa.project import WriteLock, compat_range, save_config, version_tuple
     with WriteLock(root):
         config = load_config(root)
         lock = config.get("ordexa") if isinstance(config.get("ordexa"), dict) else {}
@@ -102,11 +123,18 @@ def migrate(root):
         if newer(config):  # full versions, patch included (P2b-1b item 11)
             raise OrdexaError("I02", ".ordexa/config.json", "the project was made with ordexa {}, newer than {}: "
                               "install ordexa {}".format(lock.get("min"), VERSION, lock.get("series")))
+        least = version_tuple(lock.get("min"))
+        steps = [n for n, below in ((1, (0, 2)), (2, (0, 3))) if least is None or least[:2] < below]
+        if 2 in steps:
+            src_step(root)
         config["ordexa"] = compat_range()
         save_config(root, config)
-    return ["Migrated .ordexa/config.json from ordexa {} to {}.".format(lock.get("series"), config["ordexa"]["series"]),
+    one = ["DONE tasks whose basis changed under P1 (O04) now raise E19: one amendment line acknowledges them.",
+           "Tasks in progress whose later work changed DONE tests need an E17 test revision before close.",
+           "DONE tasks rejected under P1 (O09) get an amendment step in ordexa next; their state is unchanged."]
+    two = ["Pending review packages go stale once (the package digest changed): ordexa next asks for them again.",
+           "A pending amendment proposal lapses: propose it again."]
+    effects = (one if 1 in steps else []) + (two if 2 in steps else [])
+    return ["Migrated .ordexa/ from ordexa {} to {}.".format(lock.get("series"), config["ordexa"]["series"]),
             "Commit .ordexa/, then ordexa plan (the views are out of date; the scope page body is unchanged).",
-            "Upgrade effects:",
-            "  1. DONE tasks whose basis changed under P1 (O04) now raise E19: one amendment line acknowledges them.",
-            "  2. Tasks in progress whose later work changed DONE tests need an E17 test revision before close.",
-            "  3. DONE tasks rejected under P1 (O09) get an amendment step in ordexa next; their state is unchanged."]
+            "Upgrade effects:"] + ["  {}. {}".format(n, e) for n, e in enumerate(effects, 1)]
