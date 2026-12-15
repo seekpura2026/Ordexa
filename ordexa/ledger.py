@@ -209,8 +209,8 @@ class Ledger:
             was, new = str(before.get(key, "")), str(now.get(key, ""))
             if key.startswith("R-") and was != new and was.rsplit(" | src ", 1)[0] == new.rsplit(" | src ", 1)[0]:
                 old = " ".join(self.key_text(k) for k in (task.get("basis_src") or {}).get(key, []))
-                key += " (source text: “{}” → “{}”)".format(intake.preview(old, 40), intake.preview(" ".join(
-                    self.key_text(k) for k in self.basis_src(task).get(key, [])), 40))
+                key += " (source text: “{}” → “{}”)".format(*intake.changed_parts(old, " ".join(
+                    self.key_text(k) for k in self.basis_src(task).get(key, []))))
             found.append(key)
         return found
 

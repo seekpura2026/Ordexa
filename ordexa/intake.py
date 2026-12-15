@@ -479,6 +479,27 @@ def heading_index(sources):
     return index
 
 
+def appeared(source, shas):
+    """Blocks new at the registrations ``shas``: not the successor of a block that changed there (M2)."""
+    ends = {c.get("successor") for c in source.get("changed", []) if c.get("at") in shas}
+    return [b for b in source["blocks"] if b.get("since") in shas and b["id"] not in ends]
+
+
+def changed_parts(old, new, width=40, context=12):
+    """(old, new) one-line previews around the part that differs: the common head and tail trimmed to ``context``
+    characters, so an edit late in a long block stays visible."""
+    old, new = " ".join(old.split()), " ".join(new.split())
+    head = next((k for k, (a, b) in enumerate(zip(old, new)) if a != b), min(len(old), len(new)))
+    tail = next((k for k, (a, b) in enumerate(zip(old[head:][::-1], new[head:][::-1])) if a != b), min(
+        len(old), len(new)) - head)
+    cut = max(0, head - context)
+
+    def part(text):
+        middle = text[cut:len(text) - max(0, tail - context)]
+        return ("…" if cut else "") + preview(middle, width) + ("…" if tail > context else "")
+    return part(old), part(new)
+
+
 def preview(text, width=72):
     """One-line preview of a block."""
     flat = " ".join(text.split())

@@ -138,8 +138,8 @@ def source_changes(ctx, w):
                 out.append(w["src_deleted"].format(_span(c, source), _cell(intake.preview(c["text"], 60))))
         out += [w["src_renamed"].format(_cell(r["old_title"]), _cell(r["new_title"])) for r in source.get(
             "renamed", []) if r.get("at") in after]
-        out += [w["src_new_ex"].format(_span(b, source), _cell(intake.preview(b["text"], 60))) for b in source[
-            "blocks"] if b.get("since") in after and b["id"] in excluder]
+        out += [w["src_new_ex"].format(_span(b, source), _cell(intake.preview(b["text"], 60))) for b in
+                intake.appeared(source, after) if b["id"] in excluder]
     return ["- " + x for x in out]
 
 

@@ -200,8 +200,9 @@ def stale_citations(ledger, sources):
                     continue
                 if any(link["how"].startswith("id ") for link in links):
                     was, now = intake.texts(first)[3], intake.texts(new)[3]
-                    text = "edited (by ID {}): “{}” → “{}”{}".format(last["how"][3:], _one(first["text"]), _one(
-                        new["text"]), "; {} → {}".format(was or "-", now or "-") if was != now else "")
+                    keyword = "; {} → {}".format(was or "-", now or "-") if was != now else ""
+                    text = "edited (by ID {}): “{}” → “{}”{}".format(last["how"][3:], *intake.changed_parts(
+                        first["text"], new["text"], 60), keyword)
                     found.append(dict(row, case="edited", end=end, text=head + text, keyword=(was, now)))
                 else:
                     found.append(dict(row, case="moved", end=end, text=head + "moved from “{}” to “{}”".format(

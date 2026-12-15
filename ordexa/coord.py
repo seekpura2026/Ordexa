@@ -219,16 +219,16 @@ def stale_step(ctx, current, stale, open_rules):
         details.append(row["text"] + ("; check that the reason still holds" if other else ""))
         if row["end"]:
             continue
-        holders = [t["id"] for t in done if item["id"] in ledger.requirements_of(t)]
-        retire = "retire {} (withdraw or defer it with its scenarios{})".format(item["id"], "; {} is DONE: through an "
-                                                                                       "amendment".format(", ".join(
-                                                                                           holders)) if holders else "")
+        retire = "retire {}".format(item["id"]) if item["_entity"] == "requirement" else "withdraw {} or drop the " \
+            "citation".format(item["id"])
         if row["case"] == "excluded":
             details.append("  The owner decides: {}, or narrow the exclusion (block exclusions that leave this block "
                            "out).".format(retire))
         else:
             details.append("  The owner decides: {} if the PRD dropped the item, or compare with the closest block and "
                            "re-point by hand.".format(retire))
+        if item["_entity"] == "requirement":
+            details.append("  To retire it: " + retire_lines(ledger, item["id"], {t["id"] for t in done}))
             rest = [b for b in as_list(item.get("blocks")) if b != row["ref"]]
             if rest:
                 details.append("  Or drop the deleted block: " + compact({"id": item["id"], "blocks": rest}))
@@ -249,6 +249,18 @@ def stale_step(ctx, current, stale, open_rules):
                   "ordexa add --from " + BATCH, "intake", details)
 
 
+def retire_lines(ledger, ident, done):
+    """The S2-U5 lines that retire a requirement with its scenarios: a replan line for each unfinished holder, an
+    amendment line when a DONE task holds one (then amend propose and apply)."""
+    scenarios = [s["id"] for s in ledger.of("scenario") if s.get("requirement") == ident]
+    holders = [t["id"] for t in ledger.of("task") if set(t.get("scenarios", [])) & set(scenarios)]
+    lines = [{"id": ident, "withdrawn": True}] + [{"id": s, "withdrawn": True} for s in scenarios] + [
+        {"id": t, "replan": "<why>"} for t in holders if t not in done]
+    amending = any(t in done for t in holders)
+    return "{} with {}, then {}".format(BATCH, " and ".join([compact(x) for x in lines] + [AMEND_LINE] * amending), (
+        "ordexa amend propose --from {} and ordexa amend apply" if amending else "ordexa add --from {}").format(BATCH))
+
+
 def heading_step(ctx, current, broken):
     """E01 on heading exclusions whose heading was renamed (P2b-2 §3.4, S4): one batch with every re-point line."""
     lines, details = [], []
@@ -263,7 +275,7 @@ def heading_step(ctx, current, broken):
             key = "{}#{}".format(source["alias"], here)
             if last and key != item["heading"] and key in intake.heading_index(ctx.sources):
                 lines.append(compact({"id": item["id"], "heading": key}))
-                fresh = [b for b in source["blocks"] if b["heading"] == here and b.get("since") == source["sha256"]]
+                fresh = [b for b in intake.appeared(source, {source["sha256"]}) if b["heading"] == here]
                 details.append("{}: “{}” → “{}”{}".format(item["id"], last["old_title"], last["new_title"], "; new "
                                "under it: " + ", ".join("{}:{} “{}”".format(source["alias"], b["line"], intake.preview(
                                    b["text"], 40)) for b in fresh) if fresh else ""))
