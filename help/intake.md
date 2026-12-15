@@ -38,7 +38,7 @@ A citation whose chain is all `exact` stays current; any other is stale (E05): e
 exclusion or deleted. `ordexa next` prints one batch with a re-point line for each edit or move (with
 `priority` when the keyword changed; to or from WONT, OPEN or MAY it is the owner's choice); so is a line
 `add` would refuse, with the reason. If the meaning changed, update the statement and scenarios too. Under an
-exclusion, or deleted: retire the requirement, narrow the exclusion, or re-point by hand.
+exclusion, or deleted, the owner decides: retire the requirement, narrow the exclusion, or re-point by hand.
 An excluded heading that was renamed gets an E01 re-point line. Then confirm the scope again.
 
 Limits: anchoring is per source; text deleted and later restored is not anchored again; an ID at the end
@@ -62,5 +62,5 @@ Text that points outside the sources ("详见第…节"): see `ordexa help refer
 
 ## Commit the source
 
-`review scope` refuses (E12) while a registered source is uncommitted: commit it with the ledger
-(`git add docs/PRD.md .ordexa plan`, `git commit`).
+`review scope` refuses (E12) while a registered source is uncommitted: `git add docs/PRD.md .ordexa plan`,
+`git commit`.
