@@ -20,10 +20,10 @@ one a disposition with an `omission` entry (ID `M-`), exactly one of three ways:
   at one that cites source blocks, or a requirement with an owner decision `on` it; never at an
   external (`X-`).
 - `open`: an OPEN item for the owner. Several questions may share one collecting OPEN: list each
-  concrete question in its text, write `on: "*"` and `"blocking": false`, and add no assumption.
-  If one answer is needed before work can go on, give it its own OPEN with `on` naming the
-  requirements it really affects, plus an assumption; an assumption on `"*"` would make every task
-  replan once the owner overturns it.
+  concrete question in its text, write `on: "*"` and `"blocking": false`. To give a question an
+  assumption (the owner may ask for that, or work needs its answer first), move it to its own OPEN
+  with `on` naming the requirements it really affects, covered by one assumption: one per question,
+  never on `"*"`, which would make every task replan once the owner overturns it.
 - `na`: the reason it cannot apply (no payment, so no refund). The wildcards `OM-ACT-*`,
   `OM-DATA-*` and `OM-PAGE-*` take only `na`; a single question's entry wins over a wildcard.
 - Page states and screen widths the PRD does not give: use `open`, do not invent scenarios.

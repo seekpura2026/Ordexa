@@ -128,7 +128,7 @@ def source_changes(ctx, w):
         after = set(order[order.index(seen[source["alias"]]) + 1:] if seen.get(source["alias"]) in order else order)
         for c in [c for c in source.get("changed", []) if c.get("at") in after]:
             new = index.get(c.get("successor"), (None,))[0]
-            if new and c["how"].startswith("id "):
+            if new and intake.edited(c["how"]):
                 out.append(w["src_edited"].format(_span(c, source), _cell(intake.preview(c["text"], 60)), _cell(
                     intake.preview(new["text"], 60))))
             elif new and c["how"] == "exact-moved":
@@ -376,7 +376,7 @@ def requirement_groups(ctx, task, labels=True, content=False):
             out += ["- Block {} ({}:{}){}:".format(key, source["path"], block["line"] if block["end"] <= block[
                 "line"] else "{}-{}".format(block["line"], block["end"]), w["changed_block"] if status == "changed"
                 else ""), ""] + ["  > " + line for line in block["text"].splitlines()] + [""]
-            if any(link["how"].startswith("id ") for link in links):
+            if any(intake.edited(link["how"]) for link in links):
                 out += ["  Old text ({}):".format(ref), ""] + ["  > " + x for x in links[0]["text"].splitlines()] + [""]
         items = [i for i in coord.affecting(ledger, {"id": "", "constrained_by": [rid]}) if i["type"] == "assumption"
                  and i["id"] not in flipped or i["type"] == "decision" and i.get("class", "scope") == "scope"]

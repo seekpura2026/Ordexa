@@ -18,8 +18,8 @@ Block ID: `<alias>#<heading>@<content>`, for example `prd#5b1c0a2e@9f3d4c21`.
 - `<heading>` hashes the heading texts from the top down to the block's heading, with leading
   section numbers ("3.2 ", "04 ", "一、") removed. Inserting or renumbering sections does not
   change other blocks' IDs. A single first-level title heading is left out (it often has a version).
-- `<content>` hashes the block text, so the ID changes when the text changes. The same text twice
-  under one heading gets `-2`.
+- `<content>` hashes the block text, so the ID changes when the text changes. The same text n times
+  under one heading gets `-1of<n>`, `-2of<n>`…, so all copies get new IDs when n changes.
 
 `ordexa intake blocks` prints each heading as `[prd#5b1c0a2e] 3.2 借阅规则 (line 17)` followed by its
 blocks with ID, file:line and a preview. Use block IDs in requirements, and heading IDs in exclusions.
@@ -28,16 +28,18 @@ blocks with ID, file:line and a preview. Use block IDs in requirements, and head
 
 Run `ordexa intake add` again with the same path; `intake add <new path> --as <alias>` re-registers a moved
 file. Each block that disappeared is anchored to at most one new block, in this order:
-- the same text (ignoring whitespace, emphasis, links, and the item's ID or table row number): `exact`
-  under the same heading or its rename, else moved;
+- the same text (ignoring whitespace, emphasis, links, the item's ID and a row-number column, which a
+  header such as `#`, `No.` or `序号` marks): `exact` under the same heading (or its rename) and the same
+  parent item, else moved. `~~struck~~` text counts as deleted; a code block keeps its indentation;
 - the same source ID, once in each version (`MUST R4：…`, `R4.`, `[R4]`, an ID cell): edited, unless the
   save renumbered that prefix;
 - otherwise none: the closest new block is only a suggestion.
 
 A citation of a block whose chain is all `exact` stays current. Every other citation is stale (E05 on the
-citing entry): edited, moved, under an exclusion, deleted, or one of several identical copies removed.
+citing entry): edited, moved, under an exclusion, deleted, or a change in the number of identical copies.
 `ordexa next` prints one batch with a re-point line for each edit or move (with `priority` when the
-keyword changed); if the meaning changed, update the statement and scenarios in the same batch. Under an
+keyword changed; a change to WONT, OPEN or MAY is the owner's choice); a line `add` would refuse is
+the owner's choice too, with the reason. If the meaning changed, update the statement and scenarios in the same batch. Under an
 exclusion, or deleted, the owner decides: retire the requirement, narrow the exclusion, or re-point by hand.
 A renamed heading that an exclusion names gets an E01 re-point line. Then confirm the scope again.
 

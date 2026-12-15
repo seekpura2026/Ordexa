@@ -177,15 +177,18 @@ def stale_citations(ledger, sources):
                 head = "{} cites {}, ".format(item["id"], _where(first))
                 row = {"entry": item, "ref": ref, "end": None}
                 if end.startswith("gone:"):
-                    base = re.sub(r"-\d+$", "", last["id"])
-                    copies = [b["id"] for s in sources for b in s["blocks"] if re.sub(r"-\d+$", "", b["id"]) == base]
+                    base = re.sub(r"-\d+(?:of\d+)?$", "", last["id"])  # identical copies (P2b-2b item 4)
+                    copies = [b["id"] for s in sources for b in s["blocks"] if re.sub(r"-\d+(?:of\d+)?$", "", b[
+                        "id"]) == base]
                     if copies:
-                        found.append(dict(row, case="copies", end=copies, text=head + "one of {} identical copies "
-                                          "was removed; the remaining: {}".format(len(copies) + 1, ", ".join(copies))))
+                        found.append(dict(row, case="copies", end=copies, text=head + "the number of identical copies "
+                                          "of “{}” changed (now {}): cite the copies now present".format(
+                                              _one(first["text"]), len(copies))))
                         continue
                     ident = intake.texts(last)[4] or ""
-                    why = "edited or deleted (the IDs of {} changed in this save)".format(re.sub(
-                        r"[^A-Z].*", "", ident)) if last.get("how") == "ids-changed" else "deleted"
+                    why = "edited or deleted (in this save the IDs of {} were {})".format(re.sub(
+                        r"[^A-Z].*", "", ident), last.get("ids") or "changed") if last.get(
+                            "how") == "ids-changed" else "deleted"
                     near = index.get(last.get("closest"))
                     hint = "; closest: {} ({}) “{}”".format(_where(near[0]) if near else "", last.get("ratio"), _one(
                         near[0]["text"])) if near else ""
@@ -198,16 +201,30 @@ def stale_citations(ledger, sources):
                     found.append(dict(row, case="excluded", text=head + "moved under “{}” ({}: {})".format(
                         new.get("title") or "-", ex["id"], one_line(ex.get("reason")))))
                     continue
-                if any(link["how"].startswith("id ") for link in links):
+                by = next((x["how"] for x in links if intake.edited(x["how"])), None)
+                if by:
                     was, now = intake.texts(first)[3], intake.texts(new)[3]
-                    keyword = "; {} → {}".format(was or "-", now or "-") if was != now else ""
-                    text = "edited (by ID {}): “{}” → “{}”{}".format(last["how"][3:], *intake.changed_parts(
-                        first["text"], new["text"], 60), keyword)
-                    found.append(dict(row, case="edited", end=end, text=head + text, keyword=(was, now)))
+                    how = "by ID " + by[3:] if by.startswith("id ") else "by its text without the keyword"
+                    if intake.texts(first)[2] == intake.texts(new)[2]:  # the keyword alone changed (P2b-2b item 2)
+                        text = "priority keyword changed ({}): {} → {}".format(how, was or "-", now or "-")
+                    else:
+                        text = "edited ({}): “{}” → “{}”{}".format(how, *intake.changed_parts(
+                            first["text"], new["text"], 60), "; {} → {}".format(was or "-", now or "-") if was != now
+                            else "")
+                    out = was != now and now not in intake.PRIORITIES  # WONT, OPEN, …: the owner decides (item 9)
+                    found.append(dict(row, case="keyword-out" if out else "edited", end=None if out else end,
+                                      point=end, text=head + text, keyword=(was, now)))
                 else:
-                    found.append(dict(row, case="moved", end=end, text=head + "moved from “{}” to “{}”".format(
-                        first.get("title") or "-", new.get("title") or "-")))
+                    found.append(dict(row, case="moved", end=end, text=head + "moved from {} to {}".format(
+                        _place(index, first), _place(index, new))))
     return found
+
+
+def _place(index, block):
+    """“heading”, and “under “parent item”” for a nested item (P2b-2b item 7)."""
+    parent = index.get(block.get("parent"))
+    return "“{}”{}".format(block.get("title") or "-", " under “{}”".format(_one(parent[0]["text"], 30)) if parent
+                           else "")
 
 
 def repoint_lines(ledger, stale):
@@ -462,8 +479,10 @@ def _o05(ledger, sources, index, ref):
         near = index.get(links[-1].get("closest"))
         return ", deleted{}{}".format(" (closest {} {})".format(_where(near[0]), links[-1]["ratio"]) if near else "",
                                       tail)
-    if any(link["how"].startswith("id ") for link in links):
-        return ", re-anchored to {} (by ID {}){}".format(_where(index[end][0]), links[-1]["how"][3:], tail)
+    by = next((x["how"] for x in links if intake.edited(x["how"])), None)
+    if by:
+        return ", re-anchored to {} ({}){}".format(_where(index[end][0]), "by ID " + by[3:] if by != "keyword" else
+                                                  "by its text without the keyword", tail)
     if any(link["how"] == "exact-moved" for link in links):
         return ", moved to {}{}".format(_where(index[end][0]), tail)
     names = {(r["old"], r["new"]): r for s in sources for r in s.get("renamed", [])}

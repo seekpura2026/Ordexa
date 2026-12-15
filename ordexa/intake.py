@@ -10,9 +10,9 @@ A block ID is ``<alias>#<heading hash>@<content hash>`` (8 hex each). The headin
 the path of heading texts from the top down to the block's heading, each normalised (leading
 section numbers such as "3.2 ", "04 ", "一、" stripped, whitespace collapsed), so inserting or
 renumbering sections leaves other IDs unchanged. A single level-1 heading that comes first is
-the document title (it often carries a version) and is left out of the paths. The same text twice under one heading gets
-``-2``, ``-3``. When a source changes, new text gives new IDs; blocks that disappeared are
-kept as ``changed`` (P1: no similarity re-anchoring).
+the document title (it often carries a version) and is left out of the paths. n identical copies under one
+heading get ``-1of<n>`` … ``-<n>of<n>``. When a source changes, new text gives new IDs; blocks that disappeared
+are kept as ``changed`` and re-anchored (P2b-2).
 """
 import difflib
 import hashlib
@@ -66,18 +66,26 @@ class _Splitter:
         self.buf = []
         self.buf_start = 0
         self.buf_kind = "para"
+        self.items = []  # (indent, block index) of the open list items: a nested item's parent (P2b-2b item 7)
+        self.parent = None
+        self.numbered = False  # the current table's header marks a row-number column (P2b-2b item 1)
 
     def flush(self, end):
         text = " ".join(part.strip() for part in self.buf).strip()
         if text:
             self.add(self.buf_start, end, self.buf_kind, text)
+            if self.buf_kind == "item":
+                self.items.append((self.buf_indent, len(self.blocks) - 1))
         self.buf = []
 
     def add(self, start, end, kind, text):
         self.blocks.append({"heading": self.heading_hash, "trail": self.trail, "title": self.title, "line": start,
                             "end": end, "kind": kind, "text": text})
+        if kind == "item":
+            self.blocks[-1]["parent"] = self.parent
 
     def heading(self, number, level, title):
+        self.items = []
         self.title = re.sub(r"\s+#+\s*$", "", title).strip()
         if self.skip_title and not self.headings:
             self.headings.append({"heading": self.heading_hash, "trail": [], "title": self.title,
@@ -133,14 +141,26 @@ class _Splitter:
                 continue
             if stripped.startswith("|"):
                 self.flush(number - 1)
-                if not _is_separator(stripped) and not _is_separator(following):
+                if _is_separator(following):  # the header decides the row-number column for the whole table
+                    self.numbered = _cells(stripped)[0].strip("*` ").lower() in ROWNUM_HEADS
+                elif not _is_separator(stripped):
                     self.add(number, number, "row", stripped)
+                    if self.numbered:
+                        self.blocks[-1]["rownum"] = True
                 continue
+            self.numbered = False
             if BULLET.match(line):
                 self.flush(number - 1)
-                self.buf, self.buf_start, self.buf_kind = [BULLET.sub("", line)], number, "item"
+                indent = len(line) - len(line.lstrip())
+                while self.items and self.items[-1][0] >= indent:
+                    self.items.pop()
+                self.parent = self.items[-1][1] if self.items else None
+                self.buf, self.buf_start, self.buf_kind, self.buf_indent = [BULLET.sub("", line)], number, "item", \
+                    indent
                 continue
             if not self.buf:
+                if not line.startswith((" ", "\t")):
+                    self.items = []  # a paragraph at the margin ends the list
                 self.buf_start, self.buf_kind = number, "para"
             self.buf.append(line)
         self.flush(len(lines))
@@ -149,17 +169,32 @@ class _Splitter:
         return self.headings, self.blocks
 
 
+def _content(block):
+    """The text a block ID hashes: whitespace collapsed, but a code block keeps each line's indentation and its line
+    breaks (P2b-2b item 6)."""
+    if block["kind"] == "code":
+        return "\n".join(line.rstrip() for line in block["text"].splitlines())
+    return " ".join(block["text"].split())
+
+
 def parse(text, alias):
-    """Split Markdown text into headings and blocks with IDs (duplicates get a ``-n`` suffix)."""
+    """Split Markdown text into headings and blocks with IDs. A nested list item's ID includes its parent item's
+    (P2b-2b item 7). Identical copies under one heading are ``-<i>of<n>``, so a change in their number gives every
+    copy a new ID and no citation moves to another copy unseen (P2b-2b item 4)."""
     headings, blocks = _Splitter(text.splitlines()).run()
     if headings and headings[0]["level"] == 1 and sum(1 for h in headings if h["level"] == 1) == 1:
         headings, blocks = _Splitter(text.splitlines(), skip_title=True).run()
-    seen = {}
+    bases = []
     for block in blocks:
-        base = "{}#{}@{}".format(alias, block["heading"], hash8(" ".join(block["text"].split())))
+        parent = bases[block["parent"]] if block.get("parent") is not None else ""
+        bases.append("{}#{}@{}".format(alias, block["heading"], hash8(_content(block) + (
+            "\x1f" + parent if parent else ""))))
+    total, seen = {b: bases.count(b) for b in set(bases)}, {}
+    for block, base in zip(blocks, bases):
         seen[base] = seen.get(base, 0) + 1
-        block["id"] = base if seen[base] == 1 else "{}-{}".format(base, seen[base])
-    _rownums(blocks)
+        block["id"] = base if total[base] == 1 else "{}-{}of{}".format(base, seen[base], total[base])
+    for block in [b for b in blocks if b.get("parent") is not None]:
+        block["parent"] = blocks[block["parent"]]["id"]
     return headings, blocks
 
 
@@ -167,45 +202,56 @@ def _cells(text):
     return [c.strip() for c in text.strip().strip("|").split("|")]
 
 
-def _rownums(blocks):
-    """Mark the rows of a table whose first column reads 1, 2, ..., n in that table (P2b-2 §2.1, M5)."""
-    tables, last = [], None
-    for block in [b for b in blocks if b["kind"] == "row"]:
-        if last is None or block["line"] > last + 2 or block["heading"] != tables[-1][-1]["heading"]:
-            tables.append([])
-        tables[-1].append(block)
-        last = block["line"]
-    for rows in tables:
-        body = rows[1:] if rows and not _cells(rows[0]["text"])[0].isdigit() else rows
-        if len(body) > 1 and [_cells(b["text"])[0] for b in body] == [str(i) for i in range(1, len(body) + 1)]:
-            for block in body:
-                block["rownum"] = True
+# A table's first column holds row numbers when its header says so (P2b-2b item 1): "#", "No.", "Nº", "序号",
+# "行号" and the like, the forms in the tester's report and common PRD templates. The header is not edited when rows
+# are, so both versions of a table decide the same; a column without such a header is data.
+ROWNUM_HEADS = {"#", "no", "no.", "nº", "№", "nr", "nr.", "n°", "s/n", "sn", "sl. no.", "row", "序号", "行号", "序"}
 
 
-# The item reader (P2b-2 §2.3): a label is an optional keyword, then an ID token and its separator. IDs are 1-5
-# capital letters (an optional "-"), digits, and optional ".digits" parts; a token that reads like a priority,
-# a quarter or a version (P0, Q3, V2, H5) counts only after a keyword. A separator is "：", ":", "、", "." (not
-# before a digit), "）" after "（keyword）", "]" or "**"; a bare space is none (limit 6).
+# The item reader (P2b-2 §2.3, P2b-2b item 2): a label is an optional keyword, then an ID token and its separator.
+# IDs are 1-5 capital letters (an optional "-"), digits, and optional ".digits" parts; a token that reads like a
+# priority, a quarter or a version (P0, Q3, V2, H5) counts only after a keyword. A separator is "：", ":", "、", "."
+# (not before a digit), "）" after "（keyword）", "]" or "**"; a bare space is none (limit 6). The keyword may be bold
+# or in brackets ("**MUST** C1：", "[MUST] C1:"), or stand alone before a separator ("MUST：…"); in a table it is
+# the cell that holds only a keyword, in any column, or the start of the cell after the ID ("MUST: …").
 KEYWORDS = r"(?:MUST|SHOULD|COULD|WONT|WON'T|MAY|OPEN|NON_GOAL|NON-GOAL)"
-LABEL = re.compile(r"^\s*(?:\*\*)?(?:(?P<kw>" + KEYWORDS + r")\s*[:：]?\s+)?(?:\*\*|\[)?"
+PRIORITIES = ("MUST", "SHOULD", "COULD")
+LABEL = re.compile(r"^\s*(?:\*\*)?(?:(?:\*\*|\[)?(?P<kw>" + KEYWORDS + r")(?:\*\*|\])?\s*[:：]?\s+)?(?:\*\*|\[)?"
                    r"(?P<id>[A-Z]{1,5}-?\d+(?:\.\d+)*)"
                    r"(?:\*\*|\])?(?:[（(](?P<kw2>" + KEYWORDS + r")[)）])?(?P<sep>\*\*|[:：、]|\.(?!\d)|(?<=[\]*）]))"
                    r"\s*(?:\*\*)?")
-CELL_ID = re.compile(r"^(?:\*\*)?\[?([A-Z]{1,5}-?\d+(?:\.\d+)*)\]?(?:\*\*)?$")
+KW_ONLY = re.compile(r"^\s*(?:\*\*|\[)?(?P<kw>" + KEYWORDS + r")(?:(?:\*\*|\])\s*[:：]?|\s*[:：])\s*")
+CELL_ID = re.compile(r"^(?:\*\*|`)?\[?([A-Z]{1,5}-?\d+(?:\.\d+)*)\]?(?:\*\*|`)?$")
 LOOKALIKE = re.compile(r"^(?:P\d|Q[1-4]|V\d+|H5)$")
-KEYWORD_AT = re.compile(r"(^|\|)\s*" + KEYWORDS + r"\s*[:：]?\s*")
+KEYWORD_AT = re.compile(r"^\s*" + KEYWORDS + r"\s*[:：]?\s*")
+
+
+def _cell_keyword(cell):
+    """The keyword a table cell holds alone (bold, bracketed or in backticks too), or None."""
+    bare = re.sub(r"[*`\[\]\s]", "", cell)
+    return bare if re.fullmatch(KEYWORDS, bare) else None
+
+
+def _row(text, rownum=False):
+    """(keyword, ID, cells after the ID cell, those cells without the keyword) of a table row."""
+    cells = _cells(text)
+    at = 1 if rownum else 0
+    match = CELL_ID.match(cells[at]) if len(cells) > at else None
+    ident = match.group(1) if match and not LOOKALIKE.match(match.group(1)) else None
+    rest = cells[at + 1:] if ident else cells[at:]
+    kw = next((k for k in map(_cell_keyword, rest) if k), None)
+    lead = KEYWORD_AT.match(rest[0]) if ident and rest and not kw else None
+    kw = kw or (lead.group(0).strip(" :：") if lead else "")
+    bare = [c for c in rest if not _cell_keyword(c)]
+    return kw, ident, rest, [KEYWORD_AT.sub("", c) if k == 0 and lead else c for k, c in enumerate(bare)]
 
 
 def item_id(text, kind, rownum=False):
     """(keyword, ID, label end) of a block's item label, or None. In a table row the ID is the first cell (the second
-    after a row-number cell), and the label end is the end of that cell."""
+    after a row-number cell), and the label end is None."""
     if kind == "row":
-        cells = _cells(text)
-        match = CELL_ID.match(cells[1 if rownum else 0]) if len(cells) > (1 if rownum else 0) else None
-        if not match or LOOKALIKE.match(match.group(1)):
-            return None
-        kw = re.match(KEYWORDS, cells[(2 if rownum else 1)] if len(cells) > (2 if rownum else 1) else "")
-        return (kw.group(0) if kw else "", match.group(1), None)
+        kw, ident, _rest, _bare = _row(text, rownum)
+        return (kw, ident, None) if ident else None
     match = LABEL.match(text)
     if not match or (LOOKALIKE.match(match.group("id")) and not match.group("kw")):
         return None
@@ -213,32 +259,35 @@ def item_id(text, kind, rownum=False):
 
 
 def norm(text, kind):
-    """Text as rules 1-2 and the hash compare it (§2.3): NFKC, inline markup removed, links reduced to their text, and
-    whitespace removed (a code block keeps its line structure)."""
+    """Text as rules 1-2 and the hash compare it (§2.3): NFKC, struck-through text removed with its content (it is
+    deleted text, P2b-2b item 3), inline markup removed, links reduced to their text, whitespace removed. A code block
+    keeps its indentation and line breaks; only trailing whitespace is ignored (P2b-2b item 6)."""
     text = unicodedata.normalize("NFKC", text)
-    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
-    text = re.sub(r"~~|[*_`]", "", text)
     if kind == "code":
-        return "\n".join(re.sub(r"\s+", "", line) for line in text.splitlines())
+        return "\n".join(line.rstrip() for line in text.splitlines())
+    text = re.sub(r"~~.*?~~", "", text)
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"[*_`]", "", text)
     return re.sub(r"\s+", "", text)
 
 
 def texts(block):
-    """(pass-1 text, pass-2 text, hashed text, keyword, ID) of a block (§2.3)."""
+    """(pass-1 text, pass-2 text, hashed text, keyword, ID) of a block (§2.3): pass 2 drops the span (and the
+    row-number cell), the hashed text also the keyword."""
     kind, text = block["kind"], block["text"]
-    found = item_id(text, kind, block.get("rownum"))
-    kw, ident = (found[0], found[1]) if found else ("", None)
     if kind == "row":
-        cells = _cells(text)
-        rest = cells[(2 if block.get("rownum") else 1) if found else (1 if block.get("rownum") else 0):]
-        second = "|".join(rest)
+        kw, ident, rest, bare = _row(text, block.get("rownum"))
+        return norm(text, kind), norm("|".join(rest), kind), norm("|".join(bare), kind), kw, ident
+    found = item_id(text, kind) if kind != "code" else None
+    if found:
+        kw, ident, rest = found[0], found[1], text[found[2]:]
     else:
-        second = kw + " " + text[found[2]:] if found else text
-    hashed = KEYWORD_AT.sub(lambda m: m.group(1), second) if kw else second
-    return norm(text, kind), norm(second, kind), norm(hashed, kind), kw, ident
+        alone = KW_ONLY.match(text) if kind != "code" else None
+        kw, ident, rest = (alone.group("kw"), None, text[alone.end():]) if alone else ("", None, text)
+    return norm(text, kind), norm(kw + " " + rest if kw else rest, kind), norm(rest, kind), kw, ident
 
 
-FLOOR = 0.5  # rule 3: no suggestion below this similarity (measured: see the P2b-2 report)
+FLOOR = 0.6  # rule 3: no suggestion below this similarity, on the text without its label (see the P2b-2b report)
 
 
 def _parent(heading):
@@ -273,11 +322,12 @@ def _flip(old_heads, new_heads):
     return {next(h["heading"] for h in old_heads if h["level"] == 1): hash8("")}
 
 
-def _rule1(gone, appeared, t, carried, equiv):
+def _rule1(gone, appeared, t, carried, equiv, keyword):
     """Identical text (§3.2 rule 1), both passes: a unique pair, or k copies under one heading (or its rename) in
-    order. Returns the prefixes that pass 2 found renumbered."""
+    order. Returns the prefixes that pass 2 found renumbered. A third pass on the hashed text pairs blocks that differ
+    only in their keyword (P2b-2b item 2: a table or a label without an ID); those go into ``keyword``."""
     renumbered = set()
-    for npass in (0, 1):
+    for npass in (0, 1, 2):
         for g in [g for g in gone if g["id"] not in carried]:
             key = t[g["id"]][npass]
             same = [n for n in appeared if n["id"] not in carried.values() and t[n["id"]][npass] == key]
@@ -293,13 +343,17 @@ def _rule1(gone, appeared, t, carried, equiv):
             if pick:
                 carried[g["id"]] = pick["id"]
                 was, now = t[g["id"]][4], t[pick["id"]][4]
-                if npass and was and now and was != now:
+                if npass == 1 and was and now and was != now:
                     renumbered.add(re.match(r"[A-Z]+", was).group(0))
+                if npass == 2:
+                    keyword.add(g["id"])
     return renumbered
 
 
 def _rule2(old_blocks, blocks, gone, appeared, t, carried, renumbered):
-    """Same source ID (§3.2 rule 2). Returns the old IDs for which the rule was off."""
+    """Same source ID (§3.2 rule 2): on unless the prefix was renumbered, and then when none of the prefix's old IDs
+    disappeared (P2b-2b item 8) or the neighbours agree. Returns {old block ID: what happened to the prefix's IDs}
+    for the blocks it was off for."""
     def count(bs):
         found = {}
         for b in bs:
@@ -312,30 +366,33 @@ def _rule2(old_blocks, blocks, gone, appeared, t, carried, renumbered):
         return (sib[k - 1] if k else None, sib[k + 1] if k + 1 < len(sib) else None)
     old_n, new_n = count(old_blocks), count(blocks)
     mapped = dict({b["id"]: b["id"] for b in blocks}, **carried)
-    off = set()
+    off = {}
     for g in [g for g in gone if g["id"] not in carried and t[g["id"]][4]]:
         ident = t[g["id"]][4]
         prefix = re.match(r"[A-Z]+", ident).group(0)
+        ids = lambda found: {i for i in found if i and re.match(r"[A-Z]+", i).group(0) == prefix}  # noqa: E731
+        lost, added = sorted(ids(old_n) - ids(new_n)), sorted(ids(new_n) - ids(old_n))
+        note = "renumbered" if prefix in renumbered else "; ".join(x for x in (
+            "deleted " + ", ".join(lost) if lost else "", "added " + ", ".join(added) if added else "") if x)
         if prefix in renumbered:  # off for the whole prefix
-            off.add(g["id"])
+            off[g["id"]] = note
             continue
         n = next((n for n in appeared if n["id"] not in carried.values() and t[n["id"]][4] == ident), None)
         if not n or old_n.get(ident) != 1 or new_n.get(ident) != 1:
             continue
-        ids = lambda found: {i for i in found if i and re.match(r"[A-Z]+", i).group(0) == prefix}  # noqa: E731
         before, after = side(old_blocks, g), side(blocks, n)
         neighbours = any(before) and all(mapped.get(o) == w for o, w in zip(before, after))
-        if ids(old_n) == ids(new_n) or neighbours:
+        if not lost or neighbours:
             carried[g["id"]] = n["id"]
         else:
-            off.add(g["id"])
+            off[g["id"]] = note
     return off
 
 
 def _closest(g, pool, t):
     """(ratio, block ID) of the most similar block in the pool (code line by line), or (0, None)."""
     def seq(block):
-        text = t[block["id"]][0]
+        text = t[block["id"]][2]  # without the label and the keyword (P2b-2b item 10)
         return text.splitlines() if g["kind"] == "code" else text
     best = (0, None)
     for n in pool:
@@ -351,24 +408,29 @@ def _anchor(old, headings, blocks, sha):
     gone = [b for b in old["blocks"] if b["id"] not in news]
     appeared = [b for b in blocks if b["id"] not in olds]
     t = {b["id"]: texts(b) for b in old["blocks"] + blocks}
-    carried, flip = {}, _flip(old["headings"], headings)
-    renumbered = _rule1(gone, appeared, t, carried, {})
+    carried, flip, keyword = {}, _flip(old["headings"], headings), set()
+    renumbered = _rule1(gone, appeared, t, carried, {}, keyword)
     renames = _renames(old["headings"], headings, carried, old["blocks"], news, flip)
-    renumbered |= _rule1(gone, appeared, t, carried, renames)  # k copies under a renamed heading
-    exact = set(carried)
+    renumbered |= _rule1(gone, appeared, t, carried, renames, keyword)  # k copies under a renamed heading
+    exact = set(carried) - keyword
     off = _rule2(old["blocks"], blocks, gone, appeared, t, carried, renumbered)
     renames = _renames(old["headings"], headings, carried, old["blocks"], news, flip)
     ends = set(carried.values()) | {c.get("successor") for c in old.get("changed", [])}
     changed = []
     for g in gone:
         record = dict(g, successor=carried.get(g["id"]), at=sha)
+        new = news.get(carried.get(g["id"]), {})
         if g["id"] in exact:
-            moved = renames.get(g["heading"], g["heading"]) != news[carried[g["id"]]]["heading"]
-            record["how"] = "exact-moved" if moved else "exact"
+            was = g.get("parent") if g.get("parent") in news else carried.get(g.get("parent"))
+            moved = renames.get(g["heading"], g["heading"]) != new["heading"] or ("parent" in g and "parent" in new
+                                                                                 and was != new["parent"])
+            record["how"] = "exact-moved" if moved else "exact"  # a new parent item is a move (P2b-2b item 7)
         elif g["id"] in carried:
-            record["how"] = "id " + t[g["id"]][4]
+            record["how"] = "id " + t[g["id"]][4] if t[g["id"]][4] else "keyword"
         else:
             record["how"] = "ids-changed" if g["id"] in off else "deleted"
+            if off.get(g["id"]):
+                record["ids"] = off[g["id"]]
             ratio, closest = _closest(g, [n for n in appeared if n["kind"] == g["kind"] and n["id"] not in ends], t)
             if ratio >= FLOOR:
                 record.update(closest=closest, ratio=round(ratio, 2))
@@ -419,9 +481,12 @@ def register(root, target, kind, alias=None):
     headings, blocks = parse(text, alias)  # a moved file (its recorded path gone) re-registers its alias (§3.9)
     ids, sha = {block["id"] for block in blocks}, hashlib.sha256(text.encode("utf-8")).hexdigest()
     fresh, renamed = _anchor(old, headings, blocks, sha) if old else ([], [])
-    since = {b["id"]: b.get("since") for b in (old or {}).get("blocks", [])}
+    kept = {b["id"]: b for b in (old or {}).get("blocks", [])}
     for block in blocks:
-        block["since"] = since.get(block["id"]) if block["id"] in since else sha
+        block["since"] = kept[block["id"]].get("since") if block["id"] in kept else sha
+        if block["id"] in kept:  # an unchanged row keeps the decision its hash was taken with (P2b-2b item 1)
+            block.pop("rownum", None)
+            block.update({"rownum": True} if kept[block["id"]].get("rownum") else {})
     changed = [c for c in (old or {}).get("changed", []) if c["id"] not in ids and c["id"] not in {
         f["id"] for f in fresh}] + fresh
     record = {"alias": alias, "path": rel, "kind": kind, "sha256": sha, "headings": headings, "blocks": blocks,
@@ -477,6 +542,11 @@ def heading_index(sources):
         for heading in [top] + source["headings"]:
             index.setdefault(heading_key(source, heading), dict(heading, alias=source["alias"]))
     return index
+
+
+def edited(how):
+    """True for a link that anchored changed text: by ID, or by the text without its keyword (P2b-2b item 2)."""
+    return how.startswith("id ") or how == "keyword"
 
 
 def appeared(source, shas):

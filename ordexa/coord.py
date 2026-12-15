@@ -202,6 +202,50 @@ def compact(line):
     return json.dumps(line, ensure_ascii=False, separators=(",", ":"))
 
 
+def refusals(ctx, objects, amending):
+    """Today's refusals of a batch the step would print (P2b-2b item 5): {line index or None: reason}, as ``add``
+    or ``amend propose`` would refuse it."""
+    from ordexa import build
+    from ordexa.errors import OrdexaError
+    from ordexa.ledger import apply_batch
+    text, found = "\n".join(json.dumps(o, ensure_ascii=False) for o in objects), []
+    if amending:
+        from ordexa import amend
+        try:
+            amend.compute(ctx, BATCH, text)
+        except OrdexaError as error:
+            found = error.findings
+    else:
+        done = build.done_tasks(ctx)
+        merged, _c, _u, errors, failed = apply_batch(ctx.ledger, ctx.config, BATCH, text, done, build.begun_risks(
+            ctx), build.obligations(ctx))
+        merged.done = done
+        found = errors + [f for f in verify.run(merged, ctx.sources, verify.INTEGRITY) if not any(
+            i in f.message for i in failed)]
+        found += [] if errors else build.progress_checks(ctx, merged)
+    where = {"{}:{}".format(BATCH, k + 1): k for k in range(len(objects))}
+    out = {}
+    for f in found:
+        out.setdefault(where.get(f.location), one_line(f.message))
+    return out
+
+
+def checked(ctx, lines, amending):
+    """The re-point lines that pass today's refusals, and {ID: (line, reason)} for those that do not."""
+    lines, held = dict(lines), {}
+    for _ in range(len(lines) + 1):
+        objects = list(lines.values()) + ([json.loads(AMEND_LINE)] if amending and lines else [])
+        refused = refusals(ctx, objects, amending and bool(lines)) if objects else {}
+        if not refused:
+            break
+        keys = list(lines)
+        bad = [keys[k] for k in refused if k is not None and k < len(keys)] or keys  # unplaced: all to the owner
+        reason = refused.get(None) or next(iter(refused.values()))
+        for ident in bad:
+            held[ident] = (lines.pop(ident), refused.get(keys.index(ident), reason))
+    return lines, held
+
+
 def stale_step(ctx, current, stale, open_rules):
     """The coverage step with stale citations (P2b-2 §3.5): every re-point line in one batch, the amendment line only
     when a DONE holder's drift() holds a requirement in it, and the owner's choices where nothing is mechanical."""
@@ -212,6 +256,8 @@ def stale_step(ctx, current, stale, open_rules):
     hists = build.all_histories(ctx)
     done = [t for t in ledger.of("task") if hists[t["id"]].state == "DONE"]
     amending = any(set(ledger.drift(t)) & set(lines) for t in done)
+    lines, refused = checked(ctx, lines, amending)
+    amending = amending and any(set(ledger.drift(t)) & set(lines) for t in done)
     held = holds(ledger)
     for row in stale:
         item = row["entry"]
@@ -221,6 +267,15 @@ def stale_step(ctx, current, stale, open_rules):
             continue
         retire = "retire {}".format(item["id"]) if item["_entity"] == "requirement" else "withdraw {} or drop the " \
             "citation".format(item["id"])
+        if row["case"] == "keyword-out":  # WONT, NON_GOAL, OPEN, MAY: not a priority (P2b-2b item 9)
+            keep = verify.repoint_lines(ledger, [dict(row, end=row["point"], keyword=None)])[item["id"]]
+            done_ids = {t["id"] for t in done}
+            details += ["  The owner decides: retire it, exclude it, or keep it.",
+                        "  To retire it: " + retire_lines(ledger, item["id"], done_ids),
+                        "  To exclude it: " + retire_lines(ledger, item["id"], done_ids, [
+                            {"kind": "exclusion", "block": row["point"], "reason": "<why>"}]),
+                        "  To keep it: {} with {}, then ordexa add --from {}".format(BATCH, compact(keep), BATCH)]
+            continue
         if row["case"] == "excluded":
             details.append("  The owner decides: {}, or narrow the exclusion (block exclusions that leave this block "
                            "out).".format(retire))
@@ -232,6 +287,9 @@ def stale_step(ctx, current, stale, open_rules):
             rest = [b for b in as_list(item.get("blocks")) if b != row["ref"]]
             if rest:
                 details.append("  Or drop the deleted block: " + compact({"id": item["id"], "blocks": rest}))
+    for ident, (line, reason) in sorted(refused.items()):  # P2b-2b item 5
+        details.append("{}: not printed as a line, {} would refuse {}: {}. The owner decides.".format(
+            ident, "amend propose" if amending else "add", compact(line), reason))
     if any(row["case"] == "edited" for row in stale):
         details.append("If the meaning changed, update the statement and the scenarios in the same batch.")
     for task in ledger.of("task"):
@@ -249,13 +307,13 @@ def stale_step(ctx, current, stale, open_rules):
                   "ordexa add --from " + BATCH, "intake", details)
 
 
-def retire_lines(ledger, ident, done):
+def retire_lines(ledger, ident, done, extra=()):
     """The S2-U5 lines that retire a requirement with its scenarios: a replan line for each unfinished holder, an
     amendment line when a DONE task holds one (then amend propose and apply)."""
     scenarios = [s["id"] for s in ledger.of("scenario") if s.get("requirement") == ident]
     holders = [t["id"] for t in ledger.of("task") if set(t.get("scenarios", [])) & set(scenarios)]
     lines = [{"id": ident, "withdrawn": True}] + [{"id": s, "withdrawn": True} for s in scenarios] + [
-        {"id": t, "replan": "<why>"} for t in holders if t not in done]
+        {"id": t, "replan": "<why>"} for t in holders if t not in done] + list(extra)
     amending = any(t in done for t in holders)
     return "{} with {}, then {}".format(BATCH, " and ".join([compact(x) for x in lines] + [AMEND_LINE] * amending), (
         "ordexa amend propose --from {} and ordexa amend apply" if amending else "ordexa add --from {}").format(BATCH))
