@@ -205,14 +205,16 @@ def stale_citations(ledger, sources):
                 if by:
                     was, now = intake.texts(first)[3], intake.texts(new)[3]
                     how = "by ID " + by[3:] if by.startswith("id ") else "by its text without the keyword"
-                    if intake.texts(first)[2] == intake.texts(new)[2]:  # the keyword alone changed (P2b-2b item 2)
+                    same = intake.texts(first)[2] == intake.texts(new)[2]
+                    if same:  # the keyword alone changed (P2b-2b item 2)
                         text = "priority keyword changed ({}): {} → {}".format(how, was or "-", now or "-")
                     else:
                         text = "edited ({}): “{}” → “{}”{}".format(how, *intake.changed_parts(
                             first["text"], new["text"], 60), "; {} → {}".format(was or "-", now or "-") if was != now
                             else "")
                     out = was != now and now not in intake.PRIORITIES  # WONT, OPEN, …: the owner decides (item 9)
-                    found.append(dict(row, case="keyword-out" if out else "edited", end=None if out else end,
+                    found.append(dict(row, case="keyword-out" if out else "priority" if same else "edited",
+                                      end=None if out else end,
                                       point=end, text=head + text, keyword=(was, now)))
                 else:
                     found.append(dict(row, case="moved", end=end, text=head + "moved from {} to {}".format(

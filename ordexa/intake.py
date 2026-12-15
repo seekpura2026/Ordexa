@@ -420,10 +420,12 @@ def _anchor(old, headings, blocks, sha):
     for g in gone:
         record = dict(g, successor=carried.get(g["id"]), at=sha)
         new = news.get(carried.get(g["id"]), {})
-        if g["id"] in exact:
+        if g["id"] in exact:  # a parent that changed itself (no anchor, a block that appeared) is no move
             was = g.get("parent") if g.get("parent") in news else carried.get(g.get("parent"))
+            fresh = was is None and g.get("parent") and new.get("parent") in {b["id"] for b in appeared} - set(
+                carried.values())
             moved = renames.get(g["heading"], g["heading"]) != new["heading"] or ("parent" in g and "parent" in new
-                                                                                 and was != new["parent"])
+                                                                                 and was != new["parent"] and not fresh)
             record["how"] = "exact-moved" if moved else "exact"  # a new parent item is a move (P2b-2b item 7)
         elif g["id"] in carried:
             record["how"] = "id " + t[g["id"]][4] if t[g["id"]][4] else "keyword"

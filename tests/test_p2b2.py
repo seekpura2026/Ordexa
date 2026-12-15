@@ -87,7 +87,7 @@ class Reader(unittest.TestCase):
         b = {"kind": "item", "text": "MUST  R4：员工可以预订`会议室`"}
         self.assertEqual(intake.texts(a)[:3], intake.texts(b)[:3])
         code = {"kind": "code", "text": "a = 1\nb = 2"}
-        self.assertEqual(intake.texts(code)[0], "a=1\nb=2")                 # code keeps its lines
+        self.assertEqual(intake.texts(code)[0], "a = 1\nb = 2")             # code keeps its lines and spaces
 
     def test_row_numbers_an_inserted_row_keeps_the_hashes_below(self):
         table = "## 规则\n\n| # | 规则 |\n|---|---|\n| 1 | 甲 |\n| 2 | 乙 |\n| 3 | 丙 |\n"
@@ -100,8 +100,7 @@ class Reader(unittest.TestCase):
         table = "## 限额\n\n| 次数 | 说明 |\n|---|---|\n| 1 | 每日 |\n| 2 | 每周 |\n"
         old = registry(table)
         new = registry(table, table.replace("| 2 | 每周 |", "| 5 | 每周 |"))
-        self.assertTrue(all(b.get("rownum") for b in old["blocks"]))
-        self.assertFalse(any(b.get("rownum") for b in new["blocks"]))       # the sequence broke
+        self.assertFalse(any(b.get("rownum") for b in old["blocks"] + new["blocks"]))  # "次数" is data
         self.assertIsNone(change(new, "每周")["successor"])                 # so the edited row is no anchor
 
 
@@ -151,7 +150,7 @@ class Rules(unittest.TestCase):
         renamed = registry(text, text.replace("## 甲", "## 甲方"))
         self.assertEqual([c["how"] for c in renamed["changed"]], ["exact", "exact"])
         fewer = registry(text, text.replace("- 同一句\n- 同一句\n", "- 同一句\n"))
-        self.assertEqual([(c["id"][-2:], c["successor"]) for c in fewer["changed"]], [("-2", None)])
+        self.assertEqual([(c["id"][-4:], c["successor"]) for c in fewer["changed"]], [("1of2", None), ("2of2", None)])
 
     def test_rule2_an_edit(self):
         self.assertEqual(change(registry(PRD, PRD.replace("导出月报", "导出周报")), "R6")["how"], "id R6")
@@ -330,7 +329,7 @@ class Citations(unittest.TestCase):
         old = registry(text)
         rows, lines, new = self.stale([entry("requirement", "R-0001", blocks=[old["blocks"][1]["id"]])], text,
                                       "## 甲\n\n- 同一句\n")
-        self.assertIn("one of 2 identical copies was removed", rows[0]["text"])
+        self.assertIn("the number of identical copies of “同一句” changed (now 1)", rows[0]["text"])
         self.assertEqual(lines["R-0001"]["blocks"], [new["blocks"][0]["id"]])
 
     def test_current_citations_through_exact_chains_carry_coverage(self):

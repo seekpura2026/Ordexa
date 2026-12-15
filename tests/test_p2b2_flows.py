@@ -135,7 +135,8 @@ class EditFlows(SourceCase):
         self.use("DONE")
         self.prd("MUST C1", "SHOULD C1")
         out = self.ordexa("next")[1]
-        self.assertIn("; MUST → SHOULD", out)
+        self.assertIn("priority keyword changed (by ID C1): MUST → SHOULD", out)
+        self.assertNotIn("If the meaning changed", out)
         objects, commands = self.printed(out)
         self.assertEqual(objects, [{"id": "R-0001", "blocks": [self.block_of("SHOULD C1")["id"]],
                                     "priority": "SHOULD"}])
