@@ -368,7 +368,7 @@ def _anchor(old, headings, blocks, sha):
         elif g["id"] in carried:
             record["how"] = "id " + t[g["id"]][4]
         else:
-            record["how"] = "renumbered" if g["id"] in off else "deleted"
+            record["how"] = "ids-changed" if g["id"] in off else "deleted"
             ratio, closest = _closest(g, [n for n in appeared if n["kind"] == g["kind"] and n["id"] not in ends], t)
             if ratio >= FLOOR:
                 record.update(closest=closest, ratio=round(ratio, 2))

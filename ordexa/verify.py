@@ -185,7 +185,7 @@ def stale_citations(ledger, sources):
                         continue
                     ident = intake.texts(last)[4] or ""
                     why = "edited or deleted (the IDs of {} changed in this save)".format(re.sub(
-                        r"[^A-Z].*", "", ident)) if last.get("how") == "renumbered" else "deleted"
+                        r"[^A-Z].*", "", ident)) if last.get("how") == "ids-changed" else "deleted"
                     near = index.get(last.get("closest"))
                     hint = "; closest: {} ({}) “{}”".format(_where(near[0]) if near else "", last.get("ratio"), _one(
                         near[0]["text"])) if near else ""
@@ -454,7 +454,7 @@ def _o05(ledger, sources, index, ref):
     end, links = ledger.chain(ref)
     if not links:
         return ""
-    renumbered = any(link.get("how") == "renumbered" for link in links) or (end in index and intake.texts(
+    renumbered = any(link.get("how") == "ids-changed" for link in links) or (end in index and intake.texts(
         links[0])[4] != intake.texts(index[end][0])[4])
     tail = "; its source_ids may be out of date (the IDs changed)" if renumbered else ""
     if end.startswith("gone:"):
