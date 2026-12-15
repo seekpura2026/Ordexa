@@ -38,19 +38,19 @@ A citation whose chain is all `exact` stays current; any other is stale (E05): e
 exclusion or deleted. `ordexa next` prints one batch with a re-point line for each edit or move (with
 `priority` when the keyword changed; to or from WONT, OPEN or MAY it is the owner's choice); so is a line
 `add` would refuse, with the reason. If the meaning changed, update the statement and scenarios too. Under an
-exclusion, or deleted, the owner decides: retire the requirement, narrow the exclusion, or re-point by hand.
-A renamed heading that an exclusion names gets an E01 re-point line. Then confirm the scope again.
+exclusion, or deleted: retire the requirement, narrow the exclusion, or re-point by hand.
+An excluded heading that was renamed gets an E01 re-point line. Then confirm the scope again.
 
 Limits: anchoring is per source; text deleted and later restored is not anchored again; an ID at the end
 of an item or followed by a bare space is not read; table headers are not blocks (a new column makes
 every row an edit); NFKC folds some forms; indented code inside a list item, or after a comment, fence or
 `---` written right under an item, or indented with spaces and a tab, is read as text; an item moved between
-two parents with the same text, or a paragraph indented into an item, is not seen; a repeated line moved
-with its item to another heading reads deleted (re-point it to the moved line in the batch with the
-amendment `next` prints); an item inserted onto a renumbered item's ID can pair by number: check every
-"edited (by ID …)" whose texts are unrelated; re-pointing `blocks` at a
-registered copy of the old text restores the stored hash without an amendment, visible only on the
-confirmed page. If you edit a source without re-running intake, views are stale (E14).
+two parents whose texts differ at most in IDs or markup, or a paragraph indented into an item, is not seen;
+a repeated line moved with its item to another heading, or not right after a line that kept its text in a
+heading too long to align, reads deleted (re-point it to its new ID in the batch with `next`'s amendment);
+an item inserted onto a renumbered item's ID can pair by number: check every "edited (by ID …)" whose texts
+are unrelated; re-pointing `blocks` at a registered copy of the old text restores the stored hash without an amendment, visible only on the
+confirmed page. A source edited without `intake add` makes the views stale (E14).
 
 ## Coverage (E05)
 
