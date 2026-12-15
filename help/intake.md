@@ -9,20 +9,18 @@ The source must be a UTF-8 Markdown file inside the project (no symlinks).
 
 ## Blocks
 
-A source is split into blocks: one per paragraph, list item, table row and code fence.
-Table header and separator rows, HTML comments and horizontal rules are not blocks. For a table
-with no lead-in sentence, cite its rows as the requirement's `blocks` and take the statement from the
-heading or a cell; the scope page marks how the statement differs from the rows.
+A source is split into blocks: one per paragraph, list item, table row and code block. Table headers,
+separators, HTML comments and rules are not blocks. A table with no lead-in: cite its rows and take the
+statement from the heading or a cell.
 
 Block ID: `<alias>#<heading>@<content>`, for example `prd#5b1c0a2e@9f3d4c21`.
-- `<heading>` hashes the heading texts from the top down to the block's heading, with leading
-  section numbers ("3.2 ", "04 ", "一、") removed. Inserting or renumbering sections does not
-  change other blocks' IDs. A single first-level title heading is left out (it often has a version).
+- `<heading>` hashes the heading path without section numbers ("3.2 ", "一、"), so renumbering sections
+  keeps IDs; a single first-level title is left out.
 - `<content>` hashes the block text, so the ID changes when the text changes. Identical copies
   under one heading get `-<i>of<n>.<section>`: any change under that heading renames them all.
 
-`ordexa intake blocks` prints each heading as `[prd#5b1c0a2e] 3.2 借阅规则 (line 17)` followed by its
-blocks with ID, file:line and a preview. Use block IDs in requirements, and heading IDs in exclusions.
+`ordexa intake blocks` lists each heading (`[prd#5b1c0a2e] 3.2 借阅规则 (line 17)`) and its blocks. Use
+block IDs in requirements, heading IDs in exclusions.
 
 ## When a source changes
 
@@ -45,20 +43,23 @@ A renamed heading that an exclusion names gets an E01 re-point line. Then confir
 
 Limits: anchoring is per source; text deleted and later restored is not anchored again; an ID at the end
 of an item or followed by a bare space is not read; table headers are not blocks (a new column makes
-every row an edit); NFKC folds some forms; indented code inside a list item is read as text; an item moved
-between two parent items with the same text under one heading is not seen; re-pointing `blocks` at a
+every row an edit); NFKC folds some forms; indented code inside a list item, or after a comment, fence or
+`---` written right under an item, or indented with spaces and a tab, is read as text; an item moved between
+two parents with the same text, or a paragraph indented into an item, is not seen; a repeated line moved
+with its item to another heading reads deleted (re-point it to the moved line in the batch with the
+amendment `next` prints); an item inserted onto a renumbered item's ID can pair by number: check every
+"edited (by ID …)" whose texts are unrelated; re-pointing `blocks` at a
 registered copy of the old text restores the stored hash without an amendment, visible only on the
 confirmed page. If you edit a source without re-running intake, views are stale (E14).
 
 ## Coverage (E05)
 
-Every block must be cited by a requirement, a reference, an OPEN item or a conflict (`"blocks": [...]`), or
-excluded with a reason: `{"kind":"exclusion","heading":"prd#2d0e6b51","reason":"背景"}` covers a
-heading and everything under it; `{"kind":"exclusion","block":"prd#2d0e6b51@8c1f9a07","reason":"..."}`
-covers one block. All exclusions appear on SCOPE.md for the owner.
+Every block is cited by a requirement, reference, OPEN item or conflict (`"blocks"`), or excluded with a
+reason: `{"kind":"exclusion","heading":"prd#2d0e6b51","reason":"背景"}` covers a heading and all under it,
+`"block"` one block. SCOPE.md lists every exclusion.
 Text that points outside the sources ("详见第…节"): see `ordexa help references`.
 
 ## Commit the source
 
-`review scope` refuses (E12) while a registered source is untracked or differs from HEAD.
-Commit the source with the next ledger commit: `git add docs/PRD.md .ordexa plan`, `git commit`.
+`review scope` refuses (E12) while a registered source is uncommitted: commit it with the ledger
+(`git add docs/PRD.md .ordexa plan`, `git commit`).

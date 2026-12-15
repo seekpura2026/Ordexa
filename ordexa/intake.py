@@ -212,8 +212,8 @@ def parse(text, alias):
         parent = bases[up] if up is not None else ""
         bases.append("{}#{}@{}".format(alias, block["heading"], hash8(_content(block) + (
             "\x1f" + parent if parent else ""))))
-        chains.append(hash8(_content(blocks[up]) + "\x1f" + (chains[up] or "")) if up is not None else None)
-        block["up"] = chains[-1]  # the enclosing items' text, all levels, not the heading (P2b-2d item 3)
+        chains.append(hash8(texts(blocks[up])[1] + "\x1f" + (chains[up] or "")) if up is not None else None)
+        block["up"] = chains[-1]  # the enclosing items' compared text, all levels, not the heading (P2b-2d item 3)
     total, seen = {b: bases.count(b) for b in set(bases)}, {}
     section = {h: hash8("\n".join(b for b, x in zip(bases, blocks) if x["heading"] == h)) for h in {
         x["heading"] for x in blocks}}
@@ -379,12 +379,14 @@ def _copies(blocks, t):
     return {b["id"] for b in blocks if seen[(b["heading"], t[b["id"]][0])] > 1}
 
 
-def _gap(a, b, similar):
+def _gap(a, b, similar, copied=frozenset()):
     """[(i, j, same)] for one gap between anchors: an edit distance where a substitution costs 2 × (1 - similarity)
     and an insertion or a deletion 1, so an edited block pairs with its own edit; on a tie the earlier blocks keep
-    their matches. A gap too big for that pairs only text that occurs once in each side of it (P2b-2d item 2)."""
+    their matches. A gap too big for that pairs only text that occurs once in each side of it (P2b-2d item 2), and
+    never text with copies under the heading: those read deleted (the review's W1)."""
     if len(a) * len(b) > 2500:
-        return [(i, b.index(x), True) for i, x in enumerate(a) if a.count(x) == 1 and b.count(x) == 1]
+        return [(i, b.index(x), True) for i, x in enumerate(a) if a.count(x) == 1 and b.count(x) == 1 and x not in
+                copied]
     memo = {}
 
     def sub(x, y):
@@ -416,10 +418,10 @@ def _diff(a, b, similar):
         best = max((c for c in chains if c[-1][1] < j), key=len, default=[])
         chains.append(best + [(i, j)])
     anchors = max(chains, key=len, default=[])
-    out, last = [], (-1, -1)
+    out, last, copied = [], (-1, -1), {x for x in a + b if a.count(x) > 1 or b.count(x) > 1}
     for i, j in anchors + [(len(a), len(b))]:
         out += [(last[0] + 1 + x, last[1] + 1 + y, same) for x, y, same in _gap(
-            a[last[0] + 1:i], b[last[1] + 1:j], lambda x, y, o=last: similar(o[0] + 1 + x, o[1] + 1 + y))]
+            a[last[0] + 1:i], b[last[1] + 1:j], lambda x, y, o=last: similar(o[0] + 1 + x, o[1] + 1 + y), copied)]
         out += [(i, j, True)] if i < len(a) else []
         last = (i, j)
     return out
