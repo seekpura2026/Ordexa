@@ -16,16 +16,16 @@ with no lead-in sentence, cite its rows and take the statement from the heading 
 Block ID: `<alias>#<heading>@<content>`, for example `prd#5b1c0a2e@9f3d4c21`.
 - `<heading>` hashes the heading path without section numbers ("3.2 ", "一、"), so renumbering sections
   keeps IDs; a single first-level title is left out.
-- `<content>` hashes the block text, so the ID changes when the text changes. Identical copies
-  under one heading get `-<i>of<n>.<section>`: any change under that heading renames them all.
+- `<content>` hashes the block text. Identical copies under one heading get `-<i>of<n>.<section>`:
+  any change under that heading renames them all.
 
 `ordexa intake blocks` lists each heading (`[prd#5b1c0a2e] 3.2 借阅规则 (line 17)`) and its blocks. Use
 block IDs in requirements, heading IDs in exclusions.
 
 ## When a source changes
 
-Run `ordexa intake add` again with the same path; `intake add <new path> --as <alias>` re-registers a moved
-file. Each block that disappeared is anchored to at most one new block, in this order:
+Run `ordexa intake add` again (a moved file: `intake add <new path> --as <alias>`). Each block that
+disappeared is anchored to at most one new block, in this order:
 - the same text (ignoring whitespace, emphasis, links, the item's ID and a row-number column, which a
   header such as `#`, `No.` or `序号` marks): `exact` under the same heading (or its rename) and the same
   enclosing items, else moved. Identical copies are matched by their place among the heading's blocks, so
@@ -44,13 +44,14 @@ An excluded heading that was renamed gets an E01 re-point line. Then confirm the
 Limits: anchoring is per source; text deleted and later restored is not anchored again; an ID at the end
 of an item or followed by a bare space is not read; table headers are not blocks (a new column makes
 every row an edit); NFKC folds some forms; indented code inside a list item, or after a comment, fence or
-`---` written right under an item, or indented with spaces and a tab, is read as text; an item moved between
+`---` written right under an item, or indented with spaces and a tab, is read as text, and code moved out of
+an item and re-indented in one save reads unchanged (do it in two saves); an item moved between
 two parents whose texts differ at most in IDs or markup, or a paragraph indented into an item, is not seen;
 a repeated line moved with its item to another heading, or not right after a line that kept its text in a
 heading too long to align, reads deleted (re-point it to its new ID in the batch with `next`'s amendment);
-an item inserted onto a renumbered item's ID can pair by number: check every "edited (by ID …)" whose texts
-are unrelated; re-pointing `blocks` at a registered copy of the old text restores the stored hash without an
-amendment, visible only on the confirmed page. A source edited without `intake add` makes the views stale (E14).
+an item inserted onto a renumbered item's ID can pair by number: check every "edited (by ID …)" line;
+re-pointing `blocks` at a registered copy of the old text restores the stored hash without an amendment,
+visible only on the confirmed page. A source edited without `intake add` makes the views stale (E14).
 
 ## Coverage (E05)
 
