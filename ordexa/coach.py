@@ -277,20 +277,26 @@ def in_progress(ctx, task, hist, label):
                 ", or wait for the owner" if install else "")), "rework", details)
     offers = last.get("offers") if last and not last.get("ok") and last["phase"] == "red" and not files else None
     if offers and all(o == ["unproven"] for o in offers.values()):  # P2b-1b item 2: no futile --against
-        return act(label, "{}: the last RED failed ({}): {} changed since the last close but its test did not; "
-                   "change the test so it fails on HEAD, or declare it.".format(ident, ", ".join(
-                       last.get("findings") or []), ", ".join(sorted(offers))), "nothing (or the changed test, "
+        return act(label, "{}: the last RED failed ({}): {} take --unproven (a changed scenario whose test did not "
+                   "change, or a test already declared); or change the test so it fails on HEAD.".format(
+                       ident, ", ".join(last.get("findings") or []), ", ".join(sorted(offers))), "nothing (or the "
+                   "changed test, "
                    "committed)", "ordexa run red " + " ".join("--unproven " + t for t in sorted(offers)), "rework",
                    details)
     if offers:  # every printed command covers every failing token (P2b-1c item 1)
         only_u, only_a = (sorted(t for t, o in offers.items() if o == [w]) for w in ("unproven", "against"))
         either = sorted(t for t, o in offers.items() if len(o) > 1)
-        flags = "".join(" --unproven " + t for t in only_u)
-        first = "ordexa run red --against <commit>" + flags
-        last_ = "ordexa run red" + " --against <commit>" * bool(only_a) + flags + "".join(
-            " --unproven " + t for t in either)
+        flags, beaten = "".join(" --unproven " + t for t in only_u), last.get("beaten") or {}
+
+        def against(tokens):  # commits that beat a token already, then <commit> for any still unbeaten (P2b-1d)
+            known = sorted({c for t in tokens for c in beaten.get(t, [])})
+            return "".join(" --against " + c for c in known) + " --against <commit>" * any(
+                not beaten.get(t) for t in tokens)
+        first = "ordexa run red" + against(only_a + either) + flags
+        last_ = "ordexa run red" + against(only_a) + flags + "".join(" --unproven " + t for t in either)
         why = ["{} is a new test that passes on HEAD: a counterexample commit must beat it".format(t) for t in only_a]
-        why += ["{} changed since the last close but its test did not: --unproven".format(t) for t in only_u]
+        why += ["{} takes --unproven (its scenario changed but its test did not, or it is declared)".format(t)
+                for t in only_u]
         why += ["{} is a changed test: a counterexample, or --unproven if it is not provably stronger".format(t)
                 for t in either]
         return act(label, "{}: the last RED failed ({}): {}.".format(ident, ", ".join(last.get("findings") or []),

@@ -621,6 +621,11 @@ def _red_judgement(ctx, run, task, hist, classifier, result, against, unproven, 
         widen += [home] if home else []
         install = install or "a package to install" in hint
         found.append(Finding("E09", by_token[token]["nodeid"], why + hint))
+    for t in [t for t in required if t not in offers and t in by_token]:  # P2b-1d item 1: what the next RED needs,
+        outcome = results.get(t, {})                                       # also for tokens a flag got through
+        if not (outcome.get("outcome") in ("failed", "error") and outcome.get("class") in ACCEPTED[kind[t]]):
+            offers[t] = ["unproven"] if t in unproven or t in pend and t not in changed else [
+                "against", "unproven"] if kind[t] == "changed" else ["against"]
     test_change = ["scenario {} changed since the last close ({}); its test was declared --unproven".format(
         pend[t][0], ", ".join(pend[t][1])) for t in sorted(pend) if t in unproven and t in required]  # MF-5
     if attempted and last_red:

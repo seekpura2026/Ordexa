@@ -499,10 +499,11 @@ def baseline_changes(ctx, task, hists, keyed=False):
         before, after = (evidence.text(ctx.root, ["show", "{}:{}".format(c, path)]) for c in (base["commit"], head))
         names = {t: latest["collected"][t]["nodeid"].partition("::")[2].replace("::", ".").split("[")[0]
                  for t in owner_files.get(path, ())}
-        mine = {n for t, n in names.items() if t in own} | _retired_names(ctx, base, path)  # helpers exempt too
+        bound = {n for t, n in names.items() if t in owner and t not in own}  # bound now to another live token
+        mine = ({n for t, n in names.items() if t in own} | _retired_names(ctx, base, path)) - bound  # P2b-1d item 2
         key = _config_key(before or "", after) if not path.endswith(".py") else weakened(
             before, after if after is not None or not mine else "", path, set(names.values()) | mine, helpers=mine)
-        found.append((path, text, sorted(owner[t] for t in owner_files.get(path, set()) - own if t in owner)) if key
+        found.append((path, text, sorted({owner[t] for t in owner_files.get(path, set()) - own if t in owner})) if key
                      else (None, text, []))
     return [(k, o) for k, _t, o in found if k] if keyed else [t for _k, t, _o in found]
 
