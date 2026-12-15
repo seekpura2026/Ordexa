@@ -267,8 +267,20 @@ def stale_step(ctx, current, stale, open_rules):
             continue
         retire = "retire {}".format(item["id"]) if item["_entity"] == "requirement" else "withdraw {} or drop the " \
             "citation".format(item["id"])
+        keep = verify.repoint_lines(ledger, [dict(row, end=row["point"], keyword=None)]).get(item["id"]) if row.get(
+            "point") else None
+        if row["case"] == "keyword-out" and item["_entity"] != "requirement":  # P2b-2c item 6
+            cover = [{"id": item["id"], "withdrawn": True}] * (item["_entity"] == "exclusion") + [
+                {"kind": "requirement", "as": "new", "blocks": [row["point"]], "priority": row["keyword"][1],
+                 "statement": "<the item>"}, {"kind": "scenario", "requirement": "@new", "title": "<title>",
+                                              "layer": "unit"}] if row["keyword"][1] in intake.PRIORITIES else []
+            details += ["  The owner decides: keep it{}.".format(", or cover the block with a requirement" + (
+                " instead of the exclusion" if item["_entity"] == "exclusion" else "") if cover else ""),
+                        "  To keep it: {} with {}, then ordexa add --from {}".format(BATCH, compact(keep), BATCH)]
+            details += ["  To cover it: {} with {}, then ordexa add --from {}".format(BATCH, " and ".join(
+                compact(x) for x in cover), BATCH)] if cover else []
+            continue
         if row["case"] == "keyword-out":  # WONT, NON_GOAL, OPEN, MAY: not a priority (P2b-2b item 9)
-            keep = verify.repoint_lines(ledger, [dict(row, end=row["point"], keyword=None)])[item["id"]]
             done_ids = {t["id"] for t in done}
             details += ["  The owner decides: retire it, exclude it, or keep it.",
                         "  To retire it: " + retire_lines(ledger, item["id"], done_ids),

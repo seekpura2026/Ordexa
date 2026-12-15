@@ -150,7 +150,7 @@ class Rules(unittest.TestCase):
         renamed = registry(text, text.replace("## 甲", "## 甲方"))
         self.assertEqual([c["how"] for c in renamed["changed"]], ["exact", "exact"])
         fewer = registry(text, text.replace("- 同一句\n- 同一句\n", "- 同一句\n"))
-        self.assertEqual([(c["id"][-4:], c["successor"]) for c in fewer["changed"]], [("1of2", None), ("2of2", None)])
+        self.assertEqual(sorted(c["successor"] is not None for c in fewer["changed"]), [False, True])  # P2b-2c
 
     def test_rule2_an_edit(self):
         self.assertEqual(change(registry(PRD, PRD.replace("导出月报", "导出周报")), "R6")["how"], "id R6")
@@ -327,10 +327,11 @@ class Citations(unittest.TestCase):
     def test_one_of_n_identical_copies_removed(self):
         text = "## 甲\n\n- 同一句\n- 同一句\n"
         old = registry(text)
-        rows, lines, new = self.stale([entry("requirement", "R-0001", blocks=[old["blocks"][1]["id"]])], text,
-                                      "## 甲\n\n- 同一句\n")
-        self.assertIn("the number of identical copies of “同一句” changed (now 1)", rows[0]["text"])
-        self.assertEqual(lines["R-0001"]["blocks"], [new["blocks"][0]["id"]])
+        rows, lines, new = self.stale([entry("requirement", "R-000" + str(k + 1), blocks=[b["id"]]) for k, b in
+                                       enumerate(old["blocks"])], text, "## 甲\n\n- 同一句\n")
+        self.assertEqual(len(rows), 1)                                       # one copy carried, one deleted
+        self.assertIn("deleted", rows[0]["text"])
+        self.assertEqual(lines, {})                                          # P2b-2c item 1: no line to a copy
 
     def test_current_citations_through_exact_chains_carry_coverage(self):
         old = registry(PRD)

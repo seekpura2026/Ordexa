@@ -128,26 +128,25 @@ class Anchoring(unittest_case):
     """Items 4, 7, 8 and 10 as units."""
 
     def test_item4_a_change_in_the_number_of_copies_renames_every_copy(self):
+        """Rewritten by P2b-2c item 1: the edited copy's citer is stale with no line to another copy."""
         text = "## 日志\n\n- 结果写入日志。\n- 结果写入日志。\n"
         old = registry(text)
         new = registry(text, text.replace("- 结果写入日志。\n- ", "- 结果写入审计日志。\n- "))
         first = old["blocks"][0]["id"]
-        self.assertTrue(first.endswith("-1of2"))
+        self.assertRegex(first, r"-1of2\.[0-9a-f]{8}$")
         self.assertNotIn(first, {b["id"] for b in new["blocks"]})          # never a silent move to the other copy
         ledger = Ledger([entry("requirement", "R-0001", blocks=[first])], [new])
         rows = verify.stale_citations(ledger, [new])
-        self.assertIn("the number of identical copies", rows[0]["text"])
-        line = verify.repoint_lines(ledger, rows)["R-0001"]
-        fixed = Ledger([entry("requirement", "R-0001", blocks=line["blocks"])], [new])
-        self.assertEqual(verify.stale_citations(fixed, [new]), [])          # current once written
+        self.assertIn("deleted", rows[0]["text"])
+        self.assertNotIn("R-0001", verify.repoint_lines(ledger, rows))
 
     def test_item7_a_new_parent_item_is_a_move(self):
         text = "## 权限\n\n- 管理员可以：\n  - 删除用户。\n- 普通用户可以：\n  - 查看列表。\n"
         moved = text.replace("  - 删除用户。\n", "").replace("  - 查看列表。\n", "  - 查看列表。\n  - 删除用户。\n")
         new = registry(text, moved)
         self.assertEqual(change(new, "删除用户")["how"], "exact-moved")
-        same = registry(text, text.replace("管理员可以：", "管理员可以做："))  # a parent edited, not left
-        self.assertNotEqual(change(same, "删除用户")["how"], "exact-moved")
+        same = registry(text, text.replace("管理员可以：", "管理员可以做："))  # a parent edited: a move (P2b-2c 4)
+        self.assertEqual(change(same, "删除用户")["how"], "exact-moved")
 
     def test_item8_rule2_stays_on_when_ids_are_only_added(self):
         text = "## 1. 加法\n\n" + C1 + "\n\n## 2. 除法\n\n" + C2 + "\n"
@@ -194,10 +193,9 @@ class Walks(SourceCase):
         self.extend("## 2. 日志\n\n- 结果写入日志。\n- 结果写入日志。", "结果写入日志")
         self.prd("- 结果写入日志。\n- 结果", "- 结果写入审计日志。\n- 结果")
         out = self.ordexa("next")[1]
-        self.assertIn("R-0003 cites prd:9, the number of identical copies of “结果写入日志。” changed (now 1)", out)
-        self.walk(out)
-        self.assertNotIn("stale citation:", self.ordexa("verify")[1])
-        self.assertEqual(self.req("R-0003")["blocks"], [self.block_of("结果写入日志")["id"]])
+        self.assertIn("R-0003 cites prd:9, deleted", out)                    # P2b-2c item 1: no line to a copy
+        self.assertIn("closest: prd:9", out)                                 # the block that replaced it
+        self.assertIsNone(self.batch_lines(out)[0])
 
     def test_item5_walk_a_line_add_would_refuse_is_the_owner_s_choice(self):
         self.extend("## 2. 乘法\n\n- COULD C3：mul(a, b) 返回积。", "mul(a, b)")

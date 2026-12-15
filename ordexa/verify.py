@@ -177,14 +177,6 @@ def stale_citations(ledger, sources):
                 head = "{} cites {}, ".format(item["id"], _where(first))
                 row = {"entry": item, "ref": ref, "end": None}
                 if end.startswith("gone:"):
-                    base = re.sub(r"-\d+(?:of\d+)?$", "", last["id"])  # identical copies (P2b-2b item 4)
-                    copies = [b["id"] for s in sources for b in s["blocks"] if re.sub(r"-\d+(?:of\d+)?$", "", b[
-                        "id"]) == base]
-                    if copies:
-                        found.append(dict(row, case="copies", end=copies, text=head + "the number of identical copies "
-                                          "of “{}” changed (now {}): cite the copies now present".format(
-                                              _one(first["text"]), len(copies))))
-                        continue
                     ident = intake.texts(last)[4] or ""
                     why = "edited or deleted (in this save the IDs of {} were {})".format(re.sub(
                         r"[^A-Z].*", "", ident), last.get("ids") or "changed") if last.get(
@@ -212,7 +204,8 @@ def stale_citations(ledger, sources):
                         text = "edited ({}): “{}” → “{}”{}".format(how, *intake.changed_parts(
                             first["text"], new["text"], 60), "; {} → {}".format(was or "-", now or "-") if was != now
                             else "")
-                    out = was != now and now not in intake.PRIORITIES  # WONT, OPEN, …: the owner decides (item 9)
+                    priority = (was in intake.PRIORITIES, now in intake.PRIORITIES)  # WONT, OPEN, …: the owner decides
+                    out = was != now and (not priority[1] if kind == "requirement" else priority[0] != priority[1])
                     found.append(dict(row, case="keyword-out" if out else "priority" if same else "edited",
                                       end=None if out else end,
                                       point=end, text=head + text, keyword=(was, now)))
@@ -223,10 +216,12 @@ def stale_citations(ledger, sources):
 
 
 def _place(index, block):
-    """“heading”, and “under “parent item”” for a nested item (P2b-2b item 7)."""
-    parent = index.get(block.get("parent"))
-    return "“{}”{}".format(block.get("title") or "-", " under “{}”".format(_one(parent[0]["text"], 30)) if parent
-                           else "")
+    """“heading”, and “under “item” › “nested item”” for a nested item: the whole chain (P2b-2c item 4)."""
+    chain, up = [], block.get("parent")
+    while up in index and len(chain) < 6:
+        chain.insert(0, "“{}”".format(_one(index[up][0]["text"], 30)))
+        up = index[up][0].get("parent")
+    return "“{}”{}".format(block.get("title") or "-", " under " + " › ".join(chain) if chain else "")
 
 
 def repoint_lines(ledger, stale):

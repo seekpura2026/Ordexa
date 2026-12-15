@@ -228,9 +228,12 @@ class Ledger:
         """sha8 over the sorted hashed texts of a requirement's resolved blocks (P2b-2 §2.4), or "-" without blocks."""
         key = tuple(req.get("blocks") or ())
         if key not in self._hashes:
-            ends = sorted({self.chain(b)[0] for b in key})
-            found = [intake.texts(self.block(e))[2] if self.block(e) else e for e in ends]
-            self._hashes[key] = (sha("\x1f".join(sorted(found)))[:8] if key else "-", ends)
+            found = {}
+            for ref in key:  # an all-exact chain keeps the cited block's own text (equal by rule 1, P2b-2c item 3)
+                end, links = self.chain(ref)
+                cited = links[0] if links and all(x.get("how") == "exact" for x in links) else self.block(end)
+                found.setdefault(end, intake.texts(cited)[2] if cited else end)
+            self._hashes[key] = (sha("\x1f".join(sorted(found.values())))[:8] if key else "-", sorted(found))
         return self._hashes[key]
 
     def basis_src(self, task):
