@@ -439,12 +439,15 @@ def _config_key(old, new):
 
 
 def _retired_names(ctx, base, path):
-    """Test names in ``path`` (from the close ``base``) of retired tokens: their scenario or their task withdrawn."""
+    """Test names in ``path`` of retired tokens (their scenario or their task withdrawn), from any run record."""
     gone = {e.get("token") for e in ctx.ledger.entries if e["_entity"] == "scenario" and e.get("withdrawn")}
     gone |= {(ctx.ledger.get("scenario", s, withdrawn=True) or {}).get("token") for t in ctx.ledger.entries
              if t["_entity"] == "task" and t.get("withdrawn") for s in t.get("scenarios", [])}
-    return {v["nodeid"].partition("::")[2].replace("::", ".").split("[")[0] for t, v in (base.get(
-        "baseline") or {}).items() if t in gone and v["nodeid"].partition("::")[0] == path}
+    nodeids = {n for r in [base] + [r for rs in evidence.read_runs(ctx.root).values() for r in rs]  # any record:
+               for t, n in list((r.get("inventory") or {}).items()) + [  # later closes may not hold it (P2b-1c 2)
+                   (t, v.get("nodeid")) for k in ("baseline", "collected") for t, v in (r.get(k) or {}).items()]
+               if t in gone and n}
+    return {n.partition("::")[2].replace("::", ".").split("[")[0] for n in nodeids if n.partition("::")[0] == path}
 
 
 def _differs(ctx, prior, latest, token):

@@ -804,7 +804,7 @@ def submit(ctx, ident):
     result = exercise(ctx, run_, head, tokens, list(task["write_scope"]), classifier, tokens)
     found = [Finding("E11", f.location, "L1 rerun: " + f.message) if f.code != "E11" else f
              for f in result["findings"]]
-    for token, outcome in sorted(final["results"].items()):
+    for token, outcome in sorted((t, o) for t, o in final["results"].items() if t in tokens):  # held now (P2b-1c 3)
         again = result["results"].get(token, {})
         if (again.get("outcome"), again.get("passed") == again.get("runs")) != (outcome["outcome"], True):
             found.append(Finding("E11", token, "L1 rerun gave {} ({}/{} passed), {} gave {}: {}".format(

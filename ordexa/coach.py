@@ -282,13 +282,21 @@ def in_progress(ctx, task, hist, label):
                        last.get("findings") or []), ", ".join(sorted(offers))), "nothing (or the changed test, "
                    "committed)", "ordexa run red " + " ".join("--unproven " + t for t in sorted(offers)), "rework",
                    details)
-    if offers:
-        unproven = sorted(t for t, o in offers.items() if "unproven" in o)
-        return act(label, "{}: the last RED failed ({}); change the tests, or show they can fail.".format(
-            ident, ", ".join(last.get("findings") or [])), "a test that fails on HEAD, or a counterexample commit "
-            "on a side branch (only write-scope src changed)", "ordexa run red --against <commit>" + (
-                ", or for a changed test that is not provably stronger: ordexa run red " + " ".join(
-                    "--unproven " + t for t in unproven) if unproven else ""), "rework", details)
+    if offers:  # every printed command covers every failing token (P2b-1c item 1)
+        only_u, only_a = (sorted(t for t, o in offers.items() if o == [w]) for w in ("unproven", "against"))
+        either = sorted(t for t, o in offers.items() if len(o) > 1)
+        flags = "".join(" --unproven " + t for t in only_u)
+        first = "ordexa run red --against <commit>" + flags
+        last_ = "ordexa run red" + " --against <commit>" * bool(only_a) + flags + "".join(
+            " --unproven " + t for t in either)
+        why = ["{} is a new test that passes on HEAD: a counterexample commit must beat it".format(t) for t in only_a]
+        why += ["{} changed since the last close but its test did not: --unproven".format(t) for t in only_u]
+        why += ["{} is a changed test: a counterexample, or --unproven if it is not provably stronger".format(t)
+                for t in either]
+        return act(label, "{}: the last RED failed ({}): {}.".format(ident, ", ".join(last.get("findings") or []),
+                                                                     "; ".join(why)),
+                   "a counterexample commit on a side branch (only write-scope src changed), or tests that fail on "
+                   "HEAD", first + (", or " + last_ if either else ""), "rework", details)
     if last and not last.get("ok") and last["phase"] == "red" and not files:
         return act(label, "{}: the last RED failed ({}); change the tests, or show they can fail.".format(
             ident, ", ".join(last.get("findings") or [])), "a test that fails on HEAD, or a counterexample commit "
