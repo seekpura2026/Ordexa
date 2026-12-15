@@ -11,6 +11,7 @@ sys.path.insert(0, str(REPO))
 from ordexa import intake, verify  # noqa: E402
 from ordexa.ledger import Ledger  # noqa: E402
 
+OMISSIONS_PY = "36906e34"  # sha256 of ordexa/omissions.py at main 012ff24: P2b-2 leaves it untouched
 PRD = ("# 会议室 PRD\n\n## 3. 预订\n\n- MUST R4：员工可以预订会议室\n- MUST R5：员工可以取消自己的预订\n"
        "- SHOULD R6：管理员可以导出月报\n\n## 4. 其他\n\n- R7：系统记录操作日志\n")
 
@@ -252,6 +253,29 @@ class Plumbing(unittest.TestCase):
             self.assertTrue(ledger.same_work("R-0002", work), text)
         gone = registry(PRD, PRD.replace("- MUST R5：员工可以取消自己的预订\n", ""))
         self.assertEqual(Ledger([], [gone]).with_ends([old]), {old})        # a gone marker is never a member
+
+
+class Omissions(unittest.TestCase):
+    """The frozen list and matching are untouched; units() gets P1's excluded set on the same registry."""
+
+    def test_the_list_digest_is_unchanged(self):
+        import json
+        stamp = json.loads((REPO / "omissions.json").read_text("utf-8"))
+        self.assertTrue(str(stamp.get("digest", "")).startswith("b44aab52"), stamp.get("digest"))
+        self.assertEqual(hashlib.sha256((REPO / "ordexa/omissions.py").read_bytes()).hexdigest()[:8], OMISSIONS_PY)
+
+    def test_units_get_P1_s_excluded_set(self):
+        from ordexa import omissions
+        text = PRD + "\n## 5. 背景\n\n- 历史说明\n- 另一段\n"
+        record = registry(text)
+        entries = [entry("requirement", "R-0001", blocks=[block(record, "R4")["id"]]),
+                   entry("exclusion", "EX-0001", heading="prd#" + intake.hash8("背景"), reason="背景"),
+                   entry("exclusion", "EX-0002", block=block(record, "R7")["id"], reason="日志不做")]
+        ledger = Ledger(entries, [record])
+        p1 = {b["id"] for b in record["blocks"] if b["trail"] == ["背景"] or "R7" in b["text"]}
+        self.assertEqual(verify.coverage(ledger, [record])[1], p1)
+        self.assertEqual({u[2] for u in omissions.units(ledger, [record]) if u[3]},
+                         {"历史说明", "另一段", "R7:系统记录操作日志", "5. 背景"})  # NFKC
 
 
 class Citations(unittest.TestCase):

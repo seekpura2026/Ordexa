@@ -87,11 +87,12 @@ class FlowTests(ProjectCase):
         prd.write_text(prd.read_text("utf-8").replace("最多持有 1 个预订", "最多持有 2 个预订"), encoding="utf-8")
         self.assertIn("register it again", self.ordexa("next")[1])
         code, out = self.ordexa("intake", "add", "docs/PRD.md", "--kind", "prd", expect=0)
-        self.assertIn("21 blocks (1 new, 1 changed)", out)
+        self.assertIn("21 blocks (1 new, 1 changed: 1 anchored, 0 moved, 0 without anchor)", out)
         code, out = self.ordexa("verify", expect=1)
         self.assertIn("E05 docs/PRD.md:20", out)
         self.assertIn("O05 ", out)
-        self.assertIn("R-0006 cites changed block prd#6e8f3aac@c5e8619a", out)
+        self.assertIn("R-0006 cites changed block prd#6e8f3aac@c5e8619a, re-anchored to prd:20 (by ID R6)", out)
+        self.assertIn("stale citation: R-0006 cites prd:20, edited (by ID R6)", out)
         self.assertTrue(self.state().startswith("State: INTAKE"))
 
     def test_D02_intake_segmentation(self):

@@ -99,20 +99,23 @@ class ThreeKinds(P2b1bCase):
         self.assertIn("T-0001 RED_OK", self.run_option(self.partly(), "last", "seven"))
 
     def test_item1_a_known_commit_is_printed_only_while_valid_for_HEAD(self):
-        self.partly()
-        self.add([{"kind": "decision", "on": ["R-0001"], "channel": "chat", "quote": "整数", "text": "只要整数"},
-                  {"id": "T-0001", "replan": "负责人：只要整数"}])
-        self.replanned()                                                # HEAD moves on Ordexa's own files only
-        then = self.then_line()
-        self.assertNotIn(self.cx["neg"], then)
-        self.assertEqual(then, "ordexa run red --against <commit> --unproven SC_0001, or ordexa run red --against "
-                               "<commit> --unproven SC_0001 --unproven SC_0003")
-        here = self.git("rev-parse", "--abbrev-ref", "HEAD").strip()
-        self.git("switch", "-q", "-c", "cx-again")
-        self.commit({"src/calc/add.py": SOURCES["all"]}, "a counterexample for the new HEAD")
-        self.cx["again"] = self.git("rev-parse", "HEAD").strip()
-        self.git("switch", "-q", here)
-        self.assertIn("T-0001 RED_OK", self.run_option(then, "first", "again"))
+        for pick in ("first", "last"):  # both options walked after HEAD moved (P2b-1e item 1)
+            self.partly()
+            self.add([{"kind": "decision", "on": ["R-0001"], "channel": "chat", "quote": "整数", "text": "只要整数"},
+                      {"id": "T-0001", "replan": "负责人：只要整数"}])
+            self.replanned()                                            # HEAD moves on Ordexa's own files only
+            then = self.then_line()
+            self.assertNotIn(self.cx["neg"], then)
+            self.assertEqual(then, "ordexa run red --against <commit> --unproven SC_0001, or ordexa run red "
+                                   "--against <commit> --unproven SC_0001 --unproven SC_0003")
+            here = self.git("rev-parse", "--abbrev-ref", "HEAD").strip()
+            self.git("switch", "-q", "-c", "cx-again")
+            self.commit({"src/calc/add.py": SOURCES["all"]}, "a counterexample for the new HEAD")
+            self.cx["again"] = self.git("rev-parse", "HEAD").strip()
+            self.git("switch", "-q", here)
+            self.assertIn("T-0001 RED_OK", self.run_option(then, pick, "again"), pick)
+            self.then()                                                 # run green, as next prints
+            self.assertEqual(self.walk(self.ordexa("next")[1]), "ok", pick)  # submit
 
     def test_item3_one_token_takes_unproven(self):
         self.use("DONE")

@@ -70,7 +70,7 @@ class SourceCase(P2b1Case):
 class EditFlows(SourceCase):
     """§3.5: edits under TODO and DONE tasks, a keyword change, a deletion."""
 
-    def test_an_edit_under_a_TODO_task(self):
+    def test_S3_Q38_an_edit_under_a_TODO_task(self):
         self.use("TODO")
         was = self.block_of("ValueError")["id"]
         self.prd("抛出 ValueError。", "抛出 ZeroDivisionError。")
@@ -115,7 +115,7 @@ class EditFlows(SourceCase):
         self.ordexa("run", "green", expect=0)
         self.close_t1()
 
-    def test_an_edit_under_a_DONE_task_takes_the_amendment_batch(self):
+    def test_S3_Q39_an_edit_under_a_DONE_task_takes_the_amendment_batch(self):
         self.use("DONE")
         self.prd("返回 a 与 b 的和。", "返回 a 与 b 的和，结果保留两位小数。")
         out = self.ordexa("next")[1]
@@ -131,7 +131,7 @@ class EditFlows(SourceCase):
         task = next(t for t in self.ledger("task") if t["id"] == "T-0001")
         self.assertEqual(task["basis_src"]["R-0001"], [self.block_of("两位小数")["id"]])
 
-    def test_a_keyword_change_under_a_DONE_task_takes_the_priority_line_and_no_amendment(self):
+    def test_S3_Q40_a_keyword_change_under_a_DONE_task_takes_the_priority_line_and_no_amendment(self):
         self.use("DONE")
         self.prd("MUST C1", "SHOULD C1")
         out = self.ordexa("next")[1]
@@ -144,7 +144,7 @@ class EditFlows(SourceCase):
         self.assertEqual(self.req("R-0001")["priority"], "SHOULD")
         self.assertNotIn("E19", self.ordexa("verify")[1])
 
-    def test_a_deletion_the_owner_retires_the_requirement(self):
+    def test_S3_Q41_a_deletion_the_owner_retires_the_requirement(self):
         self.use("TODO")
         self.prd(C2 + "\n", "")
         out = self.ordexa("next")[1]
@@ -161,7 +161,7 @@ class EditFlows(SourceCase):
 class RenameFlows(SourceCase):
     """§3.3, §3.6, §3.9: a heading rename asks only for the reconfirmation; a moved file; the page labels."""
 
-    def test_a_heading_rename_only_needs_the_reconfirmation(self):
+    def test_S3_Q42_a_heading_rename_only_needs_the_reconfirmation(self):
         self.use("DONE")
         out = self.prd("## 1. 需求", "## 1. 功能需求")
         self.assertIn("2 changed: 2 anchored, 0 moved, 0 without anchor", out)
@@ -183,7 +183,7 @@ class RenameFlows(SourceCase):
         self.ordexa("plan", "--scope", expect=0)  # after the confirmation the change section is empty again
         self.assertNotIn("标题改名", (self.root / "plan/SCOPE.md").read_text("utf-8"))
 
-    def test_a_moved_file(self):
+    def test_S3_Q43_a_moved_file(self):
         self.use("DONE")
         (self.root / "docs").mkdir()
         self.git("mv", "PRD.md", "docs/PRD.md")
@@ -213,7 +213,7 @@ class ExclusionFlows(SourceCase):
         self.prd(C2, C2 + "\n\n## 2. 背景\n\n- 计算器给小学生用。")
         self.add([{"kind": "exclusion", "heading": "prd#" + intake.hash8("背景"), "reason": "背景介绍"}])
 
-    def test_a_move_under_an_excluded_heading_is_the_owner_s_choice(self):
+    def test_S3_Q44_a_move_under_an_excluded_heading_is_the_owner_s_choice(self):
         self.with_background()
         self.prd(C2 + "\n\n## 2. 背景\n\n- 计算器给小学生用。", "\n## 2. 背景\n\n- 计算器给小学生用。\n" + C2)
         out = self.ordexa("next")[1]
@@ -232,7 +232,7 @@ class ExclusionFlows(SourceCase):
         self.ordexa("plan", "--scope", expect=0)
         self.assertIn("本次新增、落在排除标题下：prd:10 “也给家长用。”", (self.root / "plan/SCOPE.md").read_text("utf-8"))
 
-    def test_a_heading_exclusion_after_a_rename_gets_one_batch(self):
+    def test_S3_Q45_a_heading_exclusion_after_a_rename_gets_one_batch(self):
         self.with_background()
         self.prd("## 2. 背景\n\n- 计算器给小学生用。", "## 2. 项目背景\n\n- 计算器给小学生用。\n- 也给家长用。")
         out = self.ordexa("next")[1]
@@ -259,7 +259,7 @@ class Bindings(SourceCase):
                           "fresh-session", "--commit", "HEAD", "--quote", "看过了", expect=1)[1]
         self.assertIn("the requirements, source text or scenarios changed since the review package", out)
 
-    def test_a_re_registration_between_propose_and_apply(self):
+    def test_S3_Q46_a_re_registration_between_propose_and_apply(self):
         self.use("DONE")
         self.batch([{"id": "SC-0001", "title": "两数相加（整数）"}, {"kind": "amendment", "reason": "owner"}])
         self.ordexa("amend", "propose", "--from", "ordexa.batch.jsonl", expect=0)
@@ -272,7 +272,7 @@ class Bindings(SourceCase):
         record = self.ledger("amendment")[-1]
         self.assertEqual(record["bound"]["sources"], {"prd": intake.load_sources(self.root)[0]["sha256"]})
 
-    def test_a_held_task_s_scenarios_wait_for_the_release(self):
+    def test_S3_Q47_a_held_task_s_scenarios_wait_for_the_release(self):
         self.use("TODO")
         self.add([{"kind": "decision", "class": "process", "task": "T-0002", "hold": True, "channel": "chat",
                    "quote": "先停", "text": "pause"}])
@@ -293,6 +293,21 @@ class Bindings(SourceCase):
         self.assertNotIn("E19", self.ordexa("verify")[1])                    # the stored hash is back: not detected
         self.ordexa("plan", "--scope", expect=0)
         self.assertRegex((self.root / "plan/SCOPE.md").read_text("utf-8"), r"\| R-0001 \|.*notes:3")
+
+
+class Plumbing(SourceCase):
+    """§2.2: loaded and merged ledgers give equal bases; task creation writes basis_src with the basis."""
+
+    def test_loaded_and_merged_ledgers_give_equal_bases_and_creation_writes_basis_src(self):
+        self.use("TODO")
+        from ordexa.coord import Context
+        from ordexa.ledger import apply_batch
+        ctx = Context(self.root)
+        merged = apply_batch(ctx.ledger, ctx.config, "b.jsonl", json.dumps({"id": "R-0001", "risk": "normal"}))[0]
+        for task in ctx.ledger.of("task"):
+            self.assertEqual(ctx.ledger.basis(task), merged.basis(merged.get("task", task["id"])))
+            self.assertRegex(task["basis"][sorted(ctx.ledger.requirements_of(task))[0]], r" \| src [0-9a-f]{8}$")
+            self.assertEqual(task["basis_src"], ctx.ledger.basis_src(task))
 
 
 class Migration(SourceCase):
