@@ -388,14 +388,14 @@ def _diff(a, b, similar):
         for j in range(1, len(b) + 1):
             cost[i][j] = min(cost[i - 1][j - 1] + sub(i - 1, j - 1), cost[i - 1][j] + 1, cost[i][j - 1] + 1)
     out, i, j = [], len(a), len(b)
-    while i and j:
-        if cost[i][j] == cost[i - 1][j - 1] + sub(i - 1, j - 1):
-            out.append((i - 1, j - 1, a[i - 1] == b[j - 1]))
-            i, j = i - 1, j - 1
+    while i and j:  # on a tie, a gap at the end: earlier blocks keep their matches
+        if cost[i][j] == cost[i][j - 1] + 1:
+            j -= 1
         elif cost[i][j] == cost[i - 1][j] + 1:
             i -= 1
         else:
-            j -= 1
+            out.append((i - 1, j - 1, a[i - 1] == b[j - 1]))
+            i, j = i - 1, j - 1
     return out
 
 

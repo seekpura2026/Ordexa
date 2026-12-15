@@ -175,20 +175,6 @@ class Docs(unittest_case):
 class Walks(SourceCase):
     """Items 4-9 walked through next from a planned project with T-0002 TODO."""
 
-    def extend(self, section, needle, extra=None):
-        """Append a section, cite its block from a new R-0003 held by T-0002, and reach PLANNED again."""
-        self.use("TODO")
-        self.prd(C2, C2 + "\n\n" + section)
-        rows = [{"kind": "requirement", "as": "r", "source_ids": [], "blocks": [self.block_of(needle)["id"]],
-                 "priority": "MUST", "statement": needle},
-                {"kind": "scenario", "as": "s", "requirement": "@r", "title": needle, "layer": "unit"},
-                {"id": "T-0002", "scenarios": ["SC-0002", "@s"], "replan": "加上 R-0003"}] + (extra or [])
-        uncovered = [b for b in self.blocks() if b["id"] not in {rows[0]["blocks"][0]} and b["line"] > 5]
-        rows += [{"kind": "exclusion", "block": b["id"], "reason": "示例"} for b in uncovered]
-        self.add(rows)
-        self.reconfirm()
-        self.commit({}, "extended")
-
     def test_item4_walk_copies(self):
         self.extend("## 2. 日志\n\n- 结果写入日志。\n- 结果写入日志。", "结果写入日志")
         self.prd("- 结果写入日志。\n- 结果", "- 结果写入审计日志。\n- 结果")
