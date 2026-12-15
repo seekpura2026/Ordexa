@@ -206,8 +206,12 @@ def cmd_intake(args, ctx):
         raise OrdexaError("I03", "intake", "use: ordexa intake add <path> --kind prd|spec, or ordexa intake blocks")
     with WriteLock(ctx.root):
         done = intake.register(ctx.root, Path(os.getcwd()) / args.path, args.kind, args.alias)
-    print("Registered {path} as '{alias}': {blocks} blocks ({new} new, {changed} changed), "
-          "{under_headings} under headings, {seconds:.3f}s.".format(**done))
+    print("Registered {path} as '{alias}': {blocks} blocks ({new} new, {changed} changed{how}), "
+          "{under_headings} under headings, {seconds:.3f}s.".format(how=": {anchored} anchored, {moved} moved, {lost} "
+                                                                    "without anchor".format(**done) if done["changed"]
+                                                                    else "", **done))
+    for line in done["renamed"]:
+        print("Heading renamed: " + line)
     print("Commit {} with the next ledger commit: review scope needs every registered source committed.".format(
         done["path"]))
     return 0
