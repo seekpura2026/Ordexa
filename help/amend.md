@@ -49,7 +49,9 @@ STALE until a close reruns it; an explicit `reopen` stays until the task closes 
 
 ## The rules
 
-- E19: a DONE task's basis changed without an amendment (`begin` refuses): one amendment line.
+- E19: a DONE task's basis changed without an amendment (`begin` refuses): one amendment line. A
+  source edit under a DONE task ("R-0004 (source text: “old” → “new”)") goes in the coverage step's
+  batch: the re-point lines and the amendment line, then `amend propose` and `amend apply`.
 - E17: a later task changed accepted tests of DONE tasks, a shared fixture or test config: an
   amendment with `"tests":[<the keys E17 prints>]`, then a review.
 - E21: the profile in config differs from the amendments: an amendment with `profile`; apply

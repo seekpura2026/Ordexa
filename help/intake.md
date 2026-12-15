@@ -26,10 +26,26 @@ blocks with ID, file:line and a preview. Use block IDs in requirements, and head
 
 ## When a source changes
 
-Run `ordexa intake add` again with the same path. Changed text gives new blocks; the old
-ones are kept as "changed". New blocks must be covered again (E05), requirements that
-cite changed blocks are reported (O05), and the scope must be confirmed again.
-If you edit a source without re-running intake, views are stale (E14).
+Run `ordexa intake add` again with the same path; `intake add <new path> --as <alias>` re-registers a moved
+file. Each block that disappeared is anchored to at most one new block, in this order:
+- the same text (ignoring whitespace, emphasis, links, and the item's ID or table row number): `exact`
+  under the same heading or its rename, else moved;
+- the same source ID, once in each version (`MUST R4：…`, `R4.`, `[R4]`, an ID cell): edited, unless the
+  save renumbered that prefix;
+- otherwise none: the closest new block is only a suggestion.
+
+A citation of a block whose chain is all `exact` stays current. Every other citation is stale (E05 on the
+citing entry): edited, moved, under an exclusion, deleted, or one of several identical copies removed.
+`ordexa next` prints one batch with a re-point line for each edit or move (with `priority` when the
+keyword changed); if the meaning changed, update the statement and scenarios in the same batch. Under an
+exclusion, or deleted, the owner decides: retire the requirement, narrow the exclusion, or re-point by hand.
+A renamed heading that an exclusion names gets an E01 re-point line. Then confirm the scope again.
+
+Limits: anchoring is per source; text deleted and later restored is not anchored again; an ID at the end
+of an item or followed by a bare space is not read; table headers are not blocks (a new column makes
+every row an edit); NFKC folds some forms (superscripts, full-width digits); re-pointing `blocks` at a
+registered copy of the old text restores the stored hash without an amendment, visible only on the
+confirmed page. If you edit a source without re-running intake, views are stale (E14).
 
 ## Coverage (E05)
 

@@ -54,14 +54,18 @@ EN = {
             "Split the mutually dependent tasks, or merge them into one task.", ""),
     "E04": ("Scenario not in exactly one task", "Once tasks exist, every scenario belongs to exactly one task.",
             "Put the scenario into exactly one task's \"scenarios\" list (update the task by \"id\").", ""),
-    "E05": ("Source block neither cited nor excluded",
+    "E05": ("Source block neither cited nor excluded, or a stale citation",
             "Every current source block is cited by the \"blocks\" of a requirement, a reference, an OPEN item or a "
-            "conflict, or lies in an exclusion.",
+            "conflict, or lies in an exclusion; and no citation is stale (a cited block that changed, other than "
+            "through identical text under the same or a renamed heading).",
             "Cite the block from the requirement, reference, OPEN or conflict it belongs to, or add an exclusion "
-            "(heading range or block) with a reason; exclusions are listed on SCOPE.md.",
+            "(heading range or block) with a reason; exclusions are listed on SCOPE.md. For a stale citation, "
+            "ordexa next prints the re-point lines in one batch (with an amendment line when a DONE task's basis "
+            "holds the requirement); under an exclusion or deleted, the owner decides: retire the requirement, "
+            "narrow the exclusion, or re-point by hand.",
             "List uncovered blocks with `ordexa intake blocks --uncovered`. SCOPE.md splits the count: cited by "
             "requirements / references / OPEN items and conflicts, excluded, uncovered. Under DELIVERY this blocks "
-            "scope confirmation and planning."),
+            "scope confirmation and planning. See `ordexa help intake` for re-anchoring."),
     "E06": ("Requirement scope not explicit",
             "Every active requirement has a scenario, unless it is SHOULD/COULD with \"deferred\" (a reason); a "
             "deferred requirement has no scenarios.",
@@ -145,7 +149,8 @@ P2 = {  # block rules added in P2b-1 (PLAN v4.19, Appendix E); id: (title, check
     "E19": ("A DONE task's basis changed outside an amendment",
             "A DONE task (not REOPENED) whose basis, without retired elements, differs from the one recorded for it.",
             "Write ordexa.batch.jsonl with only {\"kind\":\"amendment\",\"reason\":\"<why>\"}, then ordexa amend "
-            "propose --from ordexa.batch.jsonl and ordexa amend apply: the task becomes STALE.",
+            "propose --from ordexa.batch.jsonl and ordexa amend apply: the task becomes STALE. A source-only change "
+            "reads \"R-0004 (source text: old → new)\"; its re-point lines go in the same batch.",
             "Checked by begin and listed by verify. The half 'no full rerun after an amendment' is checked at P2c's "
             "milestone close.", ["test_E19_drift_refuses_begin_until_an_amendment"]),
     "E21": ("Profile changed without an amendment",
@@ -176,7 +181,9 @@ OTHER = {
     "O03": ("observe", "Exclusion", "Make sure the reason is true; exclusions are shown to the owner."),
     "O04": ("observe", "Task BLOCKED", "Follow the reason: an open item waits for the owner's answer (or a "
             "confirmed assumption); a stale basis takes the replan line it gives; ordexa next names the step."),
-    "O05": ("observe", "Requirement cites a changed block", "Point the requirement at the new block IDs."),
+    "O05": ("observe", "Requirement cites a changed block",
+            "Point the requirement at the new block IDs (the ending says where it went: re-anchored, moved, deleted "
+            "with the closest block, or a renamed heading); after a renumbering, check source_ids."),
     "O06": ("observe", "Task waiting on a blocked dependency", "Unblock the dependency named in the message."),
     "O09": ("observe", "Review trigger from the build history",
             "Listed for the reviewer; mandatory ones (hook, missing-test-function, two-tokens) need --dispose."),

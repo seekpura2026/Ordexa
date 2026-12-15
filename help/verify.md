@@ -13,7 +13,7 @@ Exit code 1 means at least one blocking finding.
 | E02 | IDs and scenario tokens are unique |
 | E03 | task dependencies have no cycle |
 | E04 | once tasks exist, each scenario is in exactly one task |
-| E05 | each source block is cited by a requirement, a reference, an OPEN or a conflict, or excluded |
+| E05 | each source block is cited (requirement, reference, OPEN, conflict) or excluded; no citation is stale |
 | E06 | each requirement has a scenario, or is a deferred SHOULD/COULD without one |
 | E14 | plan views match their recomputation; sources match intake |
 | E15 | a closed OPEN or conflict has a closing decision |
@@ -28,7 +28,7 @@ E23 regression at close.
 ## Observations (not blocking)
 
 O01 requirement counts by priority; O03 every exclusion with its reason; O04 BLOCKED, REOPENED and STALE tasks and
-why; O05 requirements citing changed blocks; O06 tasks WAITING on a blocked dependency; O08
+why; O05 requirements citing changed blocks (re-anchored, moved, deleted or heading renamed); O06 tasks WAITING on a blocked dependency; O08
 rewritten statements; O10 a common omission possibly missing with no disposition, or a lapsed one,
 plus lines for `na` counts, `covered_by` without a source, `na` on a question the sources now
 mention, and entries whose question left the list (`ordexa help omissions`); O11 a priority or risk set by the owner (`priority_source` or `risk_source`
