@@ -3,7 +3,7 @@ stay quiet. Items 2, 3 and 6 are also walked through ``next``. Every PRD text is
 import unittest
 
 from test_p2b2 import Ledger, block, change, entry, intake, registry, verify
-from test_p2b2_flows import C2, SourceCase
+from test_p2b2_flows import C1, C2, SourceCase
 
 CODE = "    def f(a, n):\n        if n:\n            return a * n\n        return a\n"
 EDIT = CODE.replace("a * n", "a ** n")
@@ -162,6 +162,47 @@ class HeadingExclusion(unittest.TestCase):
         self.assertEqual(rows, [])
 
 
+class ReviewFollowUp(unittest.TestCase):
+    """The P2b-2d review: W4 a-c (the chain hashes the parent's compared text) and W1 (no copy pairs in a big gap)."""
+
+    TREE = "## 1. 需求\n\n- MUST C1：管理员可以：\n  - 删除用户。\n  - 修改昵称。\n- MUST C2：访客可以浏览商品。\n"
+
+    def test_review_W4_a_parent_reformatted_linked_or_renumbered_moves_no_child(self):
+        for text in (self.TREE.replace("管理员可以", "**管理员**可以"), self.TREE.replace("管理员可以", "[管理员](#角色)可以"),
+                     self.TREE.replace("- MUST C1：管理员", "- MUST C0：导出。\n- MUST C1：管理员", 1).replace(
+                         "C1：管理员", "C9：管理员")):
+            self.assertEqual(stale(registry(self.TREE), registry(self.TREE, text), "删除用户"), None, text)
+
+    def test_review_W4_control_a_real_parent_edit_still_moves_the_children(self):
+        text = self.TREE.replace("管理员可以", "超级管理员可以")
+        self.assertEqual(stale(registry(self.TREE), registry(self.TREE, text), "删除用户"), "moved")
+
+    @staticmethod
+    def long_list(renumber=0, edit=False):
+        items = ["- MUST C{}：功能 {}。".format(k + renumber, k) for k in range(1, 57)]
+        items.insert(1, "- 结果写入日志。")
+        if edit:
+            items[1] = "- 结果不写入日志。"
+            items.insert(31, "- 结果写入日志。")
+        return "## 1. 功能\n\n" + "\n".join(items + ["- 附注：以上各项按编号排列。", "- 结果写入日志。"]) + "\n"
+
+    def test_review_W1_a_big_gap_never_pairs_a_copy(self):
+        old = registry(self.long_list())
+        first = [b for b in old["blocks"] if b["text"] == "结果写入日志。"][0]
+        new = registry(self.long_list(), "## 1. 功能\n\n- MUST C1：新功能。\n" + self.long_list(1, True)[len(
+            "## 1. 功能\n\n"):])
+        ledger = Ledger([entry("requirement", "R-0001", blocks=[first["id"]])], [new])
+        self.assertEqual([r["case"] for r in verify.stale_citations(ledger, [new])], ["gone"])
+
+    def test_review_W1_control_a_long_renumbering_alone_reports_nothing(self):
+        old = registry(self.long_list())
+        new = registry(self.long_list(), "## 1. 功能\n\n- MUST C1：新功能。\n" + self.long_list(1)[len(
+            "## 1. 功能\n\n"):])
+        for copy in [b for b in old["blocks"] if b["text"] == "结果写入日志。"]:
+            ledger = Ledger([entry("requirement", "R-0001", blocks=[copy["id"]])], [new])
+            self.assertEqual(verify.stale_citations(ledger, [new]), [])
+
+
 class Walks(SourceCase):
     """Items 2, 3 and 6 through next."""
 
@@ -210,3 +251,38 @@ class Walks(SourceCase):
         choice = next(x for x in out.splitlines() if "To keep it:" in x).split("To keep it: ")[1]
         self.assertEqual(self.walk("Write: " + choice.replace(", then ", "\nThen:  ")), "ok")
         self.assertNotIn("stale citation:", self.ordexa("verify")[1])
+
+    def test_review_W3_way_out_one_amendment(self):
+        """W3 is a limit: a repeated line moved with its item to another heading reads deleted. The way out the
+        limit gives: re-point it to the moved line in the batch with the amendment next prints; one amendment."""
+        self.use("TODO")
+        group = C1 + "\n- 需要审计。"
+        self.prd(C1 + "\n" + C2, group + "\n" + C2 + "\n- 需要审计。\n\n## 2. 账号\n\n- MUST C4：登录。\n- 需要审计。")
+        ids = [b["id"] for b in self.blocks()]
+        self.add([{"id": "R-0001", "blocks": [ids[0], ids[1]]}, {"id": "T-0001", "replan": "加上审计"}] + [
+            {"kind": "exclusion", "block": i, "reason": "示例"} for i in ids[3:]])
+        self.reconfirm()
+        self.commit({}, "scope")
+        from state_support import ADD_SRC, ADD_TEST
+        self.ordexa("begin", "T-0001", expect=0)
+        self.commit({"tests/test_add.py": ADD_TEST}, "red")
+        self.ordexa("run", "red", expect=0)
+        self.commit({"src/calc/add.py": ADD_SRC}, "green")
+        self.ordexa("run", "green", expect=0)
+        self.close_t1()
+        tail = C2 + "\n- 需要审计。\n\n## 2. 账号\n\n- MUST C4：登录。\n- 需要审计。"
+        self.prd(group + "\n" + tail, tail + "\n" + group)                # one save moves the group
+        out = self.ordexa("next")[1]
+        self.assertIn("R-0001 cites prd:5, deleted", out)
+        objects, commands = self.printed(out)
+        self.assertEqual(commands, ["ordexa amend propose --from ordexa.batch.jsonl", "ordexa amend apply"])
+        now = [b["id"] for b in self.blocks()]
+        moved = now[now.index(self.block_of("add(a, b)")["id"]) + 1]   # the line right after the moved item
+        line = next(o for o in objects if o.get("id") == "R-0001")
+        line["blocks"] = [moved if b not in now else b for b in line["blocks"]]
+        objects[-1]["reason"] = "PRD: C1 挪到账号一节"
+        self.assertEqual([c for c, _o in self.run_batch(objects, commands)], [0, 0])
+        verify_out = self.ordexa("verify")[1]
+        self.assertNotIn("stale citation: R-0001", verify_out)
+        self.assertNotIn("E19", verify_out)
+        self.assertEqual(len(self.ledger("amendment")), 1)                  # no second amendment
