@@ -49,8 +49,8 @@ two parents whose texts differ at most in IDs or markup, or a paragraph indented
 a repeated line moved with its item to another heading, or not right after a line that kept its text in a
 heading too long to align, reads deleted (re-point it to its new ID in the batch with `next`'s amendment);
 an item inserted onto a renumbered item's ID can pair by number: check every "edited (by ID …)" whose texts
-are unrelated; re-pointing `blocks` at a registered copy of the old text restores the stored hash without an amendment, visible only on the
-confirmed page. A source edited without `intake add` makes the views stale (E14).
+are unrelated; re-pointing `blocks` at a registered copy of the old text restores the stored hash without an
+amendment, visible only on the confirmed page. A source edited without `intake add` makes the views stale (E14).
 
 ## Coverage (E05)
 
