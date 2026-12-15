@@ -164,8 +164,8 @@ def _one(text, width=60):
 
 
 def stale_citations(ledger, sources):
-    """P2b-2 §3.4: every stale citation, as dicts {entry, ref, case, text, end, choices}. ``end`` is the block a
-    re-point line puts in place of ``ref`` (None: the owner decides)."""
+    """P2b-2 §3.4: every stale citation, as dicts {entry, ref, case, text, end}. ``end`` is the block (or the
+    remaining copies) a re-point line puts in place of ``ref``; None: the owner decides."""
     index, excluder, found = intake.block_index(sources), excluding(ledger, sources), []
     for kind in CITERS + ("exclusion",):
         for item in ledger.of(kind):
@@ -175,7 +175,7 @@ def stale_citations(ledger, sources):
                     continue
                 first, last = links[0], links[-1]
                 head = "{} cites {}, ".format(item["id"], _where(first))
-                row = {"entry": item, "ref": ref, "end": None, "choices": []}
+                row = {"entry": item, "ref": ref, "end": None}
                 if end.startswith("gone:"):
                     base = re.sub(r"-\d+$", "", last["id"])
                     copies = [b["id"] for s in sources for b in s["blocks"] if re.sub(r"-\d+$", "", b["id"]) == base]
