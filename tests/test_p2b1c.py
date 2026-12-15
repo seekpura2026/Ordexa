@@ -1,7 +1,5 @@
 """P2b-1c regressions (PLAN v4.21 §8 "P2b-1c 细则", items 1-3): mixed RED offers, E17 on retired tests in every
 order of events, and a scenario retired at GREEN_OK. Steps come from ``next`` and the refusals' paths."""
-import re
-
 from build_support import DIV_SRC, DIV_TEST
 from state_support import ADD_SRC, ADD_TEST
 from test_p2b1 import THEN
@@ -44,7 +42,7 @@ class MixedOffers(P2b1bCase):
         self.assertIn("Then:  ordexa run red --against <commit> --unproven SC_0001", text)
         self.assertNotIn(", or ", next(x for x in text.splitlines() if x.startswith("Then:")))
         self.assertIn("SC_0003 is a new test that passes on HEAD", text)
-        self.assertIn("SC_0001 changed since the last close but its test did not", text)
+        self.assertIn("SC_0001 takes --unproven (its scenario changed but its test did not", text)
         self.assertNotIn("SC_0001 is a changed test", text)
 
     def test_item1_walk_taking_the_first_option(self):
@@ -75,8 +73,9 @@ class RetiredTests(P2b1bCase):
     """Item 2 (E17 on a retired test after another close, or retired before its own close) and item 3 (retired at
     GREEN_OK: submit works)."""
 
-    def setup_three(self):
-        """T-0001 holds SC-0001 and SC-0003 (tests in tests/test_add.py); T-0003 is independent."""
+    def setup_three(self, separate=False):
+        """T-0001 holds SC-0001 and SC-0003 (tests in tests/test_add.py, or SC-0003's alone in tests/test_zero.py);
+        T-0003 is independent."""
         self.use("TODO")
         self.add([{"kind": "scenario", "as": "z", "requirement": "R-0001", "title": "零加零", "layer": "unit",
                    "given": "a=0, b=0", "when": "调用 add", "then": "返回 0"},
@@ -86,7 +85,8 @@ class RetiredTests(P2b1bCase):
                   {"kind": "task", "outcome": "减法", "scenarios": ["@s"], "write_scope": ["src/calc/sub.py"]}])
         self.confirm_and_plan()
         self.ordexa("begin", "T-0001", expect=0)
-        self.commit({"tests/test_add.py": ADD_TEST + ZERO}, "red")
+        self.commit({"tests/test_add.py": ADD_TEST, "tests/test_zero.py": "from calc.add import add" + ZERO}
+                    if separate else {"tests/test_add.py": ADD_TEST + ZERO}, "red")
         self.ordexa("run", "red", expect=0)
         self.commit({"src/calc/add.py": ADD_SRC}, "green")
         self.ordexa("run", "green", expect=0)
@@ -114,8 +114,8 @@ class RetiredTests(P2b1bCase):
     def t2_removes_the_retired_test(self, whole=False):
         self.ordexa("begin", "T-0002", expect=0)
         files = {"tests/test_div.py": DIV_TEST}
-        if whole:
-            files["tests/test_add.py"] = ADD_TEST
+        if whole:  # the whole file that held only the retired test (P2b-1d item 3)
+            (self.root / "tests/test_zero.py").unlink()
         else:
             files["tests/test_add.py"] = ADD_TEST
         self.commit(files, "red 2, the retired test removed")
@@ -135,6 +135,14 @@ class RetiredTests(P2b1bCase):
         self.close_t3()
         self.t2_removes_the_retired_test()
 
+    def test_item2a_the_whole_retired_file_after_another_close(self):
+        self.setup_three(separate=True)
+        self.ordexa("submit", "T-0001", expect=0)
+        self.ordexa("close", "T-0001", expect=0)
+        self.retire_sc3()
+        self.close_t3()
+        self.t2_removes_the_retired_test(whole=True)
+
     def test_item2b_retired_before_its_own_close_and_item3_submit_at_GREEN_OK(self):
         self.setup_three()
         self.retire_sc3()
@@ -146,5 +154,3 @@ class RetiredTests(P2b1bCase):
         self.assertEqual(self.walk(self.ordexa("next")[1]), "ok")       # close
         self.t2_removes_the_retired_test()
 
-
-_ = (re,)
