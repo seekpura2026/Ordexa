@@ -7,8 +7,8 @@ import json
 import shlex
 
 from ordexa import coord, evidence, history, plan
-from ordexa.build import LEVEL, amend_line, drifted, e17_keys, expected, looks_like_test, missing_details, pair_line, \
-    red_owed, restore, withdraw_line
+from ordexa.build import LEVEL, against_diff, amend_line, drifted, e17_keys, expected, looks_like_test, \
+    missing_details, pair_line, red_owed, restore, withdraw_line
 from ordexa.classes import TEST_SIDE, in_scope
 from ordexa.ledger import ALL, AMEND_LINE, effective_repeat, holds, one_line
 from ordexa.history import IN_PROGRESS, all_histories, approval, begin_scenarios, flaky, last_close, \
@@ -277,16 +277,20 @@ def in_progress(ctx, task, hist, label):
                 ", or wait for the owner" if install else "")), "rework", details)
     offers = last.get("offers") if last and not last.get("ok") and last["phase"] == "red" and not files else None
     if offers and all(o == ["unproven"] for o in offers.values()):  # P2b-1b item 2: no futile --against
-        return act(label, "{}: the last RED failed ({}): {} take --unproven (a changed scenario whose test did not "
+        return act(label, "{}: the last RED failed ({}): {} {} --unproven (a changed scenario whose test did not "
                    "change, or a test already declared); or change the test so it fails on HEAD.".format(
-                       ident, ", ".join(last.get("findings") or []), ", ".join(sorted(offers))), "nothing (or the "
+                       ident, ", ".join(last.get("findings") or []), ", ".join(sorted(offers)), "takes" if len(
+                           offers) == 1 else "take"), "nothing (or the "
                    "changed test, "
                    "committed)", "ordexa run red " + " ".join("--unproven " + t for t in sorted(offers)), "rework",
                    details)
     if offers:  # every printed command covers every failing token (P2b-1c item 1)
         only_u, only_a = (sorted(t for t, o in offers.items() if o == [w]) for w in ("unproven", "against"))
         either = sorted(t for t, o in offers.items() if len(o) > 1)
-        flags, beaten = "".join(" --unproven " + t for t in only_u), last.get("beaten") or {}
+        ok = {c for cs in (last.get("beaten") or {}).values() for c in cs if c != head and not against_diff(
+            ctx, task, classifier, c, head)}  # still a valid counterexample for HEAD (P2b-1e item 1)
+        flags = "".join(" --unproven " + t for t in only_u)
+        beaten = {t: [c for c in cs if c in ok] for t, cs in (last.get("beaten") or {}).items()}
 
         def against(tokens):  # commits that beat a token already, then <commit> for any still unbeaten (P2b-1d)
             known = sorted({c for t in tokens for c in beaten.get(t, [])})

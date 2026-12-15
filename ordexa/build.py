@@ -655,17 +655,25 @@ def _red_judgement(ctx, run, task, hist, classifier, result, against, unproven, 
                            ctx.ledger.get("scenario", s) or {}).get("token") in required} if hist.reentry() else {}}
 
 
+def against_diff(ctx, task, classifier, full, head):
+    """What a counterexample commit differs in that it may not: anything but write-scope src (empty: valid)."""
+    diff = evidence.changed_files(ctx.root, head, full, check=False)
+    if diff is None:
+        return ["an unreadable commit"]
+    return [p for p in diff if not (classifier.of(p) == "src" and in_scope(p, task["write_scope"]))] if diff else [
+        "nothing"]
+
+
 def _validate_against(ctx, task, classifier, against, head):
     """A counterexample differs from HEAD only in write-scope src (I02 otherwise); pin it under refs/ordexa/."""
     for commit in against:
         full = evidence.text(ctx.root, ["rev-parse", "--verify", "--quiet", commit + "^{commit}"])
         if not full or full == head:
             refuse("I02", commit, "--against needs a commit other than HEAD", hint=["git log --oneline --all"])
-        diff = evidence.changed_files(ctx.root, head, full)
-        bad = [p for p in diff if not (classifier.of(p) == "src" and in_scope(p, task["write_scope"]))]
-        if bad or not diff:
+        bad = against_diff(ctx, task, classifier, full, head)
+        if bad:
             refuse("I02", commit, "a counterexample may differ from HEAD only in write-scope src; it differs in "
-                   + (", ".join(bad) or "nothing"), hint=["git diff --stat HEAD " + commit])
+                   + ", ".join(bad), hint=["git diff --stat HEAD " + commit])
     return list(dict.fromkeys(evidence.text(ctx.root, ["rev-parse", c + "^{commit}"]) for c in against))  # once each
 
 
