@@ -45,7 +45,7 @@ class FixTests(ProjectCase):
     def test_A1_same_text_twice_gets_occurrence_suffix(self):
         self.start("# T\n\n## A\n- 同一句\n- 同一句\n")
         ids = [b["id"] for b in self.blocks()]
-        self.assertEqual(ids[1], ids[0] + "-2")
+        self.assertEqual((ids[0][-5:], ids[1]), ("-1of2", ids[0][:-5] + "-2of2"))  # n copies: -i of n (P2b-2b)
 
     def test_A2_batch_reports_every_error_sorted_by_line(self):
         self.start()
