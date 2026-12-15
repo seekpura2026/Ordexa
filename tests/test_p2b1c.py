@@ -9,7 +9,7 @@ NEG = "\n\ndef test_neg__SC_0003():\n    assert add(-1, 1) == 0\n"
 ZERO = "\n\ndef test_zero__SC_0003():\n    assert add(0, 0) == 0\n"
 
 
-class MixedOffers(P2b1bCase):
+class MixedCase(P2b1bCase):
     """Item 1: SC_0001 offers only --unproven (its scenario changed, its test did not), SC_0003 only --against (a
     new test that passes on HEAD)."""
 
@@ -36,6 +36,10 @@ class MixedOffers(P2b1bCase):
         options = then.split(", or ")
         command = (options[0] if pick == "first" else options[-1]).replace("<commit>", self.cx)
         return self.ordexa(*command.split()[1:])[1]
+
+
+class MixedOffers(MixedCase):
+    """Item 1: the tests (the helpers are in MixedCase, so subclasses elsewhere do not run these again)."""
 
     def test_item1_every_printed_command_covers_every_token(self):
         text = self.failed_mixed_red()

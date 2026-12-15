@@ -3,7 +3,7 @@ works as printed; a test name bound to a live token now is never retired; E17 na
 ``next`` and the refusals' paths."""
 from build_support import DIV_SRC, DIV_TEST
 from state_support import ADD_SRC, ADD_TEST
-from test_p2b1c import MixedOffers
+from test_p2b1c import MixedCase
 
 PAIR = ("import pytest\n\nfrom calc.add import add\n\n\ndef _check(value):\n{helper}\n\n\n"
         "def test_adds__SC_0001():\n    assert add(2, 3) == 5\n\n\n@pytest.mark.sc(\"{sc}\")\ndef test_pair():\n"
@@ -11,7 +11,7 @@ PAIR = ("import pytest\n\nfrom calc.add import add\n\n\ndef _check(value):\n{hel
 STRICT, VACUOUS = "    assert value == 0", "    return None"
 
 
-class PartialFailures(MixedOffers):
+class PartialFailures(MixedCase):
     """Item 1: after the K1 mix, a RED that a flag got partly through still prints every flag the next RED needs."""
 
     def side(self, name, src):
@@ -80,7 +80,7 @@ class PartialFailures(MixedOffers):
         self.assertIn("T-0001 RED_OK", self.ordexa(*then[6:].strip().replace("<commit>", zero).split()[1:])[1])
 
 
-class LiveBindings(MixedOffers):
+class LiveBindings(MixedCase):
     """Item 2 (K4): history says test_pair was SC_0003's, now retired; it is bound to live SC_0004. Its helper made
     vacuous by a later task is an E17 key, named with its owner once (item 3)."""
 
