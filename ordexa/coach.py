@@ -550,6 +550,10 @@ def write_package(ctx, task, hist, found):
                     _diff(ctx, base, after["commit"], sides), "```"]
     unproven = sorted({t for r in reds for t in r.get("unproven") or []})
     out += ["", "## --unproven", ""] + (["- " + t for t in unproven] or ["- none"])
+    from ordexa import milestone  # one line of proof kinds and signals (P2c-1 §1.7)
+    proven = milestone.proofs(hist)
+    out += ["", "RED proofs: " + "; ".join("{} {}".format(t, ", ".join([k] + milestone.signals(hist, t, proven)))
+                                         for t, (k, _r, _x) in sorted(proven.items())) or "RED proofs: none"]
     before = begin_scenarios(ctx, begin["commit"])
     out += ["", "## Scenario details changed after begin", ""]
     for sid in task.get("scenarios", []):

@@ -797,3 +797,120 @@ class Walks(Events):
         self.assertIn("ordexa review milestone M1 --verdict approve|reject", self.ordexa("next")[1])
         self.ordexa("review", "milestone", "M1", *APPROVE, expect=0)
         self.assertIn("Everything is done (delivery documents arrive in P2c-2)", self.ordexa("next")[1])
+
+
+class Rules(Events):
+    """§1.14: the package, the inventory, the refs, the migration, E19(b) and the approval binding."""
+
+    def package(self, name="M1"):
+        self.ordexa("next")
+        return (self.root / ".ordexa/local/review/{}.md".format(name)).read_text("utf-8")
+
+    def test_package_questions_for_members_without_their_own_review(self):
+        self.ready()
+        self.rerun()
+        text = self.package()
+        self.assertIn("SC_0001 (T-0001): does the test check the `then` value", text)
+        self.assertIn("| T-0001 |", text)
+        self.assertEqual(json.loads((self.root / ".ordexa/local/review/M1.json").read_text("utf-8"))["rerun"][
+            "members"], ["T-0001"])
+
+    def test_package_control_a_member_with_its_own_review_gets_no_questions(self):
+        self.use("DONE")
+        self.move("T-0001", "Z9")
+        self.finish_t2()                                                     # T-0002 is high risk: reviewed
+        self.commit({}, "T-0002 closed")
+        self.rerun()
+        text = self.package()
+        self.assertIn("### Members without their own review\n\n- none", text)
+        self.assertIn("| T-0002 |", text)
+
+    def test_task_closes_record_the_review_that_let_them_pass(self):
+        self.all_done()
+        closes = {r["task"]: r for r in runs(self.root) if r["phase"] == "close" and r.get("ok")}
+        self.assertEqual(closes["T-0001"]["review"], "none")
+        self.assertTrue(closes["T-0002"]["review"].startswith("RV-"))
+
+    def test_inventory_runs_in_collection_order_three_times_after_a_failure(self):
+        self.all_done()  # every task DONE: an untokenized failure fails
+        self.commit({"tests/test_order.py": "STATE = []\n\n\ndef test_b_first():\n    STATE.append(1)\n\n\n"
+                     "def test_a_second():\n    assert STATE == [1]\n"}, "an order-dependent pair")
+        self.rerun()                                                         # sorted, test_a would run first
+        self.commit({"tests/test_order.py": "def test_x():\n    assert False\n"}, "fails")
+        self.rerun(expect=1)
+        self.commit({"tests/test_order.py": "def test_x():\n    assert True\n"}, "passes")
+        self.rerun()
+        newest = milestone_records(self.root)[-1]
+        self.assertEqual(newest["results"]["tests/test_order.py::test_x"]["runs"], 3)
+
+    def test_refs_milestone_records_stay_apart_from_task_records(self):
+        self.ready()
+        before = sorted(r["_ref"] for r in runs(self.root))
+        self.rerun()
+        self.assertEqual(sorted(r["_ref"] for r in runs(self.root)), before)  # read_runs never returns them
+        self.assertEqual(milestone_refs(self.root), ["refs/ordexa/milestones/M1/0001"])
+
+    def test_migration_step3_rewrites_the_lock_only(self):
+        self.use("DONE")
+        body = (self.root / "plan/SCOPE.md").read_text("utf-8").split("<!-- ordexa:meta")[0]
+        path = self.root / ".ordexa/config.json"
+        config = json.loads(path.read_text("utf-8"))
+        config["ordexa"] = {"series": "0.3.x", "min": "0.3.0"}
+        path.write_text(json.dumps(config), encoding="utf-8")
+        ledger = (self.root / ".ordexa/ledger/project/task.jsonl").read_text("utf-8")
+        out = self.ordexa("doctor", "--migrate", expect=0)[1]
+        self.assertIn("from ordexa 0.3.x to 0.4.x", out)
+        self.assertIn("1. Tasks carry a milestone", out)
+        self.assertEqual((self.root / ".ordexa/ledger/project/task.jsonl").read_text("utf-8"), ledger)
+        self.ordexa("plan", "--scope", expect=0)
+        self.assertEqual((self.root / "plan/SCOPE.md").read_text("utf-8").split("<!-- ordexa:meta")[0], body)
+        self.assertIn("nothing to migrate", self.ordexa("doctor", "--migrate", expect=0)[1])
+
+    def test_E19_b_an_uncovered_amendment_blocks_the_delivery(self):
+        self.all_done()
+        self.drive()
+        self.stale_only()
+        self.assertIn("AM-0001 not covered by a full rerun (E19)", delivery(self.root))
+        self.assertIn("E19 AM-0001", self.ordexa("verify", expect=1)[1])
+        self.assertIn("Rerun M1", self.ordexa("next")[1])                    # 16.1
+
+    def test_E19_b_control_an_amendment_a_later_task_close_covered(self):
+        self.use("DONE")
+        self.stale_only()
+        self.finish_t2()
+        self.assertNotIn("E19 AM-0001", self.ordexa("verify")[1])
+
+    def test_approval_after_a_counted_commit_is_refused(self):
+        self.ready()
+        self.rerun()
+        self.ordexa("next")                                                  # the package
+        self.counted_commit()
+        out = self.ordexa("review", "milestone", "M1", *APPROVE, expect=1)[1]
+        self.assertIn("the package was written for another state", out)
+        self.assertIn("Rerun M1", self.ordexa("next")[1])
+
+    def test_approval_control_a_ledger_only_commit_keeps_CLOSED(self):
+        self.closed()
+        self.add([{"id": "T-0002", "outcome": "除法（改）"}])
+        self.ordexa("plan", expect=0)
+        self.commit({}, "ledger only")
+        self.assertEqual(self.now(), "CLOSED")
+
+    def test_review_milestone_takes_no_commit_or_dispose(self):
+        self.ready()
+        out = self.ordexa("review", "milestone", "M1", *APPROVE, "--commit", "HEAD", expect=1)[1]
+        self.assertIn("I03 --commit - a milestone review binds the rerun in its package", out)
+
+    def test_close_of_an_unknown_name(self):
+        self.ready()
+        self.assertIn("E01 M7 - no task or milestone M7", self.rerun("M7", expect=1))
+
+
+def runs(root):
+    from ordexa import evidence
+    return [r for rs in evidence.read_runs(root).values() for r in rs]
+
+
+def milestone_records(root):
+    from ordexa import evidence
+    return [r for rs in evidence.read_runs(root, evidence.MILESTONES).values() for r in rs]
