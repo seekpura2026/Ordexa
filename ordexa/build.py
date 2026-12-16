@@ -398,7 +398,7 @@ def hook_entries(classifier, entries):
     return kept, flagged
 
 
-def _everything(ctx, items, by_token, tokens):
+def _everything(ctx, items, by_token, failures):
     """The milestone rerun's full inventory (P2c-1 §1.4): untokenized tests run too, in collection order; tests
     carrying only unknown tokens, a retired token or an unfinished task's token do not. Returns (ordered
     selection, listed {node ID: why})."""
@@ -408,12 +408,37 @@ def _everything(ctx, items, by_token, tokens):
         token = next((t for t in sorted(item["tokens"]) if by_token.get(t) is item), None)
         if token:
             chosen[token] = item
-        elif not item["tokens"]:
+        elif not item["tokens"] and not item["error"]:  # a file failing at collection is one key (P2c-1b 5b)
             chosen[item["nodeid"]] = item
-        elif not item["tokens"] & known:
+        elif item["tokens"] and not item["tokens"] & known:
             listed[item["nodeid"]] = "carries only unknown tokens: not run (O07)"
     chosen.update({t: i for t, i in by_token.items() if t not in chosen})
+    chosen.update({f["path"]: {"nodeid": f["path"], "nodeids": [], "tokens": set(), "skip": False, "identity": None,
+                               "error": dict(f, **{"class": "ERROR"})} for f in failures})
     return chosen, listed
+
+
+def _inventory_reasons(items, tokens, by_token):
+    """{token: (reason, its tests)} for expected tokens the inventory could not use (P2c-1b item 5d)."""
+    found = {}
+    for token in [t for t in sorted(tokens) if t not in by_token]:
+        tests = [i["nodeid"] for i in items if token in i["tokens"]]
+        found[token] = ("no test" if not tests else "two tests" if len(tests) > 1 else "mark", tests)
+    return found
+
+
+def _uncollected(classifier, folder, items, failures):
+    """Test files whose static parse finds tests but from which the rerun collected nothing, with no collection
+    error (``collect_ignore``, ``--ignore`` …; P2c-1b item 6)."""
+    seen = {i["nodeid"].partition("::")[0] for i in items} | {f["path"] for f in failures}
+    found = {}
+    for top, dirs, files in os.walk(folder):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d != "__pycache__"]
+        for rel in (os.path.relpath(os.path.join(top, f), folder).replace(os.sep, "/") for f in files):
+            if runner.looks_like_test(rel) and classifier.of(rel) == "test" and rel not in seen and \
+                    statics.static_tests(folder, rel):
+                found[rel] = "has tests but the rerun collected none (collect_ignore, --ignore or similar config)"
+    return found
 
 
 def exercise(ctx, run, commit, tokens, scopes, classifier, repeats, test_side_from=None, everything=False):
@@ -429,11 +454,17 @@ def exercise(ctx, run, commit, tokens, scopes, classifier, repeats, test_side_fr
         items, report, scope = runner.collect(run, folder, scopes, frames)
         known = {sc.get("token") for sc in ctx.ledger.entries if sc["_entity"] == "scenario"}
         by_token, found, unknown = runner.inventory(items, tokens, known)
-        listed = {}
+        listed, gaps = {}, {}
         if everything:
-            by_token, listed = _everything(ctx, items, by_token, tokens)
+            failures = report.get("failures") or []
+            by_token, listed = _everything(ctx, items, by_token, failures)
+            listed.update(_uncollected(classifier, folder, items, failures))
+            gaps = _inventory_reasons(items, tokens, by_token)
         rounds, argvs, meta = runner.execute(run, folder, by_token, repeats, ordered=everything)
-        found += runner.outcome_findings({t: i for t, i in by_token.items() if t in tokens}, rounds)
+        late = runner.outcome_findings({t: i for t, i in by_token.items() if t in tokens}, rounds)
+        found += late
+        gaps.update({t: ("run time", [i["nodeid"]]) for t, i in by_token.items() if everything and any(
+            f.location == i["nodeid"] for f in late)})
         found += [Finding("E11", p, "P1 cannot run tests with {} (ordexa help evidence)".format(r))
                   for p, r in checkout.problems]
         foreign, real = {}, meta.get("real") or report.get("real") or []
@@ -460,7 +491,7 @@ def exercise(ctx, run, commit, tokens, scopes, classifier, repeats, test_side_fr
     for key in [k for k in results if k not in tokens and not by_token[k]["error"]]:  # untokenized: a run-time
         if all(r and (r.get("outcome") in ("passed", "skipped") or r.get("xfail")) for r in rounds[key]):
             results[key]["outcome"] = "passed"  # skip or xfail is no failure (P2c-1 §1.4)
-    return {"by_token": by_token, "results": results, "argvs": argvs, "listed": listed,
+    return {"by_token": by_token, "results": results, "argvs": argvs, "listed": listed, "gaps": gaps,
             "findings": found, "unknown": unknown, "env": meta.get("env") or report.get("env"), "own": own,
             "collected": collected, "hooks": kept, "flagged": flagged, "foreign": sorted(foreign),
             "unsupported": ["{} ({})".format(p, r) for p, r in checkout.problems], "uncommitted": uncommitted,
@@ -990,7 +1021,8 @@ def close_milestone(ctx, name):
     for item in done:
         for token, repeat in expected(ctx, item, hists[item["id"]]).items():
             tokens[token], owners[token] = repeat, item["id"]
-    failed = {k for r in milestone.records(ctx, name) if not r.get("ok") for k in r.get("failing") or {}}
+    failed = {k for m in sorted(ctx.milestones or {}) for r in milestone.records(ctx, m) if not r.get("ok")
+              for k in r.get("failing") or {}}  # any milestone's failed rerun (P2c-1b item 12)
     scopes = [p for t in ctx.ledger.of("task") for p in t["write_scope"]]
     result = exercise(ctx, run_, head, tokens, scopes, classifier, dict(
         {k: 3 for k in failed}, **{t: r for t, r in tokens.items()}), everything=True)
@@ -998,27 +1030,60 @@ def close_milestone(ctx, name):
     found = [f for f in result["findings"] if f.code == "E11"] + [Finding(
         "E11", p, "exists only in the working tree; the rerun uses committed files only")
         for p in result["uncommitted"]]
-    missing = {t: owners[t] for t in tokens if t not in result["by_token"]}
-    found += [Finding("E22", t, "no test for {} ({})".format(t, o)) for t, o in sorted(missing.items())]
-    failing, listed = {}, dict(result["listed"])
+    missing = {t: {"owner": owners[t], "why": why, "tests": tests} for t, (why, tests) in sorted(
+        result["gaps"].items()) if t in owners}  # each with its own step, never the reopen (P2c-1b item 5d)
+    found += [Finding("E22", t, "{} ({}): {}".format(t, m["owner"], inventory_reason(t, m))) for t, m in sorted(
+        missing.items())]
+    failing, listed, extra = {}, dict(result["listed"]), {"partial": [], "collection": {}, "absent": {}}
+    blobs = evidence.blobs(ctx.root, head)
     for key, outcome in result["results"].items():
-        if outcome["outcome"] == "passed":
+        if outcome["outcome"] == "passed" or key in missing:
             continue
         if key not in tokens and unfinished:
             listed[key] = "fails while {} is not DONE".format(", ".join(unfinished))
             continue
         failing[key] = owners.get(key)
-        found.append(Finding("E22", result["by_token"][key]["nodeid"], "{} failed ({}/{} runs passed){}".format(
-            key, outcome["passed"], outcome["runs"], " ({})".format(owners[key]) if key in owners else "")))
+        if outcome["outcome"] == "error" and key not in tokens and "::" not in key:  # collection (P2c-1b 5b, 5c)
+            extra["collection"][key] = {"type": outcome.get("type"), "config": classifier.of(
+                key) == "config" or key.rpartition("/")[2] == "conftest.py"}
+        if 0 < outcome["passed"] < outcome["runs"]:  # passes alone or only sometimes (P2c-1b item 4)
+            extra["partial"].append(key)
+        path = (re.findall(r"No such file or directory: '([^']+)'", outcome.get("message") or "") or [""])[0]
+        if outcome.get("type") == "FileNotFoundError" and path and not os.path.isabs(path) and os.path.exists(
+                os.path.join(str(ctx.root), path)) and not any(b == path or b.startswith(path.rstrip("/") + "/")
+                                                               for b in blobs):  # P2c-1b item 5e
+            extra["absent"][key] = path
+        found.append(Finding("E22", result["by_token"][key]["nodeid"], "{} failed ({}/{} runs passed){}: {}{}".format(
+            key, outcome["passed"], outcome["runs"], " ({})".format(owners[key]) if key in owners else "",
+            failure_detail(outcome), "; passes alone or only sometimes" * (key in extra["partial"]))))
     record = dict(_record(ctx, "milestone", head, run_, result, hists, classifier), level="L1", key=k,
                   done=[t["id"] for t in done], amendments=[a["id"] for a in ctx.ledger.of("amendment")],
                   failing=failing, missing=missing, listed=listed, new_code=sorted(record_new(hists, result)),
-                  e17=milestone_e17(ctx, hists, result, run_))
+                  e17=milestone_e17(ctx, hists, result, run_), **extra)
     record.update({"ok": not found, "findings": sorted({f.code for f in found})})
     evidence.write_run(ctx.root, name, record, evidence.MILESTONES)
     if found:
         _fail(found, hint=["ordexa next"])
     return record
+
+
+INVENTORY = {"no test": "no test carries it: restore the token in its test file",
+             "two tests": "it is on two tests ({}): keep one",
+             "mark": "{} has a skip or xfail mark: remove the mark",
+             "run time": "{} was skipped or did not execute at run time: make it run"}
+
+
+def inventory_reason(token, entry):
+    """The printed reason and step of a DONE token's inventory problem (P2c-1b item 5d)."""
+    tests = entry.get("tests") or ["-"]
+    return INVENTORY[entry["why"]].format(" and ".join(tests) if entry["why"] == "two tests" else tests[0])
+
+
+def failure_detail(outcome, message=True):
+    """"CLASS at place: first message line", the way a task run shows a failure (P2c-1b item 5a)."""
+    first = (outcome.get("message") or "").strip().splitlines()[:1]
+    return "{} at {}{}".format(outcome.get("class") or outcome.get("type") or "-", outcome.get("inner") or outcome.get(
+        "at") or "-", ": " + first[0] if message and first else "")
 
 
 def record_new(hists, result):

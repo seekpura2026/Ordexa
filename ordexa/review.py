@@ -143,12 +143,13 @@ def record_milestone(ctx, name, verdict, channel, by, quote, answers=None, quote
                 "seq") or stored.get("rejection") != (rejection or {}).get("id"):
             raise OrdexaError("I02", name, "the package was written for another state: run ordexa next to write it "
                               "again", hint=["ordexa next"])
-        if rejection and answers != rejection["id"]:
-            raise OrdexaError("I02", "--answers", "{} has the open rejection {}: an approval answers it".format(
-                name, rejection["id"]), hint=[shlex.join(["ordexa", "review", "milestone", name, "--verdict",
-                                                          verdict, "--channel", channel, "--by", by] + (
-                    ["--quote-file", quote_path] if quote_path else ["--quote", one_line(quote)]) + [
-                        "--answers", rejection["id"]])])
+        last = milestone.last_rejection(ctx.ledger, name)  # every later approval answers it (P2c-1b item 3)
+        if last and answers != last["id"]:
+            raise OrdexaError("I02", "--answers", "{} {}: an approval answers it".format(name, (
+                "has the open rejection {}" if rejection else "had the rejection {}").format(last["id"])), hint=[
+                    shlex.join(["ordexa", "review", "milestone", name, "--verdict", verdict, "--channel", channel,
+                                "--by", by] + (["--quote-file", quote_path] if quote_path else [
+                                    "--quote", one_line(quote)]) + ["--answers", last["id"]])])
     review = {"id": ctx.ledger.next_id("review", set()), "scope": "milestone", "milestone": name,
               "verdict": verdict, "channel": channel, "by": by, "source": SOURCES[by], "verified": False,
               "quote": quote, "answers": answers, "key": now, "rejection": (stored or {}).get("rejection"),

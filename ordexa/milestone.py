@@ -11,6 +11,7 @@ from ordexa.history import COUNTING
 from ordexa.project import canonical, sha
 
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
+TASKLIKE = re.compile(r"^[Tt]-[0-9]+$")  # P2c-1b item 7
 DEFAULT = "M1"
 
 
@@ -79,6 +80,18 @@ def reviews(ledger, milestone):
     return [r for r in ledger.of("review") if r.get("scope") == "milestone" and r.get("milestone") == milestone]
 
 
+def last_rejection(ledger, milestone):
+    """M's last non-self rejection, answered or not: every later approval answers it (P2c-1b item 3)."""
+    return ([r for r in reviews(ledger, milestone) if r.get("verdict") == "reject" and r.get("by") != "self"] or [
+        None])[-1]
+
+
+def answers(ledger, milestone):
+    """`` --answers RV-…`` for a printed approval command, or empty."""
+    last = last_rejection(ledger, milestone)
+    return " --answers " + last["id"] if last else ""
+
+
 def open_rejection(ledger, milestone):
     """M's last non-self rejection, unless a later counting approval answers it (from the ledger alone)."""
     found = reviews(ledger, milestone)
@@ -141,6 +154,13 @@ def uncovered(ctx):
     return [a for a in ctx.ledger.of("amendment") if not a.get("_covered")]
 
 
+def deliverable(ctx, hists):
+    """(rerun, milestone): the newest approved current rerun of a live milestone, never merely the newest ok record
+    (P2c-1b item 2); (None, None) when no milestone is CLOSED."""
+    found = [(rerun, m) for m in names(ctx.ledger) for sub, rerun in [state(ctx, m, hists)] if sub == "CLOSED"]
+    return max(found, key=lambda p: p[0].get("time", 0)) if found else (None, None)
+
+
 def delivery(ctx, hists):
     """The delivery status line (§1.9): the first row that holds."""
     from ordexa import coord
@@ -154,8 +174,7 @@ def delivery(ctx, hists):
             return "milestone {} not closed".format(milestone)
     for amendment in uncovered(ctx):
         return "{} not covered by a full rerun (E19)".format(amendment["id"])
-    found = [(r, m) for m in names(ctx.ledger) for r in records(ctx, m) if r.get("ok") and r["_on"]]
-    rerun, where = max(found, key=lambda p: p[0].get("time", 0)) if found else (None, None)
+    rerun, where = deliverable(ctx, hists)
     head = evidence.head(ctx.root)
     if rerun is None or (rerun.get("key") or {}).get("tree") != counted_digest(ctx, head):
         files = Classifier(ctx).counted(evidence.changed_files(ctx.root, rerun["commit"], head)) if rerun else []
@@ -198,6 +217,11 @@ def signals(hist, token, found=None):
     return out
 
 
+def weak_proof(kind, flags):
+    """Weak: the kind ``not-implemented`` exactly, or (a1) or (a2); "then assertion" is not (P2c-1b item 8)."""
+    return kind == "not-implemented" or any(not f.startswith("assertion (frame") for f in flags)
+
+
 def _source(text, nodeid):
     """The source of a test function named by a node ID, from its file's text (empty when not found)."""
     import ast
@@ -219,9 +243,67 @@ QUESTIONS = ("does the test check the `then` value, a value and not only a type 
              "return? Reject naming those scenarios.")
 
 
+def approved_reruns(ctx):
+    """(record, milestone) of every ok milestone rerun on HEAD's history that a counting approval binds."""
+    return [(r, m) for m in sorted(getattr(ctx, "milestones", None) or {}) for r in records(ctx, m)
+            if r.get("ok") and r["_on"] and approval(ctx, m, r)]
+
+
+def _commits(ctx, new, old):
+    return (evidence.text(ctx.root, ["rev-list", "--reverse", new, "^" + old]) or "").split()
+
+
+def base(ctx, tasks, hists):
+    """The package's counted-diff base (P2c-1b item 2): the newest approved milestone rerun that is an ancestor of
+    the members' earliest first begin, else that begin."""
+    firsts = [r["commit"] for r in (next((x for x in hists[t].on if x["phase"] == "begin" and x.get("ok")), None)
+                                    for t in tasks) if r]
+    begin = next((c for c in firsts if all(evidence.is_ancestor(ctx.root, c, b) for b in firsts)), None)
+    if begin is None:
+        return None
+    earlier = [r for r, _m in approved_reruns(ctx) if evidence.is_ancestor(ctx.root, r["commit"], begin)]
+    return max(earlier, key=lambda r: r.get("time", 0))["commit"] if earlier else begin
+
+
+def outside(ctx, old, new, hists, classifier):
+    """(commit, counted files) of the commits from ``old`` to ``new`` in no task's begin->close window."""
+    inside = set()
+    for hist in hists.values():
+        begin = None
+        for run in hist.on:
+            if run["phase"] == "begin" and run.get("ok"):
+                begin = begin or run["commit"]
+            elif begin and run["phase"] == "close" and run.get("ok"):
+                inside.update(_commits(ctx, run["commit"], begin))
+                begin = None
+        if begin:
+            inside.update(_commits(ctx, hist.on[-1]["commit"], begin))
+    found = []
+    for commit in _commits(ctx, new, old):
+        files = [] if commit in inside else classifier.counted(evidence.changed_files(
+            ctx.root, commit + "^", commit, check=False) or [])
+        if files:
+            found.append((commit, files))
+    return found
+
+
+def unit_only(ledger, tasks):
+    """The tasks' MUST requirements whose live scenarios are all ``unit`` layer (P2c-1b item 14)."""
+    return sorted({r for t in tasks for r in ledger.live_requirements(t) if (ledger.get("requirement", r) or {}).get(
+        "priority") == "MUST" and all((sc.get("layer") or "unit") == "unit" for sc in ledger.of("scenario")
+                                      if sc.get("requirement") == r)})
+
+
+def environment(env):
+    """"python 3.9.6, pytest 8.4.2" (P2c-1b item 12)."""
+    env = env if isinstance(env, dict) else {}
+    return "python {}, pytest {}".format(env.get("version") or "-", env.get("pytest") or "-")
+
+
 def write_package(ctx, name, hists, rerun, now, rejection):
     """``.ordexa/local/review/<M>.md`` and ``.json`` (§1.2.4, §1.8), bound to the rerun, K and the open rejection."""
     from ordexa import plan
+    from ordexa.build import RECORD_ONLY
     from ordexa.coach import REVIEW_DIR, _diff
     from ordexa.history import lost, open_rejection as task_rejection
     from ordexa.util import paths
@@ -229,51 +311,61 @@ def write_package(ctx, name, hists, rerun, now, rejection):
     tasks = [ctx.ledger.get("task", t) for t in members(ctx.ledger, name)]
     commit, classifier = rerun["commit"], Classifier(ctx)
     command = "ordexa review milestone {} --verdict approve|reject --channel chat --by fresh-session --quote " \
-              "\"<their words>\"{}".format(name, " --answers " + rejection["id"] if rejection else "")
+              "\"<their words>\"{}".format(name, answers(ctx.ledger, name))
     out = ["# Milestone review package: {}".format(name), "", "Rerun {} at {} ({}); L1（自验证，未独立重跑）".format(
-        rerun["seq"], commit, rerun.get("env")), "", "Record: " + command, "", "## What to check", ""]
-    weak, rows, owned, tests = [], [], [], {}
+        rerun["seq"], commit, environment(rerun.get("env"))), "", "Record: " + command, "", "## What to check", "",
+        "- Does src hold placeholders, hard-coded answers, or mocks standing in for real behaviour?", ""]
+    weak, rows, owned, tests, code = [], [], [], {}, []
     for task in tasks:
         hist = hists[task["id"]]
         found = proofs(hist)
         close = hist.last("close", ok=True) or {}
         own = close.get("review") not in (None, "none")
+        dispose = (ctx.ledger.get("review", close.get("review")) or {}).get("dispose") or {} if own else {}
+        code += ["- {} ({}): {}".format(e, task["id"], dispose.get(e) or "no disposition") for e in close.get(
+            "hooks") or [] if not (e.startswith("hook:") and e[5:].rpartition("@")[0] in RECORD_ONLY)]
         counts = {}
         for token, (kind, _result, _red) in sorted(found.items()):
             counts[kind.split(" (")[0]] = counts.get(kind.split(" (")[0], 0) + 1
             nodeid = (rerun.get("inventory") or {}).get(token) or ""
             tests.setdefault(nodeid.partition("::")[0], None)
             flags = signals(hist, token, found)
-            if kind.startswith("not-implemented") or any(not f.startswith("assertion (frame") for f in flags):
+            if weak_proof(kind, flags):
                 text = evidence.text(ctx.root, ["show", "{}:{}".format(commit, nodeid.partition("::")[0])])
                 weak += ["- {} ({}): {}".format(token, task["id"], "; ".join([kind] + flags)), "", "```python",
                          _source(text, nodeid), "```"]
             if not own:
                 owned += ["- {} ({}): {}".format(token, task["id"], q) for q in QUESTIONS]
-        rows.append("| {} | {} | {} | {} | {} |".format(task["id"], one(task["outcome"]), task.get("risk") or "-",
+        rows.append("| {} | {} | {} | {} | {} |".format(task["id"], one(task["outcome"]), ctx.ledger.risk(task)[0],
                                                          close.get("review") or "none", ", ".join(
                                                              "{} {}".format(k, v) for k, v in sorted(counts.items()))))
-    begins = [hists[t["id"]].begin["commit"] for t in tasks if hists[t["id"]].begin]
-    base = next((c for c in begins if all(evidence.is_ancestor(ctx.root, c, b) for b in begins)), commit)
-    counted = classifier.counted(evidence.changed_files(ctx.root, base, commit))
-    newest = max((r for h in hists.values() for r in h.on if r["phase"] == "close" and r.get("ok")),
-                 key=lambda r: r.get("time", 0), default=None)
-    outside = classifier.counted(evidence.changed_files(ctx.root, newest["commit"], commit)) if newest else []
-    gone = [p for p in counted if classifier.of(p) in TEST_SIDE and lost(ctx, base, commit, p)]
-    out += ["### Weak RED proofs", ""] + (weak or ["- none"])
+    start = base(ctx, [t["id"] for t in tasks], hists) or commit
+    counted = classifier.counted(evidence.changed_files(ctx.root, start, commit))
+    away = outside(ctx, start, commit, hists, classifier)
+    gone = [p for p in counted if classifier.of(p) in TEST_SIDE and lost(ctx, start, commit, p)]
+    unit = unit_only(ctx.ledger, tasks)
+    out += ["- MUST requirements whose scenarios are all `unit` layer (each module right, the whole flow wrong?): "
+            + (", ".join(unit) or "none"), ""]
+    out += ["### Weak RED proofs", "", "Check: would this test fail on a wrong implementation of its scenario?",
+            ""] + (weak or ["- none"])
     out += ["", "### Members without their own review", ""] + (owned or ["- none"])
     out += ["", "### New result-changing code (approving counts as having seen it)", ""] + [
         "- " + c for c in rerun.get("new_code") or []] + ["- none"] * (not rerun.get("new_code"))
+    out += ["", "### Result-changing code on the members' closes, with the task review's disposition", ""] + (
+        code or ["- none"])
     out += ["", "### Accepted tests changed outside an amendment", ""] + ["- E17 key " + k for k in rerun.get(
-        "e17") or []] + ["- counted change outside any task: " + p for p in outside] + ["- none"] * (
-            not rerun.get("e17") and not outside)
+        "e17") or []] + ["- none"] * (not rerun.get("e17"))
+    out += ["", "### Counted change outside any task", ""] + ["- {}: {}".format(c[:12], ", ".join(f)) for c, f in
+                                                              away] + ["- none"] * (not away)
     out += ["", "### Untokenized test code lost since the milestone base", ""] + ["- " + g for g in gone] + [
         "- none"] * (not gone)
+    out += ["", "### Listed, not run or not collected", ""] + ["- {}: {}".format(k, v) for k, v in sorted((
+        rerun.get("listed") or {}).items())] + ["- none"] * (not rerun.get("listed"))
     out += ["", "### Replans", ""] + ["- {}: {}".format(t["id"], one(t["replan"])) for t in tasks if t.get(
         "replan")] + ["- none"] * (not any(t.get("replan") for t in tasks))
     out += ["", "## Members", "", "| Task | Outcome | Risk | Own review | Proofs |", "|---|---|---|---|---|"] + rows
-    out += ["", "## Counted diff from the milestone base {}".format(base[:12]), "", "```diff",
-            _diff(ctx, base, commit, counted), "```"]
+    out += ["", "## Counted diff from the milestone base {}".format(start[:12]), "", "```diff",
+            _diff(ctx, start, commit, counted), "```"]
     for path in sorted(p for p in tests if p):
         out += ["", "## Test file {} at {}".format(path, commit[:12]), "", "```python", evidence.text(
             ctx.root, ["show", "{}:{}".format(commit, path)]) or "", "```"]

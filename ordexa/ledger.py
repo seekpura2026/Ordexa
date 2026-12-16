@@ -567,14 +567,17 @@ class _Batch:
         ids = {str(t.get("id")).lower() for t in self.entries if t["_entity"] == "task"}
         for location, row in [(loc, r) for loc, r in rows if "milestone" in r and r.get("id") not in self.failed]:
             task, value = self.by_id.get(row["id"]), row["milestone"]
-            if not task or task["_entity"] != "task" or value is None:
+            if not task or task["_entity"] != "task":
                 continue
             old = milestone.name(self.ledger.by_id.get(row["id"]) or {}) if row["id"] in self.ledger.by_id else None
             twin = sorted(n for n in names if n.lower() == str(value).lower() and n != value)
-            why = "a milestone name is letters, digits, _ and - (up to 32), starting with a letter or digit" if not \
-                milestone.NAME.match(str(value)) else "{} is a task ID".format(value) if str(value).lower() in ids \
-                else "{} differs from the milestone {} only by case".format(value, twin[0]) if twin else None
-            rejection = milestone.open_rejection(self.ledger, old) if old and old != value else None
+            why = None if value is None else "a milestone name is letters, digits, _ and - (up to 32), starting " \
+                "with a letter or digit" if not milestone.NAME.match(str(value)) else "{} is shaped like a task ID " \
+                "(T- and digits)".format(value) if milestone.TASKLIKE.match(str(value)) else "{} is a task ID".format(
+                    value) if str(value).lower() in ids else "{} differs from the milestone {} only by case".format(
+                        value, twin[0]) if twin else None  # C6 compares effective milestones (P2c-1b item 1)
+            moved = old and old != milestone.name({"milestone": value})
+            rejection = milestone.open_rejection(self.ledger, old) if moved else None
             if rejection:
                 why = "{} has the open rejection {}: answer it first (ordexa next)".format(old, rejection["id"])
             if why:
