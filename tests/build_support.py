@@ -86,7 +86,7 @@ class BuildCase(ProjectCase):
             if then.startswith("git add -A"):
                 self.git("add", "-A")
                 self.git("commit", "-q", "-m", "ledger")
-            elif then.startswith("ordexa close M"):
+            elif then.startswith("ordexa close M") or then == "ordexa handoff":
                 self.ordexa(*then.split()[1:])
             elif then.startswith("ordexa review milestone"):
                 self.ordexa("review", "milestone", then.split()[3], "--verdict", "approve", "--channel", "chat",
