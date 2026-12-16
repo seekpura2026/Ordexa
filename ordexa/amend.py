@@ -8,6 +8,7 @@ an append-only Amendment record (``AM-``).
 """
 import json
 
+from ordexa import secrets
 from ordexa import build, coord, history, verify
 from ordexa.classes import in_scope
 from ordexa.errors import Finding, OrdexaError
@@ -39,6 +40,8 @@ def compute(ctx, name, text):
     """Merge the batch in amend mode and return (merged ledger, amendment line, impact, deltas); refuse (I02) with
     the line to write."""
     rows = [(n, line) for n, line in enumerate(text.splitlines(), 1) if line.strip()]
+    for number, line in rows:  # P2c-2 §2.6
+        secrets.check("{}:{}".format(name, number), line)
     lines, broken = [], []
     for number, line in rows:
         try:
@@ -95,8 +98,17 @@ def compute(ctx, name, text):
                              "ordexa add --from {}".format(name)))
     merged.done = done - set(reopen)
     found += [f for f in verify.run(merged, ctx.sources, verify.INTEGRITY) if not any(i in f.message for i in failed)]
-    now = {(f.code, f.message) for f in verify.run(ctx.ledger, ctx.sources, ("E04", "E05", "E06"))}
-    found += [f for f in verify.run(merged, ctx.sources, ("E04", "E05", "E06")) if (f.code, f.message) not in now]
+    proposed = dict(ctx.config, profile=amendment.get("profile") or ctx.config.get("profile"))  # P2c-2 §2.7
+    now = {(f.code, f.message) for f in verify.run(ctx.ledger, ctx.sources, verify.gating(ctx.config, (
+        "E04", "E05", "E06")))}
+    found += [f for f in verify.run(merged, ctx.sources, verify.gating(proposed, ("E04", "E05", "E06"))) if (
+        f.code, f.message) not in now]
+    back = sorted(t for t, h in hists.items() if h.state == "DONE" and (h.last("close", ok=True) or {}).get(
+        "profile") == "DEMO") if amendment.get("profile") == "DELIVERY" else []
+    if set(back) - set(reopen):  # switching back reopens every task closed under DEMO
+        found.append(Finding("I02", where, "switching back to DELIVERY reopens every task closed under DEMO: {}".format(
+            json.dumps(dict(amendment, reopen=sorted(set(reopen) | set(back))), ensure_ascii=False, separators=(
+                ",", ":")))))
     found += build.progress_checks(ctx, merged) if not errors else []
     if found:
         _refuse(found)

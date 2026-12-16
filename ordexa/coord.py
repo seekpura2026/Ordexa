@@ -189,10 +189,13 @@ def state(ctx):
     return "INTAKE"
 
 
+PROFILE = ["DELIVERY"]  # the state line's profile, set by next_action from the config (P2c-2 §2.7)
+
+
 def action(current, do, write, then, topic, details=()):
     """``next``'s lines; every part stays on its own line, whatever recorded words it holds (P2a-1b)."""
     do, write, then, *details = (" ".join(str(x).splitlines()) for x in (do, write, then, *details))
-    lines = ["State: {} (profile DELIVERY)".format(current), "Do:    " + do]
+    lines = ["State: {} (profile {})".format(current, PROFILE[0]), "Do:    " + do]
     lines += ["       " + line for line in details]
     lines += ["Write: " + write, "Then:  " + then, "Help:  ordexa help " + topic]
     return lines
@@ -365,6 +368,7 @@ def next_action(ctx):
     """Exactly one next action as printable lines."""
     from ordexa import VERSION, build
     from ordexa.project import compatible, newer
+    PROFILE[0] = ctx.config.get("profile") or "DELIVERY"
     if not compatible(ctx.config):  # P2b-1 §3.12 step 2; a lock that is no version migrates (P2b-1b item 11)
         lock = ctx.config.get("ordexa") if isinstance(ctx.config.get("ordexa"), dict) else {}
         return action("INCOMPATIBLE", "The project is locked to ordexa {}; this is {}.".format(one_line(lock.get(
@@ -412,7 +416,7 @@ def next_action(ctx):
                        add + ", then ordexa plan --scope", "scope", ["\"{}\"".format(one_line(review.get(
                            "quote", "")))])
     if current in ("INTAKE", "SCOPE_PENDING"):
-        open_rules = verify.run(ctx.ledger, ctx.sources, ("E05", "E06"))
+        open_rules = verify.run(ctx.ledger, ctx.sources, verify.gating(ctx.config, ("E05", "E06")))
         stale = verify.stale_citations(ctx.ledger, ctx.sources) if open_rules else []
         if stale:
             return stale_step(ctx, current, stale, open_rules)

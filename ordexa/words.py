@@ -5,6 +5,7 @@ WORDS = {
         "scope": "范围确认页",
         "intro": "Profile DELIVERY。负责人用 `ordexa review scope` 确认本页；聊天或文档中的确认只记录、未验证。"
                  "确认本页即同时确认：生效中的假设、标为“假定”的优先级、风险判断、常见遗漏一节的去向，以及“暂缓”一节列出的暂缓项。",
+        "demo": "Profile DEMO：覆盖只作观察，评审可选，不做交付声明。",
         "sources": "来源", "blocks": "个块",
         "coverage": "覆盖：共 {} 个块：需求引用 {}，外部引用 {}，待定问题引用 {}，排除 {}，未覆盖 {}。",
         "by_priority": "按优先级统计", "priority": "优先级", "count": "数量",
@@ -74,6 +75,7 @@ WORDS = {
     },
     "en": {
         "scope": "Scope",
+        "demo": "Profile DEMO: coverage is observed only, reviews are optional, no delivery claim.",
         "intro": "Profile DELIVERY. The owner confirms this page with `ordexa review scope`; a chat or document "
                  "confirmation is recorded, not verified. Confirming the page also confirms the assumptions in "
                  "effect, the priorities marked assumed, the risk judgements, the deferrals listed and the "

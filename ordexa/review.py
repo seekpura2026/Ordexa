@@ -9,6 +9,7 @@ import os
 import shlex
 from pathlib import Path
 
+from ordexa import secrets
 from ordexa import coord, omissions, plan, verify
 from ordexa import evidence
 from ordexa.errors import Finding, OrdexaError
@@ -28,6 +29,7 @@ def uncommitted_sources(ctx):
 
 def record_scope(ctx, verdict, channel, quote):
     """Append a scope Review; return its ID."""
+    secrets.check("--quote", quote)  # P2c-2 §2.6
     if not quote.strip():
         raise OrdexaError("I02", "--quote", "the owner's exact words are required")
     if not paths.contained(ctx.root, plan.SCOPE).is_file():
@@ -40,7 +42,7 @@ def record_scope(ctx, verdict, channel, quote):
         raise OrdexaError("E12", uncommitted[0], "registered source is not committed", findings=[
             Finding("E12", path, "registered source is not committed (git add it, git commit, then review)")
             for path in uncommitted])
-    codes = verify.INTEGRITY + (("E05", "E06") if verdict == "confirmed" else ())
+    codes = verify.INTEGRITY + verify.gating(ctx.config, ("E05", "E06") if verdict == "confirmed" else ())
     found = verify.run(ctx.ledger, ctx.sources, codes)
     if found:
         raise OrdexaError(found[0].code, found[0].location, found[0].message, findings=found)
@@ -69,6 +71,7 @@ def record_task(ctx, ident, verdict, channel, by, quote, commit, answers=None, d
     if ctx.ledger.get("task", ident) is None:
         raise OrdexaError("S01" if gone else "E01", ident, "{} is WITHDRAWN ({}); add a new task".format(
             ident, gone.get("withdrawn_reason")) if gone else "no task " + ident, hint=["ordexa next"])
+    secrets.check("--quote", quote)  # P2c-2 §2.6
     if not quote.strip():
         raise OrdexaError("I02", "--quote", "the reviewer's exact words are required")
     full = git(ctx.root, "rev-parse", "--verify", "--quiet", "{}^{{commit}}".format(commit))
@@ -124,6 +127,7 @@ def record_milestone(ctx, name, verdict, channel, by, quote, answers=None, quote
     from ordexa import history, milestone
     if name not in milestone.names(ctx.ledger):
         raise OrdexaError("E01", name, "no milestone {} with a live task".format(name), hint=["ordexa next"])
+    secrets.check("--quote", quote)  # P2c-2 §2.6
     if not quote.strip():
         raise OrdexaError("I02", "--quote", "the reviewer's exact words are required")
     rejections = [r for r in milestone.reviews(ctx.ledger, name) if r.get("verdict") == "reject" and r.get(

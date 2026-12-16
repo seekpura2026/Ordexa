@@ -136,7 +136,7 @@ def overlays(ctx, task, phase="run"):
             "begin"), hint=["ordexa next"])
     if profile_drift(ctx):
         _fail([profile_drift(ctx)], hint=["ordexa next"])
-    found = verify.run(ctx.ledger, ctx.sources, ("E04", "E05", "E06")) + plan.check(ctx)
+    found = verify.run(ctx.ledger, ctx.sources, verify.gating(ctx.config, ("E04", "E05", "E06"))) + plan.check(ctx)
     if found:
         _fail(found, hint=["ordexa next"])
     if not expected(ctx, task):
@@ -857,7 +857,8 @@ def submit(ctx, ident):
     head = evidence.head(ctx.root) if evidence.is_repo(ctx.root) else None
     classifier = hist.classifier()
     if hist.state == "L1_OK":
-        _unrun(ctx, classifier, hist.last("l1", ok=True), head)
+        _unrun(ctx, classifier, hist.last("l1", ok=True) if not demo else hist.last("green", "refactor", "l1", ok=True),
+           head)
         return {"already": True, "commit": hist.last("l1", ok=True)["commit"]}
     if hist.state not in ("GREEN_OK", "REFACTOR_OK"):
         refuse("S01", ident, "{} is {}; submit needs GREEN_OK or REFACTOR_OK".format(ident, hist.state),
@@ -905,7 +906,8 @@ def close(ctx, ident):
             ident), hint=["ordexa next"])
     if hist.state == "TODO":
         refuse("S01", ident, "{} has not begun".format(ident), hint=["ordexa begin " + ident])
-    if hist.state != "L1_OK":
+    demo = ctx.config.get("profile") == "DEMO"  # DEMO closes from GREEN_OK at L0, reviews optional (P2c-2 §2.7)
+    if hist.state != "L1_OK" and not (demo and hist.state in ("GREEN_OK", "REFACTOR_OK")):
         refuse("E16", ident, "{} is {}; DELIVERY needs L1 before close".format(ident, hist.state),
                hint=["ordexa next"])
     overlays(ctx, task)
@@ -913,13 +915,14 @@ def close(ctx, ident):
     classifier = hist.classifier()
     clean(ctx, classifier, True, "ordexa close " + ident)
     head = evidence.head(ctx.root)
-    _unrun(ctx, classifier, hist.last("l1", ok=True), head)
+    _unrun(ctx, classifier, hist.last("l1", ok=True) if not demo else hist.last("green", "refactor", "l1", ok=True),
+           head)
     keys = e17_keys(ctx, task, hists)
     if keys:
         _fail([e17_finding(task, keys)], hint=["ordexa next"])
     hist.remember_off()
     found_triggers = triggers(ctx, task, hist, hists)
-    approved, missing = approval(ctx, task, hist, found_triggers)
+    approved, missing = approval(ctx, task, hist, found_triggers) if not demo else (True, [])
     review = approved["id"] if isinstance(approved, dict) else "none"  # the approval that let it pass (§1.2.5)
     if not approved:
         refuse("E16", ident, "review needed", hint=["ordexa next"],
@@ -942,12 +945,14 @@ def close(ctx, ident):
             found.append(Finding("E23", result["by_token"][token]["nodeid"], "regression in {} ({}): {}/{} runs "
                                  "passed: {}".format(owners[token], token, outcome["passed"], outcome["runs"],
                                                      outcome["message"])))
-    record = dict(_record(ctx, "close", head, run_, result, hists, classifier), level="L1", review=review,
+    record = dict(_record(ctx, "close", head, run_, result, hists, classifier), level="L0" if demo else "L1",
+                  review=review, profile=ctx.config.get("profile") or "DELIVERY",
                   failing=failing, missing={t: owners[t] for t in missing_tokens},
                   foreign=sorted(t for t, o in failing.items() if o != ident),
                   amendments=[a["id"] for a in ctx.ledger.of("amendment")])  # P2b-1 §2.5
     found += [Finding("E16", key, "the close rerun found result-changing code no review has seen: a review "
-                      "trigger now") for key in sorted(record["observations"]) if key not in observations(hist)]
+                      "trigger now") for key in sorted(record["observations"]) if key not in observations(hist)
+              and not demo]
     if not found:
         record["baseline"] = {t: v for t, v in result["collected"].items() if t in tokens}
         record.update(definition=history.define(ctx.ledger, task), done=[item["id"] for item in done])
@@ -971,7 +976,7 @@ def project_overlays(ctx):
             hold["id"], one_line(hold["quote"])), hint=["ordexa next"])
     if profile_drift(ctx):
         _fail([profile_drift(ctx)], hint=["ordexa next"])
-    found = verify.run(ctx.ledger, ctx.sources, ("E04", "E05", "E06")) + plan.check(ctx)
+    found = verify.run(ctx.ledger, ctx.sources, verify.gating(ctx.config, ("E04", "E05", "E06"))) + plan.check(ctx)
     if found:
         _fail(found, hint=["ordexa next"])
     if coord.state(ctx) != "PLANNED":

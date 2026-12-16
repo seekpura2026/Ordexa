@@ -401,6 +401,11 @@ CHECKS = {"E01": check_e01, "E02": check_e02, "E03": check_e03, "E04": check_e04
           "E05": check_e05, "E06": check_e06, "E15": check_e15}
 
 
+def gating(config, codes):
+    """The codes that refuse under the project's profile: under DEMO, E05 is an observation (P2c-2 §2.7)."""
+    return tuple(c for c in codes if not (c == "E05" and (config or {}).get("profile") == "DEMO"))
+
+
 def run(ledger, sources, codes):
     """Run the named ledger rules and return all findings, sorted."""
     return sorted((f for code in codes for f in CHECKS[code](ledger, sources)), key=lambda f: f.key())

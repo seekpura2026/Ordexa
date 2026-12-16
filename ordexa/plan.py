@@ -211,7 +211,8 @@ def render_scope(ctx):
     closers, flipped = verify.closing_decisions(ledger), coord.overturned(ledger)
     amended = {a: d for d in ledger.of("decision") for a in d.get("amends", [])}
     marked = {req["id"]: (mark, detail) for req, mark, detail in verify.marks(ledger, ctx.sources)}
-    out = ["# " + w["scope"], "", w["intro"], "", "## " + w["sources"], ""]
+    out = ["# " + w["scope"], "", w["intro"]] + ["", w["demo"]] * (ctx.config.get("profile") == "DEMO") + [
+        "", "## " + w["sources"], ""]  # a switch changes the page: the owner confirms again (P2c-2 §2.7)
     out += ["- {} = `{}` ({}, sha256:{}, {} {})".format(s["alias"], s["path"], s["kind"], s["sha256"][:12],
                                                        len(s["blocks"]), w["blocks"]) for s in ctx.sources]
     out += ["", w["coverage"].format(total, split["requirement"], split["reference"], split["open"], len(excluded),
@@ -508,7 +509,7 @@ def write_plan(ctx):
         raise OrdexaError("S01", SCOPE, "the scope is not confirmed for the current ledger")
     if not ctx.ledger.of("task"):
         raise OrdexaError("S01", "ledger", "there are no tasks to plan yet")
-    _gate(ctx, ("E01", "E02", "E03", "E04", "E05", "E06", "E15"))
+    _gate(ctx, verify.gating(ctx.config, ("E01", "E02", "E03", "E04", "E05", "E06", "E15")))
     views = render_all(ctx, True)
     folder = paths.contained(ctx.root, TASKS)
     if folder.is_dir():

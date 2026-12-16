@@ -12,6 +12,7 @@ import re
 
 from ordexa import intake
 from ordexa.classes import in_scope
+from ordexa import secrets
 from ordexa.errors import Finding, OrdexaError
 from ordexa.project import DEFAULT_MODULE, canonical, sha
 from ordexa.util import paths
@@ -64,7 +65,7 @@ SPEC = {
     "omission": {"check": ("str", True, None), "covered_by": ("refs:requirement|reference", False, []),
                  "open": ("ref:open", False, None), "na": ("str", False, None)},  # D-16: history for E01
     "amendment": {"reason": ("str", True, None), "tasks": ("map:task", False, {}), "reopen": ("refs:task", False, []),
-                  "tests": ("strs", False, []), "profile": ("enum:DELIVERY", False, None)},  # P2b-1: amend only
+                  "tests": ("strs", False, []), "profile": ("enum:DELIVERY,DEMO", False, None)},  # P2b-1: amend only
     "exclusion": {"heading": ("heading", False, None), "block": ("block", False, None),
                   "reason": ("str", True, None)},
 }
@@ -828,6 +829,7 @@ def apply_batch(ledger, config, batch_name, text, done=(), begun=None, obliged=N
         location = "{}:{}".format(batch_name, number)
         try:
             row = json.loads(line)
+            secrets.check(location, line)  # P2c-2 §2.6
             batch.first_pass(location, row)
             rows.append((location, row))
         except ValueError as exc:
