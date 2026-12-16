@@ -76,6 +76,25 @@ class BuildCase(ProjectCase):
         self.ordexa("run", "green", expect=0)
         self.ordexa("submit", "T-0001", expect=0)
 
+    def finish_milestones(self, limit=8):
+        """P2c-1: once every task is DONE, next asks for each milestone's rerun and review (as it prints them)."""
+        out = self.ordexa("next")[1]
+        for _ in range(limit):
+            if "Everything is done" in out:
+                break
+            then = next(x for x in out.splitlines() if x.startswith("Then:"))[6:].strip()
+            if then.startswith("git add -A"):
+                self.git("add", "-A")
+                self.git("commit", "-q", "-m", "ledger")
+            elif then.startswith("ordexa close M"):
+                self.ordexa(*then.split()[1:])
+            elif then.startswith("ordexa review milestone"):
+                self.ordexa("review", "milestone", then.split()[3], "--verdict", "approve", "--channel", "chat",
+                            "--by", "fresh-session", "--quote", "看过了，可以", *(
+                                ("--answers", then.split("--answers ")[1].split()[0]) if "--answers" in then else ()))
+            out = self.ordexa("next")[1]
+        return out
+
     def done_first(self):
         """T-0001 DONE@L1."""
         self.to_l1()

@@ -521,9 +521,8 @@ class WalkTests(P2b1Case):
         self.commit({}, "reverted")
         self.assertIn("T-0001 is STALE since AM-0001", "\n".join(self.o04()))
         text = self.ordexa("next")[1]
-        self.assertIn("Everything is done", text)
-        self.assertIn("AM-0001 is not yet covered by a full rerun: the milestone close reruns every DONE scenario",
-                      text)
+        self.assertIn("Rerun M1", text)  # P2c-1: the milestone close covers it
+        self.assertIn("Everything is done", self.finish_milestones())
 
     def test_W11_a_basis_only_amendment_after_every_task_is_DONE(self):
         self.use("DONE")
@@ -533,10 +532,8 @@ class WalkTests(P2b1Case):
         self.walk(out)
         self.confirm()
         self.walk(self.ordexa("next")[1])
-        text = self.ordexa("next")[1]
-        self.assertIn("Everything is done", text)
-        self.assertIn("AM-0001 is not yet covered", text)
         self.assertIn("T-0001 is STALE since AM-0001", "\n".join(self.o04()))
+        self.assertIn("Everything is done", self.finish_milestones())  # P2c-1: the milestone rerun covers AM-0001
 
     def test_W12_a_close_that_fails_with_no_failing_token(self):
         self.use("L1_OK")
@@ -576,7 +573,7 @@ class WalkTests(P2b1Case):
         self.w1()
         self.close_t1()
         self.assertEqual(self.o04("T-0002"), [])
-        self.assertIn("Everything is done", self.ordexa("next")[1])
+        self.assertIn("Everything is done", self.finish_milestones())
 
 
 class PathTests(P2b1Case):

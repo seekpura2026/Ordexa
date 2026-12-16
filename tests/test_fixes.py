@@ -299,7 +299,7 @@ class FixTests(ProjectCase):
 
     def test_F24_rules_catalogue(self):
         rules = {r["id"]: r for r in json.loads((REPO / "rules.json").read_text("utf-8"))["rules"]}
-        self.assertEqual(sum(1 for r in rules.values() if r["level"] == "block"), 20)  # P2b-1: E17, E19, E21
+        self.assertEqual(sum(1 for r in rules.values() if r["level"] == "block"), 21)  # P2b-1: E17, E19, E21; E22
         self.assertNotIn("O02", rules)
         self.assertIn("O08", rules)
         self.assertIn("deferred", rules["E06"]["check"])

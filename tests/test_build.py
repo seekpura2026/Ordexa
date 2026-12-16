@@ -37,10 +37,10 @@ class BuildTests(BuildCase):
         self.assertIn("E12 .ordexa/ledger/project/review.jsonl", self.ordexa("close", "T-0002", expect=1)[1])
         self.commit({}, "review")
         self.ordexa("close", "T-0002", expect=0)
-        out = self.ordexa("next")[1]
+        self.assertIn("Rerun M1: every collected test", self.ordexa("next")[1])  # P2c-1: the milestone first
+        out = self.finish_milestones()
         self.assertIn("State: DONE", out)
-        self.assertIn("Everything is done: all 2 tasks are DONE@L1（自验证）", out)
-        self.assertIn("Handoff and DELIVERY.md arrive in P2", out)
+        self.assertIn("Everything is done (delivery documents arrive in P2c-2)", out)
         outside = [x for x in self.git("status", "--porcelain").splitlines() if not x[3:].startswith(".ordexa/")]
         self.assertEqual(outside, [], "evidence never touches the worktree")
         refs = self.git("for-each-ref", "refs/ordexa/runs/T-0001/").splitlines()
