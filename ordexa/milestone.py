@@ -6,7 +6,7 @@ K decides every READY sub-state and "nothing to rerun"; it is computed in ``key`
 import re
 
 from ordexa import evidence
-from ordexa.classes import Classifier
+from ordexa.classes import Classifier, in_scope
 from ordexa.history import COUNTING
 from ordexa.project import canonical, sha
 
@@ -275,10 +275,11 @@ def outside(ctx, old, new, hists, classifier):
     """(commit, counted files) of the commits from ``old`` to ``new`` in no task's window: from the first ok begin, and
     from every re-entry (a record carrying ``reopen``), to the next ok close (P2c-1c item 5). Merges are not listed:
     their content is in the counted diff."""
-    inside = set()
+    inside, recorded = set(), set()
     for hist in hists.values():
         begin = None
         for run in hist.on:
+            recorded.add(run["commit"])
             if run["phase"] == "begin" and run.get("ok") or run.get("reopen"):
                 begin = begin or run["commit"]
             elif begin and run["phase"] == "close" and run.get("ok"):
@@ -286,13 +287,21 @@ def outside(ctx, old, new, hists, classifier):
                 begin = None
         if begin:
             inside.update(_commits(ctx, hist.on[-1]["commit"], begin))
+    patches = {_patch(ctx, c) for c in inside}  # a rewritten commit with the same trees stays inside (carried 5)
     found = []
     for commit in _commits(ctx, new, old, merges=False):
-        files = [] if commit in inside else classifier.counted(evidence.changed_files(
-            ctx.root, commit + "^", commit, check=False) or [])
+        files = [] if commit in inside or _patch(ctx, commit) in patches else classifier.counted(
+            evidence.changed_files(ctx.root, commit + "^", commit, check=False) or [])
         if files:
             found.append((commit, files))
-    return found
+    head = evidence.head(ctx.root)
+    return found, sorted(c for c in recorded if not evidence.is_ancestor(ctx.root, c, head))
+
+
+def _patch(ctx, commit):
+    """(parent tree, tree) of a commit: equal for a commit rewritten without a content change."""
+    return tuple((evidence.text(ctx.root, ["rev-parse", "{}^{{tree}}".format(c)]) or "").strip() for c in (
+        commit + "^", commit))
 
 
 def unit_only(ledger, tasks):
@@ -350,7 +359,8 @@ def write_package(ctx, name, hists, rerun, now, rejection):
                                                              "{} {}".format(k, v) for k, v in sorted(counts.items()))))
     start = base(ctx, [t["id"] for t in tasks], hists) or commit
     counted = classifier.counted(evidence.changed_files(ctx.root, start, commit))
-    away = outside(ctx, start, commit, hists, classifier)
+    away, rewritten = outside(ctx, start, commit, hists, classifier)
+    scope = {p: t["id"] for t in ctx.ledger.of("task") if hists[t["id"]].state == "DONE" for p in t["write_scope"]}
     gone = [p for p in counted if classifier.of(p) in TEST_SIDE and lost(ctx, start, commit, p)]
     unit = unit_only(ctx.ledger, tasks)
     out += ["- MUST requirements whose scenarios are all `unit` layer (each module right, the whole flow wrong?): "
@@ -364,8 +374,11 @@ def write_package(ctx, name, hists, rerun, now, rejection):
         code or ["- none"])
     out += ["", "### Accepted tests changed outside an amendment", ""] + ["- E17 key " + k for k in rerun.get(
         "e17") or []] + ["- none"] * (not rerun.get("e17"))
-    out += ["", "### Counted change outside any task", ""] + ["- {}: {}".format(c[:12], ", ".join(f)) for c, f in
-                                                              away] + ["- none"] * (not away)
+    out += ["", "### Counted change outside any task", ""] + ["- {}: {}".format(c[:12], ", ".join(
+        f + next((" ({}'s write scope, outside an amendment)".format(t) for p, t in sorted(scope.items()) if in_scope(
+            f, [p])), "") for f in files)) for c, files in away] + ["- none"] * (not away) + [
+        "- History was rewritten after the tasks recorded their runs: {} recorded commit(s) are not on HEAD's history; "
+        "commits with the same trees count as the tasks' own".format(len(rewritten))] * bool(rewritten)
     out += ["", "### Untokenized test code lost since the milestone base", ""] + ["- " + g for g in gone] + [
         "- none"] * (not gone)
     out += ["", "### Listed, not run or not collected", ""] + ["- {}: {}".format(k, v) for k, v in sorted((
