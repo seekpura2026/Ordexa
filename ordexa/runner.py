@@ -89,8 +89,9 @@ class Runner:
                 with open(report_path, encoding="utf-8") as stream:
                     report = json.load(stream)
             except (OSError, ValueError):
-                report = conftest_failure(run_root, (done.stderr or "") + (done.stdout or "")) or ended(
-                    report_path, done.returncode)
+                text = (done.stderr or "") + (done.stdout or "")
+                report = conftest_failure(run_root, text) or ended(report_path, done.returncode) or config_failure(
+                    run_root, text)
                 tail = (done.stderr or done.stdout or "").strip().splitlines()
                 if report is None:
                     raise OrdexaError("D02", self.python, "pytest wrote no report ({})".format(
@@ -145,6 +146,19 @@ def ended(report_path, code):
         "type": "ProcessExit", "message": "the test process ended (exit code {}) while {} ran".format(
             code, "this test" if kind == "item" else "this file was imported"), "module": None, "paths": [
                 node.partition("::")[0]] if kind == "collect" else [], "lines": []}}}
+
+
+def config_failure(root, text):
+    """pytest refused to start because of the project's test config (an unknown option in ``addopts``, a bad ini
+    value): a failure of the config file with pytest's first error line (P2c-2 carried item 4); or None."""
+    found = re.search(r"(?:^|: )error: (.+)$", text, re.M) or re.search(r"^ERROR: (.+)$", text, re.M)
+    line, ini = found.group(1).strip() if found else None, root_ini(root)
+    if not line or not ini:
+        return None
+    rel = os.path.relpath(ini, str(root)).replace(os.sep, "/")
+    return {"items": [], "results": {}, "path": [], "config_error": "{}: {}".format(rel, line), "errors": [{
+        "nodeid": rel, "path": ini, "exc": {"type": "ConfigError", "message": line, "module": None, "paths": [ini],
+                                             "lines": []}}]}
 
 
 def conftest_failure(root, text):
@@ -371,12 +385,27 @@ def origin(exc, frame_class, root=None):
     return _rel(path).replace(os.sep, "/") + (":{}".format(line) if line else "")
 
 
-def inventory(items, expected, known):
-    """E07 inventory check. Returns (token -> item, findings, unknown tokens)."""
+def deselected(report):
+    """[(node ID, tokens)] of the tests the project's test config deselects, and the setting as written."""
+    return [(d["nodeid"], tokens_of(d["function"], d["sc"])) for d in report.get("deselected") or []], report.get(
+        "selection") or "addopts"
+
+
+def inventory(items, expected, known, report=None):
+    """E07 inventory check. Returns (token -> item, findings, unknown tokens). A test the test config deselects is
+    named so, with the setting, at every stage (P2c-2 carried item 1)."""
     found, by_token = [], {}
+    dropped, setting = deselected(report or {})
     for token in sorted(expected):
         tests = [item for item in items if token in item["tokens"]]
-        if not tests:
+        off = [n for n, carried in dropped if token in carried]
+        if not tests and (report or {}).get("config_error"):
+            found.append(Finding("E07", token, "the test run did not start ({}): fix the test config, commit, "
+                                 "run again".format(report["config_error"])))
+        elif not tests and off:
+            found.append(Finding("E07", token, "{} is deselected by the test config ({}): remove that selection, "
+                                 "commit, ordexa run red".format(off[0], setting)))
+        elif not tests:
             found.append(Finding("E07", token, "no test carries token {}".format(token)))
         elif len(tests) > 1:
             names = ", ".join(t["nodeid"] for t in tests)

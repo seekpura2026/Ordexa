@@ -421,8 +421,8 @@ def _everything(ctx, items, by_token, failures):
 def _inventory_reasons(items, tokens, by_token, report):
     """{token: (reason, its tests)} for expected tokens the inventory could not use (P2c-1b item 5d); a test the
     project's test config deselects says so (P2c-1c item 8)."""
-    found, setting = {}, report.get("selection") or "addopts"
-    dropped = [(d["nodeid"], runner.tokens_of(d["function"], d["sc"])) for d in report.get("deselected") or []]
+    found = {}
+    dropped, setting = runner.deselected(report)
     for token in [t for t in sorted(tokens) if t not in by_token]:
         tests = [i["nodeid"] for i in items if token in i["tokens"]]
         off = [n for n, carried in dropped if token in carried]
@@ -458,12 +458,13 @@ def exercise(ctx, run, commit, tokens, scopes, classifier, repeats, test_side_fr
         frames = runner.project_frames(folder, classifier)
         items, report, scope = runner.collect(run, folder, scopes, frames)
         known = {sc.get("token") for sc in ctx.ledger.entries if sc["_entity"] == "scenario"}
-        by_token, found, unknown = runner.inventory(items, tokens, known)
+        by_token, found, unknown = runner.inventory(items, tokens, known, report)
         listed, gaps = {}, {}
         if everything:
             failures = report.get("failures") or []
             by_token, listed = _everything(ctx, items, by_token, failures)
-            listed.update(_uncollected(classifier, folder, items, failures))
+            listed.update(_uncollected(classifier, folder, items + [{"nodeid": n} for n, _t in runner.deselected(
+                report)[0]], failures))  # a deselected test's file was collected (P2c-2 carried item 7)
             gaps, deselected = _inventory_reasons(items, tokens, by_token, report)
             listed.update(deselected)
         rounds, argvs, meta = runner.execute(run, folder, by_token, repeats, ordered=everything)

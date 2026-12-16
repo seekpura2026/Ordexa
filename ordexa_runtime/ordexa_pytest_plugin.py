@@ -360,7 +360,8 @@ def _scan(session):
 def pytest_configure(config):
     config.addinivalue_line("markers", "sc(id): Ordexa scenario token, e.g. sc('SC-0012')")
     ROOT[:] = [os.path.realpath(str(config.rootpath))]
-    REPORT["selection"] = " ".join(config.getini("addopts") or [])
+    raw = getattr(config, "inicfg", {}).get("addopts") if hasattr(config, "inicfg") else None
+    REPORT["selection"] = " ".join(str(raw).split()) if raw else " ".join(config.getini("addopts") or [])
     _install_marks()
 
 
