@@ -299,12 +299,12 @@ class P2a1bTests(StateCase):
         spec = importlib.util.spec_from_file_location("check_budgets", str(REPO / "tools" / "check_budgets.py"))
         tool = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(tool)
-        self.assertEqual(tool.loc_status(8000), ("", None))
-        note, bad = tool.loc_status(8001)
-        self.assertIn("ABOVE THE CAP 8000 (reported only)", note)
+        self.assertEqual(tool.loc_status(11000), ("", None))  # the cap is 11,000 since PLAN v4.29 (P2c-1 item 1)
+        note, bad = tool.loc_status(11001)
+        self.assertIn("ABOVE THE CAP 11000 (reported only)", note)
         self.assertIsNone(bad)
-        self.assertEqual(tool.loc_status(8200)[1], None)
-        self.assertEqual(tool.loc_status(8201)[1], "core LOC 8201 > 8200")
+        self.assertEqual(tool.loc_status(11200)[1], None)
+        self.assertEqual(tool.loc_status(11201)[1], "core LOC 11201 > 11200")
 
 
 if __name__ == "__main__":
