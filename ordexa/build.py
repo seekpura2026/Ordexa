@@ -1044,7 +1044,7 @@ def close_milestone(ctx, name):
             continue
         failing[key] = owners.get(key)
         if outcome["outcome"] == "error" and key not in tokens and "::" not in key:  # collection (P2c-1b 5b, 5c)
-            extra["collection"][key] = {"type": outcome.get("type"), "config": classifier.of(
+            extra["collection"][key] = {"type": outcome.get("error_type"), "config": classifier.of(
                 key) == "config" or key.rpartition("/")[2] == "conftest.py"}
         if 0 < outcome["passed"] < outcome["runs"]:  # passes alone or only sometimes (P2c-1b item 4)
             extra["partial"].append(key)
@@ -1083,7 +1083,7 @@ def failure_detail(outcome, message=True):
     """"CLASS at place: first message line", the way a task run shows a failure (P2c-1b item 5a)."""
     first = (outcome.get("message") or "").strip().splitlines()[:1]
     return "{} at {}{}".format(outcome.get("class") or outcome.get("type") or "-", outcome.get("inner") or outcome.get(
-        "at") or "-", ": " + first[0] if message and first else "")
+        "at") or outcome.get("where") or "-", ": " + first[0] if message and first else "")
 
 
 def record_new(hists, result):

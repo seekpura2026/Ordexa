@@ -401,7 +401,7 @@ def summarize(by_token, rounds, scope, frame_class=None):
         if item["error"]:
             results[token] = {"outcome": "error", "class": item["error"]["class"], "runs": 0, "passed": 0,
                               "message": _rel(item["error"]["exc"].get("message", ""))[:200], "own": False,
-                              "type": item["error"]["exc"].get("type"), "at": item["error"]["path"]}
+                              "error_type": item["error"]["exc"].get("type"), "where": item["error"]["path"]}
             continue
         runs = [r for r in rounds[token] if r]
         passed = sum(1 for r in runs if r.get("outcome") == "passed" and not r.get("xfail"))
