@@ -418,13 +418,18 @@ def _everything(ctx, items, by_token, failures):
     return chosen, listed
 
 
-def _inventory_reasons(items, tokens, by_token):
-    """{token: (reason, its tests)} for expected tokens the inventory could not use (P2c-1b item 5d)."""
-    found = {}
+def _inventory_reasons(items, tokens, by_token, report):
+    """{token: (reason, its tests)} for expected tokens the inventory could not use (P2c-1b item 5d); a test the
+    project's test config deselects says so (P2c-1c item 8)."""
+    found, setting = {}, report.get("selection") or "addopts"
+    dropped = [(d["nodeid"], runner.tokens_of(d["function"], d["sc"])) for d in report.get("deselected") or []]
     for token in [t for t in sorted(tokens) if t not in by_token]:
         tests = [i["nodeid"] for i in items if token in i["tokens"]]
-        found[token] = ("no test" if not tests else "two tests" if len(tests) > 1 else "mark", tests)
-    return found
+        off = [n for n, carried in dropped if token in carried]
+        found[token] = ("deselected", off, setting) if off and not tests else (
+            "no test" if not tests else "two tests" if len(tests) > 1 else "mark", tests, setting)
+    return found, {n: "deselected by the test config ({}): not run".format(setting) for n, carried in dropped
+                   if not carried}
 
 
 def _uncollected(classifier, folder, items, failures):
@@ -459,11 +464,12 @@ def exercise(ctx, run, commit, tokens, scopes, classifier, repeats, test_side_fr
             failures = report.get("failures") or []
             by_token, listed = _everything(ctx, items, by_token, failures)
             listed.update(_uncollected(classifier, folder, items, failures))
-            gaps = _inventory_reasons(items, tokens, by_token)
+            gaps, deselected = _inventory_reasons(items, tokens, by_token, report)
+            listed.update(deselected)
         rounds, argvs, meta = runner.execute(run, folder, by_token, repeats, ordered=everything)
         late = runner.outcome_findings({t: i for t, i in by_token.items() if t in tokens}, rounds)
         found += late
-        gaps.update({t: ("run time", [i["nodeid"]]) for t, i in by_token.items() if everything and any(
+        gaps.update({t: ("run time", [i["nodeid"]], "") for t, i in by_token.items() if everything and any(
             f.location == i["nodeid"] for f in late)})
         found += [Finding("E11", p, "P1 cannot run tests with {} (ordexa help evidence)".format(r))
                   for p, r in checkout.problems]
@@ -1030,11 +1036,13 @@ def close_milestone(ctx, name):
     found = [f for f in result["findings"] if f.code == "E11"] + [Finding(
         "E11", p, "exists only in the working tree; the rerun uses committed files only")
         for p in result["uncommitted"]]
-    missing = {t: {"owner": owners[t], "why": why, "tests": tests} for t, (why, tests) in sorted(
-        result["gaps"].items()) if t in owners}  # each with its own step, never the reopen (P2c-1b item 5d)
+    missing = {t: {"owner": owners[t], "why": why, "tests": tests, "setting": setting} for t, (why, tests, setting)
+               in sorted(result["gaps"].items()) if t in owners}  # its own step, never the reopen (P2c-1b item 5d)
+    tested = {i["nodeid"].partition("::")[0]: owners[t] for t, i in result["by_token"].items() if t in owners}
     found += [Finding("E22", t, "{} ({}): {}".format(t, m["owner"], inventory_reason(t, m))) for t, m in sorted(
         missing.items())]
-    failing, listed, extra = {}, dict(result["listed"]), {"partial": [], "collection": {}, "absent": {}}
+    failing, listed = {}, dict(result["listed"])
+    extra = {"partial": [], "collection": {}, "absent": {}, "origins": {}}
     blobs = evidence.blobs(ctx.root, head)
     for key, outcome in result["results"].items():
         if outcome["outcome"] == "passed" or key in missing:
@@ -1046,6 +1054,12 @@ def close_milestone(ctx, name):
         if outcome["outcome"] == "error" and key not in tokens and "::" not in key:  # collection (P2c-1b 5b, 5c)
             extra["collection"][key] = {"type": outcome.get("error_type"), "config": classifier.of(
                 key) == "config" or key.rpartition("/")[2] == "conftest.py"}
+        place = outcome.get("origin") or outcome.get("where") or key.partition("::")[0]  # P2c-1c item 1
+        home = place.rsplit(":", 1)[0] if re.search(r":\d+$", place) else place
+        extra["origins"][key] = {"place": place, "first": outcome.get("first") or "", "owner": owners[key] if (
+            key in owners and outcome.get("class") == "ASSERTION") else tested.get(home) or next((t["id"] for t in done
+                                                                                            if in_scope(home, t[
+                                                                                                "write_scope"])), None)}
         if 0 < outcome["passed"] < outcome["runs"]:  # passes alone or only sometimes (P2c-1b item 4)
             extra["partial"].append(key)
         path = (re.findall(r"No such file or directory: '([^']+)'", outcome.get("message") or "") or [""])[0]
@@ -1067,7 +1081,8 @@ def close_milestone(ctx, name):
     return record
 
 
-INVENTORY = {"no test": "no test carries it: restore the token in its test file",
+INVENTORY = {"deselected": "{} is deselected by the test config ({}): remove that selection",
+             "no test": "no test carries it: restore the token in its test file",
              "two tests": "it is on two tests ({}): keep one",
              "mark": "{} has a skip or xfail mark: remove the mark",
              "run time": "{} was skipped or did not execute at run time: make it run"}
@@ -1076,14 +1091,19 @@ INVENTORY = {"no test": "no test carries it: restore the token in its test file"
 def inventory_reason(token, entry):
     """The printed reason and step of a DONE token's inventory problem (P2c-1b item 5d)."""
     tests = entry.get("tests") or ["-"]
-    return INVENTORY[entry["why"]].format(" and ".join(tests) if entry["why"] == "two tests" else tests[0])
+    return INVENTORY[entry["why"]].format(" and ".join(tests) if entry["why"] == "two tests" else tests[0], entry.get(
+        "setting") or "addopts")
 
 
 def failure_detail(outcome, message=True):
-    """"CLASS at place: first message line", the way a task run shows a failure (P2c-1b item 5a)."""
-    first = (outcome.get("message") or "").strip().splitlines()[:1]
-    return "{} at {}{}".format(outcome.get("class") or outcome.get("type") or "-", outcome.get("inner") or outcome.get(
-        "at") or outcome.get("where") or "-", ": " + first[0] if message and first else "")
+    """"<type>: <first message line> at <path:line>", the innermost project frame (P2c-1b 5a, P2c-1c item 1);
+    without the message for next's details."""
+    first = outcome.get("first") or ("{}: {}".format(outcome["type"], (outcome.get("message") or "").strip(
+        ).splitlines()[0]) if outcome.get("type") and outcome.get("message") else outcome.get("type") or "")
+    place = outcome.get("origin") or outcome.get("inner") or outcome.get("at") or outcome.get("where")
+    if not first and not place:
+        return "did not run (a collection failure or an ended process stopped it)"
+    return "{} at {}".format((first if message else first.partition(":")[0]) or "-", place or "-")
 
 
 def record_new(hists, result):

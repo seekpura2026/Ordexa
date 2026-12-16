@@ -158,8 +158,7 @@ P2 = {  # block rules added in P2b-1 (PLAN v4.19, Appendix E); id: (title, check
             "ordexa close <M> needs every member DONE; it reruns every collected test in a clean checkout of HEAD: "
             "a failing test, or a DONE token with no test (E07), is not green. While a task is unfinished, an "
             "untokenized failure is only listed.",
-            "Members not DONE: ordexa next names each member's step. A failing token: the amendment reopening its "
-            "task. An untokenized failure: fix it, commit, ordexa close <M>. No test for a DONE token: restore it.",
+            "Each failure's step: ordexa next (it routes each one by the file it comes from).",
             "The milestone record lives under refs/ordexa/milestones/<M>/; ordexa next names the path (ordexa help "
             "milestone).", ["test_E22_members_not_DONE_then_the_member_step"]),
     "E21": ("Profile changed without an amendment",

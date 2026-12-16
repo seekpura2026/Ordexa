@@ -443,7 +443,7 @@
    "status": "active",
    "title": "Milestone rerun not green, or members not DONE",
    "check": "ordexa close <M> needs every member DONE; it reruns every collected test in a clean checkout of HEAD: a failing test, or a DONE token with no test (E07), is not green. While a task is unfinished, an untokenized failure is only listed.",
-   "fix": "Members not DONE: ordexa next names each member's step. A failing token: the amendment reopening its task. An untokenized failure: fix it, commit, ordexa close <M>. No test for a DONE token: restore it.",
+   "fix": "Each failure's step: ordexa next (it routes each one by the file it comes from).",
    "help": "The milestone record lives under refs/ordexa/milestones/<M>/; ordexa next names the path (ordexa help milestone).",
    "tests": [
     "test_E22_members_not_DONE_then_the_member_step"

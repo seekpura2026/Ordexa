@@ -173,6 +173,8 @@ def milestone_step(ctx, name, sub, detail, hists, label, details):
             details + [
             "Members: " + ", ".join(milestone.members(ctx.ledger, name)),
             "Change reopen to the tasks the review names.",
+            "Or, if the review names something outside the tasks (docs, config): fix it, commit, {}, then approve "
+            "with --answers {}.".format(close, rejection["id"]),
             "If nothing needs to change: " + review.replace("approve|reject", "approve"),
             "Package: {}/{}.md".format(REVIEW_DIR, name)])
     if sub == "R.unrev":
@@ -186,11 +188,13 @@ def milestone_step(ctx, name, sub, detail, hists, label, details):
 
 def _milestone_failed(ctx, name, record, label, details, close, amend):
     """R.fail: the step from the failed record, the first branch that applies (P2c-1 §1.10, C2, C3; P2c-1b items
-    4 and 5)."""
+    4 and 5). Every failure is routed by where it comes from (P2c-1c item 1): code in a DONE task's write scope or
+    that task's test reopens it; code in no task (a shared helper, a conftest, a package ``__init__``, config) is
+    fixed and the milestone closed again; tokens that did not run because of it are consequences."""
     from ordexa.build import failure_detail, inventory_reason
     act, failing, partial = coord.action, record.get("failing") or {}, set(record.get("partial") or [])
-    tokens = sorted(k for k, o in failing.items() if o and k not in partial)
-    untokenized = sorted(k for k, o in failing.items() if not o and k not in partial)
+    origins = record.get("origins") or {}
+    owner = {k: (origins.get(k) or {"owner": o}).get("owner") for k, o in failing.items()}
     details = details + ["{}: {}".format(k, failure_detail((record.get("results") or {}).get(k) or {}, False))
                          for k in sorted(failing)]
     if record.get("foreign_modules"):
@@ -201,17 +205,22 @@ def _milestone_failed(ctx, name, record, label, details, close, amend):
         if record.get(key):
             return act(label, "{}: the rerun could not use {}.".format(name, ", ".join(record[key])), write, close,
                        "evidence", details)
-    config = sorted(p for p, c in (record.get("collection") or {}).items() if c.get("config"))
-    if config:  # design §1.10's first R.fail branch, never the reopen (P2c-1b 5c)
-        return act(label, "Fix {} (it fails at collection: {}), commit, {}.".format(config[0], record[
-            "collection"][config[0]].get("type") or "ERROR", close), "the fix, committed", close, "milestone", details)
     absent = record.get("absent") or {}
     if absent:
         path = sorted(absent.values())[0]
         return act(label, "{} exists only in the working tree (uncommitted or git-ignored): commit it (git add -f) "
                    "or have the test create it.".format(path), "the file committed, or the test fixed", close,
                    "milestone", details)
-    missing = record.get("missing") or {}
+    shared = sorted(k for k in failing if k not in partial and not owner[k] and (
+        k in (record.get("collection") or {}) or (origins.get(k) or {}).get("place", k).split(":")[0] != k.partition(
+            "::")[0] or not ((record.get("results") or {}).get(k) or {}).get("runs")))
+    if shared:  # code in no task: fix it there, never a reopen (P2c-1c item 1)
+        where = origins.get(shared[0]) or {"place": shared[0], "first": ""}
+        return act(label, "Fix {} ({}), commit, {}.".format(where["place"], where["first"].partition(":")[0] or
+                                                           "ERROR", close), "the fix, committed", close, "milestone",
+                   details)
+    missing = {t: m for t, m in (record.get("missing") or {}).items() if not (
+        record.get("collection") and isinstance(m, dict) and m.get("why") == "run time")}  # consequences
     if missing:
         first = sorted(missing)[0]
         entry = missing[first] if isinstance(missing[first], dict) else {"owner": missing[first], "why": "no test"}
@@ -219,11 +228,13 @@ def _milestone_failed(ctx, name, record, label, details, close, amend):
                    "the test file, committed", close, "tokens", details + [
                        "Also: {} ({})".format(t, inventory_reason(t, m)) for t, m in sorted(missing.items())[1:]
                        if isinstance(m, dict)])
-    if tokens:
-        line = {"kind": "amendment", "reason": "{} rerun failed: {}".format(name, ", ".join(tokens)),
-                "reopen": sorted({failing[t] for t in tokens})}
+    reopen = sorted(k for k in failing if k not in partial and owner[k])
+    if reopen:
+        line = {"kind": "amendment", "reason": "{} rerun failed: {}".format(name, ", ".join(reopen)),
+                "reopen": sorted({owner[k] for k in reopen})}
         return act(label, "{}: the rerun failed on {}: reopen the tasks that own them.".format(name, ", ".join(
-            "{} ({})".format(t, failing[t]) for t in tokens)), _amendment(ctx, line), amend, "milestone", details)
+            "{} ({})".format(k, owner[k]) for k in reopen)), _amendment(ctx, line), amend, "milestone", details)
+    untokenized = sorted(k for k in failing if k not in partial)
     if untokenized:
         guess = sorted({sc_owner for path in [k.partition("::")[0] for k in untokenized]
                         for sc_owner, node in _token_files(ctx, record) if node == path})

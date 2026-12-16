@@ -235,7 +235,8 @@ def _source(text, nodeid):
         if node is None:
             return ""
         nodes = getattr(node, "body", [])
-    return ast.get_source_segment(text, node) or ""
+    import textwrap
+    return textwrap.dedent(ast.get_source_segment(text, node, padded=True) or "")  # methods too (P2c-1c item 10)
 
 
 QUESTIONS = ("does the test check the `then` value, a value and not only a type or \"no error\"?",
@@ -249,8 +250,12 @@ def approved_reruns(ctx):
             if r.get("ok") and r["_on"] and approval(ctx, m, r)]
 
 
-def _commits(ctx, new, old):
-    return (evidence.text(ctx.root, ["rev-list", "--reverse", new, "^" + old]) or "").split()
+EMPTY = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # git's empty tree
+
+
+def _commits(ctx, new, old, merges=True):
+    return (evidence.text(ctx.root, ["rev-list", "--reverse"] + ["--no-merges"] * (not merges) + [new] + [
+        "^" + old] * (old != EMPTY)) or "").split()
 
 
 def base(ctx, tasks, hists):
@@ -259,19 +264,22 @@ def base(ctx, tasks, hists):
     firsts = [r["commit"] for r in (next((x for x in hists[t].on if x["phase"] == "begin" and x.get("ok")), None)
                                     for t in tasks) if r]
     begin = next((c for c in firsts if all(evidence.is_ancestor(ctx.root, c, b) for b in firsts)), None)
-    if begin is None:
-        return None
+    if begin is None:  # never the rerun commit (P2c-1c item 6): their common ancestor, else the empty tree
+        return ((evidence.text(ctx.root, ["merge-base", "--octopus"] + firsts) or "").strip() or EMPTY) if firsts \
+            else None
     earlier = [r for r, _m in approved_reruns(ctx) if evidence.is_ancestor(ctx.root, r["commit"], begin)]
     return max(earlier, key=lambda r: r.get("time", 0))["commit"] if earlier else begin
 
 
 def outside(ctx, old, new, hists, classifier):
-    """(commit, counted files) of the commits from ``old`` to ``new`` in no task's begin->close window."""
+    """(commit, counted files) of the commits from ``old`` to ``new`` in no task's window: from the first ok begin, and
+    from every re-entry (a record carrying ``reopen``), to the next ok close (P2c-1c item 5). Merges are not listed:
+    their content is in the counted diff."""
     inside = set()
     for hist in hists.values():
         begin = None
         for run in hist.on:
-            if run["phase"] == "begin" and run.get("ok"):
+            if run["phase"] == "begin" and run.get("ok") or run.get("reopen"):
                 begin = begin or run["commit"]
             elif begin and run["phase"] == "close" and run.get("ok"):
                 inside.update(_commits(ctx, run["commit"], begin))
@@ -279,7 +287,7 @@ def outside(ctx, old, new, hists, classifier):
         if begin:
             inside.update(_commits(ctx, hist.on[-1]["commit"], begin))
     found = []
-    for commit in _commits(ctx, new, old):
+    for commit in _commits(ctx, new, old, merges=False):
         files = [] if commit in inside else classifier.counted(evidence.changed_files(
             ctx.root, commit + "^", commit, check=False) or [])
         if files:
@@ -289,9 +297,10 @@ def outside(ctx, old, new, hists, classifier):
 
 def unit_only(ledger, tasks):
     """The tasks' MUST requirements whose live scenarios are all ``unit`` layer (P2c-1b item 14)."""
+    held = {s for t in ledger.of("task") for s in t.get("scenarios", [])}  # live scenarios only (P2c-1c item 10)
     return sorted({r for t in tasks for r in ledger.live_requirements(t) if (ledger.get("requirement", r) or {}).get(
         "priority") == "MUST" and all((sc.get("layer") or "unit") == "unit" for sc in ledger.of("scenario")
-                                      if sc.get("requirement") == r)})
+                                      if sc.get("requirement") == r and sc["id"] in held)})
 
 
 def environment(env):
