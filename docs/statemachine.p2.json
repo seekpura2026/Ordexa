@@ -47,7 +47,13 @@
   "S4-C8",
   "S4-C9",
   "S4-C10",
-  "S4-C11"
+  "S4-C11",
+  "S0-P12",
+  "S0-P14",
+  "S0-P15",
+  "S4-O12",
+  "S4-R12",
+  "S4-C12"
  ],
  "substates": [
   "S1-C2.reentry_pending",
@@ -57,7 +63,9 @@
   "S1-D5.reentry_pending",
   "S1-E5.reentry_pending",
   "S1-F8.reentry_pending",
-  "S1-F8.e17"
+  "S1-F8.e17",
+  "S1-D8.demo",
+  "S1-F8.demo"
  ],
  "paths": [
   "S3-Q21",
@@ -102,6 +110,12 @@
   "S3-Q60",
   "S3-Q61",
   "S3-Q62",
-  "S3-Q63"
+  "S3-Q63",
+  "S3-Q64",
+  "S3-Q65",
+  "S3-Q66",
+  "S3-Q67",
+  "S3-Q68",
+  "S3-Q69"
  ]
 }

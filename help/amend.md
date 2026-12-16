@@ -56,5 +56,9 @@ STALE until a close reruns it; an explicit `reopen` stays until the task closes 
 - E21: the profile in config differs from the amendments: an amendment with `profile`; apply
   writes the config.
 
+DEMO (only if the owner asks): `{"kind":"amendment","reason":"<why>","profile":"DEMO"}`. The scope page names the
+profile, so the owner confirms it again. Switching back (`"profile":"DELIVERY"`) must list in `reopen` every task
+closed under DEMO; the refusal prints the full line. Uncovered blocks (E05) must be covered first.
+
 Limits: a hand-edited Amendment record or close record is not detected; a declared test key is not
 bound to its content, so a second change to it stays visible only as a review trigger.

@@ -1,0 +1,48 @@
+# Delivery: the documents, the handoff, the export, DEMO
+
+## The documents
+
+`ordexa handoff` writes `plan/DELIVERY.md` (the owner's language) and `HANDOFF.md` (for the next agent). Both are
+tool files: they never count, and committing them changes no counted tree. `next` renders them and compares the
+text: a document that differs (a hand edit, or a change since the last handoff) gives "Write the delivery
+documents", Then `ordexa handoff`, then the commit. `handoff` works in every state and is never refused for
+progress.
+
+DELIVERY.md starts with the status line:
+- `scope or plan waiting for confirmation`; `N task(s) not DONE`; `milestone M1 not closed`;
+- `AM-… not covered by a full rerun (E19)`; `counted files changed since the full rerun at …`;
+- `DELIVERABLE: full rerun at <commit> (M1)`; under DEMO, `DEMO：不做交付声明`.
+
+Then the level (L1, self-verified, not independently rerun), the full rerun, the milestone reviews, and: verified
+items with their level and proof; items verified only under fake or sandbox; SHOULD/COULD not covered;
+non-functional, external and deployment items not verified; confirmations and decisions by chat (recorded, not
+verified); assumptions and exclusions; changes; counted code outside every DONE task's write scope.
+
+HANDOFF.md's first line says what a new clone runs: `git fetch origin '+refs/ordexa/*:refs/ordexa/*'`, then
+`ordexa doctor`, then `ordexa next`. If HANDOFF.md exists, read it first. It lists the tasks, milestones, what waits
+for the owner, what is owed, the known problems (weak proofs, listed tests, accepted tests changed outside an
+amendment, unverified external items) and the first ready task.
+
+Quality only a person can judge: write its testable part as requirements and scenarios, mark the requirement high
+risk, and the owner reviews it.
+
+## The export
+
+`ordexa handoff --export <folder>` needs a folder outside the project, a clean tree and current documents. It writes
+a git bundle (HEAD, its branch and every `refs/ordexa/*`) and a zip of HEAD's files, then checks itself: a clone from
+the bundle, with the runs fetched, must give the same doctor result and status. Restore: `git clone <bundle> <dir>`,
+then `git -C <dir> fetch <bundle> '+refs/ordexa/*:refs/ordexa/*'`.
+
+E20 refuses a high-confidence secret (a PEM private key; AWS, GitHub, Slack, Google or Stripe live keys; a value
+with `EXAMPLE` never matches) or a symlink leaving the repository. In HEAD: change the file, commit (the milestone
+reruns), rotate a real secret. Only in history: `--no-history` writes HEAD's files only, with no history and no
+evidence; rewriting history is outside Ordexa. A PEM header in a test-side file is an observation. `add`, `amend` and
+`review` refuse secret-shaped text (I02: write `<redacted>` instead); run records are redacted.
+
+## DEMO
+
+Only if the owner asks: an amendment with `"profile":"DEMO"`. The scope page then names the profile, so the owner
+confirms it again. Under DEMO, E05 is an observation, a task closes from GREEN_OK (L0), reviews are optional, and a
+milestone closes after a green rerun unless a rejection is open; there is no delivery claim. Switching back
+(`"profile":"DELIVERY"`) must reopen every task closed under DEMO; the refusal prints the full line, and the owner
+confirms the scope again.

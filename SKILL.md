@@ -66,6 +66,8 @@ after a break. The path it drives:
    `ordexa close <T>` (reruns every DONE scenario). Then the next task.
 8. **Milestones.** Once a milestone's tasks are DONE, `ordexa close <M>` reruns every test, then
    `ordexa review milestone <M>` (`ordexa help milestone`). `next` says when everything is done.
+   Before you stop: `ordexa handoff` (writes HANDOFF.md and plan/DELIVERY.md). Profile DEMO only if the owner
+   asks (`ordexa help delivery`). If HANDOFF.md exists, read it first.
 
 ## Commit rhythm
 
