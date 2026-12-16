@@ -3,12 +3,12 @@
 Ordexa（原 engineering-delivery v7）：一个“需求 → 场景 → 任务 → 证据”的施工协调器 skill。
 agent 只写语义；工具决定下一步、亲自跑测试、记录证据，并如实标注可信等级与评审来源。
 
-- 状态：规划第 4.3 版（2026-12-13）；P1 第二步（P1f，规划侧）完成，等待复核和阶段门。
+- 状态：见 `docs/PLAN.md` 开头的版本记录（每一版一行，最新的在最后）；这里不重复写，免得过时。
 - 规划：`docs/PLAN.md`（唯一依据）。初版规则目录：`docs/rules.p1.json`。
 - 测试数据：`examples/` 下的示例 PRD（只用于测试，不是文档示例）。
 - 约束：Python 3.9+ 标准库，零依赖；不使用 POSIX 专用 API；单行 ≤ 120 字符。
 
-## P1 包含什么
+## P1 包含什么（之后各段加的内容见 `docs/PLAN.md` §8 和 `ordexa help`）
 
 - 13 个命令：`init`、`intake add|blocks`、`add --from|--list`、`plan [--scope|--check]`、`review scope|task`、
   `next`、`verify [--quick] [--all]`、`help`、`doctor`、`begin`、`run red|green|refactor`、`submit`、`close`。
@@ -52,13 +52,8 @@ ORDEXA_TEST_PYTHON=<带 pytest 的 python> python3 -m unittest discover -s tests
 
 ## 预算（`python3 tools/check_budgets.py`，测试里也会跑）
 
-| 项 | 上限 |
-|---|---|
-| 核心代码（`ordexa/`、`ordexa_runtime/`、`bin/ordexa`，非空行，不含测试和工具） | 目标 4,500，停止线 5,500（超过 5,500 失败；超过 5,000、超过 4,500 只报告） |
-| SKILL.md | 2,500 token（近似：ASCII 字符 / 3.5 + 每个非 ASCII 字符 1） |
-| 单个说明页 | 1,200 token |
-| 命令 | 13 |
-| 阻断规则 | 17 |
-| 单行长度 | 120 字符 |
+上限以 `docs/PLAN.md` §9.1 为准；`python3 tools/check_budgets.py` 打印每一项的当前用量和上限：
+核心代码行数（`ordexa/`、`ordexa_runtime/`、`bin/ordexa`，非空行，不含测试和工具）、SKILL.md 和单个说明页的
+token 数（近似：ASCII 字符 / 3.5 + 每个非 ASCII 字符 1）、命令数、阻断规则数、单行长度。
 
 规则目录：`python3 tools/build_rules.py [--check]`，由 `docs/rules.p1.json` 生成 `rules.json`。
