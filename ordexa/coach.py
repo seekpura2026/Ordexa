@@ -92,7 +92,8 @@ def next_action(ctx):
         from ordexa import deliver  # 16.2 and 16.3 (P2c-2 §2.8), through step(): documents are committed first
         stale = deliver.stale(ctx, hists)
         if stale:
-            return step(ctx, "DONE", "Write the delivery documents ({}).".format(", ".join(stale)), "ordexa handoff",
+            return step(ctx, "DONE", "Everything is done; write the delivery documents ({}).".format(", ".join(
+                stale)), "ordexa handoff",
                         "delivery", [counts, status])
         if deliver.demo(ctx):
             return step(ctx, "DONE", "Everything is done (DEMO: no delivery claim).", "ordexa next" if evidence.dirty(

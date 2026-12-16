@@ -25,7 +25,8 @@ class Case(Flow):
 
     def ship(self):
         """Follow next to DELIVERABLE, committing the documents."""
-        self.drive(10)
+        if "write the delivery documents" in self.drive(10):
+            self.ordexa("handoff", expect=0)
         if self.git("status", "--porcelain").strip():
             self.git("add", "-A")
             self.git("commit", "-q", "-m", "handoff")
@@ -47,7 +48,7 @@ class Documents(Case):
         self.delivered()
         self.commit({"plan/DELIVERY.md": self.doc("plan/DELIVERY.md").replace("DELIVERABLE", "可交付")}, "hand edit")
         out = self.ordexa("next")[1]
-        self.assertIn("Write the delivery documents (plan/DELIVERY.md).", out)
+        self.assertIn("Everything is done; write the delivery documents (plan/DELIVERY.md).", out)
         self.assertIn("Then:  ordexa handoff", out)
         self.walk(out)
         self.assertIn("State: DELIVERABLE", self.ordexa("next")[1])

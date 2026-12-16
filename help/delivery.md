@@ -4,8 +4,8 @@
 
 `ordexa handoff` writes `plan/DELIVERY.md` (the owner's language) and `HANDOFF.md` (for the next agent). Both are
 tool files: they never count, and committing them changes no counted tree. `next` renders them and compares the
-text: a document that differs (a hand edit, or a change since the last handoff) gives "Write the delivery
-documents", Then `ordexa handoff`, then the commit. `handoff` works in every state and is never refused for
+text: a document that differs (a hand edit, or a change since the last handoff) gives "Everything is done; write
+the delivery documents", Then `ordexa handoff`, then the commit. `handoff` works in every state and is never refused for
 progress.
 
 DELIVERY.md starts with the status line:
