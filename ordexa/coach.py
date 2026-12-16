@@ -4,6 +4,7 @@
 E23 paths, the counterexample-branch warning, and the review step with its package and command.
 """
 import json
+import re
 import shlex
 
 from ordexa import coord, evidence, history, plan
@@ -85,8 +86,8 @@ def next_action(ctx):
             ok, last = milestone.newest(ctx, name, ok=True), milestone.newest(ctx, name)
             sub = "R.fail" if last and not last.get("ok") and milestone.same(last.get("key"), now) else \
                 "R.unrev" if ok and milestone.same(ok.get("key"), now) and not milestone.approval(ctx, name, ok) \
-                else "R.norun"  # a failed re-close is R.fail, never the same rerun again
-            return milestone_step(ctx, name, sub, last if sub == "R.fail" else ok, hists, "DONE", [
+                else "R.norun"  # a failed re-close is R.fail; State is not DONE while a rerun is owed (carried 8)
+            return milestone_step(ctx, name, sub, last if sub == "R.fail" else ok, hists, "BUILDING", [
                 counts, "The delivery is not current: " + status])
         return act("DONE", "Everything is done (delivery documents arrive in P2c-2).", "nothing",
                    "nothing (ordexa verify shows the observations)", "evidence", [counts, status])
@@ -236,12 +237,17 @@ def _milestone_failed(ctx, name, record, label, details, close, amend):
             "{} ({})".format(k, owner[k]) for k in reopen)), _amendment(ctx, line), amend, "milestone", details)
     untokenized = sorted(k for k in failing if k not in partial)
     if untokenized:
-        guess = sorted({sc_owner for path in [k.partition("::")[0] for k in untokenized]
-                        for sc_owner, node in _token_files(ctx, record) if node == path})
+        files = {k.partition("::")[0] for k in untokenized}
+        guess = sorted({sc_owner for sc_owner, node in _token_files(ctx, record) if node in files} | {
+            t["id"] for t in ctx.ledger.of("task") if t["id"] in (record.get("done") or []) for p in t[
+                "write_scope"] if p.endswith(".py") and any(re.search(
+                r"\b{}\b".format(re.escape(p[4 * p.startswith("src/"):-3].replace("/", "."))), evidence.text(
+                    ctx.root, ["show", "HEAD:" + f]) or "") for f in files)})  # the DONE code it imports (carried 6)
         line = {"kind": "amendment", "reason": "{} rerun failed: {}".format(name, untokenized[0]), "reopen": guess}
         return act(label, "Fix {} (the code or the test), commit, then {}.".format(", ".join(untokenized), close),
                    "the fix, committed", close, "milestone", details + [
-                       "If {}'s behaviour is wrong (it has scenario tests in that file), reopen it: {}".format(
+                       "If the fix is in a DONE task's write scope ({}), reopen it with the amendment instead: {}; "
+                       "only a change to the test or to files outside the tasks is fixed directly".format(
                            ", ".join(guess), json.dumps(line, separators=(",", ":")))] * bool(guess))
     if partial:
         return act(label, "{} passes alone or only sometimes: a test that runs before it may leave state behind, or "
@@ -486,6 +492,11 @@ def in_progress(ctx, task, hist, label):
     if hist.state == "RED_OK" and (hist.last("red", ok=True) or {}).get("beaten"):
         return act(label, "{}: a counterexample beat the tests and the code already passes them: run green.".format(
             ident), "nothing", "ordexa run green", "build", details)
+    if hist.state == "RED_OK" and last and not last.get("ok") and last["phase"] == "green" and "E07" in (
+            last.get("findings") or []):  # an inventory problem is on the test side (P2c-2 carried item 2)
+        return act(label, "{}: the last green was refused by E07 (the test, its marks or the test config): fix the "
+                   "test side, commit, ordexa run red.".format(ident), "the test or config fix, committed",
+                   "ordexa run red", "tokens", details)
     if hist.state == "RED_OK":
         return act(label, "{}: implement until the tests pass, inside the write scope only.".format(ident),
                    "src in {}; commit src only".format(", ".join(task["write_scope"])), "ordexa run green" + (
