@@ -1,0 +1,311 @@
+"""Milestones (P2c-1, docs/design/P2c.md Part 1): members, the rerun key K, the states, the milestone review's
+binding, RED proof kinds and signals, and the delivery status.
+
+K decides every READY sub-state and "nothing to rerun"; it is computed in ``key`` and compared only through ``same``.
+"""
+import re
+
+from ordexa import evidence
+from ordexa.classes import Classifier
+from ordexa.history import COUNTING
+from ordexa.project import canonical, sha
+
+NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
+DEFAULT = "M1"
+
+
+def name(task):
+    """A task's effective milestone (P1: ``M1`` when the owner names none)."""
+    return task.get("milestone") or DEFAULT
+
+
+def names(ledger):
+    """The milestones that exist: those with a live member, by name."""
+    return sorted({name(t) for t in ledger.of("task")})
+
+
+def members(ledger, milestone):
+    return sorted(t["id"] for t in ledger.of("task") if name(t) == milestone)
+
+
+def records(ctx, milestone):
+    """M's records, oldest first (``all_histories`` read them into ``ctx.milestones``)."""
+    return (getattr(ctx, "milestones", None) or {}).get(milestone, [])
+
+
+def counted_digest(ctx, commit):
+    """A digest of the counted files of a commit, with the project's classes."""
+    classifier = Classifier(ctx)
+    return sha(canonical({p: b for p, b in evidence.blobs(ctx.root, commit).items() if classifier.counts(p)}))
+
+
+def key(ctx, milestone, hists, run=None):
+    """The rerun key K now (§1.3): HEAD's counted tree, the members, the newest ok close of every DONE task, the
+    applied amendments and the runner fingerprint."""
+    if run is None:
+        from ordexa import runner
+        run = runner.Runner(ctx.root, ctx.config)
+    head = evidence.head(ctx.root)
+    return {"tree": counted_digest(ctx, head), "members": members(ctx.ledger, milestone),
+            "closes": {t: h.last("close", ok=True)["seq"] for t, h in sorted(hists.items()) if h.state == "DONE"},
+            "amendments": sorted(a["id"] for a in ctx.ledger.of("amendment")), "env": run.fingerprint()}
+
+
+def same(stored, now):
+    """The one comparison of two keys."""
+    return canonical(stored or {}) == canonical(now or {})
+
+
+def newest(ctx, milestone, ok=None):
+    """M's newest record on HEAD's history (optionally only ok ones)."""
+    return next((r for r in reversed(records(ctx, milestone)) if r["_on"] and (ok is None or bool(r.get("ok")) == ok)),
+                None)
+
+
+def current_rerun(ctx, milestone, hists):
+    """M's newest ok record on history whose members are M's members and whose closes agree with now for every
+    member (§1.3)."""
+    now = members(ctx.ledger, milestone)
+    for record in reversed(records(ctx, milestone)):
+        k = record.get("key") or {}
+        if record.get("ok") and record["_on"] and k.get("members") == now and all(
+                hists[t].state == "DONE" and k.get("closes", {}).get(t) == hists[t].last("close", ok=True)["seq"]
+                for t in now):
+            return record
+    return None
+
+
+def reviews(ledger, milestone):
+    return [r for r in ledger.of("review") if r.get("scope") == "milestone" and r.get("milestone") == milestone]
+
+
+def open_rejection(ledger, milestone):
+    """M's last non-self rejection, unless a later counting approval answers it (from the ledger alone)."""
+    found = reviews(ledger, milestone)
+    rejections = [r for r in found if r.get("verdict") == "reject" and r.get("by") != "self"]
+    if not rejections:
+        return None
+    later = found[found.index(rejections[-1]) + 1:]
+    answered = any(r.get("verdict") == "approve" and r.get("by") in COUNTING and r.get("answers") == rejections[-1][
+        "id"] for r in later)
+    return None if answered else rejections[-1]
+
+
+def approval(ctx, milestone, rerun):
+    """The approval for a rerun (§1.3): counting, the same members and closes, no counted file changed between the
+    commit it saw and the rerun's, and answering the last non-self rejection recorded before it."""
+    if not rerun:
+        return None
+    found, classifier = reviews(ctx.ledger, milestone), Classifier(ctx)
+    k = rerun.get("key") or {}
+    for review in reversed(found):
+        saw = review.get("rerun") or {}
+        if review.get("verdict") != "approve" or review.get("by") not in COUNTING or saw.get("members") != k.get(
+                "members") or saw.get("closes") != {t: k.get("closes", {}).get(t) for t in k.get("members", [])}:
+            continue
+        before = [r for r in found[:found.index(review)] if r.get("verdict") == "reject" and r.get("by") != "self"]
+        if before and review.get("answers") != before[-1]["id"]:
+            continue
+        diff = evidence.changed_files(ctx.root, saw.get("commit") or "?", rerun["commit"], check=False)
+        if diff is None or classifier.counted(diff):
+            continue
+        return review
+    return None
+
+
+def state(ctx, milestone, hists, now=None):
+    """(state, detail): OPEN, CLOSED, or a READY sub-state R.fail, R.rej, R.unrev or R.norun (§1.3). ``now`` is K,
+    computed when READY needs it."""
+    tasks = members(ctx.ledger, milestone)
+    if any(hists[t].state != "DONE" for t in tasks):
+        return "OPEN", None
+    rerun = current_rerun(ctx, milestone, hists)
+    granted = approval(ctx, milestone, rerun)
+    if granted and not any(r.get("verdict") == "reject" and r.get("by") != "self" for r in reviews(
+            ctx.ledger, milestone)[reviews(ctx.ledger, milestone).index(granted) + 1:]):
+        return "CLOSED", rerun
+    now = now or key(ctx, milestone, hists)
+    last, ok = newest(ctx, milestone), newest(ctx, milestone, ok=True)
+    rejection = open_rejection(ctx.ledger, milestone)
+    if last and not last.get("ok") and same(last.get("key"), now):
+        return "R.fail", last
+    if rejection and same(rejection.get("key"), now):
+        return "R.rej", ok if ok and same(ok.get("key"), now) else None
+    if ok and same(ok.get("key"), now) and not approval(ctx, milestone, ok):
+        return "R.unrev", ok
+    return "R.norun", None
+
+
+def uncovered(ctx):
+    """Applied amendments no passing task close or milestone rerun covers (``history.derive`` marks them)."""
+    return [a for a in ctx.ledger.of("amendment") if not a.get("_covered")]
+
+
+def delivery(ctx, hists):
+    """The delivery status line (§1.9): the first row that holds."""
+    from ordexa import coord
+    if coord.state(ctx) != "PLANNED":
+        return "scope or plan waiting for confirmation"
+    open_ = [t for t in sorted(hists) if hists[t].state != "DONE"]
+    if open_:
+        return "{} task(s) not DONE ({})".format(len(open_), ", ".join(open_))
+    for milestone in names(ctx.ledger):
+        if state(ctx, milestone, hists)[0] != "CLOSED":
+            return "milestone {} not closed".format(milestone)
+    for amendment in uncovered(ctx):
+        return "{} not covered by a full rerun (E19)".format(amendment["id"])
+    found = [(r, m) for m in names(ctx.ledger) for r in records(ctx, m) if r.get("ok") and r["_on"]]
+    rerun, where = max(found, key=lambda p: p[0].get("time", 0)) if found else (None, None)
+    head = evidence.head(ctx.root)
+    if rerun is None or (rerun.get("key") or {}).get("tree") != counted_digest(ctx, head):
+        files = Classifier(ctx).counted(evidence.changed_files(ctx.root, rerun["commit"], head)) if rerun else []
+        return "counted files changed since the full rerun at {}: {}".format(
+            rerun["commit"][:12] if rerun else "-", ", ".join(files[:5]) or "-")
+    return "DELIVERABLE: full rerun at {} ({}); only files that do not count changed since".format(
+        rerun["commit"][:12], where)
+
+
+def proofs(hist):
+    """Scenario token -> proof kind of its newest passing RED that required it (derived only, §1.7)."""
+    found = {}
+    for red in [r for r in hist.on if r["phase"] == "red" and r.get("ok")]:
+        for token in red.get("required") or []:
+            result = (red.get("results") or {}).get(token) or {}
+            kind = "unproven" if token in (red.get("unproven") or []) else "counterexample ({})".format(", ".join(
+                c[:12] for c in red["beaten"][token])) if token in (red.get("beaten") or {}) else {
+                    "ASSERTION": "assertion", "NOT_IMPLEMENTED": "not-implemented"}.get(result.get("class"), "-")
+            if kind == "not-implemented":
+                later = next((r for r in hist.on if r["seq"] > red["seq"] and ((r.get("results") or {}).get(
+                    token) or {}).get("class") == "ASSERTION"), None)
+                if later:
+                    kind = "not-implemented, then assertion ({} {})".format(later["phase"], later["commit"][:12])
+            found[token] = (kind, result, red)
+    return found
+
+
+def signals(hist, token, found=None):
+    """The display-only signals of a token (§1.7): (a1) the proving RED's assertion outside the test function, and
+    (a2) the task went green with no src change."""
+    kind, result, _red = (found or proofs(hist)).get(token, (None, {}, None))
+    out = []
+    if kind == "assertion" and "own" not in result:
+        out.append("assertion (frame not recorded)")
+    elif kind == "assertion" and not result.get("own"):
+        out.append("assertion outside the test function ({})".format(result.get("inner") or result.get("at") or "-"))
+    close = hist.last("close", ok=True)
+    if close and not any(r["phase"] == "green" and r.get("src_changed") for r in hist.on if r["seq"] < close["seq"]):
+        out.append("went green with no src change")
+    return out
+
+
+def _source(text, nodeid):
+    """The source of a test function named by a node ID, from its file's text (empty when not found)."""
+    import ast
+    want = nodeid.partition("::")[2].split("[")[0].split("::")
+    try:
+        nodes = ast.parse(text or "").body
+    except SyntaxError:
+        return ""
+    for part in want:
+        node = next((n for n in nodes if getattr(n, "name", None) == part), None)
+        if node is None:
+            return ""
+        nodes = getattr(node, "body", [])
+    return ast.get_source_segment(text, node) or ""
+
+
+QUESTIONS = ("does the test check the `then` value, a value and not only a type or \"no error\"?",
+             "which tests would a common mistake pass: off by one, a missing branch or validation, a constant "
+             "return? Reject naming those scenarios.")
+
+
+def write_package(ctx, name, hists, rerun, now, rejection):
+    """``.ordexa/local/review/<M>.md`` and ``.json`` (§1.2.4, §1.8), bound to the rerun, K and the open rejection."""
+    from ordexa import plan
+    from ordexa.coach import REVIEW_DIR, _diff
+    from ordexa.history import lost, open_rejection as task_rejection
+    from ordexa.util import paths
+    from ordexa.classes import TEST_SIDE
+    tasks = [ctx.ledger.get("task", t) for t in members(ctx.ledger, name)]
+    commit, classifier = rerun["commit"], Classifier(ctx)
+    command = "ordexa review milestone {} --verdict approve|reject --channel chat --by fresh-session --quote " \
+              "\"<their words>\"{}".format(name, " --answers " + rejection["id"] if rejection else "")
+    out = ["# Milestone review package: {}".format(name), "", "Rerun {} at {} ({}); L1（自验证，未独立重跑）".format(
+        rerun["seq"], commit, rerun.get("env")), "", "Record: " + command, "", "## What to check", ""]
+    weak, rows, owned, tests = [], [], [], {}
+    for task in tasks:
+        hist = hists[task["id"]]
+        found = proofs(hist)
+        close = hist.last("close", ok=True) or {}
+        own = close.get("review") not in (None, "none")
+        counts = {}
+        for token, (kind, _result, _red) in sorted(found.items()):
+            counts[kind.split(" (")[0]] = counts.get(kind.split(" (")[0], 0) + 1
+            nodeid = (rerun.get("inventory") or {}).get(token) or ""
+            tests.setdefault(nodeid.partition("::")[0], None)
+            flags = signals(hist, token, found)
+            if kind.startswith("not-implemented") or any(not f.startswith("assertion (frame") for f in flags):
+                text = evidence.text(ctx.root, ["show", "{}:{}".format(commit, nodeid.partition("::")[0])])
+                weak += ["- {} ({}): {}".format(token, task["id"], "; ".join([kind] + flags)), "", "```python",
+                         _source(text, nodeid), "```"]
+            if not own:
+                owned += ["- {} ({}): {}".format(token, task["id"], q) for q in QUESTIONS]
+        rows.append("| {} | {} | {} | {} | {} |".format(task["id"], one(task["outcome"]), task.get("risk") or "-",
+                                                         close.get("review") or "none", ", ".join(
+                                                             "{} {}".format(k, v) for k, v in sorted(counts.items()))))
+    begins = [hists[t["id"]].begin["commit"] for t in tasks if hists[t["id"]].begin]
+    base = next((c for c in begins if all(evidence.is_ancestor(ctx.root, c, b) for b in begins)), commit)
+    counted = classifier.counted(evidence.changed_files(ctx.root, base, commit))
+    newest = max((r for h in hists.values() for r in h.on if r["phase"] == "close" and r.get("ok")),
+                 key=lambda r: r.get("time", 0), default=None)
+    outside = classifier.counted(evidence.changed_files(ctx.root, newest["commit"], commit)) if newest else []
+    gone = [p for p in counted if classifier.of(p) in TEST_SIDE and lost(ctx, base, commit, p)]
+    out += ["### Weak RED proofs", ""] + (weak or ["- none"])
+    out += ["", "### Members without their own review", ""] + (owned or ["- none"])
+    out += ["", "### New result-changing code (approving counts as having seen it)", ""] + [
+        "- " + c for c in rerun.get("new_code") or []] + ["- none"] * (not rerun.get("new_code"))
+    out += ["", "### Accepted tests changed outside an amendment", ""] + ["- E17 key " + k for k in rerun.get(
+        "e17") or []] + ["- counted change outside any task: " + p for p in outside] + ["- none"] * (
+            not rerun.get("e17") and not outside)
+    out += ["", "### Untokenized test code lost since the milestone base", ""] + ["- " + g for g in gone] + [
+        "- none"] * (not gone)
+    out += ["", "### Replans", ""] + ["- {}: {}".format(t["id"], one(t["replan"])) for t in tasks if t.get(
+        "replan")] + ["- none"] * (not any(t.get("replan") for t in tasks))
+    out += ["", "## Members", "", "| Task | Outcome | Risk | Own review | Proofs |", "|---|---|---|---|---|"] + rows
+    out += ["", "## Counted diff from the milestone base {}".format(base[:12]), "", "```diff",
+            _diff(ctx, base, commit, counted), "```"]
+    for path in sorted(p for p in tests if p):
+        out += ["", "## Test file {} at {}".format(path, commit[:12]), "", "```python", evidence.text(
+            ctx.root, ["show", "{}:{}".format(commit, path)]) or "", "```"]
+    for task in tasks:
+        out += ["", "## {} {}".format(task["id"], one(task["outcome"])), ""] + plan.requirement_groups(ctx, task)
+        out += ["- {}: {}".format(t, "; ".join([k] + signals(hists[task["id"]], t))) for t, (k, _r, _x) in sorted(
+            proofs(hists[task["id"]]).items())]
+        if task.get("replan"):
+            out += ["", "Replanning: " + one(task["replan"])]
+        rejected = task_rejection(ctx, task["id"])
+        out += ["Open task rejection: {}".format(rejected["id"])] if rejected else []
+    previous = [r for r in records(ctx, name) if r.get("ok") and r["seq"] < rerun["seq"]]
+    since = set((previous[-1] if previous else {}).get("amendments") or [])
+    out += ["", "## Amendments since the previous green rerun", ""] + [
+        "- {}: {} (candidates: {})".format(a["id"], one(a["reason"]), ", ".join(a.get("candidates") or []) or "-")
+        for a in ctx.ledger.of("amendment") if a["id"] not in since] + [
+        "- STALE: {} {}".format(t["id"], "; ".join(hists[t["id"]].stale_why)) for t in tasks if hists[
+            t["id"]].stale_why]
+    failed = [r for r in records(ctx, name) if not r.get("ok")]
+    out += ["", "## Earlier failed reruns of {}".format(name), ""] + ["- {} at {}: {} ({})".format(
+        r["seq"], r["commit"][:12], ", ".join(sorted(r.get("failing") or {})) or "-", r.get("env")) for r in
+        failed] + ["- none"] * (not failed)
+    out += ["", "## Open rejection", ""] + (["“{}” ({})".format(rejection.get("quote"), rejection["id"])]
+                                            if rejection else ["none"])
+    rel = "{}/{}.md".format(REVIEW_DIR, name)
+    paths.write_text(ctx.root, rel, "\n".join(out) + "\n")
+    paths.write_text(ctx.root, rel[:-3] + ".json", canonical({"rerun": {
+        "seq": rerun["seq"], "commit": commit, "members": (rerun.get("key") or {}).get("members"), "closes": {
+            t: (rerun.get("key") or {}).get("closes", {}).get(t) for t in (rerun.get("key") or {}).get(
+                "members", [])}}, "key": now, "rejection": (rejection or {}).get("id")}) + "\n")
+    return rel
+
+
+def one(text):
+    return " ".join(str(text or "").split())

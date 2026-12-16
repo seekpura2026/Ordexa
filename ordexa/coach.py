@@ -71,12 +71,26 @@ def next_action(ctx):
             task["id"], rejection["id"], quote), "{} with only {}".format(coord.BATCH, json.dumps(
                 {"kind": "amendment", "reason": "{}: {}".format(rejection["id"], quote), "reopen": [task["id"]]},
                 ensure_ascii=False, separators=(",", ":"))), amend, "amend", [counts])
-    if done == len(tasks):
-        return act("DONE", "Everything is done: all {} tasks are DONE@{}. Nothing is left to build.".format(
-            done, LEVEL["L1"]), "nothing", "nothing (ordexa verify shows the observations)", "evidence", [
-                "{} is not yet covered by a full rerun: the milestone close reruns every DONE scenario".format(a["id"])
-                for a in ctx.ledger.of("amendment") if not a.get("_covered")] + [
-                "Handoff and DELIVERY.md arrive in P2c; this version stops here."])
+    from ordexa import milestone
+    if not any(hists[t["id"]].state == "REOPENED" for t in tasks):  # 15r, then 15a: READY milestones (P2c-1 §1.10)
+        for name in milestone.names(ctx.ledger):
+            sub, detail = milestone.state(ctx, name, hists)
+            if sub.startswith("R."):
+                return milestone_step(ctx, name, sub, detail, hists, label, [counts])
+    if done == len(tasks):  # 16
+        status = milestone.delivery(ctx, hists)
+        if not status.startswith("DELIVERABLE"):
+            found = [(r, m) for m in milestone.names(ctx.ledger) for r in milestone.records(ctx, m) if r.get(
+                "ok") and r["_on"]]
+            name = max(found, key=lambda p: p[0].get("time", 0))[1] if found else milestone.names(ctx.ledger)[0]
+            now = milestone.key(ctx, name, hists)
+            ok = milestone.newest(ctx, name, ok=True)
+            sub = "R.unrev" if ok and milestone.same(ok.get("key"), now) and not milestone.approval(
+                ctx, name, ok) else "R.norun"
+            return milestone_step(ctx, name, sub, ok, hists, "DONE", [counts, "The delivery is not current: " +
+                                                                      status])
+        return act("DONE", "Everything is done (delivery documents arrive in P2c-2).", "nothing",
+                   "nothing (ordexa verify shows the observations)", "evidence", [counts, status])
     candidates = ready or [t for t in tasks if hists[t["id"]].state in ("TODO", "REOPENED")]
     for waits in (False, True):  # steps the agent can take come before waits (O2, H2-10)
         for task in candidates:
@@ -134,6 +148,91 @@ def blocked_step(ctx, task, label, details, waits=True):
                    "covers it.".format(ident, items[0]["id"], items[0]["text"]), "nothing", "wait for the owner, "
                    "then record the answer (ordexa help open)", "open", details)
     return None
+
+
+def milestone_step(ctx, name, sub, detail, hists, label, details):
+    """``next`` for a READY milestone (P2c-1 §1.10): R.fail, R.rej, R.norun or R.unrev."""
+    from ordexa import milestone
+    act, close = coord.action, "ordexa close " + name
+    amend = "ordexa amend propose --from {}, then ordexa amend apply".format(coord.BATCH)
+    rejection = milestone.open_rejection(ctx.ledger, name)
+    answers = " --answers " + rejection["id"] if rejection else ""
+    review = "ordexa review milestone {} --verdict approve|reject --channel chat --by fresh-session --quote " \
+             "\"<their words>\"{}".format(name, answers)
+    if sub == "R.rej" and detail is None:
+        return step(ctx, label, "Rerun {}: every collected test.".format(name), close, "milestone", details + [
+            "{} rejected it: after the rerun, rework or have it reviewed again.".format(rejection["id"])])
+    if sub in ("R.rej", "R.unrev") and evidence.dirty(ctx.root):
+        return step(ctx, label, "", "ordexa next", "milestone", details)
+    if sub == "R.rej":
+        milestone.write_package(ctx, name, hists, detail, milestone.key(ctx, name, hists), rejection)
+        last = max(milestone.members(ctx.ledger, name), key=lambda t: hists[t].last("close", ok=True)["seq"])
+        line = {"kind": "amendment", "reason": rejection["id"], "reopen": [last]}
+        return act(label, "{} rejected {} (“{}”): rework, or have it reviewed again.".format(
+            rejection["id"], name, one_line(rejection.get("quote", ""))), _amendment(ctx, line), amend, "milestone",
+            details + [
+            "Members: " + ", ".join(milestone.members(ctx.ledger, name)),
+            "Change reopen to the tasks the review names.",
+            "If nothing needs to change: " + review.replace("approve|reject", "approve"),
+            "Package: {}/{}.md".format(REVIEW_DIR, name)])
+    if sub == "R.unrev":
+        milestone.write_package(ctx, name, hists, detail, milestone.key(ctx, name, hists), rejection)
+        return act(label, "{} was rerun green: have it reviewed (package {}/{}.md).".format(name, REVIEW_DIR, name),
+                   "nothing", review, "milestone", details + ["Record the reviewer's words verbatim."])
+    if sub == "R.norun":
+        return step(ctx, label, "Rerun {}: every collected test.".format(name), close, "milestone", details)
+    return _milestone_failed(ctx, name, detail, label, details, close, amend)
+
+
+def _milestone_failed(ctx, name, record, label, details, close, amend):
+    """R.fail: the step from the failed record, the first branch that applies (P2c-1 §1.10, C2, C3)."""
+    act, failing = coord.action, record.get("failing") or {}
+    tokens = sorted(k for k, o in failing.items() if o)
+    untokenized = sorted(k for k, o in failing.items() if not o)
+    details = details + ["Other failures: " + ", ".join(sorted(failing)[1:])] * (len(failing) > 1) + [
+        "Fails only sometimes? {} again: a pass counts.".format(close)]
+    if record.get("foreign_modules"):
+        return act(label, "{}: the rerun loaded {} from outside the checkout; fix the test config.".format(
+            name, ", ".join(record["foreign_modules"])), "the config fix, committed", close, "evidence", details)
+    for key, write in (("unsupported", "the files themselves, committed"),
+                       ("uncommitted", "those files committed (git add -f if git-ignored)")):
+        if record.get(key):
+            return act(label, "{}: the rerun could not use {}.".format(name, ", ".join(record[key])), write, close,
+                       "evidence", details)
+    if record.get("missing"):
+        return act(label, "{}: no test for {}: restore the token in its test file, or remove the skip mark.".format(
+            name, ", ".join("{} ({})".format(t, o) for t, o in sorted(record["missing"].items()))),
+            "the test file, committed", close, "tokens", details)
+    if tokens:
+        line = {"kind": "amendment", "reason": "{} rerun failed: {}".format(name, ", ".join(tokens)),
+                "reopen": sorted({failing[t] for t in tokens})}
+        return act(label, "{}: the rerun failed on {}: reopen the tasks that own them.".format(name, ", ".join(
+            "{} ({})".format(t, failing[t]) for t in tokens)), _amendment(ctx, line), amend, "milestone", details)
+    if untokenized:
+        guess = sorted({sc_owner for path in [k.partition("::")[0] for k in untokenized]
+                        for sc_owner, node in _token_files(ctx, record) if node == path})
+        line = {"kind": "amendment", "reason": "{} rerun failed: {}".format(name, untokenized[0]), "reopen": guess}
+        return act(label, "Fix {} (the code or the test), commit, then {}.".format(", ".join(untokenized), close),
+                   "the fix, committed", close, "milestone", details + [
+                       "If {}'s behaviour is wrong (it has scenario tests in that file), reopen it: {}".format(
+                           ", ".join(guess), json.dumps(line, separators=(",", ":")))] * bool(guess))
+    return act(label, "{}: the rerun failed with no failing test: it may be the environment.".format(name),
+               "nothing", "ordexa doctor, then " + close, "evidence", details)
+
+
+def _amendment(ctx, line):
+    """The Write of a printed amendment line, checked against ``amend propose`` first (P2c-1 §1.10)."""
+    refused = coord.refusals(ctx, [line], True)
+    text = "{} with only {}".format(coord.BATCH, json.dumps(line, ensure_ascii=False, separators=(",", ":")))
+    return text if not refused else text + " (amend propose would refuse it: {}; the owner decides)".format(
+        "; ".join(sorted(set(refused.values()))))
+
+
+def _token_files(ctx, record):
+    """(task, test file) for every DONE token the rerun ran."""
+    owner = {sc["token"]: t["id"] for t in ctx.ledger.of("task") for sc in (ctx.ledger.get("scenario", s) for s in
+                                                                           t.get("scenarios", [])) if sc}
+    return [(owner[t], n.partition("::")[0]) for t, n in (record.get("inventory") or {}).items() if t in owner]
 
 
 def step(ctx, label, do, then, topic, details):

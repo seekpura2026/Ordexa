@@ -410,7 +410,8 @@ def render_card(ctx, task, position, total, statuses):
     source = (w["risk_begin"] if source == "begin " + task["id"] else w["risk_begin_of"].format(source[6:])) if (
         source or "").startswith("begin ") else w["risk_from"].format(source) + (w["owner_set"] if (ledger.get(
             "requirement", source) or {}).get("risk_source") == "owner" else "") if source else ""
-    out += ["- {}: {} / {}".format(w["order"], position, total),
+    out += ["- {}: {} / {}".format(w["order"], position, total), "- {}: {}".format(w["milestone"], task.get(
+        "milestone") or "M1"),
            "- {}: {}".format(w["depends"], ", ".join(task.get("depends_on", [])) or w["none"]),
            "- {}: {}{}".format(w["risk"], risk, source),
            "- {}: {}".format(w["write_scope"], ", ".join("`{}`".format(p) for p in task["write_scope"])),

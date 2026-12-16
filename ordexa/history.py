@@ -44,6 +44,7 @@ class History:
         self.on = [r for r in self.records if on(r)]
         self.off = [r for r in self.records if not on(r) and r.get("commit") not in exempt]
         self.state, self.definition, self.reopened, self.stale_why, self.unknown = "TODO", None, [], [], False
+        self.milestone_failed = []
         for record in self.on:
             if record.get("ok"):
                 self.state = STATE_OF[record["phase"]]
@@ -120,9 +121,10 @@ class History:
                                                              "commit": evidence.head(self.ctx.root)})
 
     def failed_tokens(self):
-        """Tokens that failed in an L1 or close run of this task (they run 3x from then on, T51)."""
-        return {t for r in self.records if r["phase"] in ("l1", "close") and not r.get("ok")
-                for t, result in (r.get("results") or {}).items() if result.get("outcome") != "passed"}
+        """Tokens that failed in an L1 or close run of this task, or in a milestone rerun (they run 3x from then on,
+        T51; P2c-1 §1.4)."""
+        return {t for r in self.records + self.milestone_failed if r["phase"] in ("l1", "close", "milestone") and not
+                r.get("ok") for t, result in (r.get("results") or {}).items() if result.get("outcome") != "passed"}
 
     def latest_collected(self):
         """The newest record on history that carries the plugin's collected identities; a re-entry record and
@@ -151,8 +153,20 @@ def all_histories(ctx):
         return {t["id"]: History(ctx, t["id"], [], None) for t in ctx.ledger.of("task")}
     runs, head = evidence.read_runs(ctx.root), evidence.head(ctx.root)
     hists = {t["id"]: History(ctx, t["id"], runs.get(t["id"], []), head) for t in ctx.ledger.of("task")}
+    ctx.milestones = milestone_records(ctx, head)
+    for hist in hists.values():
+        hist.milestone_failed = [r for rs in ctx.milestones.values() for r in rs if not r.get("ok")]
     derive(ctx, hists)
     return hists
+
+
+def milestone_records(ctx, head):
+    """Milestone name -> its records (``refs/ordexa/milestones/``), each marked ``_on`` when its commit is on HEAD's
+    history (P2c-1 §1.2.2)."""
+    found = evidence.read_runs(ctx.root, evidence.MILESTONES)
+    for record in [r for rs in found.values() for r in rs]:
+        record["_on"] = bool(head and evidence.is_ancestor(ctx.root, record["commit"], head))
+    return found
 
 
 def statuses(ctx, hists):
@@ -181,7 +195,8 @@ def derive(ctx, hists):
     """REOPENED, STALE and covered amendments, from the ledger and the close records (P2b-1 §2.4)."""
     ledger, cache = ctx.ledger, {}
     amendments = ledger.of("amendment")
-    closes = [r for h in hists.values() for r in h.on if r["phase"] == "close" and r.get("ok")]
+    closes = [r for h in hists.values() for r in h.on if r["phase"] == "close" and r.get("ok")] + [
+        r for rs in getattr(ctx, "milestones", {}).values() for r in rs if r.get("ok") and r["_on"]]  # P2c-1 §1.5
     for hist in hists.values():
         hist.definition, hist.reopened, hist.stale_why, hist.unknown = None, [], [], False
         close, task = hist.last("close", ok=True), ledger.get("task", hist.task_id) or {}

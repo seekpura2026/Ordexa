@@ -43,7 +43,7 @@ SPEC = {
              "write_scope": ("paths", True, None), "test_support": ("paths", False, []),
              "depends_on": ("refs:task", False, []), "risk": ("enum:low,normal,high", False, None),
              "constrained_by": ("refs:requirement", False, []), "replan": ("str", False, None),
-             "withdrawn_reason": ("str", False, None)},
+             "withdrawn_reason": ("str", False, None), "milestone": ("str", False, None)},
     "open": {"on": ("targets", True, None), "text": ("str", True, None), "blocks": ("blocks", False, []),
              "blocking": ("bool", False, True), "status": ("enum:open,closed", False, "open")},
     "assumption": {"covers": ("refs:open|conflict|reference", True, None), "text": ("str", True, None)},
@@ -559,6 +559,28 @@ class _Batch:
                 t["id"]: t.get("scenarios", []) for t in self.ledger.of("task") if t["id"] != ident}, "work": {
                     r: work_of(self.ledger.by_id.get(r) or {}) for r in reqs}}
 
+    def milestone_check(self, rows):
+        """P2c-1 §1.2.1: a milestone name is letters, digits, ``_`` and ``-``; it differs from every task ID and from
+        every other name in use beyond case; a task does not leave a milestone with an open non-self rejection."""
+        from ordexa import milestone
+        names = {milestone.name(t) for t in self.entries if t["_entity"] == "task" and not t.get("withdrawn")}
+        ids = {str(t.get("id")).lower() for t in self.entries if t["_entity"] == "task"}
+        for location, row in [(loc, r) for loc, r in rows if "milestone" in r and r.get("id") not in self.failed]:
+            task, value = self.by_id.get(row["id"]), row["milestone"]
+            if not task or task["_entity"] != "task" or value is None:
+                continue
+            old = milestone.name(self.ledger.by_id.get(row["id"]) or {}) if row["id"] in self.ledger.by_id else None
+            twin = sorted(n for n in names if n.lower() == str(value).lower() and n != value)
+            why = "a milestone name is letters, digits, _ and - (up to 32), starting with a letter or digit" if not \
+                milestone.NAME.match(str(value)) else "{} is a task ID".format(value) if str(value).lower() in ids \
+                else "{} differs from the milestone {} only by case".format(value, twin[0]) if twin else None
+            rejection = milestone.open_rejection(self.ledger, old) if old and old != value else None
+            if rejection:
+                why = "{} has the open rejection {}: answer it first (ordexa next)".format(old, rejection["id"])
+            if why:
+                self.errors.append(Finding("I02", location, "{}: {}".format(row["id"], why)))
+                self.failed.add(row["id"])
+
     def hold_check(self, rows):
         """S2-U8 v4.6, on the batch's result (a release in the same batch counts). A new hold records its scope
         (``held_scope``). A held task cannot be withdrawn, lose scenarios or narrow its write scope, and its scenarios
@@ -823,6 +845,7 @@ def apply_batch(ledger, config, batch_name, text, done=(), begun=None, obliged=N
     batch.deltas = batch.done_deltas(rows, False)
     batch.unfinished = {t for t, d in batch.deltas.items() if d["behaviour"]} | set(reopen) if amending else set()
     batch.hold_check(rows)
+    batch.milestone_check(rows)
     batch.bases(rows)
     batch.deltas = batch.done_deltas(rows, True)
     batch.errors += [] if amending else batch.redirects(rows)

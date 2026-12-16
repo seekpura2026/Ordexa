@@ -48,7 +48,7 @@ WORDS = {
         "all": "全部需求", "module": "模块 {} 的全部需求",
         "card_note": "进度与状态见 `ordexa next`（卡片不显示进度）。",
         "card_BLOCKED": "阻塞（来自台账）", "card_WAITING": "等待（依赖被阻塞）", "default_mark": "（默认）",
-        "order": "顺序", "depends": "依赖", "risk": "风险", "risk_from": "（来自 {}）",
+        "order": "顺序", "milestone": "里程碑", "depends": "依赖", "risk": "风险", "risk_from": "（来自 {}）",
         "risk_begin": "（开工时）", "repeat_risk": "（来自风险）", "repeat_set": "（已设）", "risk_begin_of": "（{} 开工时）",
         "inherited": "接手 {}", "inherited_note": "它的非自评驳回和改测转到本任务，关闭前要评审（`ordexa next` 列出触发项）。",
         "answered": "（已由 {} 回答）", "confirmed_by": "（{} 已确认）", "if_open": "（未完成时）", "wait_done": "（依赖已 DONE 时不算等待）",
@@ -124,7 +124,7 @@ WORDS = {
         "card_note": "Progress and status: `ordexa next` (cards never show progress).",
         "card_BLOCKED": "Blocked (from the ledger)", "card_WAITING": "Waiting (a dependency is blocked)",
         "default_mark": " (default)",
-        "order": "Order", "depends": "Depends on", "risk": "Risk", "risk_from": " (from {})",
+        "order": "Order", "milestone": "Milestone", "depends": "Depends on", "risk": "Risk", "risk_from": " (from {})",
         "answered": " (answered by {})", "confirmed_by": " (confirmed in {})", "if_open": "(while not DONE) ",
         "wait_done": " (a DONE dependency is no wait)", "if_done": "; a DONE task: a changed basis or behaviour goes "
         "through an amendment (ordexa help amend)",

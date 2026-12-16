@@ -398,7 +398,25 @@ def hook_entries(classifier, entries):
     return kept, flagged
 
 
-def exercise(ctx, run, commit, tokens, scopes, classifier, repeats, test_side_from=None):
+def _everything(ctx, items, by_token, tokens):
+    """The milestone rerun's full inventory (P2c-1 §1.4): untokenized tests run too, in collection order; tests
+    carrying only unknown tokens, a retired token or an unfinished task's token do not. Returns (ordered
+    selection, listed {node ID: why})."""
+    known = {sc.get("token") for sc in ctx.ledger.entries if sc["_entity"] == "scenario"}
+    chosen, listed = {}, {}
+    for item in items:
+        token = next((t for t in sorted(item["tokens"]) if by_token.get(t) is item), None)
+        if token:
+            chosen[token] = item
+        elif not item["tokens"]:
+            chosen[item["nodeid"]] = item
+        elif not item["tokens"] & known:
+            listed[item["nodeid"]] = "carries only unknown tokens: not run (O07)"
+    chosen.update({t: i for t, i in by_token.items() if t not in chosen})
+    return chosen, listed
+
+
+def exercise(ctx, run, commit, tokens, scopes, classifier, repeats, test_side_from=None, everything=False):
     """Run tests on a clean checkout of ``commit`` (D-05: the working tree is never evidence).
 
     Returns a dict: by_token, results, argvs, findings (inventory, execution, tree, import origin), unknown,
@@ -411,8 +429,11 @@ def exercise(ctx, run, commit, tokens, scopes, classifier, repeats, test_side_fr
         items, report, scope = runner.collect(run, folder, scopes, frames)
         known = {sc.get("token") for sc in ctx.ledger.entries if sc["_entity"] == "scenario"}
         by_token, found, unknown = runner.inventory(items, tokens, known)
-        rounds, argvs, meta = runner.execute(run, folder, by_token, repeats)
-        found += runner.outcome_findings(by_token, rounds)
+        listed = {}
+        if everything:
+            by_token, listed = _everything(ctx, items, by_token, tokens)
+        rounds, argvs, meta = runner.execute(run, folder, by_token, repeats, ordered=everything)
+        found += runner.outcome_findings({t: i for t, i in by_token.items() if t in tokens}, rounds)
         found += [Finding("E11", p, "P1 cannot run tests with {} (ordexa help evidence)".format(r))
                   for p, r in checkout.problems]
         foreign, real = {}, meta.get("real") or report.get("real") or []
@@ -435,7 +456,11 @@ def exercise(ctx, run, commit, tokens, scopes, classifier, repeats, test_side_fr
         files = report.get("files") or {}
         collected = {t: {"nodeid": item["nodeid"], "identity": item["identity"], "file": files.get(
             item["nodeid"].partition("::")[0]), "around": item.get("around")} for item in items for t in item["tokens"]}
-    return {"by_token": by_token, "results": runner.summarize(by_token, rounds, scope, frames), "argvs": argvs,
+    results = runner.summarize(by_token, rounds, scope, frames)
+    for key in [k for k in results if k not in tokens and not by_token[k]["error"]]:  # untokenized: a run-time
+        if all(r and (r.get("outcome") in ("passed", "skipped") or r.get("xfail")) for r in rounds[key]):
+            results[key]["outcome"] = "passed"  # skip or xfail is no failure (P2c-1 §1.4)
+    return {"by_token": by_token, "results": results, "argvs": argvs, "listed": listed,
             "findings": found, "unknown": unknown, "env": meta.get("env") or report.get("env"), "own": own,
             "collected": collected, "hooks": kept, "flagged": flagged, "foreign": sorted(foreign),
             "unsupported": ["{} ({})".format(p, r) for p, r in checkout.problems], "uncommitted": uncommitted,
@@ -830,7 +855,12 @@ def submit(ctx, ident):
 
 
 def close(ctx, ident):
-    """``close <T>``: S1 column 8 (§5.5.3 close)."""
+    """``close <T>``: S1 column 8 (§5.5.3 close); ``close <M>``: a milestone's full rerun (P2c-1 §1.4)."""
+    from ordexa import milestone
+    if ctx.ledger.get("task", ident, withdrawn=True) is None:
+        if ident in milestone.names(ctx.ledger):
+            return close_milestone(ctx, ident)
+        refuse("E01", ident, "no task or milestone " + ident, hint=["ordexa next"])
     task, hists, hist = _task(ctx, ident, "close")
     if hist.state == "DONE":
         refuse("S01", ident, "{} is already DONE@L1; to change a DONE task: an amendment (ordexa help amend)".format(
@@ -852,6 +882,7 @@ def close(ctx, ident):
     hist.remember_off()
     found_triggers = triggers(ctx, task, hist, hists)
     approved, missing = approval(ctx, task, hist, found_triggers)
+    review = approved["id"] if isinstance(approved, dict) else "none"  # the approval that let it pass (§1.2.5)
     if not approved:
         refuse("E16", ident, "review needed", hint=["ordexa next"],
                findings=[Finding("E16", ident, "review trigger: " + t) for t in found_triggers]
@@ -873,7 +904,7 @@ def close(ctx, ident):
             found.append(Finding("E23", result["by_token"][token]["nodeid"], "regression in {} ({}): {}/{} runs "
                                  "passed: {}".format(owners[token], token, outcome["passed"], outcome["runs"],
                                                      outcome["message"])))
-    record = dict(_record(ctx, "close", head, run_, result, hists, classifier), level="L1",
+    record = dict(_record(ctx, "close", head, run_, result, hists, classifier), level="L1", review=review,
                   failing=failing, missing={t: owners[t] for t in missing_tokens},
                   foreign=sorted(t for t, o in failing.items() if o != ident),
                   amendments=[a["id"] for a in ctx.ledger.of("amendment")])  # P2b-1 §2.5
@@ -884,3 +915,111 @@ def close(ctx, ident):
         record.update(definition=history.define(ctx.ledger, task), done=[item["id"] for item in done])
     _write(ctx, ident, record, found)
     return record
+
+
+def project_overlays(ctx):
+    """The project half of ``overlays`` (a milestone close: P2c-1 §1.4 step 2): repository, integrity, the project
+    HOLD, E21, E04-E06 and the views, PLANNED."""
+    if not evidence.is_repo(ctx.root):
+        refuse("S01", str(ctx.root), "building needs a git repository with at least one commit",
+               hint=["git init", "git add -A", "git commit -m project"])
+    ctx.ledger.done = done_tasks(ctx)
+    broken = verify.run(ctx.ledger, ctx.sources, verify.INTEGRITY)
+    if broken:
+        _fail(broken)
+    hold = holds(ctx.ledger).get(ALL)
+    if hold:
+        refuse("S01", hold["id"], "the project is on HOLD by the owner's decision {}: “{}”".format(
+            hold["id"], one_line(hold["quote"])), hint=["ordexa next"])
+    if profile_drift(ctx):
+        _fail([profile_drift(ctx)], hint=["ordexa next"])
+    found = verify.run(ctx.ledger, ctx.sources, ("E04", "E05", "E06")) + plan.check(ctx)
+    if found:
+        _fail(found, hint=["ordexa next"])
+    if coord.state(ctx) != "PLANNED":
+        refuse("S01", plan.SCOPE, "the project is not PLANNED (scope or plan changed); building waits",
+               hint=["ordexa next"])
+
+
+def milestone_e17(ctx, hists, result, run):
+    """E17 keys at a milestone rerun (no task in progress): DONE tests whose identity changed since the close that ran
+    them last, not declared by an amendment since the newest close."""
+    closes = sorted((r for h in hists.values() for r in h.on if r["phase"] == "close" and r.get("ok")),
+                    key=lambda r: r.get("time", 0))
+    newest = closes[-1] if closes else {}
+    declared = {k for a in ctx.ledger.of("amendment") if a["id"] not in newest.get("amendments", [])
+                for k in a.get("tests", [])}
+    latest = {"collected": result["collected"], "env": run.fingerprint()}
+    return sorted(t for t in result["results"] if "::" not in t and t not in declared and any(
+        t in c.get("baseline", {}) for c in closes) and history._differs(ctx, next(
+            c for c in reversed(closes) if t in c.get("baseline", {})), latest, t))
+
+
+def close_milestone(ctx, name):
+    """``close <M>`` (P2c-1 §1.4): the seven steps. A refusal writes no record."""
+    from ordexa import milestone
+    from ordexa.classes import Classifier
+    hists = all_histories(ctx)
+    busy = sorted(t for t, h in hists.items() if h.state in history.IN_PROGRESS)
+    if busy:
+        refuse("S01", busy[0], "{} is in progress; a milestone closes when no task is".format(busy[0]),
+               hint=["ordexa next"])
+    project_overlays(ctx)
+    drift = drifted(ctx, hists)
+    if drift:
+        first = sorted(drift)[0]
+        refuse("E19", first, "{} is DONE but its basis changed outside an amendment ({}): {}".format(
+            first, ", ".join(drift[first]), amend_line()), hint=["ordexa next"])
+    classifier = Classifier(ctx)
+    clean(ctx, classifier, True, "ordexa close " + name)
+    members = milestone.members(ctx.ledger, name)
+    open_ = ["{} ({})".format(t, hists[t].state) for t in members if hists[t].state != "DONE"]
+    if open_:
+        refuse("E22", name, "members not DONE: " + ", ".join(open_), hint=["ordexa next"])
+    run_ = runner.Runner(ctx.root, ctx.config)
+    k = milestone.key(ctx, name, hists, run_)
+    last = milestone.newest(ctx, name, ok=True)
+    if last and milestone.same(last.get("key"), k):
+        closed = milestone.state(ctx, name, hists, k)[0] == "CLOSED"
+        return {"already": "{} is CLOSED at {}".format(name, last["commit"][:12]) if closed else
+                "{} was rerun green at {}: nothing to rerun".format(name, last["commit"][:12])}
+    ensure_canary(ctx, run_)
+    head = evidence.head(ctx.root)
+    done = [t for t in ctx.ledger.of("task") if hists[t["id"]].state == "DONE"]
+    tokens, owners = {}, {}
+    for item in done:
+        for token, repeat in expected(ctx, item, hists[item["id"]]).items():
+            tokens[token], owners[token] = repeat, item["id"]
+    failed = {k for r in milestone.records(ctx, name) if not r.get("ok") for k in r.get("failing") or {}}
+    scopes = [p for t in ctx.ledger.of("task") for p in t["write_scope"]]
+    result = exercise(ctx, run_, head, tokens, scopes, classifier, dict(
+        {k: 3 for k in failed}, **{t: r for t, r in tokens.items()}), everything=True)
+    unfinished = sorted(t for t, h in hists.items() if h.state != "DONE")
+    found = [f for f in result["findings"] if f.code == "E11"]
+    missing = {t: owners[t] for t in tokens if t not in result["by_token"]}
+    found += [Finding("E22", t, "no test for {} ({})".format(t, o)) for t, o in sorted(missing.items())]
+    failing, listed = {}, dict(result["listed"])
+    for key, outcome in result["results"].items():
+        if outcome["outcome"] == "passed":
+            continue
+        if key not in tokens and unfinished:
+            listed[key] = "fails while {} is not DONE".format(", ".join(unfinished))
+            continue
+        failing[key] = owners.get(key)
+        found.append(Finding("E22", result["by_token"][key]["nodeid"], "{} failed ({}/{} runs passed){}".format(
+            key, outcome["passed"], outcome["runs"], " ({})".format(owners[key]) if key in owners else "")))
+    record = dict(_record(ctx, "milestone", head, run_, result, hists, classifier), level="L1", key=k,
+                  done=[t["id"] for t in done], amendments=[a["id"] for a in ctx.ledger.of("amendment")],
+                  failing=failing, missing=missing, listed=listed, new_code=sorted(record_new(hists, result)),
+                  e17=milestone_e17(ctx, hists, result, run_))
+    record.update({"ok": not found, "findings": sorted({f.code for f in found})})
+    evidence.write_run(ctx.root, name, record, evidence.MILESTONES)
+    if found:
+        _fail(found, hint=["ordexa next"])
+    return record
+
+
+def record_new(hists, result):
+    """Flagged result-changing code the newest passing task close does not hold (§1.2.2 ``new_code``)."""
+    return new_hooks(hists, result["flagged"])
+

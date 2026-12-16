@@ -118,6 +118,47 @@ def record_task(ctx, ident, verdict, channel, by, quote, commit, answers=None, d
     return review["id"]
 
 
+def record_milestone(ctx, name, verdict, channel, by, quote, answers=None, quote_path=None):
+    """Append a milestone Review (P2c-1 §1.6): it binds the rerun in the package ``next`` wrote, stores K, and an
+    approval answers the open non-self rejection. A rejection is always recorded."""
+    from ordexa import history, milestone
+    if name not in milestone.names(ctx.ledger):
+        raise OrdexaError("E01", name, "no milestone {} with a live task".format(name), hint=["ordexa next"])
+    if not quote.strip():
+        raise OrdexaError("I02", "--quote", "the reviewer's exact words are required")
+    rejections = [r for r in milestone.reviews(ctx.ledger, name) if r.get("verdict") == "reject" and r.get(
+        "by") != "self"]
+    if answers and answers not in {r["id"] for r in rejections}:
+        raise OrdexaError("I02", "--answers", "{} is not a rejection of {}".format(answers, name))
+    hists = history.all_histories(ctx)
+    now = milestone.key(ctx, name, hists)
+    package = Path(ctx.root, ".ordexa", "local", "review", name + ".json")
+    stored = json.loads(package.read_text(encoding="utf-8")) if package.is_file() else None
+    rejection = milestone.open_rejection(ctx.ledger, name)
+    if verdict == "approve":
+        if stored is None:
+            raise OrdexaError("E16", name, "no review package yet: run ordexa next", hint=["ordexa next"])
+        newest = milestone.newest(ctx, name, ok=True) or {}
+        if not milestone.same(stored.get("key"), now) or stored.get("rerun", {}).get("seq") != newest.get(
+                "seq") or stored.get("rejection") != (rejection or {}).get("id"):
+            raise OrdexaError("I02", name, "the package was written for another state: run ordexa next to write it "
+                              "again", hint=["ordexa next"])
+        if rejection and answers != rejection["id"]:
+            raise OrdexaError("I02", "--answers", "{} has the open rejection {}: an approval answers it".format(
+                name, rejection["id"]), hint=[shlex.join(["ordexa", "review", "milestone", name, "--verdict",
+                                                          verdict, "--channel", channel, "--by", by] + (
+                    ["--quote-file", quote_path] if quote_path else ["--quote", one_line(quote)]) + [
+                        "--answers", rejection["id"]])])
+    review = {"id": ctx.ledger.next_id("review", set()), "scope": "milestone", "milestone": name,
+              "verdict": verdict, "channel": channel, "by": by, "source": SOURCES[by], "verified": False,
+              "quote": quote, "answers": answers, "key": now, "rejection": (stored or {}).get("rejection"),
+              "rerun": (stored or {}).get("rerun"), "bound": {"ledger": "sha256:" + ctx.ledger.digest(),
+                                                              "commit": git(ctx.root, "rev-parse", "HEAD")},
+              "_module": (ctx.config.get("modules") or [DEFAULT_MODULE])[0], "_entity": "review", "_loc": "new"}
+    Ledger(ctx.ledger.entries + [review], ctx.sources).save(ctx.root)
+    return review["id"]
+
+
 QUOTE_LIMIT = 16 * 1024
 
 

@@ -63,7 +63,7 @@ def build_parser():
     group.add_argument("--scope", action="store_true")
     group.add_argument("--check", action="store_true")
     rev = sub.add_parser("review", help="record a scope confirmation or a task review")
-    rev.add_argument("target", choices=("scope", "task"))
+    rev.add_argument("target", choices=("scope", "task", "milestone"))
     rev.add_argument("task", nargs="?")
     rev.add_argument("--verdict", choices=("confirmed", "rejected", "approve", "reject"), required=True)
     rev.add_argument("--channel", choices=("chat", "document"), required=True)
@@ -308,6 +308,13 @@ def cmd_review(args, ctx):
     scope_verdicts = ("confirmed", "rejected")
     if (args.target == "scope") != (args.verdict in scope_verdicts):
         raise OrdexaError("I03", "--verdict", "scope takes confirmed|rejected; task takes approve|reject")
+    if args.target == "milestone" and (args.commit or args.dispose):
+        raise OrdexaError("I03", "--commit" if args.commit else "--dispose", "a milestone review binds the rerun in "
+                          "its package: drop --commit and --dispose (ordexa help milestone)")
+    if args.target == "milestone" and (not args.task or not args.by):
+        raise OrdexaError("I03", "review milestone", "use: ordexa review milestone <M> --verdict approve|reject "
+                                                     "--channel chat|document --by self|fresh-session|owner "
+                                                     "--quote \"...\" [--answers RV-…]")
     if args.target == "task" and (not args.task or not args.by or not args.commit):
         raise OrdexaError("I03", "review task", "use: ordexa review task <T> --verdict approve|reject "
                                                 "--channel chat|document --by self|fresh-session|owner --commit <sha> "
@@ -324,6 +331,9 @@ def cmd_review(args, ctx):
     with WriteLock(ctx.root):
         if args.target == "scope":
             ident = review.record_scope(ctx, args.verdict, args.channel, quote)
+        elif args.target == "milestone":
+            ident = review.record_milestone(ctx, args.task, args.verdict, args.channel, args.by, quote, args.answers,
+                                            args.quote_file)
         else:
             ident = review.record_task(ctx, args.task, args.verdict, args.channel, args.by, quote, args.commit,
                                        args.answers, args.dispose, args.quote_file)
@@ -362,8 +372,25 @@ def cmd_build(args, ctx):
             print("{} L1_OK: clean checkout reproduced the results, {}.".format(args.task, build.LEVEL["L1"]))
         else:
             record = build.close(ctx, args.task)
-            print_results(record)
-            print("{} DONE@{}; regression of all DONE scenarios passed.".format(args.task, build.LEVEL["L1"]))
+            if record.get("phase") != "milestone":
+                print_results(record)
+            if record.get("already"):
+                print(record["already"])
+            elif record.get("phase") == "milestone":  # P2c-1 §1.4 step 7
+                print("{} rerun green at {}: {} test(s) ran, {}.".format(args.task, record["commit"][:12], len(
+                    record["results"]), build.LEVEL["L1"]))
+                for key, why in sorted(record["listed"].items()):
+                    print("  listed: {} ({})".format(key, why))
+                for line in (["E17 keys (accepted tests changed outside a task): " + ", ".join(record["e17"])] *
+                             bool(record["e17"]) + ["new result-changing code: " + ", ".join(record["new_code"])] *
+                             bool(record["new_code"]) + ["{} is not covered: it reopened {}, not DONE".format(
+                                 a["id"], ", ".join(a.get("reopen") or []) or "-") for a in ctx.ledger.of(
+                                     "amendment") if a["id"] in record["amendments"] and not set(a.get(
+                                         "reopen") or []) <= set(record["done"])]):
+                    print("  " + line)
+                print("Next: ordexa review milestone {} (ordexa next writes its package).".format(args.task))
+            else:
+                print("{} DONE@{}; regression of all DONE scenarios passed.".format(args.task, build.LEVEL["L1"]))
     return 0
 
 
@@ -390,10 +417,15 @@ def cmd_verify(args, ctx):
     found = verify.run(ctx.ledger, ctx.sources, codes)
     if not args.quick:
         found += plan.check(ctx)
+        from ordexa import milestone
         from ordexa.errors import Finding
+        hists = build.all_histories(ctx)
         found += [Finding("E19", t, "{} is DONE but its basis changed outside an amendment ({}): {}".format(
             t, ", ".join(keys), build.amend_line())) for t, keys in sorted(build.drifted(
-                ctx, build.all_histories(ctx)).items())] + [f for f in [build.profile_drift(ctx)] if f]
+                ctx, hists).items())] + [f for f in [build.profile_drift(ctx)] if f]
+        if hists and all(h.state == "DONE" for h in hists.values()):  # E19(b) at delivery (P2c-1 §1.5, D3)
+            found += [Finding("E19", a["id"], "{} is not covered by a full rerun: ordexa close <milestone> reruns "
+                              "every collected test".format(a["id"])) for a in milestone.uncovered(ctx)]
     limit = 10 ** 9 if args.all else SHOW_LIMIT
     if found:
         print_findings(found, sys.stdout, limit)
@@ -401,6 +433,8 @@ def cmd_verify(args, ctx):
         print("Observations (not blocking):")
         print_findings(verify.observations(ctx), sys.stdout, limit)
         print("Tasks: {}.".format(coord.summary(ctx.ledger, ctx.ledger.done or ())))
+        if evidence.is_repo(ctx.root):
+            print("Delivery: " + milestone.delivery(ctx, hists))
     print("{} blocking finding(s).".format(len(found)))
     return 1 if found else 0
 

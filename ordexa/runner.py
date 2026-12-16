@@ -352,7 +352,7 @@ def _merge(results):
     return failed or {"outcome": "passed", "xfail": False, "exc": None, "ran": all(r.get("ran") for r in results)}
 
 
-def execute(run, root, by_token, repeats):
+def execute(run, root, by_token, repeats, ordered=False):
     """Run the selected tests; tokens with ``repeat`` n run n times, each round in a fresh process.
 
     Returns (token -> list of result dicts, one per round; argvs; meta with the environment, the imported modules
@@ -362,7 +362,7 @@ def execute(run, root, by_token, repeats):
     rounds = {token: [] for token in by_token}
     argvs, meta = [], {"env": None, "modules": {}, "hooks": set()}
     for number in range(1, max([repeats.get(t, 1) for t in runnable] + [1]) + 1):
-        chosen = sorted(t for t in runnable if repeats.get(t, 1) >= number)
+        chosen = [t for t in (runnable if ordered else sorted(runnable)) if repeats.get(t, 1) >= number]
         if not chosen:
             continue
         report, argv = run.pytest(root, [n for t in chosen for n in runnable[t]["nodeids"]])

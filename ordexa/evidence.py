@@ -15,6 +15,7 @@ from ordexa.project import canonical
 from ordexa.util import paths
 
 RUNS = "refs/ordexa/runs/"
+MILESTONES = "refs/ordexa/milestones/"
 CANARY = ".ordexa/local/canary.json"
 LOCAL = (".ordexa/lock", ".ordexa/local/")
 
@@ -122,25 +123,26 @@ def pin(root, task, commit):
     git(root, ["update-ref", "refs/ordexa/against/{}/{}".format(task, commit), commit])
 
 
-def read_runs(root):
-    """Map task ID -> list of run records in sequence order."""
-    out = text(root, ["for-each-ref", "--format=%(refname) %(objectname)", RUNS]) or ""
+def read_runs(root, prefix=RUNS):
+    """Map task ID (or milestone name, with ``MILESTONES``) -> list of run records in sequence order."""
+    out = text(root, ["for-each-ref", "--format=%(refname) %(objectname)", prefix]) or ""
     runs = {}
     for line in sorted(out.splitlines()):
         name, obj = line.split(" ", 1)
-        task = name[len(RUNS):].split("/")[0]
+        task = name[len(prefix):].split("/")[0]
         record = json.loads(git(root, ["cat-file", "blob", obj]).decode("utf-8"))
         record["_ref"] = name
         runs.setdefault(task, []).append(record)
     return runs
 
 
-def write_run(root, task, record):
-    """Store a run record as a blob and point the next ``refs/ordexa/runs/<task>/<seq>`` at it."""
-    seq = len(read_runs(root).get(task, [])) + 1
+def write_run(root, task, record, prefix=RUNS):
+    """Store a run record as a blob and point the next ``<prefix><task>/<seq>`` at it (milestone records live under
+    ``refs/ordexa/milestones/``, apart from task records: P2c-1 §1.2.2)."""
+    seq = len(read_runs(root, prefix).get(task, [])) + 1
     record = dict(record, task=task, seq=seq, runner="ordexa " + VERSION, time=int(time.time()))
     obj = git(root, ["hash-object", "-w", "--stdin"], canonical(record).encode("utf-8")).decode().strip()
-    git(root, ["update-ref", "{}{}/{:04d}".format(RUNS, task, seq), obj])
+    git(root, ["update-ref", "{}{}/{:04d}".format(prefix, task, seq), obj])
     return record
 
 
