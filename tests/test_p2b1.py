@@ -184,7 +184,7 @@ class AmendmentTests(P2b1Case):
                  ([{"kind": "amendment", "reason": "r", "reopen": ["T-0001"], "tasks": {"T-0002": "why"}}],
                   "T-0002 is not DONE: drop it from tasks"),  # P2b-1b item 9: its basis does not change
                  ([{"kind": "amendment", "reason": "r", "tests": ["SC_0001"]}], "tests takes only the keys E17"),
-                 ([{"kind": "amendment", "reason": "r", "profile": "DEMO"}], "amendment.profile must be one of")]
+                 ([{"kind": "amendment", "reason": "r", "profile": "PROD"}], "amendment.profile must be one of")]
         for rows, text in cases:
             out = self.ordexa("amend", "propose", "--from", self.batch(rows), expect=1)[1]
             self.assertIn(text, out)

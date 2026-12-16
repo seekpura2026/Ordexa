@@ -487,7 +487,7 @@ class Cells(Events):
     def test_S0_P11_every_task_DONE_gives_the_milestone_steps_then_16(self):
         self.all_done()
         self.assertIn("Rerun M1", self.ordexa("next")[1])
-        self.assertIn("Everything is done (delivery documents arrive in P2c-2)", self.drive())
+        self.assertIn("Everything is done", self.drive())
 
     def test_S0_P13_a_counted_commit_with_every_task_DONE_needs_a_new_rerun(self):
         self.all_done()
@@ -797,7 +797,7 @@ class Walks(Events):
         self.walk(out)
         self.assertIn("ordexa review milestone M1 --verdict approve|reject", self.ordexa("next")[1])
         self.ordexa("review", "milestone", "M1", *APPROVE, expect=0)
-        self.assertIn("Everything is done (delivery documents arrive in P2c-2)", self.ordexa("next")[1])
+        self.assertRegex(self.ordexa("next")[1], "Everything is done|then: ordexa handoff")  # P2c-2's documents
 
 
 class Rules(Events):

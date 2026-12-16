@@ -253,7 +253,7 @@ class Item8(Flow):
         ini = (self.root / "pytest.ini").read_text("utf-8")
         self.commit({"pytest.ini": ini + 'addopts = -k "not adds"\n'}, "skip the add case")
         out = self.rerun(expect=1)
-        self.assertIn("is deselected by the test config (-k not adds): remove that selection", out)
+        self.assertIn("is deselected by the test config (-k \"not adds\"): remove that selection", out)
         self.assertNotIn("no test carries it", self.ordexa("next")[1])
         self.commit({"pytest.ini": ini}, "selection removed")
         self.assertIn("M1 rerun green", self.run_then())

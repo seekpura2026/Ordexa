@@ -40,7 +40,7 @@ class BuildTests(BuildCase):
         self.assertIn("Rerun M1: every collected test", self.ordexa("next")[1])  # P2c-1: the milestone first
         out = self.finish_milestones()
         self.assertIn("State: DONE", out)
-        self.assertIn("Everything is done (delivery documents arrive in P2c-2)", out)
+        self.assertIn("Everything is done", out)
         outside = [x for x in self.git("status", "--porcelain").splitlines() if not x[3:].startswith(".ordexa/")]
         self.assertEqual(outside, [], "evidence never touches the worktree")
         refs = self.git("for-each-ref", "refs/ordexa/runs/T-0001/").splitlines()

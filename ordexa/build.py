@@ -857,8 +857,7 @@ def submit(ctx, ident):
     head = evidence.head(ctx.root) if evidence.is_repo(ctx.root) else None
     classifier = hist.classifier()
     if hist.state == "L1_OK":
-        _unrun(ctx, classifier, hist.last("l1", ok=True) if not demo else hist.last("green", "refactor", "l1", ok=True),
-           head)
+        _unrun(ctx, classifier, hist.last("l1", ok=True), head)
         return {"already": True, "commit": hist.last("l1", ok=True)["commit"]}
     if hist.state not in ("GREEN_OK", "REFACTOR_OK"):
         refuse("S01", ident, "{} is {}; submit needs GREEN_OK or REFACTOR_OK".format(ident, hist.state),
