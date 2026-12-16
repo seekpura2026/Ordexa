@@ -519,3 +519,281 @@ def delivery(root):
     from ordexa.coord import Context
     ctx = Context(root)
     return milestone.delivery(ctx, history.all_histories(ctx))
+
+
+BROKEN = "def add(a, b):\n    return a - b\n"
+FLAKY = ("import os\nimport tempfile\n\nfrom calc.add import add\n\n\ndef test_adds__SC_0001():\n"
+         "    marker = os.path.join(tempfile.gettempdir(), \"ordexa-flaky-{}\")\n    if not os.path.exists(marker):\n"
+         "        open(marker, \"w\").close()\n        assert False\n    assert add(2, 3) == 5\n")
+
+
+class Walks(Events):
+    """W1-W16 (S3-Q48..Q63): every command is one that next or a refusal prints."""
+
+    def reopened_rework(self, task="T-0001", src=ADD_SRC):
+        """15r: begin again, RED (owed, passes), the fix, green, submit, close."""
+        out = self.ordexa("next")[1]
+        self.assertIn("ordexa begin " + task, out)
+        self.walk(out)
+        self.commit({"src/calc/add.py" if task == "T-0001" else "src/calc/div.py": src}, "the fix")
+        for _ in range(8):
+            out = self.ordexa("next")[1]
+            if "Rerun M" in out or "Everything is done" in out:
+                return out
+            then = self.then(out)
+            if then.startswith("ordexa review task"):
+                self.approve(task)
+                self.commit({}, "approved")
+            elif then.startswith(("ordexa run", "ordexa submit", "ordexa close T")):
+                self.ordexa(*then.split(",")[0].split()[1:])                 # the fix is committed: run it
+            else:
+                self.walk(out)
+        return self.ordexa("next")[1]
+
+    def test_S3_Q48_W1_a_tokenized_failure_then_rework(self):
+        self.ready()
+        self.commit({"src/calc/add.py": BROKEN}, "add broken outside a task")
+        self.assertIn("E22 tests/test_add.py::test_adds__SC_0001 - SC_0001 failed", self.rerun(expect=1))
+        out = self.ordexa("next")[1]
+        self.assertIn('{"kind":"amendment","reason":"M1 rerun failed: SC_0001","reopen":["T-0001"]}', out)
+        self.walk(out)                                                       # amend propose, apply
+        self.assertIn("Rerun M1", self.reopened_rework())                     # K changed: R.norun
+        self.assertEqual(self.now(), "R.norun")
+        self.drive(4)
+        self.assertEqual(self.now(), "CLOSED")
+
+    def test_S3_Q48_W1_the_flaky_route(self):
+        self.ready()
+        self.commit({"tests/test_add.py": FLAKY.format(os.getpid())}, "a test that fails once")
+        self.rerun(expect=1)
+        self.assertIn("Fails only sometimes? ordexa close M1 again: a pass counts.", self.ordexa("next")[1])
+        self.assertIn("M1 rerun green", self.rerun())                         # 3 runs now: the marker exists
+        self.ordexa("next")
+        package = (self.root / ".ordexa/local/review/M1.md").read_text("utf-8")
+        self.assertIn("SC_0001", package.split("## Earlier failed reruns of M1")[1])
+        self.ordexa("review", "milestone", "M1", *APPROVE, expect=0)
+        self.assertEqual(self.now(), "CLOSED")
+
+    def test_S3_Q49_W2_an_untokenized_failure_with_every_task_DONE(self):
+        self.all_done()
+        self.commit({"tests/test_misc.py": MISC.replace("== 2", "== 3")}, "a failing untokenized test")
+        self.rerun(expect=1)
+        out = self.ordexa("next")[1]
+        self.assertIn("Fix tests/test_misc.py::test_parse (the code or the test), commit, then ordexa close M1.", out)
+        self.assertNotIn('"reopen"', out.split("Write:")[1])                # never a guessed reopen
+        self.assertEqual(self.ordexa("next")[1], out)                         # nothing fixed: the same honest step
+        self.commit({"tests/test_misc.py": MISC}, "fixed")
+        self.assertIn("Everything is done", self.drive())
+
+    def test_S3_Q50_W3_future_work_in_an_earlier_milestone_is_listed(self):
+        self.ready()
+        self.commit({"tests/test_div_later.py": "from calc.div import div\n\n\ndef test_render():\n"
+                     "    assert div(4, 2) == 2\n"}, "a test for T-0002's future work")
+        out = self.rerun()
+        self.assertIn("listed: tests/test_div_later.py::test_render (fails while T-0002 is not DONE)", out)
+        self.review()
+        self.assertEqual(self.now(), "CLOSED")
+
+    def test_S3_Q51_W4_rejection_then_re_review(self):
+        self.ready()
+        self.rerun()
+        self.review(REJECT)
+        self.commit({}, "rejected")
+        out = self.ordexa("next")[1]
+        self.assertIn('Write: ordexa.batch.jsonl with only {"kind":"amendment","reason":"RV-0002","reopen":["T-0001"]}',
+                      out)
+        self.assertIn("--answers RV-0002", out)
+        self.ordexa("review", "milestone", "M1", *APPROVE, "--answers", "RV-0002", expect=0)
+        self.assertEqual(self.now(), "CLOSED")
+
+    def test_S3_Q51_W4_relay_with_no_package(self):
+        self.ready()
+        self.ordexa("review", "milestone", "M1", *REJECT, expect=0)
+        self.commit({}, "rejected without a rerun")
+        out = self.ordexa("next")[1]
+        self.assertIn("Rerun M1", out)
+        rejection = self.ledger("review")[-1]["id"]
+        self.assertIn("{} rejected it: after the rerun, rework or have it reviewed again.".format(rejection), out)
+        self.rerun()
+        self.assertIn('"reason":"{}"'.format(rejection), self.ordexa("next")[1])  # R.rej with an ok record
+
+    def test_S3_Q51_W4_rework_after_a_rejection(self):
+        self.ready()
+        self.rerun()
+        self.review(REJECT)
+        self.commit({}, "rejected")
+        self.walk(self.ordexa("next")[1])                                    # the amendment reopening T-0001
+        self.assertIn("Rerun M1", self.reopened_rework())
+        self.rerun()
+        out = self.ordexa("next")[1]
+        self.assertIn("--answers RV-0002", out)                               # R.unrev carries --answers
+        self.ordexa("review", "milestone", "M1", *APPROVE, "--answers", "RV-0002", expect=0)
+        self.assertEqual(self.now(), "CLOSED")
+
+    def test_S3_Q52_W5_an_import_of_an_uncommitted_file(self):
+        self.ready()
+        self.write(".gitignore", (self.root / ".gitignore").read_text("utf-8") + "tests/local_data.py\n")
+        self.write("tests/local_data.py", "VALUE = 2\n")
+        self.commit({"tests/test_local.py": "from local_data import VALUE\n\n\ndef test_local():\n"
+                     "    assert VALUE == 2\n"}, "a test needs an ignored file")
+        self.rerun(expect=1)
+        out = self.ordexa("next")[1]
+        self.assertIn("those files committed (git add -f if git-ignored)", out)
+        self.git("add", "-f", "tests/local_data.py")
+        self.git("commit", "-q", "-m", "committed")
+        self.assertIn("M1 rerun green", self.rerun())
+
+    def test_S3_Q52_W5_a_DONE_test_deleted_after_the_last_close(self):
+        self.ready()
+        (self.root / "tests/test_add.py").unlink()
+        self.commit({}, "test deleted")
+        self.assertIn("no test for SC_0001 (T-0001)", self.rerun(expect=1))
+        out = self.ordexa("next")[1]
+        self.assertIn("restore the token in its test file, or remove the skip mark", out)
+        self.commit({"tests/test_add.py": ADD_TEST}, "restored")
+        self.assertIn("M1 rerun green", self.rerun())
+
+    def test_S3_Q52_W5_a_module_loaded_from_outside_the_checkout(self):
+        self.ready()
+        outside = self.root.parent / "elsewhere"
+        (outside / "calc").mkdir(parents=True, exist_ok=True)
+        (outside / "calc/__init__.py").write_text("", encoding="utf-8")
+        (outside / "calc/add.py").write_text(ADD_SRC, encoding="utf-8")
+        self.commit({"tests/conftest.py": "import sys\nsys.path.insert(0, {!r})\n".format(str(outside))},
+                    "a conftest that puts a path first")
+        self.rerun(expect=1)
+        self.assertIn("fix the test config", self.ordexa("next")[1])
+        self.commit({"tests/conftest.py": ""}, "config fixed")
+        self.assertIn("M1 rerun green", self.rerun())
+
+    def test_S3_Q53_W6_the_owner_is_in_another_milestone(self):
+        self.all_done()
+        self.move("T-0002", "M2")
+        self.drive(6)
+        self.assertEqual((self.now(), self.now("M2")), ("CLOSED", "CLOSED"))
+        self.commit({"src/calc/div.py": "def div(a, b):\n    return a / b\n"}, "div broken outside a task")
+        self.assertIn("SC_0002 failed", self.rerun("M2", expect=1))
+        out = self.ordexa("next")[1]
+        self.assertIn('"reopen":["T-0002"]', out)
+        self.walk(out)
+        self.assertEqual((self.now(), self.now("M2")), ("CLOSED", "OPEN"))
+        self.assertIn("ordexa begin T-0002", self.ordexa("next")[1])         # 15r first
+
+    def test_S3_Q54_W7_changes_after_a_failure_end_R_fail(self):
+        self.ready()
+        self.commit({"src/calc/add.py": BROKEN}, "broken")
+        self.rerun(expect=1)
+        self.assertEqual(self.now(), "R.fail")
+        self.environment()
+        self.assertEqual(self.now(), "R.norun")
+        self.stale_only()
+        self.assertEqual(self.now(), "R.norun")
+
+    def test_S3_Q55_W8_a_DONE_test_weakened_outside_any_task(self):
+        self.ready()
+        self.commit({"tests/test_add.py": ADD_TEST.replace("== 5", "!= 4")}, "weakened")
+        out = self.rerun()
+        self.assertIn("E17 keys (accepted tests changed outside a task): SC_0001", out)
+        self.ordexa("next")
+        self.assertIn("- E17 key SC_0001", (self.root / ".ordexa/local/review/M1.md").read_text("utf-8"))
+
+    def test_S3_Q56_W9_an_uncovered_amendment_re_closes_with_the_old_approval(self):
+        self.all_done()
+        self.drive()
+        self.stale_only()
+        out = self.ordexa("next")[1]
+        self.assertIn("Rerun M1", out)
+        self.assertIn("not covered by a full rerun", out)
+        self.rerun()
+        self.assertEqual(self.now(), "CLOSED")                                # the old approval binds
+        self.assertIn("Everything is done", self.ordexa("next")[1])
+
+    def test_S3_Q57_W10_an_uncommitted_counted_change_at_the_review_step(self):
+        self.ready()
+        self.rerun()
+        self.write("tests/test_misc.py", MISC)
+        out = self.ordexa("next")[1]
+        self.assertIn("Commit everything first", out)
+        self.walk(out)                                                       # commit, then K changed: the rerun
+        self.assertEqual(len(milestone_refs(self.root)), 2)
+        self.assertIn("ordexa review milestone M1", self.ordexa("next")[1])  # no review was wasted
+        self.review()
+        self.assertEqual(self.now(), "CLOSED")
+
+    def test_S3_Q58_W11_dodging_a_rejection_by_moving_a_task(self):
+        Fields.test_item2_C6_moving_a_task_out_of_a_rejected_milestone(self)
+
+    def test_S3_Q59_W12_untokenized_test_code_lost_in_a_task(self):
+        self.ready()
+        self.move("T-0002", "M2")
+        self.commit({"tests/test_misc.py": MISC}, "an untokenized test")
+        self.ordexa("begin", "T-0002", expect=0)
+        (self.root / "tests/test_misc.py").unlink()
+        self.commit({"tests/test_div.py": DIV_TEST}, "red 2, test_misc deleted")
+        self.ordexa("run", "red", expect=0)
+        self.commit({"src/calc/div.py": DIV_SRC}, "green 2")
+        self.ordexa("run", "green", expect=0)
+        self.ordexa("submit", "T-0002", expect=0)
+        self.approve("T-0002")
+        self.commit({}, "approved 2")
+        self.ordexa("close", "T-0002", expect=0)
+        self.rerun("M2")
+        self.ordexa("next")
+        while "M2" not in self.then(self.ordexa("next")[1]):
+            self.drive(1)
+        package = (self.root / ".ordexa/local/review/M2.md").read_text("utf-8")
+        self.assertIn("- tests/test_misc.py", package.split("### Untokenized test code lost")[1].split("###")[0])
+
+    def test_S3_Q60_W13_a_fixture_RED_is_listed_first_with_its_source(self):
+        self.use("DONE")
+        self.move("T-0002", "M2")
+        self.commit({"src/calc/div.py": "def div(a, b):\n    return a / b\n"}, "a stub, before T-0002 begins")
+        self.ordexa("begin", "T-0002", expect=0)
+        self.commit({"tests/test_div.py": "import pytest\nimport calc.div as m\n\n\n@pytest.fixture\n"
+                     "def ready():\n    assert getattr(m, 'READY', False)\n\n\n"
+                     "def test_div_by_zero__SC_0002(ready):\n    with pytest.raises(ValueError):\n"
+                     "        m.div(1, 0)\n"}, "red 2 in a fixture")
+        self.ordexa("run", "red", expect=0)
+        self.commit({"src/calc/div.py": DIV_SRC + "READY = True\n"}, "green 2")
+        self.ordexa("run", "green", expect=0)
+        self.ordexa("submit", "T-0002", expect=0)
+        self.approve("T-0002")
+        self.commit({}, "approved 2")
+        self.ordexa("close", "T-0002", expect=0)
+        self.rerun("M2")
+        self.ordexa("next")
+        while "M2" not in self.then(self.ordexa("next")[1]):
+            self.drive(1)
+        weak = (self.root / ".ordexa/local/review/M2.md").read_text("utf-8").split("### Weak RED proofs")[1]
+        self.assertIn("SC_0002 (T-0002): assertion; assertion outside the test function (tests/test_div.py:7)",
+                      weak.split("###")[0])
+        self.assertIn("def test_div_by_zero__SC_0002(ready):", weak)
+
+    def test_S3_Q61_W14_an_amendment_reopening_a_task_of_another_milestone(self):
+        self.all_done()
+        self.move("T-0002", "M2")
+        self.batch([{"kind": "amendment", "reason": "redo div", "reopen": ["T-0002"]}])
+        self.ordexa("amend", "propose", "--from", "ordexa.batch.jsonl", expect=0)
+        self.ordexa("amend", "apply", expect=0)
+        self.ordexa("plan", expect=0)
+        self.commit({}, "reopen T-0002")
+        out = self.rerun()
+        self.assertIn("AM-0001 is not covered: it reopened T-0002, not DONE", out)
+        self.assertIn("task(s) not DONE (T-0002)", delivery(self.root))
+
+    def test_S3_Q62_W15_inventory_edges(self):
+        self.ready()
+        self.commit({"tests/test_edges.py": "import pytest\n\n\ndef test_unknown__SC_9999():\n    assert False\n\n\n"
+                     "def test_skipped():\n    pytest.skip('later')\n"}, "edge tests")
+        out = self.rerun()
+        self.assertIn("listed: tests/test_edges.py::test_unknown__SC_9999 (carries only unknown tokens", out)
+        self.assertNotIn("test_skipped", out)                                 # a run-time skip is no failure
+
+    def test_S3_Q63_W16_a_single_milestone(self):
+        self.all_done()
+        out = self.ordexa("next")[1]
+        self.assertIn("Rerun M1: every collected test.", out)
+        self.walk(out)
+        self.assertIn("ordexa review milestone M1 --verdict approve|reject", self.ordexa("next")[1])
+        self.ordexa("review", "milestone", "M1", *APPROVE, expect=0)
+        self.assertIn("Everything is done (delivery documents arrive in P2c-2)", self.ordexa("next")[1])

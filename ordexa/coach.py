@@ -84,11 +84,12 @@ def next_action(ctx):
                 "ok") and r["_on"]]
             name = max(found, key=lambda p: p[0].get("time", 0))[1] if found else milestone.names(ctx.ledger)[0]
             now = milestone.key(ctx, name, hists)
-            ok = milestone.newest(ctx, name, ok=True)
-            sub = "R.unrev" if ok and milestone.same(ok.get("key"), now) and not milestone.approval(
-                ctx, name, ok) else "R.norun"
-            return milestone_step(ctx, name, sub, ok, hists, "DONE", [counts, "The delivery is not current: " +
-                                                                      status])
+            ok, last = milestone.newest(ctx, name, ok=True), milestone.newest(ctx, name)
+            sub = "R.fail" if last and not last.get("ok") and milestone.same(last.get("key"), now) else \
+                "R.unrev" if ok and milestone.same(ok.get("key"), now) and not milestone.approval(ctx, name, ok) \
+                else "R.norun"  # a failed re-close is R.fail, never the same rerun again
+            return milestone_step(ctx, name, sub, last if sub == "R.fail" else ok, hists, "DONE", [
+                counts, "The delivery is not current: " + status])
         return act("DONE", "Everything is done (delivery documents arrive in P2c-2).", "nothing",
                    "nothing (ordexa verify shows the observations)", "evidence", [counts, status])
     candidates = ready or [t for t in tasks if hists[t["id"]].state in ("TODO", "REOPENED")]

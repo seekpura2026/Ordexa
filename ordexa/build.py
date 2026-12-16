@@ -995,7 +995,9 @@ def close_milestone(ctx, name):
     result = exercise(ctx, run_, head, tokens, scopes, classifier, dict(
         {k: 3 for k in failed}, **{t: r for t, r in tokens.items()}), everything=True)
     unfinished = sorted(t for t, h in hists.items() if h.state != "DONE")
-    found = [f for f in result["findings"] if f.code == "E11"]
+    found = [f for f in result["findings"] if f.code == "E11"] + [Finding(
+        "E11", p, "exists only in the working tree; the rerun uses committed files only")
+        for p in result["uncommitted"]]
     missing = {t: owners[t] for t in tokens if t not in result["by_token"]}
     found += [Finding("E22", t, "no test for {} ({})".format(t, o)) for t, o in sorted(missing.items())]
     failing, listed = {}, dict(result["listed"])
