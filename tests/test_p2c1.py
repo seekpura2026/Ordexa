@@ -1,0 +1,521 @@
+"""P2c-1 (PLAN v4.30 §8 "P2c-1 细则", docs/design/P2c.md Part 1): milestones, the full rerun and its review, the RED
+proof signals, the delivery status. One regression and one quiet control per rule; the walks W1-W16 (S3-Q48..Q63)
+and the S4 cells use only commands that ``next`` or a refusal prints."""
+import json
+import os
+import sys
+import tempfile
+import textwrap
+import unittest
+
+from build_support import DIV_SRC, DIV_TEST, PYTHON
+from state_support import ADD_SRC, ADD_TEST
+from support import REPO
+from test_p2b1 import P2b1Case
+
+sys.path.insert(0, str(REPO))
+from ordexa import milestone, runner  # noqa: E402
+
+APPROVE = ("--verdict", "approve", "--channel", "chat", "--by", "fresh-session", "--quote", "看过了，可以")
+REJECT = ("--verdict", "reject", "--channel", "chat", "--by", "fresh-session", "--quote", "测试太弱")
+MISC = "from calc.add import add\n\n\ndef test_parse():\n    assert add(1, 1) == 2\n"
+
+
+class MilestoneCase(P2b1Case):
+    """From the DONE template: T-0001 DONE in M1, T-0002 TODO."""
+
+    def now(self, name="M1"):
+        from ordexa import history
+        from ordexa.coord import Context
+        ctx = Context(self.root)
+        hists = history.all_histories(ctx)
+        return milestone.state(ctx, name, hists)[0]
+
+    def ready(self):
+        """M1 holds T-0001 (DONE) alone: READY, nothing rerun yet."""
+        self.use("DONE")
+        self.add([{"id": "T-0002", "milestone": "M2"}])
+        self.ordexa("plan", expect=0)
+        self.commit({}, "T-0002 in M2")
+        self.assertEqual(self.now(), "R.norun")
+
+    def rerun(self, name="M1", expect=0):
+        return self.ordexa("close", name, expect=expect)[1]
+
+    def review(self, args=APPROVE, name="M1", expect=0):
+        self.ordexa("next")  # writes the package
+        return self.ordexa("review", "milestone", name, *args, expect=expect)[1]
+
+    def closed(self):
+        self.ready()
+        self.rerun()
+        self.review()
+        self.commit({}, "approved")
+        self.assertEqual(self.now(), "CLOSED")
+
+    def all_done(self):
+        """Both tasks DONE in M1 (T-0002 reviewed: high risk)."""
+        self.use("DONE")
+        self.finish_t2()
+        self.commit({}, "T-0002 closed")
+
+    def then(self, out):
+        return next(x for x in out.splitlines() if x.startswith("Then:"))[6:].strip()
+
+    def drive(self, limit=8):
+        """Follow next: reruns, packages and reviews (approve), and walk() for everything else; stop at the end."""
+        for _ in range(limit):
+            out = self.ordexa("next")[1]
+            if "Everything is done" in out:
+                return out
+            then = self.then(out)
+            if then.startswith("ordexa review milestone"):
+                name = then.split()[3]
+                rejection = then.split("--answers ")[1].split()[0] if "--answers" in then else None
+                self.ordexa("review", "milestone", name, *APPROVE, *(("--answers", rejection) if rejection else ()),
+                            expect=0)
+            elif then.startswith("ordexa close M"):
+                self.ordexa(*then.split()[1:])
+            else:
+                self.walk(out)
+        return self.ordexa("next")[1]
+
+
+class Fields(MilestoneCase):
+    """Item 2: the milestone field and its I02s (§1.2.1)."""
+
+    def test_item2_bad_names_case_twins_and_task_IDs_are_refused(self):
+        self.use("TODO")
+        for value, why in (("M 1", "letters, digits"), ("m1", "only by case"), ("t-0001", "is a task ID")):
+            if value == "m1":
+                self.add([{"id": "T-0002", "milestone": "M1"}])
+            out = self.add([{"id": "T-0001", "milestone": value}], expect=1)[1]
+            self.assertIn(why, out)
+        self.add([{"id": "T-0001", "milestone": "Phase_2-a"}])               # a valid name passes
+
+    def test_item2_a_milestone_edit_on_a_DONE_task_passes_add(self):
+        self.use("DONE")
+        self.add([{"id": "T-0001", "milestone": "M2"}])                      # no redirect to an amendment
+        out = self.add([{"id": "T-0001", "outcome": "加法（改）"}], expect=1)[1]  # control: a behaviour edit still is
+        self.assertIn("T-0001 is DONE and this batch changes it", out)
+
+    def test_item2_C6_moving_a_task_out_of_a_rejected_milestone(self):
+        self.ready()
+        self.rerun()
+        self.review(REJECT)
+        self.commit({}, "rejected")
+        out = self.add([{"id": "T-0001", "milestone": "M9"}], expect=1)[1]
+        self.assertIn("M1 has the open rejection RV-0002: answer it first (ordexa next)", out)
+        self.assertIn("RV-0002 rejected M1", self.ordexa("next")[1])           # the hint leads to R.rej
+
+
+@unittest.skipUnless(PYTHON, "set ORDEXA_TEST_PYTHON to a Python with pytest to run the building tests")
+class Signals(unittest.TestCase):
+    """Item 7 (a1): the plugin marks an assertion outside the test function; honest forms read plain assertion."""
+
+    FORMS = """
+        import functools, unittest, pytest
+        from unittest import mock
+        from calc.x import boom
+        from helpers import check
+        @pytest.fixture
+        def setup_fails():
+            assert False
+        @pytest.fixture
+        def teardown_fails():
+            yield 1
+            assert False
+        def test_fixture_setup(setup_fails):
+            pass
+        def test_teardown(teardown_fails):
+            pass
+        def test_helper_other_file():
+            check(2)
+        def test_in_function():
+            assert 1 == 2
+        def test_escapes_raises():
+            with pytest.raises(ValueError):
+                boom()
+        def deco(f):
+            @functools.wraps(f)
+            def inner(*a, **k):
+                return f(*a, **k)
+            return inner
+        @deco
+        def test_wrapped():
+            assert 1 == 2
+        @mock.patch("calc.x.boom")
+        def test_patched(m):
+            assert 1 == 2
+        @pytest.mark.parametrize("v", [1, 2])
+        def test_param(v):
+            assert v == 0
+        async def test_async():
+            assert 1 == 2
+        class TestUnit(unittest.TestCase):
+            def test_unit(self):
+                self.assertEqual(1, 2)
+        """
+    CONFTEST = """
+        import asyncio, inspect, pytest
+        @pytest.hookimpl(tryfirst=True)
+        def pytest_pyfunc_call(pyfuncitem):
+            if inspect.iscoroutinefunction(pyfuncitem.obj):
+                asyncio.run(pyfuncitem.obj(**{a: pyfuncitem.funcargs[a] for a in pyfuncitem._fixtureinfo.argnames}))
+                return True
+        """
+
+    def test_item7_signal_a1_marks_fixture_teardown_module_and_helper_only(self):
+        with tempfile.TemporaryDirectory() as root:
+            for rel, text in (("pytest.ini", "[pytest]\npythonpath = src\n"), ("src/calc/__init__.py", ""),
+                              ("src/calc/x.py", "def boom():\n    raise TypeError('bad')\n"),
+                              ("tests/helpers.py", "def check(v):\n    assert v == 1\n"),
+                              ("tests/conftest.py", textwrap.dedent(self.CONFTEST)),
+                              ("tests/test_forms.py", textwrap.dedent(self.FORMS)),
+                              ("tests/test_module.py", "assert False\ndef test_mod():\n    pass\n")):
+                os.makedirs(os.path.dirname(os.path.join(root, rel)) or root, exist_ok=True)
+                with open(os.path.join(root, rel), "w", encoding="utf-8") as handle:
+                    handle.write(text)
+
+            class Classes:
+                scopes = ["src/calc/x.py"]
+
+                def of(self, path):
+                    return "src" if path.startswith("src/") else "test"
+            run = runner.Runner(root, {"python": PYTHON})
+            frames = runner.project_frames(root, Classes())
+            items, _report, scope = runner.collect(run, root, ["src/calc/x.py"], frames)
+            by = {i["nodeid"]: i for i in items}
+            rounds, _argvs, _meta = runner.execute(run, root, by, {})
+            results = runner.summarize(by, rounds, scope, frames)
+        own = {k.rpartition("::")[2]: (v["class"], v.get("own")) for k, v in results.items()}
+        for name in ("test_fixture_setup", "test_teardown", "test_helper_other_file", "test_mod"):
+            self.assertEqual(own[name], ("ASSERTION", False), name)               # marked
+        for name in ("test_in_function", "test_escapes_raises", "test_wrapped", "test_patched", "test_param",
+                     "test_async", "test_unit"):
+            self.assertEqual(own[name], ("ASSERTION", True), name)                # plain assertion
+        self.assertTrue(results["tests/test_forms.py::test_helper_other_file"]["inner"].startswith("tests/helpers.py"))
+
+
+class FakeHistory:
+    def __init__(self, records):
+        self.on = records
+
+    def last(self, *phases, ok=None):
+        return next((r for r in reversed(self.on) if r["phase"] in phases and (ok is None or r.get("ok") == ok)), None)
+
+
+class Proofs(unittest.TestCase):
+    """Item 7: the five proof kinds and signal (a2), from constructed histories."""
+
+    def red(self, seq, cls, **extra):
+        return dict({"phase": "red", "ok": True, "seq": seq, "commit": "c%011d" % seq, "required": ["SC_0001"],
+                     "results": {"SC_0001": {"class": cls, "own": True}}}, **extra)
+
+    def test_item7_the_five_kinds(self):
+        kinds = {
+            "assertion": [self.red(1, "ASSERTION")],
+            "not-implemented": [self.red(1, "NOT_IMPLEMENTED")],
+            "unproven": [self.red(1, None, unproven=["SC_0001"])],
+            "counterexample (c00000000009)": [self.red(1, None, beaten={"SC_0001": ["c00000000009"]})],
+            "not-implemented, then assertion (green c00000000002)": [self.red(1, "NOT_IMPLEMENTED"), {
+                "phase": "green", "ok": False, "seq": 2, "commit": "c%011d" % 2,
+                "results": {"SC_0001": {"class": "ASSERTION"}}}]}
+        for kind, records in kinds.items():
+            self.assertEqual(milestone.proofs(FakeHistory(records))["SC_0001"][0], kind)
+
+    def test_item7_signal_a2_went_green_with_no_src_change(self):
+        close = {"phase": "close", "ok": True, "seq": 9, "commit": "c9"}
+        quiet = FakeHistory([self.red(1, "ASSERTION"), {"phase": "green", "ok": True, "seq": 2, "src_changed": True},
+                             close])
+        loud = FakeHistory([self.red(1, "ASSERTION"), {"phase": "green", "ok": True, "seq": 2,
+                                                         "src_changed": False}, close])
+        self.assertEqual(milestone.signals(quiet, "SC_0001"), [])               # control: src changed
+        self.assertEqual(milestone.signals(loud, "SC_0001"), ["went green with no src change"])
+        outside = FakeHistory([dict(self.red(1, "ASSERTION"), results={"SC_0001": {
+            "class": "ASSERTION", "own": False, "inner": "tests/conftest.py:4"}}), {
+            "phase": "green", "ok": True, "seq": 2, "src_changed": True}, close])
+        self.assertEqual(milestone.signals(outside, "SC_0001"),
+                         ["assertion outside the test function (tests/conftest.py:4)"])
+
+
+HOLD = {"kind": "decision", "class": "process", "hold": True, "channel": "chat", "quote": "停", "text": "pause"}
+
+
+class Events(MilestoneCase):
+    """The events of design §1.11's S4 table, each applied to a milestone in a given state."""
+
+    def member_reopened(self):
+        self.reopen_t1()
+
+    def stale_only(self):
+        """An amendment that marks T-0001 STALE (a description change)."""
+        self.batch([{"id": "T-0001", "outcome": "加法（只改描述）"}, {"kind": "amendment", "reason": "描述"}])
+        self.ordexa("amend", "propose", "--from", "ordexa.batch.jsonl", expect=0)
+        self.ordexa("amend", "apply", expect=0)
+        self.ordexa("plan", expect=0)
+        self.commit({}, "amendment")
+
+    def counted_commit(self):
+        self.commit({"tests/test_misc.py": MISC}, "an untokenized test, no task in progress")
+
+    def hold(self):
+        self.add([HOLD])
+        self.ordexa("plan", expect=0)
+        self.commit({}, "hold")
+
+    def move(self, task, name):
+        self.add([{"id": task, "milestone": name}])
+        self.ordexa("plan", expect=0)
+        self.commit({}, "{} in {}".format(task, name))
+
+    def source_update(self):
+        prd = self.root / "PRD.md"
+        prd.write_text(prd.read_text("utf-8") + "\n- 备注：仅整数。\n", encoding="utf-8")
+        self.ordexa("intake", "add", "PRD.md", "--kind", "prd", expect=0)
+
+    def environment(self):
+        self.ordexa("init", "--python", sys.executable)
+        self.commit({}, "another interpreter")
+
+
+class Cells(Events):
+    """S4-O1..C11 and S0-P11, P13 (design §1.11)."""
+
+    def test_S4_O1_close_with_members_not_DONE(self):
+        self.use("DONE")
+        out = self.rerun(expect=1)
+        self.assertIn("E22 M1 - members not DONE: T-0002 (TODO)", out)
+        self.assertIn("ordexa begin T-0002", self.ordexa("next")[1])          # the hint: the member's step
+
+    def test_E22_members_not_DONE_then_the_member_step(self):
+        self.test_S4_O1_close_with_members_not_DONE()
+        self.assertIn(self.walk(self.ordexa("next")[1]), ("ok", "wait"))    # begin is accepted
+
+    def test_S4_O2_approve_while_OPEN(self):
+        self.use("DONE")
+        out = self.ordexa("review", "milestone", "M1", *APPROVE, expect=1)[1]
+        self.assertIn("E16 M1 - no review package yet", out)
+
+    def test_S4_O3_reject_while_OPEN_is_recorded_with_K(self):
+        self.use("DONE")
+        self.ordexa("review", "milestone", "M1", *REJECT, expect=0)
+        self.assertEqual(sorted(self.ledger("review")[-1]["key"]), ["amendments", "closes", "env", "members", "tree"])
+
+    def test_S4_O4_a_member_reopened_stays_OPEN(self):
+        self.use("DONE")
+        self.member_reopened()
+        self.assertEqual(self.now(), "OPEN")
+
+    def test_S4_O5_the_last_member_close_makes_it_READY(self):
+        self.all_done()
+        self.assertEqual(self.now(), "R.norun")
+
+    def test_S4_O6_the_member_set_changes(self):
+        self.use("DONE")
+        self.add([{"id": "T-0002", "milestone": "M2"}])
+        self.assertEqual((self.now(), self.now("M2")), ("R.norun", "OPEN"))
+
+    def test_S4_O7_a_counted_commit_has_no_effect(self):
+        self.use("DONE")
+        self.counted_commit()
+        self.assertEqual(self.now(), "OPEN")
+
+    def test_S4_O8_a_STALE_only_amendment(self):
+        self.use("DONE")
+        self.stale_only()
+        self.assertEqual(self.now(), "OPEN")
+
+    def test_S4_O9_project_HOLD(self):
+        self.use("DONE")
+        self.hold()
+        self.assertIn("S01", self.rerun(expect=1))
+        self.assertEqual(self.now(), "OPEN")
+
+    def test_S4_O10_a_source_update(self):
+        self.use("DONE")
+        self.source_update()
+        self.assertEqual(self.now(), "OPEN")
+        self.assertIn("State: INTAKE", self.ordexa("next")[1])
+
+    def test_S4_O11_an_environment_change(self):
+        self.use("DONE")
+        self.environment()
+        self.assertEqual(self.now(), "OPEN")
+
+    def test_S4_R1_close_reruns_then_nothing_to_rerun(self):
+        self.ready()
+        self.assertIn("M1 rerun green", self.rerun())
+        self.assertEqual(self.now(), "R.unrev")
+        self.assertIn("nothing to rerun", self.rerun())
+        self.assertEqual(len(milestone_refs(self.root)), 1)                  # no second record
+
+    def test_S4_R2_approve(self):
+        self.ready()
+        self.assertIn("I02", self.ordexa("review", "milestone", "M1", *APPROVE, expect=1)[1].replace("E16", "I02"))
+        self.rerun()
+        self.review()
+        self.assertEqual(self.now(), "CLOSED")
+
+    def test_S4_R2_with_a_rejection_open_approve_needs_answers(self):
+        self.ready()
+        self.rerun()
+        self.review(REJECT)
+        self.commit({}, "rejected")
+        self.ordexa("next")
+        out = self.ordexa("review", "milestone", "M1", *APPROVE, expect=1)[1]
+        self.assertIn("--answers RV-0002", out)                               # the refusal prints the command
+        command = next(x for x in out.splitlines() if x.strip().startswith("$ "))[4:]
+        self.ordexa(*__import__("shlex").split(command)[1:], expect=0)
+        self.assertEqual(self.now(), "CLOSED")
+
+    def test_S4_R3_reject(self):
+        self.ready()
+        self.rerun()
+        self.review(REJECT)
+        self.assertEqual(self.now(), "R.rej")
+
+    def test_S4_R4_a_member_reopened(self):
+        self.ready()
+        self.member_reopened()
+        self.assertEqual(self.now(), "OPEN")
+
+    def test_S4_R5_a_task_close_changes_K(self):
+        self.ready()
+        self.rerun()
+        self.finish_t2()                                                     # T-0002 (M2) closes
+        self.commit({}, "T-0002")
+        self.assertEqual(self.now(), "R.norun")
+
+    def test_S4_R6_the_member_set_changes(self):
+        self.all_done()
+        self.move("T-0002", "M2")
+        self.rerun()
+        self.move("T-0002", "M1")
+        self.assertEqual(self.now(), "R.norun")
+
+    def test_S4_R7_a_counted_commit(self):
+        self.ready()
+        self.rerun()
+        self.counted_commit()
+        self.assertEqual(self.now(), "R.norun")
+
+    def test_S4_R8_a_STALE_only_amendment_is_covered_by_the_rerun(self):
+        self.ready()
+        self.rerun()
+        self.stale_only()
+        self.assertEqual(self.now(), "R.norun")
+        self.rerun()
+        self.assertTrue(all(a.get("_covered") for a in amendments(self.root)))
+
+    def test_S4_R9_project_HOLD(self):
+        self.ready()
+        self.hold()
+        self.assertIn("S01", self.rerun(expect=1))
+        self.ordexa("review", "milestone", "M1", *REJECT, expect=0)          # reviews are recorded
+        self.assertIn("HOLD", self.ordexa("next")[1])
+
+    def test_S4_R10_a_source_update(self):
+        self.ready()
+        self.source_update()
+        self.assertIn("E14", self.rerun(expect=1))                          # step 2 (views, scope) refuses
+        self.assertIn("State: INTAKE", self.ordexa("next")[1])
+
+    def test_S4_R11_an_environment_change(self):
+        self.ready()
+        self.rerun()
+        self.environment()
+        self.assertEqual(self.now(), "R.norun")
+
+    def test_S4_C1_close_says_already_CLOSED(self):
+        self.closed()
+        self.assertIn("M1 is CLOSED at", self.rerun())
+
+    def test_S4_C2_another_approval_is_recorded(self):
+        self.closed()
+        self.review()
+        self.assertEqual(self.now(), "CLOSED")
+
+    def test_S4_C3_reject(self):
+        self.closed()
+        self.review(REJECT)
+        self.assertEqual(self.now(), "R.rej")
+
+    def test_S4_C4_a_member_reopened(self):
+        self.closed()
+        self.member_reopened()
+        self.assertEqual(self.now(), "OPEN")
+
+    def test_S4_C5_another_task_s_close_keeps_it_CLOSED(self):
+        self.closed()
+        self.finish_t2()
+        self.assertEqual(self.now(), "CLOSED")
+
+    def test_S4_C6_the_member_set_changes(self):
+        self.closed()
+        self.finish_t2()
+        self.move("T-0002", "M1")
+        self.assertEqual(self.now(), "R.norun")
+
+    def test_S4_C7_a_counted_commit_keeps_it_CLOSED(self):
+        self.closed()
+        self.counted_commit()
+        self.assertEqual(self.now(), "CLOSED")
+
+    def test_S4_C8_a_STALE_only_amendment_keeps_it_CLOSED(self):
+        self.closed()
+        self.stale_only()
+        self.assertEqual(self.now(), "CLOSED")
+
+    def test_S4_C9_project_HOLD(self):
+        self.closed()
+        self.hold()
+        self.assertIn("S01", self.rerun(expect=1))
+        self.assertEqual(self.now(), "CLOSED")
+
+    def test_S4_C10_a_source_update(self):
+        self.closed()
+        self.source_update()
+        self.assertEqual(self.now(), "CLOSED")
+        self.assertIn("scope or plan waiting", delivery(self.root))
+
+    def test_S4_C11_an_environment_change_keeps_it_CLOSED(self):
+        self.closed()
+        self.environment()
+        self.assertEqual(self.now(), "CLOSED")
+
+    def test_S0_P11_every_task_DONE_gives_the_milestone_steps_then_16(self):
+        self.all_done()
+        self.assertIn("Rerun M1", self.ordexa("next")[1])
+        self.assertIn("Everything is done (delivery documents arrive in P2c-2)", self.drive())
+
+    def test_S0_P13_a_counted_commit_with_every_task_DONE_needs_a_new_rerun(self):
+        self.all_done()
+        self.drive()
+        self.counted_commit()
+        out = self.ordexa("next")[1]
+        self.assertIn("Rerun M1", out)
+        self.assertIn("counted files changed since the full rerun", out)
+        self.assertIn("Everything is done", self.drive())
+
+
+def milestone_refs(root):
+    import subprocess
+    out = subprocess.run(["git", "for-each-ref", "--format=%(refname)", "refs/ordexa/milestones/"], cwd=str(root),
+                         capture_output=True, text=True).stdout
+    return out.split()
+
+
+def amendments(root):
+    from ordexa import history
+    from ordexa.coord import Context
+    ctx = Context(root)
+    history.all_histories(ctx)
+    return ctx.ledger.of("amendment")
+
+
+def delivery(root):
+    from ordexa import history
+    from ordexa.coord import Context
+    ctx = Context(root)
+    return milestone.delivery(ctx, history.all_histories(ctx))
