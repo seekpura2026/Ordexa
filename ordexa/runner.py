@@ -89,7 +89,8 @@ class Runner:
                 with open(report_path, encoding="utf-8") as stream:
                     report = json.load(stream)
             except (OSError, ValueError):
-                report = conftest_failure(run_root, (done.stderr or "") + (done.stdout or ""))
+                report = conftest_failure(run_root, (done.stderr or "") + (done.stdout or "")) or ended(
+                    report_path, done.returncode)
                 tail = (done.stderr or done.stdout or "").strip().splitlines()
                 if report is None:
                     raise OrdexaError("D02", self.python, "pytest wrote no report ({})".format(
@@ -128,6 +129,22 @@ class Runner:
                         sorted((k, v.get("outcome")) for k, v in report["results"].items()) or "no result")}
         finally:
             shutil.rmtree(folder, ignore_errors=True)
+
+
+def ended(report_path, code):
+    """A pytest process that ended without a report (``os._exit``, a crash, a kill) after it started a test or a
+    file: a report naming the last one (P2c-1c item 2); None when nothing had started."""
+    try:
+        started = Path(report_path + ".started").read_text("utf-8").splitlines()
+    except OSError:
+        return None
+    if not started:
+        return None
+    kind, _sep, node = started[-1].partition(" ")
+    return {"items": [], "results": {}, "errors": [], "path": [], "ended": {"kind": kind, "node": node, "exc": {
+        "type": "ProcessExit", "message": "the test process ended (exit code {}) while {} ran".format(
+            code, "this test" if kind == "item" else "this file was imported"), "module": None, "paths": [
+                node.partition("::")[0]] if kind == "collect" else [], "lines": []}}}
 
 
 def conftest_failure(root, text):
@@ -262,8 +279,10 @@ def classify(exc, scope, frame_class=None):
     if not exc:
         return "ERROR"
     kind = exc.get("type")
-    if exc.get("escaped"):
-        return "ASSERTION"
+    if exc.get("escaped"):  # missing code escaping a raises block is still missing code (P2c-1c item 9)
+        missing = kind == "NotImplementedError" or kind in ("ImportError", "ModuleNotFoundError") and exc.get(
+            "module") and scope.missing(exc["module"])
+        return "NOT_IMPLEMENTED" if missing else "ASSERTION"
     if kind in ("AssertionError", "Failed"):
         classes = [c for c in (frame_class(p) for p in exc.get("paths", [])) if c] if frame_class else []
         return "ERROR" if classes and classes[-1] == "src" else "ASSERTION"
@@ -291,7 +310,15 @@ def collect(run, root, paths, frame_class=None):
     Returns (items, report, scope): items carry tokens, all node IDs, a combined identity and any collection error;
     the report carries the file digests and the result-changing code the plugin found; the scope maps modules.
     """
-    report, _argv = run.pytest(root, ["--collect-only"])
+    ignored, gone = [], []
+    for _attempt in range(20):  # a file that ends the process at import is a failure of its own (P2c-1c item 2)
+        report, _argv = run.pytest(root, ["--collect-only"] + ["--ignore=" + p for p in ignored])
+        end = report.get("ended")
+        if not end or end["kind"] != "collect" or end["node"] in ignored:
+            break
+        ignored.append(end["node"])
+        gone.append({"nodeid": end["node"], "path": end["node"], "exc": end["exc"]})
+    report["errors"] = list(report.get("errors") or []) + gone
     scope = Scope(paths, import_roots(report, root))
     functions = {}
     for item in report["items"]:
@@ -316,7 +343,9 @@ def collect(run, root, paths, frame_class=None):
         elif line and not home and inner and in_scope(inner, scope.paths):  # other errors: the innermost frame
             exc["message"] = "{}: {}: fix the code in the write scope".format(inner, line)
         rel = os.path.relpath(error["path"], str(root)).replace(os.sep, "/") if error["path"] else error["nodeid"]
-        failure = {"path": rel, "exc": error["exc"], "class": classify(error["exc"], scope, frame_class)}
+        failure = {"path": rel, "exc": error["exc"], "class": classify(error["exc"], scope, frame_class),
+                   "first": line or "{}: {}".format(exc.get("type"), _first(exc.get("message"))),
+                   "origin": origin(exc, frame_class, root) or inner or rel}
         report.setdefault("failures", []).append(failure)
         below = os.path.dirname(os.path.join(str(root), rel))
         files = [rel] if not rel.endswith("conftest.py") else sorted(os.path.relpath(os.path.join(d, f), str(
@@ -325,6 +354,21 @@ def collect(run, root, paths, frame_class=None):
             items.append({"nodeid": "{}::{}".format(path, name), "nodeids": [], "tokens": tokens_of(name, scs),
                           "skip": bool(SKIP_MARKS & marks), "error": failure, "identity": None})
     return items, report, scope
+
+
+def _first(message):
+    return (_rel(message or "").strip().splitlines() or [""])[0]
+
+
+def origin(exc, frame_class, root=None):
+    """The innermost project frame of a failure, "path:line" (P2c-1c item 1), or None."""
+    lines = (exc or {}).get("lines") or [f[0] for f in (exc or {}).get("frames") or []]
+    found = [(p, l) for p, l in zip((exc or {}).get("paths") or [], list(lines) + [None] * 99) if frame_class and (
+        frame_class(p if os.path.isabs(p) or root is None else os.path.join(str(root), p)))]
+    if not found:
+        return None
+    path, line = found[-1]
+    return _rel(path).replace(os.sep, "/") + (":{}".format(line) if line else "")
 
 
 def inventory(items, expected, known):
@@ -349,7 +393,8 @@ def _merge(results):
     """One result for a test function from its parametrized cases: the first failure, else a pass."""
     if any(r is None for r in results) or not results:
         return None
-    failed = next((r for r in results if r.get("outcome") != "passed" or r.get("xfail")), None)
+    failed = next((r for r in results if r.get("outcome") == "failed"), None) or next((  # P2c-1c item 3
+        r for r in results if r.get("outcome") != "passed" or r.get("xfail")), None)
     return failed or {"outcome": "passed", "xfail": False, "exc": None, "ran": all(r.get("ran") for r in results)}
 
 
@@ -361,23 +406,46 @@ def execute(run, root, by_token, repeats, ordered=False):
     """
     runnable = {token: item for token, item in by_token.items() if not item["error"]}
     rounds = {token: [] for token in by_token}
-    argvs, meta, repeats, number = [], {"env": None, "modules": {}, "hooks": set()}, dict(repeats), 0
-    while True:
-        number += 1
-        if ordered and number == 2:  # the full-order round's failures run twice more, alone (P2c-1b item 4)
-            repeats.update({t: 3 for t in runnable if (rounds[t][:1] or [None])[0] and rounds[t][0].get(
-                "outcome") == "failed"})
-        chosen = [t for t in (runnable if ordered else sorted(runnable)) if repeats.get(t, 1) >= number]
-        if not chosen:
-            break
-        report, argv = run.pytest(root, [n for t in chosen for n in runnable[t]["nodeids"]])
+    argvs, meta = [], {"env": None, "modules": {}, "hooks": set()}
+    order = list(runnable) if ordered else sorted(runnable)
+
+    def one_round(chosen):
+        results = _run(run, root, [n for t in chosen for n in runnable[t]["nodeids"]], argvs, meta)
+        for token in chosen:
+            rounds[token].append(_merge([results.get(n) for n in runnable[token]["nodeids"]]))
+
+    alone = []
+    for number in range(1, max([repeats.get(t, 1) for t in order] + [1]) + 1):
+        chosen = [t for t in order if repeats.get(t, 1) >= number and t not in alone]
+        if chosen:
+            one_round(chosen)
+        if ordered and number == 1:  # each full-order failure runs twice more in its own process (P2c-1c item 4)
+            alone = [t for t in order if rounds[t] and rounds[t][0] and rounds[t][0].get("outcome") == "failed"]
+    for token in alone:
+        for _again in range(2):
+            one_round([token])
+    return rounds, argvs, meta
+
+
+def _run(run, root, nodeids, argvs, meta):
+    """Results of one round; a test that ends the process fails, and the tests after it run in a new one."""
+    results, todo = {}, list(nodeids)
+    while todo:
+        report, argv = run.pytest(root, todo)
         argvs.append(argv)
-        meta["env"], meta["real"] = report.get("env"), report.get("real")
+        meta["env"], meta["real"] = report.get("env") or meta["env"], report.get("real") or meta.get("real")
         meta["modules"].update(report.get("modules") or {})
         meta["hooks"].update(report.get("hooks") or [])
-        for token in chosen:
-            rounds[token].append(_merge([report["results"].get(n) for n in runnable[token]["nodeids"]]))
-    return rounds, argvs, meta
+        results.update(report.get("results") or {})
+        end = report.get("ended")
+        if not end or end["kind"] != "item" or end["node"] not in todo:
+            break
+        results[end["node"]] = {"outcome": "failed", "when": "call", "xfail": False, "ran": True, "exc": dict(
+            end["exc"], paths=[os.path.join(str(root), end["node"].partition("::")[0])])}
+        todo = [n for n in todo if n not in results]
+    return results
+
+
 def outcome_findings(by_token, rounds):
     """E07 for tests that did not execute, or were skipped or xfailed at run time."""
     found = []
@@ -401,7 +469,8 @@ def summarize(by_token, rounds, scope, frame_class=None):
         if item["error"]:
             results[token] = {"outcome": "error", "class": item["error"]["class"], "runs": 0, "passed": 0,
                               "message": _rel(item["error"]["exc"].get("message", ""))[:200], "own": False,
-                              "error_type": item["error"]["exc"].get("type"), "where": item["error"]["path"]}
+                              "error_type": item["error"]["exc"].get("type"), "where": item["error"]["path"],
+                              "origin": item["error"].get("origin"), "first": item["error"].get("first")}
             continue
         runs = [r for r in rounds[token] if r]
         passed = sum(1 for r in runs if r.get("outcome") == "passed" and not r.get("xfail"))
@@ -413,6 +482,9 @@ def summarize(by_token, rounds, scope, frame_class=None):
                           "class": classify(exc, scope, frame_class) if exc else None, "runs": len(runs),
                           "passed": passed, "type": (exc or {}).get("type"), "at": _rel(at[-1]) if at else None,
                           "message": _rel((exc or {}).get("message", ""))[:200]}
+        if exc:  # where the failure comes from, and its first line (P2c-1c item 1)
+            results[token].update(origin=origin(exc, frame_class), first="{}: {}".format(exc.get("type"), _first(
+                exc.get("message"))))
         if inner:  # the innermost project frame outside src: its line, and whether it is the test's own (§1.7)
             results[token].update(inner="{}:{}".format(_rel(inner[0][0]), inner[0][1][0]), own=inner[0][1][1])
     return results

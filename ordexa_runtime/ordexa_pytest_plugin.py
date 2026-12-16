@@ -360,6 +360,7 @@ def _scan(session):
 def pytest_configure(config):
     config.addinivalue_line("markers", "sc(id): Ordexa scenario token, e.g. sc('SC-0012')")
     ROOT[:] = [os.path.realpath(str(config.rootpath))]
+    REPORT["selection"] = " ".join(config.getini("addopts") or [])
     _install_marks()
 
 
@@ -380,6 +381,27 @@ def pytest_collection_finish(session):
     _scan(session)
 
 
+def _cause(error):
+    """The exception behind pytest's CollectError or ConftestImportFailure wrappers (P2c-1c item 1)."""
+    while error is not None:
+        inner = getattr(error, "cause", None) or error.__cause__
+        if inner is None or not type(error).__name__ in ("CollectError", "ConftestImportFailure"):
+            return error
+        error = inner
+    return None
+
+
+def _frames(error):
+    """(file, line) of every traceback frame of an exception; a SyntaxError adds its own place."""
+    frames, trace = [], error.__traceback__
+    while trace is not None:
+        frames.append((trace.tb_frame.f_code.co_filename, trace.tb_lineno))
+        trace = trace.tb_next
+    if isinstance(error, SyntaxError) and error.filename:
+        frames.append((error.filename, error.lineno or 0))
+    return frames
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_make_collect_report(collector):
     outcome = yield
@@ -388,18 +410,44 @@ def pytest_make_collect_report(collector):
         return
     path = str(getattr(collector, "fspath", ""))
     info = {"type": "CollectError", "message": str(report.longrepr)[-500:], "module": None, "paths": [path]}
-    if path.endswith(".py"):
+    call = report.__dict__.get("call")
+    error = _cause(getattr(getattr(call, "excinfo", None), "value", None))
+    if error is not None and type(error).__name__ != "CollectError":
+        frames = _frames(error)
+        info = dict(describe(error, [f for f, _l in frames]), lines=[l for _f, l in frames])
+    elif path.endswith(".py"):
         try:
             spec = importlib.util.spec_from_file_location("_ordexa_probe", path)
             spec.loader.exec_module(importlib.util.module_from_spec(spec))
         except BaseException as error:  # noqa: B902 - any import-time failure is the fact we report
-            frames = []
-            trace = error.__traceback__
-            while trace is not None:
-                frames.append(trace.tb_frame.f_code.co_filename)
-                trace = trace.tb_next
-            info = describe(error, frames)
+            frames = _frames(error)
+            info = dict(describe(error, [f for f, _l in frames]), lines=[l for _f, l in frames])
     REPORT["errors"].append({"nodeid": report.nodeid, "path": path, "exc": info})
+
+
+def _started(kind, node):
+    """Each test and file as it starts, so a run that ends without a report names it (P2c-1c item 2)."""
+    target = os.environ.get("ORDEXA_REPORT")
+    if target:
+        with open(target + ".started", "a", encoding="utf-8") as handle:
+            handle.write("{} {}\n".format(kind, node))
+
+
+def pytest_collectstart(collector):
+    if str(getattr(collector, "fspath", "")).endswith(".py"):
+        _started("collect", str(collector.fspath))
+
+
+def pytest_runtest_logstart(nodeid, location):
+    _started("item", nodeid)
+
+
+def pytest_deselected(items):
+    """Tests the project's test config deselects (``-k``, ``-m``, ``--deselect``; P2c-1c item 8)."""
+    for item in items:
+        REPORT.setdefault("deselected", []).append({"nodeid": item.nodeid, "function": getattr(
+            item, "originalname", None) or item.name.split("[")[0], "sc": [str(m.args[0]) for m in item.iter_markers(
+                "sc") if m.args]})
 
 
 @pytest.hookimpl(hookwrapper=True)
