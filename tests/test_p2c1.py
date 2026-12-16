@@ -86,7 +86,7 @@ class Fields(MilestoneCase):
 
     def test_item2_bad_names_case_twins_and_task_IDs_are_refused(self):
         self.use("TODO")
-        for value, why in (("M 1", "letters, digits"), ("m1", "only by case"), ("t-0001", "is a task ID")):
+        for value, why in (("M 1", "letters, digits"), ("m1", "only by case"), ("t-0001", "is shaped like a task ID")):
             if value == "m1":
                 self.add([{"id": "T-0002", "milestone": "M1"}])
             out = self.add([{"id": "T-0001", "milestone": value}], expect=1)[1]
@@ -565,8 +565,8 @@ class Walks(Events):
     def test_S3_Q48_W1_the_flaky_route(self):
         self.ready()
         self.commit({"tests/test_add.py": FLAKY.format(os.getpid())}, "a test that fails once")
-        self.rerun(expect=1)
-        self.assertIn("Fails only sometimes? ordexa close M1 again: a pass counts.", self.ordexa("next")[1])
+        self.assertIn("SC_0001 failed (2/3 runs passed) (T-0001)", self.rerun(expect=1))  # still a failure (P2c-1b)
+        self.assertIn("SC_0001 passes alone or only sometimes", self.ordexa("next")[1])
         self.assertIn("M1 rerun green", self.rerun())                         # 3 runs now: the marker exists
         self.ordexa("next")
         package = (self.root / ".ordexa/local/review/M1.md").read_text("utf-8")
@@ -590,7 +590,7 @@ class Walks(Events):
         self.commit({"tests/test_div_later.py": "from calc.div import div\n\n\ndef test_render():\n"
                      "    assert div(4, 2) == 2\n"}, "a test for T-0002's future work")
         out = self.rerun()
-        self.assertIn("listed: tests/test_div_later.py::test_render (fails while T-0002 is not DONE)", out)
+        self.assertIn("listed: tests/test_div_later.py (fails while T-0002 is not DONE)", out)  # the file (P2c-1b)
         self.review()
         self.assertEqual(self.now(), "CLOSED")
 
@@ -647,9 +647,10 @@ class Walks(Events):
         self.ready()
         (self.root / "tests/test_add.py").unlink()
         self.commit({}, "test deleted")
-        self.assertIn("no test for SC_0001 (T-0001)", self.rerun(expect=1))
+        self.assertIn("SC_0001 (T-0001): no test carries it: restore the token in its test file", self.rerun(
+            expect=1))                                                       # its reason, never the reopen (P2c-1b)
         out = self.ordexa("next")[1]
-        self.assertIn("restore the token in its test file, or remove the skip mark", out)
+        self.assertIn("no test carries it: restore the token in its test file", out)
         self.commit({"tests/test_add.py": ADD_TEST}, "restored")
         self.assertIn("M1 rerun green", self.rerun())
 
