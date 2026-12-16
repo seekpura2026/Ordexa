@@ -419,9 +419,32 @@ def pytest_runtest_makereport(item, call):
         entry["when"] = report.when
         if report.failed and call.excinfo is not None:
             entry["exc"] = describe(call.excinfo.value, [frame.path for frame in call.excinfo.traceback])
-            own = getattr(_unwrapped(getattr(item, "obj", None)), "__code__", None)  # P2c-1 §1.7 (a1)
-            entry["exc"]["frames"] = [[frame.lineno + 1, getattr(frame.frame.code, "raw", None) is own]
+            own = _own(item)  # P2c-1 §1.7 (a1)
+            entry["exc"]["frames"] = [[frame.lineno + 1, own(getattr(frame.frame.code, "raw", None))]
                                       for frame in call.excinfo.traceback]
+
+
+def _own(item):
+    """(a1) The test's own frames (P2c-1b item 11): the test function's code, every code object defined inside it
+    (closures), and a function of the test's name in the test's file (a decorator without functools.wraps)."""
+    obj = _unwrapped(getattr(item, "obj", None))
+    name = getattr(item, "originalname", None) or item.name.split("[")[0]
+    roots, cells = [getattr(obj, "__code__", None)], list(getattr(obj, "__closure__", None) or ())
+    for cell in cells:
+        try:
+            value = cell.cell_contents
+        except ValueError:
+            continue
+        if getattr(value, "__name__", None) == name and hasattr(value, "__code__"):
+            roots.append(value.__code__)
+    codes, path = {}, os.path.realpath(str(getattr(item, "fspath", "") or ""))
+    while roots:
+        code = roots.pop()
+        if isinstance(code, types.CodeType) and id(code) not in codes:
+            codes[id(code)] = code  # by identity: equal code objects elsewhere are not the test's own
+            roots += [c for c in code.co_consts if isinstance(c, types.CodeType)]
+    return lambda code: id(code) in codes or (isinstance(code, types.CodeType) and code.co_name == name and (
+        os.path.realpath(code.co_filename) == path))
 
 
 def pytest_sessionfinish(session):

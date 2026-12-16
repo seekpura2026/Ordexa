@@ -317,6 +317,7 @@ def collect(run, root, paths, frame_class=None):
             exc["message"] = "{}: {}: fix the code in the write scope".format(inner, line)
         rel = os.path.relpath(error["path"], str(root)).replace(os.sep, "/") if error["path"] else error["nodeid"]
         failure = {"path": rel, "exc": error["exc"], "class": classify(error["exc"], scope, frame_class)}
+        report.setdefault("failures", []).append(failure)
         below = os.path.dirname(os.path.join(str(root), rel))
         files = [rel] if not rel.endswith("conftest.py") else sorted(os.path.relpath(os.path.join(d, f), str(
             root)).replace(os.sep, "/") for d, _s, fs in os.walk(below) for f in fs if looks_like_test(f))
@@ -360,11 +361,15 @@ def execute(run, root, by_token, repeats, ordered=False):
     """
     runnable = {token: item for token, item in by_token.items() if not item["error"]}
     rounds = {token: [] for token in by_token}
-    argvs, meta = [], {"env": None, "modules": {}, "hooks": set()}
-    for number in range(1, max([repeats.get(t, 1) for t in runnable] + [1]) + 1):
+    argvs, meta, repeats, number = [], {"env": None, "modules": {}, "hooks": set()}, dict(repeats), 0
+    while True:
+        number += 1
+        if ordered and number == 2:  # the full-order round's failures run twice more, alone (P2c-1b item 4)
+            repeats.update({t: 3 for t in runnable if (rounds[t][:1] or [None])[0] and rounds[t][0].get(
+                "outcome") == "failed"})
         chosen = [t for t in (runnable if ordered else sorted(runnable)) if repeats.get(t, 1) >= number]
         if not chosen:
-            continue
+            break
         report, argv = run.pytest(root, [n for t in chosen for n in runnable[t]["nodeids"]])
         argvs.append(argv)
         meta["env"], meta["real"] = report.get("env"), report.get("real")
@@ -395,7 +400,8 @@ def summarize(by_token, rounds, scope, frame_class=None):
     for token, item in sorted(by_token.items()):
         if item["error"]:
             results[token] = {"outcome": "error", "class": item["error"]["class"], "runs": 0, "passed": 0,
-                              "message": _rel(item["error"]["exc"].get("message", ""))[:200], "own": False}
+                              "message": _rel(item["error"]["exc"].get("message", ""))[:200], "own": False,
+                              "type": item["error"]["exc"].get("type"), "at": item["error"]["path"]}
             continue
         runs = [r for r in rounds[token] if r]
         passed = sum(1 for r in runs if r.get("outcome") == "passed" and not r.get("xfail"))
