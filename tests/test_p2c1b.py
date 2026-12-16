@@ -190,19 +190,20 @@ class Item5(Case):
         self.ready()
         self.commit({"src/calc/add.py": BROKEN}, "broken")
         out = self.rerun(expect=1)
-        self.assertIn("SC_0001 failed (0/3 runs passed) (T-0001): ASSERTION at tests/test_add.py:", out)
+        self.assertIn("SC_0001 failed (0/3 runs passed) (T-0001): AssertionError: assert -1 == 5", out)  # P2c-1c
+        self.assertIn("at tests/test_add.py:", out)
         self.assertIn(": assert -1 == 5", out)
         step = self.ordexa("next")[1]
-        self.assertIn("SC_0001: ASSERTION at tests/test_add.py:", step)
+        self.assertIn("SC_0001: AssertionError at tests/test_add.py:", step)
         self.assertNotIn("assert -1", step)                                   # C11: no message in next or batch lines
 
     def test_item5b_a_test_file_that_does_not_parse_fails_once_every_task_is_DONE(self):
         self.all_done()
         self.commit({"tests/test_report.py": "def test_report(:\n    pass\n"}, "<<<<<<< leftover")
         out = self.rerun(expect=1)
-        self.assertIn("E22 tests/test_report.py - tests/test_report.py failed (0/0 runs passed): ERROR at", out)
+        self.assertIn("E22 tests/test_report.py - tests/test_report.py failed (0/0 runs passed): SyntaxError", out)
         step = self.ordexa("next")[1]
-        self.assertIn("Fix tests/test_report.py (the code or the test), commit, then ordexa close M1.", step)
+        self.assertIn("Fix tests/test_report.py:1 (SyntaxError), commit, ordexa close M1.", step)  # by origin (P2c-1c)
         self.commit({"tests/test_report.py": MISC}, "fixed")
         self.assertIn("M1 rerun green", self.ordexa(*self.then(self.ordexa("next")[1]).split()[1:], expect=0)[1])
 
@@ -222,8 +223,7 @@ class Item5(Case):
         self.commit({"tests/conftest.py": "import helpers_not_written_yet  # noqa\n"}, "a conftest")
         self.rerun(expect=1)
         step = self.ordexa("next")[1]
-        self.assertIn("Fix tests/conftest.py (it fails at collection: ModuleNotFoundError), commit, ordexa close M1.",
-                      step)
+        self.assertRegex(step, r"Fix tests/conftest.py(:1)? \(ModuleNotFoundError\), commit, ordexa close M1.")
         self.assertNotIn("reopen", step)
         self.commit({"tests/conftest.py": ""}, "conftest fixed")
         self.assertIn("M1 rerun green", self.ordexa(*self.then(self.ordexa("next")[1]).split()[1:], expect=0)[1])
@@ -468,5 +468,6 @@ class Item14(Case):
         self.assertEqual(milestone.unit_only(Context(self.root).ledger, task), ["R-0001"])
         self.add([{"kind": "scenario", "requirement": "R-0001", "title": "整条流程", "layer": "integration",
                    "given": "a=1, b=1", "when": "调用 add", "then": "返回 2"}])
+        self.add([{"id": "T-0002", "scenarios": ["SC-0002", "SC-0003"]}])  # held by a live task (P2c-1c item 10)
         self.assertEqual(milestone.unit_only(Context(self.root).ledger, task), [])
 
