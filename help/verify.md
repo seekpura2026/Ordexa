@@ -1,8 +1,7 @@
 # Verify: blocking rules and observations
 
 `ordexa verify` runs every blocking rule that applies and prints observations.
-`ordexa verify --quick` checks only the ledger (no sources, no views, no observations).
-At most 30 findings per code are shown; `ordexa verify --all` shows every finding.
+`ordexa verify --quick` checks only the ledger. At most 30 findings per code are shown; `--all` shows every one.
 Exit code 1 means at least one blocking finding.
 
 ## Blocking rules in this version
@@ -17,13 +16,13 @@ Exit code 1 means at least one blocking finding.
 | E06 | each requirement has a scenario, or is a deferred SHOULD/COULD without one |
 | E14 | plan views match their recomputation; sources match intake |
 | E15 | a closed OPEN or conflict has a closing decision |
-| E19 | a DONE task's basis changed outside an amendment (`begin` refuses too) |
+| E19 | a DONE task's basis changed outside an amendment (`begin` refuses too); once all tasks are DONE, an amendment no full rerun covers |
 | E21 | the profile is the one amendments set |
 
 Building rules, checked by `begin`, `run`, `submit` and `close` (see `ordexa help build`):
 E07 inventory, E08 RED only tests/config, E09 RED proves a failure, E10 GREEN only src in scope,
 E11 L1 reproduction, E12 clean tree where required (also sources at review scope), E13 version range, E16 level and reviews at close, E17 DONE tests changed without a test revision,
-E23 regression at close.
+E23 regression at close, E22 the milestone rerun (`close <M>`). Last line: the delivery status.
 
 ## Observations (not blocking)
 

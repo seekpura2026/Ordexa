@@ -151,8 +151,17 @@ P2 = {  # block rules added in P2b-1 (PLAN v4.19, Appendix E); id: (title, check
             "Write ordexa.batch.jsonl with only {\"kind\":\"amendment\",\"reason\":\"<why>\"}, then ordexa amend "
             "propose --from ordexa.batch.jsonl and ordexa amend apply: the task becomes STALE. A source-only change "
             "reads \"R-0004 (source text: old → new)\"; its re-point lines go in the same batch.",
-            "Checked by begin and listed by verify. The half 'no full rerun after an amendment' is checked at P2c's "
-            "milestone close.", ["test_E19_drift_refuses_begin_until_an_amendment"]),
+            "Checked by begin and listed by verify. The half 'no full rerun after an amendment' is checked at "
+            "delivery: once every task is DONE, verify lists each amendment no full rerun covers, and the delivery "
+            "waits for ordexa close <M>; it refuses no command.", ["test_E19_drift_refuses_begin_until_an_amendment"]),
+    "E22": ("Milestone rerun not green, or members not DONE",
+            "ordexa close <M> needs every member DONE; it reruns every collected test in a clean checkout of HEAD: "
+            "a failing test, or a DONE token with no test (E07), is not green. While a task is unfinished, an "
+            "untokenized failure is only listed.",
+            "Members not DONE: ordexa next names each member's step. A failing token: the amendment reopening its "
+            "task. An untokenized failure: fix it, commit, ordexa close <M>. No test for a DONE token: restore it.",
+            "The milestone record lives under refs/ordexa/milestones/<M>/; ordexa next names the path (ordexa help "
+            "milestone).", ["test_E22_members_not_DONE_then_the_member_step"]),
     "E21": ("Profile changed without an amendment",
             "The profile in .ordexa/config.json is the one the newest amendment set (DELIVERY when none did).",
             "Write ordexa.batch.jsonl with only {\"kind\":\"amendment\",\"reason\":\"<why>\","

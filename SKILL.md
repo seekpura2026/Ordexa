@@ -62,9 +62,10 @@ after a break. The path it drives:
    change; a time-based one fixes the clock.
 7. **Build one task at a time:** `ordexa begin <T>`, `ordexa run red`, `ordexa run green`,
    optionally `ordexa run refactor`, `ordexa submit <T>` (L1), a review for high-risk tasks
-   (`ordexa review task <T> --verdict approve|reject --channel chat --by fresh-session --quote "…"`),
+   (`ordexa review task <T> … --by fresh-session`, as `next` prints it),
    `ordexa close <T>` (reruns every DONE scenario). Then the next task.
-8. **Done.** `next` says plainly when every task is DONE@L1.
+8. **Milestones.** Once a milestone's tasks are DONE, `ordexa close <M>` reruns every test, then
+   `ordexa review milestone <M>` (`ordexa help milestone`). `next` says when everything is done.
 
 ## Commit rhythm
 

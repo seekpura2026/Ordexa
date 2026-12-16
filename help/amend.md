@@ -37,8 +37,7 @@ from the first life come back, so most re-closes need a review.
 A DONE task whose description or basis changed, a begun task depending on a REOPENED one, and
 the owners of revised tests are STALE: shown by `verify` (O04), never blocking. A close reruns
 every DONE scenario; an amendment is covered once a passing close reran every task it reopened.
-When everything is DONE and an amendment is not covered, `next` still says "Everything is done"
-plus a line: the milestone close (P2c) reruns every DONE scenario.
+A milestone close reruns the whole suite and covers it; delivery needs every amendment covered (E19).
 
 ## Rejections and reverts
 

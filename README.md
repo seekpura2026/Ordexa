@@ -27,7 +27,9 @@ agent 只写语义；工具决定下一步、亲自跑测试、记录证据，�
   （理由必填、不可撤销）和场景退役；WAITING 只看没 DONE 的依赖；陈述与原文的对照标记（节选 / 另引 / 改写）。
 - 运行时检测：钩子和 autouse fixture、被替换的写范围函数（导入后绑定快照）、测试身份（解包后的代码、闭包、
   参数和标记）、文件摘要按 AST；所有运行都在提交的干净检出里做（直接写原始 blob）。
-- 17 条阻断规则（E01–E16、E23），观察项 O01、O03–O11；每个代码都有 `ordexa help <code>`。
+- 21 条阻断规则（E01–E17、E19、E21–E23），观察项 O01、O03–O11；每个代码都有 `ordexa help <code>`。
+- 里程碑（P2c-1）：任务的 `milestone`（默认 M1）；成员全部 DONE 以后 `close <M>` 在干净检出里重跑全部收集到的测试
+  （E22），记录在 `refs/ordexa/milestones/`，再由 `review milestone` 评审；`verify` 和 `next` 给出交付状态。
 - 只有 DELIVERY 一个 profile。L2、修订、交接、里程碑在 P2。
 
 ## 运行

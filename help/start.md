@@ -30,8 +30,9 @@ needs a new confirmation. When every task is DONE, `next` says so.
 ## Commands in this version
 
 `init [--lang zh|en] [--python <path>] [--tmp <dir>]`, `intake add|blocks`, `add --from|--list`, `plan [--scope|--check]`,
-`review scope|task`, `next`, `verify [--quick] [--all]`, `help <code|topic>`, `doctor`,
-`begin <T>`, `run red|green|refactor`, `submit <T>`, `close <T>`, `amend propose|apply`, `doctor --migrate`.
+`review scope|task|milestone`, `next`, `verify [--quick] [--all]`, `help <code|topic>`, `doctor`,
+`begin <T>`, `run red|green|refactor`, `submit <T>`, `close <T|M>`, `amend propose|apply`, `doctor --migrate`.
+Milestones (`ordexa help milestone`): once their tasks are DONE, `close <M>` reruns everything, then a review.
 
 ## Errors
 

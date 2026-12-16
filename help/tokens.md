@@ -24,7 +24,8 @@ checks, for every token of the task:
 - it actually executed.
 
 Only the task's tests are run, by node ID. A test with a token that is not in the ledger is an
-observation (O07): it is reported and not run. A parametrized test is one test, however many cases
+observation (O07): it is reported and not run. A milestone close also runs the tests that carry no token; tests
+carrying only unknown tokens are still not run. A parametrized test is one test, however many cases
 it has: give it one token.
 
 A test file that fails to import (for example the module under test does not exist yet) is read
