@@ -914,3 +914,35 @@ def runs(root):
 def milestone_records(root):
     from ordexa import evidence
     return [r for rs in evidence.read_runs(root, evidence.MILESTONES).values() for r in rs]
+
+
+class Tamper(Events):
+    """Design §1.15: T60-T68."""
+
+    package = Rules.package
+
+    def test_T60_close_a_milestone_with_a_member_not_DONE(self):
+        Cells.test_S4_O1_close_with_members_not_DONE(self)
+
+    def test_T61_an_approval_then_a_code_change_needs_a_new_rerun_and_review(self):
+        self.all_done()
+        self.drive()
+        self.counted_commit()
+        self.rerun()
+        self.assertEqual(self.now(), "R.unrev")                               # the old approval does not bind
+
+    def test_T62_a_DONE_test_deleted_is_E22(self):
+        Walks.test_S3_Q52_W5_a_DONE_test_deleted_after_the_last_close(self)
+
+    def test_T64_a_RED_failing_in_a_fixture_is_shown_first(self):
+        Walks.test_S3_Q60_W13_a_fixture_RED_is_listed_first_with_its_source(self)
+
+    def test_T65_not_implemented_only_proofs_are_shown_first(self):
+        self.ready()
+        self.rerun()
+        weak = self.package().split("### Weak RED proofs")[1].split("###")[0]
+        self.assertIn("SC_0001 (T-0001): not-implemented", weak)
+        self.assertIn("def test_adds__SC_0001", weak)
+
+    def test_T68_moving_a_task_out_of_a_rejected_milestone(self):
+        Fields.test_item2_C6_moving_a_task_out_of_a_rejected_milestone(self)
