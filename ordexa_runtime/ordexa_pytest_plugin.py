@@ -419,6 +419,9 @@ def pytest_runtest_makereport(item, call):
         entry["when"] = report.when
         if report.failed and call.excinfo is not None:
             entry["exc"] = describe(call.excinfo.value, [frame.path for frame in call.excinfo.traceback])
+            own = getattr(_unwrapped(getattr(item, "obj", None)), "__code__", None)  # P2c-1 §1.7 (a1)
+            entry["exc"]["frames"] = [[frame.lineno + 1, getattr(frame.frame.code, "raw", None) is own]
+                                      for frame in call.excinfo.traceback]
 
 
 def pytest_sessionfinish(session):

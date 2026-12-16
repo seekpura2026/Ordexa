@@ -165,7 +165,7 @@ class ItemTests(P2b1bCase):
             self.assertNotIn("Traceback", self.ordexa(*args)[1])
         self.assertIn("Then:  ordexa doctor --migrate", self.ordexa("next")[1])
         self.assertIn("Migrated", self.ordexa("doctor", "--migrate", expect=0)[1])
-        config["ordexa"] = {"series": "0.4.x", "min": "0.4.9"}
+        config["ordexa"] = {"series": "0.5.x", "min": "0.5.9"}
         path.write_text(json.dumps(config), encoding="utf-8")
         self.assertIn("newer than", self.ordexa("doctor", "--migrate", expect=1)[1])
         self.assertIn("wait: install ordexa", self.ordexa("next")[1])

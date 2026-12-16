@@ -110,8 +110,8 @@ def src_step(root):
 def migrate(root):
     """``doctor --migrate`` (P2b-1 §2.8, P2b-2 §4): move a project made with an older ordexa to this version, step by
     step (each idempotent, the ledger written before the lock); it holds the write lock and refuses a newer
-    project. Step 1 (the lock series) runs for 0.1.x, step 2 (the source hash in the basis) for 0.1.x and 0.2.x; a
-    lock that is no version runs every step."""
+    project. Step 1 (the lock series) runs for 0.1.x, step 2 (the source hash in the basis) for 0.1.x and 0.2.x,
+    step 3 (milestones; the lock only, P2c-1 §1.2.6) for 0.1.x to 0.3.x; a lock that is no version runs every step."""
     from ordexa.errors import OrdexaError
     from ordexa.project import WriteLock, compat_range, save_config, version_tuple
     with WriteLock(root):
@@ -124,7 +124,7 @@ def migrate(root):
             raise OrdexaError("I02", ".ordexa/config.json", "the project was made with ordexa {}, newer than {}: "
                               "install ordexa {}".format(lock.get("min"), VERSION, lock.get("series")))
         least = version_tuple(lock.get("min"))
-        steps = [n for n, below in ((1, (0, 2)), (2, (0, 3))) if least is None or least[:2] < below]
+        steps = [n for n, below in ((1, (0, 2)), (2, (0, 3)), (3, (0, 4))) if least is None or least[:2] < below]
         if 2 in steps:
             src_step(root)
         config["ordexa"] = compat_range()
@@ -134,7 +134,9 @@ def migrate(root):
            "DONE tasks rejected under P1 (O09) get an amendment step in ordexa next; their state is unchanged."]
     two = ["Pending review packages go stale once (the package digest changed): ordexa next asks for them again.",
            "A pending amendment proposal lapses: propose it again."]
-    effects = (one if 1 in steps else []) + (two if 2 in steps else [])
+    three = ["Tasks carry a milestone (M1 unless named): once its tasks are DONE, ordexa close M1 reruns every "
+             "collected test, then ordexa review milestone M1."]
+    effects = (one if 1 in steps else []) + (two if 2 in steps else []) + (three if 3 in steps else [])
     return ["Migrated .ordexa/ from ordexa {} to {}.".format(lock.get("series"), config["ordexa"]["series"]),
             "Commit .ordexa/, then ordexa plan (the views are out of date; the scope page body is unchanged).",
             "Upgrade effects:"] + ["  {}. {}".format(n, e) for n, e in enumerate(effects, 1)]

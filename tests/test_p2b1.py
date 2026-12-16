@@ -224,7 +224,7 @@ class CellTests(P2b1Case):
         self.assertIn("E13", self.ordexa("plan", expect=1)[1])
         self.assertIn("Then:  ordexa doctor --migrate", self.ordexa("next")[1])
         out = self.ordexa("doctor", "--migrate", expect=0)[1]
-        for text in ("from ordexa 0.1.x to 0.3.x", "Commit .ordexa/, then ordexa plan", "now raise E19",
+        for text in ("from ordexa 0.1.x to 0.4.x", "Commit .ordexa/, then ordexa plan", "now raise E19",
                      "Pending review packages go stale once"):
             self.assertIn(text, out)
         self.assertIn("nothing to migrate", self.ordexa("doctor", "--migrate", expect=0)[1])

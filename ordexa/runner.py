@@ -395,14 +395,18 @@ def summarize(by_token, rounds, scope, frame_class=None):
     for token, item in sorted(by_token.items()):
         if item["error"]:
             results[token] = {"outcome": "error", "class": item["error"]["class"], "runs": 0, "passed": 0,
-                              "message": _rel(item["error"]["exc"].get("message", ""))[:200]}
+                              "message": _rel(item["error"]["exc"].get("message", ""))[:200], "own": False}
             continue
         runs = [r for r in rounds[token] if r]
         passed = sum(1 for r in runs if r.get("outcome") == "passed" and not r.get("xfail"))
         exc = (next((r for r in runs if r.get("outcome") == "failed"), None) or {}).get("exc")
         at = [p for p in (exc or {}).get("paths", []) if frame_class and frame_class(p)]
+        frames = list(zip((exc or {}).get("paths", []), (exc or {}).get("frames") or []))
+        inner = [(p, f) for p, f in frames if frame_class and frame_class(p) not in (None, "src")][-1:]
         results[token] = {"outcome": "passed" if runs and passed == len(runs) else "failed",
                           "class": classify(exc, scope, frame_class) if exc else None, "runs": len(runs),
                           "passed": passed, "type": (exc or {}).get("type"), "at": _rel(at[-1]) if at else None,
                           "message": _rel((exc or {}).get("message", ""))[:200]}
+        if inner:  # the innermost project frame outside src: its line, and whether it is the test's own (§1.7)
+            results[token].update(inner="{}:{}".format(_rel(inner[0][0]), inner[0][1][0]), own=inner[0][1][1])
     return results

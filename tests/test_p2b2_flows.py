@@ -356,7 +356,7 @@ class Migration(SourceCase):
         body = self.body()
         self.assertIn("Then:  ordexa doctor --migrate", self.ordexa("next")[1])
         out = self.ordexa("doctor", "--migrate", expect=0)[1]
-        self.assertIn("from ordexa 0.2.x to 0.3.x", out)
+        self.assertIn("from ordexa 0.2.x to 0.4.x", out)
         self.assertIn("1. Pending review packages go stale once", out)
         self.assertIn("2. A pending amendment proposal lapses", out)
         self.assertNotIn("now raise E19", out)                              # step 1 did not run
