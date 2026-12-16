@@ -26,6 +26,10 @@ def marks(decorators):
             if call.attr == "sc" and isinstance(node, ast.Call) and node.args:
                 if isinstance(node.args[0], ast.Constant):
                     scs.append(str(node.args[0].value))
+            if call.attr == "parametrize" and isinstance(node, ast.Call):  # a case's marks (P2c-2 carried item 3)
+                names |= {m.attr for k in ast.walk(node) if isinstance(k, ast.keyword) and k.arg == "marks"
+                          for m in ast.walk(k.value) if isinstance(m, ast.Attribute) and m.attr in (
+                              "skip", "skipif", "xfail")}
     return names, scs
 
 
