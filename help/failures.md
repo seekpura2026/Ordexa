@@ -20,7 +20,8 @@ A test function the tool cannot find statically (inherited, generated) is not bl
 a mandatory observation for the reviewer. Test strength beyond that remains a reviewer's job.
 The milestone review (`ordexa help milestone`) shows two signals that refuse nothing: an ASSERTION that failed
 outside the test function (fixture, teardown, import, helper), and a task that went green with no src change. A
-test whose own function asserts too little, on a task that changed src, carries no signal.
+test whose own function asserts too little, on a task that changed src, carries no signal; any src change, even a
+comment, silences the second one.
 
 A missing module `calc.add` maps to `calc/add.py`, `calc/add/__init__.py`, `src/calc/add.py` or
 `src/calc/add/__init__.py`; a missing package (`calc`) counts when the write scope lies inside it.
