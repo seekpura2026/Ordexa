@@ -37,7 +37,7 @@ class Documents(Case):
 
     def test_W17_documents_then_DELIVERABLE_and_no_loop(self):
         out = self.delivered()
-        self.assertIn("State: DELIVERABLE", out)
+        self.assertIn("State: DONE", out)
         self.assertIn("Everything is done: DELIVERABLE (plan/DELIVERY.md and HANDOFF.md are current).", out)
         self.assertIn("To ship it: ordexa handoff --export <folder>", out)
         self.assertEqual(self.git("status", "--porcelain").strip(), "")
@@ -51,7 +51,7 @@ class Documents(Case):
         self.assertIn("Everything is done; write the delivery documents (plan/DELIVERY.md).", out)
         self.assertIn("Then:  ordexa handoff", out)
         self.walk(out)
-        self.assertIn("State: DELIVERABLE", self.ordexa("next")[1])
+        self.assertIn("Everything is done: DELIVERABLE", self.ordexa("next")[1])
 
     def test_handoff_in_any_state_names_the_first_ready_task(self):
         self.use("DONE")

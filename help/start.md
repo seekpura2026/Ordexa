@@ -21,7 +21,7 @@ You write meaning (the ledger); the tool decides the next step and writes the vi
 | SCOPED | owner confirmed this exact scope page | `ordexa plan` |
 | PLANNED | task DAG and task cards are current | `ordexa begin <T>` |
 | BUILDING | tasks are being built (`ordexa help build`) | every task DONE@L1（自验证） |
-| DELIVERABLE | milestones closed, documents current (`ordexa help delivery`) | — |
+| DONE | milestones closed; `next` says DELIVERABLE once the documents are current (`ordexa help delivery`) | — |
 
 Any change that alters the scope page (requirements, scenarios added, withdrawn or retitled,
 deferrals, exclusions, OPEN items, conflicts, assumptions, decisions, references, external items,

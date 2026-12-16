@@ -98,7 +98,7 @@ def next_action(ctx):
         if deliver.demo(ctx):
             return step(ctx, "DONE", "Everything is done (DEMO: no delivery claim).", "ordexa next" if evidence.dirty(
                 ctx.root) else "nothing", "delivery", [counts])
-        return step(ctx, "DELIVERABLE", "Everything is done: DELIVERABLE (plan/DELIVERY.md and HANDOFF.md are "
+        return step(ctx, "DONE", "Everything is done: DELIVERABLE (plan/DELIVERY.md and HANDOFF.md are "
                     "current).", "ordexa next" if evidence.dirty(ctx.root) else
                     "nothing (ordexa verify shows the observations)", "delivery", [
                         counts, status, "To ship it: ordexa handoff --export <folder> (ordexa help delivery)"])
