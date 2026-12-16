@@ -2,7 +2,7 @@
 import os
 import unittest
 
-from state_support import ADD_SRC, ADD_TEST, StateCase
+from state_support import ADD_SRC, ADD_TEST, Path, StateCase
 
 MODULE = "import pytest\nfrom calc.add import add\n\nTOL = 1e-9\n\n\ndef test_adds__SC_0001():\n" \
          "    assert abs(add(2, 3) - 5) < TOL\n"
@@ -107,7 +107,9 @@ class P1pTests(StateCase):
 
     def test_PF01_PF02_a_symlinked_temp_folder_and_config_tmp(self):
         self.use("TODO")
-        real, link = self.root.parent / "real-tmp", self.root.parent / "link-tmp"
+        import tempfile
+        base = Path(tempfile.mkdtemp(prefix="pf01-", dir=str(self.root.parent)))  # unique: no leftover can block it
+        real, link = base / "real-tmp", base / "link-tmp"
         real.mkdir()
         os.symlink(str(real), str(link))
         out = self.ordexa("doctor", env={"TMPDIR": str(link)})[1]  # PF-01: no config tmp, a symlinked TMPDIR
