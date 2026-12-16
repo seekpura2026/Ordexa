@@ -233,6 +233,11 @@ The milestone path, in order. A refusal writes no Run.
   `null`, class ERROR): listed while a task is unfinished, a failure once every task is DONE. A file that does not
   parse never vanishes. A test-class file whose static parse finds tests, but from which nothing was collected
   without a collection error (`collect_ignore`, `--ignore`), is listed.
+- **Origins (P2c-1c).** Every failure (collection, import, run time) carries its innermost project place
+  (`path:line`) and `<type>: <first message line>`, taken from the exception behind pytest's wrappers; `close <M>`
+  prints them, never a traceback frame line and never "- at -". The record's `origins` map each failing key to that
+  place and its owner: the DONE task whose write scope or scenario test holds the place (an ASSERTION of a scenario
+  test belongs to its token's task), else none.
 - **What runs and what does not:**
   - untokenized tests run; their runtime skips and xfails are not failures;
   - tests carrying only unknown tokens are not run (O07, as `help/tokens.md:25-27` says) and are listed;
@@ -240,8 +245,16 @@ The milestone path, in order. A refusal writes no Run.
 - **Order.** argv follows `runner.collect`'s order, not `sorted` keys (`runner.py:365-368`). Repeats are unchanged:
   effective repeat per token, and 3 runs for a token or node ID that failed in an earlier L1, close or milestone
   rerun of any milestone. `failed_tokens` (`history.py:122-125`) also reads milestone records. Every key that fails
-  in the full-order round runs twice more in the same rerun, alone (only the failing keys); 1 or 2 passes of 3 is
-  "passes alone or only sometimes", still a failure (P2c-1b).
+  in the full-order round runs twice more in the same rerun, each time alone in its own process (P2c-1c); keys that
+  need more runs for another reason (risk, an earlier failed rerun) run in separate rounds, never with them. 1 or 2
+  passes of 3 is "passes alone or only sometimes", still a failure (P2c-1b). One failing parametrized case fails the
+  key; a skipped or xfailed case never hides it (P2c-1c).
+- **A process that ends (P2c-1c).** The plugin writes each test and file as it starts. A pytest run that ends without a
+  report (`os._exit`, a crash, a kill) fails the last test that started (ProcessExit), and the tests after it run in
+  a new process; a file that ends the process at import is a collection failure of its own. No D02.
+- **Deselection (P2c-1c).** A DONE token's test deselected by the test config (`-k`, `-m`, `--deselect` in
+  `addopts`) is in `missing` with "deselected by the test config (<addopts>): remove that selection"; a deselected
+  untokenized test is listed.
 - **C1.** While any live task is not DONE, an untokenized test failure of any class is listed ("fails while T-0008 is
   not DONE"), not a failure. Once every live task is DONE it fails like any test.
   - Cost: an untokenized regression caused in an earlier milestone is only listed in that milestone's package, and
@@ -284,7 +297,7 @@ RED on HEAD's history that required it (its `required`, `results`, `beaten` and 
 | `unproven` | the token is in `unproven` |
 | `counterexample (<commits>)` | the token is in `beaten` |
 | `assertion` | class ASSERTION |
-| `not-implemented` | class NOT_IMPLEMENTED |
+| `not-implemented` | class NOT_IMPLEMENTED; also a `NotImplementedError`, or a missing write-scope module, escaping `pytest.raises` (P2c-1c: `classify` gives it NOT_IMPLEMENTED; RED accepts it as before) |
 | `not-implemented, then assertion (<phase> <commit12>)` | NOT_IMPLEMENTED, and a later written run of the task on history failed it by ASSERTION, typically a failed GREEN on a stub |
 
 **Signals** (display only, never a refusal; C4):
@@ -321,9 +334,11 @@ Shown in: the milestone package (§1.8), one line in the task package (`coach.py
    重跑）"; the exact `review milestone` command, with `--answers` when M has a non-self rejection (P2c-1b).
 2. **What to check:**
    - (P2c-1b) "Does src hold placeholders, hard-coded answers, or mocks standing in for real behaviour?", and the
-     members' MUST requirements whose scenarios are all `unit` layer, or "none".
+     members' MUST requirements whose scenarios are all `unit` layer, or "none" (live scenarios held by a task only,
+     P2c-1c).
    - **Weak RED proofs, all members:** every scenario whose kind is exactly `not-implemented` (not "then assertion",
-     P2c-1b), or that carries (a1) or (a2). Each comes with its test function's source. The section opens with
+     P2c-1b), or that carries (a1) or (a2). Each comes with its test function's source, dedented as a whole (methods
+     too, P2c-1c). The section opens with
      "would this test fail on a wrong implementation of its scenario?" (P2c-1b).
    - **Members without their own review** (the close's `review` is "none"). For each scenario: does the test check
      the `then` value, a value and not only a type or "no error"? Which tests would a common mistake pass: off by
@@ -331,8 +346,9 @@ Shown in: the milestone package (§1.8), one line in the task package (`coach.py
    - **New result-changing code**: the rerun's `new_code`. Approving counts as having seen it (D6). Also every
      result-changing entry on the members' newest ok closes, with the task review's disposition (P2c-1b).
    - **Accepted tests changed outside an amendment**: the rerun's `e17` keys.
-   - **Counted change outside any task** (P2c-1b): the commits in the diff range in no task's begin→close window,
-     with their counted files.
+   - **Counted change outside any task** (P2c-1b): the commits in the diff range in no task's window, with their
+     counted files. A window opens at the first ok begin and at every record carrying `reopen` (a re-entry), and ends
+     at the next ok close; merge commits are not listed (P2c-1c).
    - **Listed** (P2c-1b): the rerun's `listed`, uncollected test files included.
    - **Untokenized test code lost since the milestone base** (C8): `lost(ctx, base, rerun_commit, path)`
      (`history.py:416-423`) for every counted test-side path in the milestone diff.
@@ -340,7 +356,9 @@ Shown in: the milestone package (§1.8), one line in the task package (`coach.py
 3. **Members**: one table with task, outcome, effective risk (P2c-1b), own review, and proof counts by kind.
 4. **One counted diff**, from the milestone base to the rerun's commit. The base (P2c-1b) is the newest
    counting-approved milestone rerun (any milestone, on HEAD's history) that is an ancestor of the members' earliest
-   first begin, else that begin; code before the first begin is starting code (a limit).
+   first begin, else that begin; code before the first begin is starting code (a limit). When no first begin is an
+   ancestor of all (a reworded or rebased begin, merged branches), the base is `git merge-base --octopus` of the
+   first begins, else the empty tree; never the rerun commit (P2c-1c).
 5. **Each scenario test file once**, full text at the rerun's commit.
 6. **Per member**: requirement groups (`plan.requirement_groups`, `plan.py:349-392`), proof lines, the replanning note
    and its basis diff.
@@ -370,7 +388,7 @@ One function. The first matching row wins:
 | Sub-state | `next` prints (help `milestone`) | Accepted by |
 |---|---|---|
 | R.fail | see the branches below | as given |
-| R.rej, with an ok record at K now | writes the package. Write: `{"kind":"amendment","reason":"RV-0012","reopen":["T-0003"]}` (the member whose newest ok close is the latest by record time, P2c-1b). Details: the members, "change reopen to the tasks the review names", and "if nothing needs to change: `ordexa review milestone M1 --verdict approve\|reject … --answers RV-0012`" | `amend propose`; the re-review command |
+| R.rej, with an ok record at K now | writes the package. Write: `{"kind":"amendment","reason":"RV-0012","reopen":["T-0003"]}` (the member whose newest ok close is the latest by record time, P2c-1b). Another detail (P2c-1c): "Or, if the review names something outside the tasks (docs, config): fix it, commit, `ordexa close M1`, then approve with --answers RV-0012". Details: the members, "change reopen to the tasks the review names", and "if nothing needs to change: `ordexa review milestone M1 --verdict approve\|reject … --answers RV-0012`" | `amend propose`; the re-review command |
 | R.rej, with no ok record at K now (C10) | "Rerun M1" through `step()`; detail: "RV-0012 rejected it: after the rerun, rework or have it reviewed again" | `ordexa close M1` |
 | R.norun | through `step()` (commit first): "Rerun M1: every collected test", Then `ordexa close M1` | `ordexa close M1` |
 | R.unrev | through `step()`: commit first, then write the package bound to the rerun and the open rejection. Then `ordexa review milestone M1 --verdict approve\|reject --channel chat --by fresh-session --quote "<their words>"`, plus `--answers RV-…` if a rejection is open | `review milestone` |
@@ -380,10 +398,10 @@ R.fail's main step comes from the failed record, the first branch that applies (
 | Branch | Main step |
 |---|---|
 | `foreign_modules`, `unsupported`, `uncommitted` | the run path's Write, as at `coach.py:228-240` and `:264-268` (the config fix; the files themselves; those files committed, `git add -f` if git-ignored), Then `ordexa close M1` |
-| a conftest or other config-class file failing at collection (P2c-1b) | "fix <file> (it fails at collection: <class>), commit, `ordexa close M1`"; never the reopen |
+| a failure whose place is in no task (a shared test helper, a conftest, a package `__init__.py`, config), or a collection failure or 0-run failure from such a place (P2c-1c; replaces P2c-1b's config branch) | "Fix <path:line> (<type>), commit, `ordexa close M1`"; never the reopen. Tokens that did not run because of it are consequences: no "make it run" step |
 | a failure on a path only in the working tree (FileNotFoundError; P2c-1b) | "<path> exists only in the working tree (uncommitted or git-ignored): commit it (`git add -f`) or have the test create it" |
 | missing DONE tokens (E07) | by reason (P2c-1b): no test, restore the token; two tests, keep one (both named); a mark, remove it; skipped or not executed at run time, make it run. Write "the test file, committed", Then `ordexa close M1` |
-| failing tokens (0 of 3 passes) | Write: the amendment reopening the tokens' tasks, reason "M1 rerun failed: SC_0004"; Then amend propose and apply |
+| failing keys owned by a DONE task (0 of 3 passes; P2c-1c: the owner of the failure's place) | Write: the amendment reopening those tasks, reason "M1 rerun failed: SC_0004"; Then amend propose and apply |
 | untokenized failures (0 of 3), collection errors of test files included | "Fix tests/test_misc.py::test_parse (the code or the test), commit, then `ordexa close M1`". Detail: "if T-0002's behaviour is wrong (it has scenario tests in that file), reopen it: <amendment line>" |
 | 1 or 2 passes of 3 (P2c-1b) | "passes alone or only sometimes: a test that runs before it may leave state behind, or the test is flaky: fix it (the test or the code), commit, `ordexa close M1`"; never the reopen, and the rerun still fails |
 | none of these | "it may be the environment: `ordexa doctor`, then `ordexa close M1`" |
