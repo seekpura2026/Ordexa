@@ -168,6 +168,14 @@ P2 = {  # block rules added in P2b-1 (PLAN v4.19, Appendix E); id: (title, check
             "(apply writes the config).",
             "Refused by begin, run, submit and close; add, plan, review and amend still work.",
             ["test_E21_profile_edited_by_hand"]),
+    "E20": ("The export would carry a secret or a symlink leaving the repository",
+            "ordexa handoff --export writes outside the project, and no exported file holds a high-confidence "
+            "secret (a PEM private key, an AWS, GitHub, Slack, Google or Stripe live key; values with EXAMPLE never "
+            "match) or a symlink leaving the repository; the clone from the bundle must match the project.",
+            "In HEAD: change the file, commit, rotate a real secret. Only in history: ordexa handoff --export "
+            "<folder> --no-history. Inside the project: give a folder outside it.",
+            "A PEM header in a test-side file is an observation. The match itself is never printed (ordexa help "
+            "delivery).", ["test_E20_a_key_in_HEAD_and_in_history"]),
 }
 OTHER = {
     "I01": ("input", "Line is not valid JSON", "Write one JSON object per line (no comments, no trailing commas)."),

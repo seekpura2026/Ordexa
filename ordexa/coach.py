@@ -89,8 +89,18 @@ def next_action(ctx):
                 else "R.norun"  # a failed re-close is R.fail; State is not DONE while a rerun is owed (carried 8)
             return milestone_step(ctx, name, sub, last if sub == "R.fail" else ok, hists, "BUILDING", [
                 counts, "The delivery is not current: " + status])
-        return act("DONE", "Everything is done (delivery documents arrive in P2c-2).", "nothing",
-                   "nothing (ordexa verify shows the observations)", "evidence", [counts, status])
+        from ordexa import deliver  # 16.2 and 16.3 (P2c-2 §2.8), through step(): documents are committed first
+        stale = deliver.stale(ctx, hists)
+        if stale:
+            return step(ctx, "DONE", "Write the delivery documents ({}).".format(", ".join(stale)), "ordexa handoff",
+                        "delivery", [counts, status])
+        if deliver.demo(ctx):
+            return step(ctx, "DONE", "Everything is done (DEMO: no delivery claim).", "ordexa next" if evidence.dirty(
+                ctx.root) else "nothing", "delivery", [counts])
+        return step(ctx, "DELIVERABLE", "Everything is done: DELIVERABLE (plan/DELIVERY.md and HANDOFF.md are "
+                    "current).", "ordexa next" if evidence.dirty(ctx.root) else
+                    "nothing (ordexa verify shows the observations)", "delivery", [
+                        counts, status, "To ship it: ordexa handoff --export <folder> (ordexa help delivery)"])
     candidates = ready or [t for t in tasks if hists[t["id"]].state in ("TODO", "REOPENED")]
     for waits in (False, True):  # steps the agent can take come before waits (O2, H2-10)
         for task in candidates:
@@ -519,6 +529,9 @@ def in_progress(ctx, task, hist, label):
             "; {} changed since its last close ({})".format(s, ", ".join(f)) for s, f in pending.items())),
             "nothing" if not pending else "nothing (or the changed tests, committed)", "ordexa run red", "rework",
             details)
+    if hist.state in ("GREEN_OK", "REFACTOR_OK") and ctx.config.get("profile") == "DEMO":  # P2c-2 §2.7
+        return step(ctx, label, "{}: optionally refactor; then close it (DEMO: L1 optional).".format(ident),
+                    "ordexa close " + ident, "delivery", details)
     if hist.state in ("GREEN_OK", "REFACTOR_OK"):
         do = "{}: optionally refactor (commit src, ordexa run refactor); then submit for L1.".format(ident)
         return step(ctx, label, do, "ordexa submit " + ident, "evidence", details)
@@ -533,7 +546,7 @@ def in_progress(ctx, task, hist, label):
                 "kind": "amendment", "reason": "<why these accepted tests change>", "tests": [k for k, _o in keys]},
                 ensure_ascii=False, separators=(",", ":"))), "ordexa amend propose --from {}, then ordexa amend "
             "apply".format(coord.BATCH), "amend", details)
-    found = triggers(ctx, task, hist)
+    found = triggers(ctx, task, hist) if ctx.config.get("profile") != "DEMO" else []  # no review step under DEMO
     approved, missing = approval(ctx, task, hist, found)
     if found and not approved and getattr(ctx, "read_only", False):
         return act(label, "{} needs a review: run ordexa next to write the review package.".format(ident), "nothing",

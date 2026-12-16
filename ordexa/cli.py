@@ -19,7 +19,7 @@ from ordexa.project import (DEFAULT_MODULE, WriteLock, compat_range, compatible,
 from ordexa.util import paths
 
 COMMANDS = ("init", "intake", "add", "plan", "review", "next", "verify", "help", "doctor",
-            "begin", "run", "submit", "close", "amend")
+            "begin", "run", "submit", "close", "amend", "handoff")
 SHOW_LIMIT = 30
 BATCH_LIMIT = 50
 LIST_KINDS = ("requirement", "scenario", "task", "open", "reference", "external", "assumption", "decision",
@@ -73,6 +73,9 @@ def build_parser():
     rev.add_argument("--commit", help="task reviews: the commit the reviewer looked at")
     rev.add_argument("--answers", help="task reviews: the rejection (RV-…) this review answers")
     rev.add_argument("--dispose", action="append", default=[], help="task reviews: <observation>=<disposition>")
+    hand = sub.add_parser("handoff", help="write HANDOFF.md and plan/DELIVERY.md, or --export the project")
+    hand.add_argument("--export", metavar="FOLDER", help="a git bundle and a zip of HEAD, in a folder outside")
+    hand.add_argument("--no-history", action="store_true", help="--export: only HEAD's files, no history")
     for name in ("begin", "submit", "close"):
         sub.add_parser(name, help="{} a task".format(name)).add_argument("task")
     run = sub.add_parser("run", help="run the active task's tests")
@@ -410,9 +413,26 @@ def cmd_amend(args, ctx):
     return 0
 
 
+def cmd_handoff(args, ctx):
+    """``handoff``: write both delivery documents in any state (P2c-2 §2.4); ``--export`` (§2.5)."""
+    from ordexa import deliver, export, history
+    if args.no_history and not args.export:
+        raise OrdexaError("I03", "--no-history", "--no-history goes with --export <folder>",
+                          hint=["ordexa handoff --export <folder> --no-history"])
+    if args.export:
+        return export.run(ctx, args.export, args.no_history)
+    if not evidence.is_repo(ctx.root):
+        print("Status: no git repository yet: commit the project first (ordexa help start).")
+        return 0
+    hists = history.all_histories(ctx)
+    print("Wrote " + ", ".join(deliver.write(ctx, hists)) + ".")
+    print("Status: " + deliver.status(ctx, hists))
+    return 0
+
+
 def cmd_verify(args, ctx):
     codes = ("E01", "E02", "E03", "E04", "E06", "E15") if args.quick else \
-        ("E01", "E02", "E03", "E04", "E05", "E06", "E15")
+        verify.gating(ctx.config, ("E01", "E02", "E03", "E04", "E05", "E06", "E15"))
     ctx.ledger.done = build.done_tasks(ctx)
     found = verify.run(ctx.ledger, ctx.sources, codes)
     if not args.quick:
@@ -465,7 +485,7 @@ def dispatch(args, cwd):
                                                                                                     ctx.config)))
         print("\n".join(lines))
         return 0
-    writes = args.command in ("review", "begin", "run", "submit", "close", "amend") or \
+    writes = args.command in ("review", "begin", "run", "submit", "close", "amend", "handoff") or \
         (args.command == "add" and args.source) or (args.command == "plan" and not args.check) or (
             args.command == "intake" and args.action == "add")
     if writes and not compatible(ctx.config):
@@ -473,10 +493,12 @@ def dispatch(args, cwd):
         raise OrdexaError("E13", ".ordexa/config.json", "ordexa {} is outside the project's range {} >= {}".format(
             VERSION, lock.get("series"), lock.get("min")), hint=["ordexa next"])
     handler = {"intake": cmd_intake, "add": cmd_add, "plan": cmd_plan, "review": cmd_review, "verify": cmd_verify,
-               "begin": cmd_build, "run": cmd_build, "submit": cmd_build, "close": cmd_build, "amend": cmd_amend}
+               "begin": cmd_build, "run": cmd_build, "submit": cmd_build, "close": cmd_build, "amend": cmd_amend,
+               "handoff": cmd_handoff}
     code = handler[args.command](args, ctx)
     quiet = getattr(args, "action", "") == "blocks" or getattr(args, "list", None) or getattr(args, "check", False)
-    if args.command in ("intake", "add", "plan", "review", "begin", "run", "submit", "close", "amend") and code == 0 \
+    if args.command in ("intake", "add", "plan", "review", "begin", "run", "submit", "close", "amend",
+                        "handoff") and code == 0 \
             and not quiet:
         after = coord.Context(ctx.root)
         after.read_only = True  # the step only: the review package is written by ``next`` itself

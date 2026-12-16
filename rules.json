@@ -463,6 +463,19 @@
    ]
   },
   {
+   "id": "E20",
+   "level": "block",
+   "phase": "P2",
+   "status": "active",
+   "title": "The export would carry a secret or a symlink leaving the repository",
+   "check": "ordexa handoff --export writes outside the project, and no exported file holds a high-confidence secret (a PEM private key, an AWS, GitHub, Slack, Google or Stripe live key; values with EXAMPLE never match) or a symlink leaving the repository; the clone from the bundle must match the project.",
+   "fix": "In HEAD: change the file, commit, rotate a real secret. Only in history: ordexa handoff --export <folder> --no-history. Inside the project: give a folder outside it.",
+   "help": "A PEM header in a test-side file is an observation. The match itself is never printed (ordexa help delivery).",
+   "tests": [
+    "test_E20_a_key_in_HEAD_and_in_history"
+   ]
+  },
+  {
    "id": "I01",
    "level": "input",
    "phase": "P1",

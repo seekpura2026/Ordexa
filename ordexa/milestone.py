@@ -133,6 +133,8 @@ def state(ctx, milestone, hists, now=None):
     if any(hists[t].state != "DONE" for t in tasks):
         return "OPEN", None
     rerun = current_rerun(ctx, milestone, hists)
+    if rerun and ctx.config.get("profile") == "DEMO" and not open_rejection(ctx.ledger, milestone):
+        return "CLOSED", rerun  # DEMO: a green current rerun closes it, unless a rejection is open (P2c-2 §2.7)
     granted = approval(ctx, milestone, rerun)
     if granted and not any(r.get("verdict") == "reject" and r.get("by") != "self" for r in reviews(
             ctx.ledger, milestone)[reviews(ctx.ledger, milestone).index(granted) + 1:]):
@@ -312,6 +314,27 @@ def unit_only(ledger, tasks):
                                       if sc.get("requirement") == r and sc["id"] in held)})
 
 
+def edges(ctx, current, tasks):
+    """The dependency edges between members and to earlier milestones, each with the downstream task's integration
+    or e2e scenarios as handoff candidates; an observation when no edge has one (PLAN v4.32; display only)."""
+    out, covered = [], False
+    for task in tasks:
+        for up in [ctx.ledger.get("task", d) for d in task.get("depends_on", [])]:
+            if not up:
+                continue
+            where = "" if name(up) == current else " (milestone {})".format(name(up))
+            found = [ctx.ledger.get("scenario", s) for s in task.get("scenarios", [])]
+            found = [sc for sc in found if sc and sc.get("layer") in ("integration", "e2e")]
+            covered = covered or bool(found)
+            out += ["- {}{} -> {}".format(up["id"], where, task["id"])] + ["  - {} ({}): {}".format(
+                sc.get("token"), sc.get("layer"), one(sc.get("title"))) for sc in found] + [
+                "  - no integration or e2e scenario"] * (not found)
+    if out and not covered:
+        out.append("- observation: no edge has an integration or e2e scenario; judge whether the connection is "
+                   "tested")
+    return out or ["- none"]
+
+
 def environment(env):
     """"python 3.9.6, pytest 8.4.2" (P2c-1b item 12)."""
     env = env if isinstance(env, dict) else {}
@@ -385,6 +408,7 @@ def write_package(ctx, name, hists, rerun, now, rejection):
         rerun.get("listed") or {}).items())] + ["- none"] * (not rerun.get("listed"))
     out += ["", "### Replans", ""] + ["- {}: {}".format(t["id"], one(t["replan"])) for t in tasks if t.get(
         "replan")] + ["- none"] * (not any(t.get("replan") for t in tasks))
+    out += ["", "### Handoff candidates (dependency edges)", ""] + edges(ctx, name, tasks)
     out += ["", "## Members", "", "| Task | Outcome | Risk | Own review | Proofs |", "|---|---|---|---|---|"] + rows
     out += ["", "## Counted diff from the milestone base {}".format(start[:12]), "", "```diff",
             _diff(ctx, start, commit, counted), "```"]

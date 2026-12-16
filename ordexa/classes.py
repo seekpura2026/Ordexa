@@ -49,7 +49,8 @@ def file_class(classes, path):
 
 def tool_file(path):
     """Ordexa's own files: the ledger, registry and local state, the scope page and the task cards."""
-    return path.startswith(".ordexa/") or path == "plan/SCOPE.md" or path.startswith("plan/tasks/")
+    return path.startswith(".ordexa/") or path in ("plan/SCOPE.md", "plan/DELIVERY.md", "HANDOFF.md") or \
+        path.startswith("plan/tasks/")  # the delivery documents are tool files (P2c-2 §2.2)
 
 
 class Classifier:
