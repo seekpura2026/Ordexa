@@ -162,7 +162,7 @@ class Item4(Fix):
         root, self.root = self.root, type(self.root)(clone)
         try:
             step = self.ordexa("next")[1]
-            self.assertIn("this clone has no run records: fetch them", step)
+            self.assertIn("have no run records here: fetch them", step)
             self.assertNotIn("Begin T-0001", step)
             self.assertIn("runs    FAILED", self.ordexa("doctor")[1])
         finally:
@@ -286,9 +286,12 @@ class Item9(Fix):
         prd = self.root / "PRD.md"
         prd.write_text(prd.read_text("utf-8") + "\n- 备注：仅整数。\n", encoding="utf-8")
         self.ordexa("intake", "add", "PRD.md", "--kind", "prd", expect=0)
+        block = [b["id"] for b in self.blocks() if "仅整数" in b["text"]][0]
+        self.add([{"kind": "exclusion", "block": block, "reason": "a note"}])
+        self.ordexa("plan", "--scope", expect=0)                              # SCOPE_PENDING (P2d-0 item 8)
         self.ordexa("handoff", expect=0)
         waits = self.doc("HANDOFF.md").split("## Waiting for the owner")[1].split("##")[0]
-        self.assertIn("scope or plan waiting for the owner's confirmation", waits)
+        self.assertIn("the scope page waits for the owner's confirmation", waits)
 
     def test_item9_control_PLANNED_waits_for_nothing(self):
         self.use("TODO")

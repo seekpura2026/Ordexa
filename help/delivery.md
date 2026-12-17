@@ -9,7 +9,8 @@ the delivery documents", Then `ordexa handoff`, then the commit. `handoff` works
 progress.
 
 DELIVERY.md starts with the status line:
-- `scope or plan waiting for confirmation`; `N task(s) not DONE`; `milestone M1 not closed`;
+- `scope not ready …`, `scope page waiting for the owner's confirmation`, `plan not built`; `N task(s) not DONE`;
+  `milestone M1 not closed`;
 - `AM-… not covered by a full rerun (E19)`; `counted files changed since the full rerun at …`;
 - `DELIVERABLE: full rerun at <commit> (M1)`; under DEMO, `DEMO：不做交付声明`.
 
@@ -37,19 +38,19 @@ E20 refuses a high-confidence secret (a PEM or PGP private key; AWS, GitHub, Sla
 value with `EXAMPLE` never matches) in any file, any name a file had, ref names, commit or tag messages (nested too)
 or run records the export carries, read without replace refs, or a symlink leaving the repository. In a file in
 HEAD: change it, commit, `ordexa next` (the milestone reruns), rotate a real secret; in a registered source: change
-it with the owner, `ordexa intake add <path>`, commit, `ordexa next`. Only in history: `--no-history` writes HEAD's
-files only, with no history and no evidence; rewriting history is outside Ordexa. A PEM header is an observation
-only if every path its file ever had is a test or test-support file. A key-shaped ref name: rename the branch or
-delete the ref, as printed. `add`, `amend` and `review` (quotes, `--dispose`) refuse secret-shaped text (I02: write
-`<redacted>` instead); Ordexa writes its records, the source registry, views and documents redacted. Symlinks are
-zipped as links.
+it with the owner, `ordexa intake add <path> --kind <its kind>`, `git add -A`, commit, `ordexa next`. Only in
+history: `--no-history` writes HEAD's files only, with no history and no evidence; rewriting history is outside
+Ordexa. A PEM header is an observation only if every path its file ever had is a test or test-support file. A
+key-shaped ref name: rename the branch or delete the ref, as printed. `add`, `amend` and `review` (quotes,
+`--dispose`) refuse secret-shaped text (I02: write `<redacted>` instead); Ordexa writes its records, the source
+registry, views and documents redacted. Symlinks are zipped as links.
 
 The run records travel only through remotes with the `refs/ordexa/*` refspecs: `handoff` and the end step name a
 remote without them (`ordexa init` adds them, then `git push`). A clone without them stops at the fetch step.
 
 ## DEMO
 
-Only if the owner asks: an amendment with `"profile":"DEMO"`. The scope page then names the profile, so the owner
+Only if the owner asks: an amendment with `"profile":"DEMO"`. The scope page names the profile, so the owner
 confirms it again. Under DEMO, E05 is an observation, a task closes from GREEN_OK (L0), reviews are optional, and a
 milestone closes after a green rerun unless a rejection is open; no status says DELIVERABLE. Switching back
 (`"profile":"DELIVERY"`) must reopen every task whose last close was under DEMO, whatever its state: a DEMO close

@@ -477,7 +477,7 @@ class Cells(Events):
         self.closed()
         self.source_update()
         self.assertEqual(self.now(), "CLOSED")
-        self.assertIn("scope or plan waiting", delivery(self.root))
+        self.assertIn("scope not ready", delivery(self.root))  # the pending step (P2d-0 item 8)
 
     def test_S4_C11_an_environment_change_keeps_it_CLOSED(self):
         self.closed()
