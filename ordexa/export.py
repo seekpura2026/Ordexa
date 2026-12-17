@@ -9,50 +9,98 @@ import tempfile
 import zipfile
 
 from ordexa import deliver, evidence, history, secrets
-from ordexa.classes import TEST_SIDE, Classifier
+from ordexa.classes import Classifier
 from ordexa.errors import Finding, OrdexaError
 
 
 def _inside(path, folder):
-    path, folder = os.path.realpath(path), os.path.realpath(folder)
-    return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
+    """By file identity (P2c-2b item 7): any existing ancestor of ``path`` that is ``folder`` itself, so a case
+    variant on a case-insensitive file system or a symlink into the project counts."""
+    probe = os.path.abspath(path)
+    while True:
+        try:
+            if os.path.exists(probe) and os.path.samefile(probe, folder):
+                return True
+        except OSError:
+            pass
+        parent = os.path.dirname(probe)
+        if parent == probe:
+            return False
+        probe = parent
 
 
 def _blob_text(root, obj):
-    return evidence.git(root, ["cat-file", "blob", obj]).decode("utf-8", "replace")
+    return evidence.git(root, ["cat-file", "-p", obj]).decode("utf-8", "replace")
+
+
+def _hit(ctx, path, name, place):
+    """The E20 for one match, worded by whose file it is (P2c-2b item 2); the match itself is never printed."""
+    from ordexa.classes import tool_file
+    if place != "HEAD":
+        return Finding("E20", path, "history: at {} ({}): export with --no-history; rotate a real secret; rewriting "
+                       "history is outside Ordexa (the run records would no longer match)".format(place, name))
+    if tool_file(path) or path.startswith("refs/ordexa/"):
+        return Finding("E20", path, "{} in Ordexa's own file: Ordexa does not rewrite its records (a limit); rotate a "
+                       "real secret".format(name))
+    if path in {src["path"] for src in ctx.sources}:
+        return Finding("E20", path, "{} in the registered source: change it with the owner, ordexa intake add {}, "
+                       "commit, ordexa next (the scope is confirmed again); rotate a real secret".format(name, path))
+    return Finding("E20", path, "{} in HEAD: change the file, commit, then ordexa next; rotate a real secret".format(
+        name))
+
+
+def _judge(ctx, classifier, path, text, place, found, seen):
+    """Every pattern in a text (P2c-2b item 3); only a PEM header in a test or test-support file is an observation."""
+    for name in sorted({n for n, _m in secrets.find(text)}):
+        if name == "PEM private key" and classifier.of(path) in ("test", "test-support"):
+            seen.append("observation: {} holds a PEM private-key header (a test-side file: exported)".format(path))
+        else:
+            found.append(_hit(ctx, path, name, place))
 
 
 def scan(ctx, head, history_too):
-    """(E20 findings, observation lines): HEAD's blobs, and unless ``--no-history`` every blob reachable from the
-    refs the bundle carries. The match itself is never printed."""
+    """(E20 findings, observation lines) over everything the bundle and zip carry (P2c-2b item 3): HEAD's blobs and
+    path names, and unless ``--no-history`` every object reachable from the bundled refs: blobs (also those a ref
+    points at directly, such as the run records), commit and tag messages, and path names."""
     root, classifier, found, seen = ctx.root, Classifier(ctx), [], []
     current = evidence.blobs(root, head)
     for path, obj in sorted(current.items()):
-        for name, _match in secrets.find(_blob_text(root, obj))[:1]:
-            if name == "PEM private key" and classifier.of(path) in TEST_SIDE:
-                seen.append("observation: {} holds a PEM private-key header (a test-side file: exported)".format(path))
-            else:
-                found.append(Finding("E20", path, "{} in HEAD: change the file and commit; rotate a real "
-                                                  "secret".format(name)))
+        _judge(ctx, classifier, path, _blob_text(root, obj), "HEAD", found, seen)
+        _judge(ctx, classifier, path, path, "HEAD", found, seen)
     with tempfile.TemporaryDirectory() as folder:
         found += [Finding("E20", path, "{}: the export would not restore it".format(why)) for path, why in
                   evidence.extract(root, head, folder) if "symlink" in why]
-    if history_too:
-        refs = _refs(root)
-        listing = evidence.text(root, ["rev-list", "--objects"] + refs) or ""
-        for line in listing.splitlines():
-            obj, _sep, path = line.partition(" ")
-            if not path or obj in current.values() or (evidence.text(root, ["cat-file", "-t", obj]) or "").strip(
-                    ) != "blob":
-                continue
-            for name, _match in secrets.find(_blob_text(root, obj))[:1]:
-                if name == "PEM private key" and classifier.of(path) in TEST_SIDE:
-                    continue
-                commit = (evidence.text(root, ["log", "--format=%H", "-1", "--find-object=" + obj] + refs) or "?")
-                found.append(Finding("E20", path, "history: at {} ({}): export with --no-history; rotate a real "
-                                     "secret; rewriting history is outside Ordexa (the run records would no longer "
-                                     "match)".format(commit.strip()[:12], name)))
-    return found, seen
+    if not history_too:
+        return found, seen
+    refs, done = _refs(root), set(current.values())
+    direct = [line.split(" ", 2) for line in (evidence.text(root, ["for-each-ref", "--format=%(objectname) "
+                                                                    "%(objecttype) %(refname)", "refs/ordexa/"]) or
+                                               "").splitlines()]
+    for obj, kind, ref in direct:  # a blob or tag a ref points at directly
+        done.add(obj)
+        if kind in ("blob", "tag"):
+            _judge(ctx, classifier, ref, _blob_text(root, obj), "HEAD" if kind == "blob" else obj[:12], found, seen)
+    listing = [line.partition(" ") for line in (evidence.text(root, ["rev-list", "--objects"] + refs) or "").split(
+        "\n") if line]
+    kinds = dict(zip([o for o, _s, _p in listing], (evidence.git(root, ["cat-file", "--batch-check=%(objecttype)"], (
+        "\n".join(o for o, _s, _p in listing) + "\n").encode("ascii")).decode().split()) if listing else []))
+    for obj, _sep, path in listing:
+        kind = kinds.get(obj)
+        if path and path not in current:
+            _judge(ctx, classifier, path, path, _added(root, refs, obj), found, seen)
+        if kind == "commit":
+            _judge(ctx, classifier, "commit " + obj[:12], _blob_text(root, obj), obj[:12], found, seen)
+        elif kind == "blob" and obj not in done:
+            done.add(obj)
+            _judge(ctx, classifier, path or obj[:12], _blob_text(root, obj), _added(root, refs, obj), found, seen)
+    unique = {(f.location, f.message): f for f in found}
+    return list(unique.values()), sorted(set(seen))
+
+
+def _added(root, refs, obj):
+    """The commit that added an object (P2c-2b item 10): the oldest commit that changes its count."""
+    out = (evidence.text(root, ["log", "--format=%H", "--reverse", "--find-object=" + obj] + refs) or "?").split()
+    return (out or ["?"])[0][:12]
 
 
 def _refs(root):
@@ -69,6 +117,8 @@ def run(ctx, folder, no_history):
     if _inside(target, root) or (gitdir and _inside(target, gitdir)):
         raise OrdexaError("E20", folder, "the export would be written inside the project",
                           hint=["ordexa handoff --export ../{}-export".format(name)])
+    if os.path.lexists(target) and not os.path.isdir(target):
+        raise OrdexaError("I02", folder, "this is an existing file: give a new folder (P2c-2b item 7)")
     if os.path.isdir(target) and os.listdir(target):
         raise OrdexaError("I02", folder, "the folder is not empty: give a new one")
     pending = evidence.dirty(root)
@@ -85,18 +135,24 @@ def run(ctx, folder, no_history):
     head = evidence.head(root)
     found, seen = scan(ctx, head, not no_history)
     if found:
-        hint = [command + " --no-history"] if all("history:" in f.message for f in found) else ["ordexa next"]
-        raise OrdexaError(found[0].code, found[0].location, found[0].message, findings=found, hint=hint)
+        raise OrdexaError(found[0].code, found[0].location, found[0].message, findings=found, hint=_way_out(
+            ctx, found, command))
     os.makedirs(target, exist_ok=True)
     stem = os.path.join(target, "{}-{}".format(name, head[:12]))
     with tempfile.TemporaryDirectory() as files:
         evidence.extract(root, head, files)
         archive = stem + ("-no-history" if no_history else "") + ".zip"
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as out:
-            for top, _dirs, names in os.walk(files):
-                for item in sorted(names):
+            for top, dirs, names in os.walk(files):
+                for item in sorted(names + [d for d in dirs if os.path.islink(os.path.join(top, d))]):
                     full = os.path.join(top, item)
-                    out.write(full, os.path.relpath(full, files).replace(os.sep, "/"))
+                    rel = os.path.relpath(full, files).replace(os.sep, "/")
+                    if os.path.islink(full):  # stored as a link, never followed (P2c-2b item 7)
+                        info = zipfile.ZipInfo(rel)
+                        info.create_system, info.external_attr = 3, 0o120777 << 16
+                        out.writestr(info, os.readlink(full))
+                    else:
+                        out.write(full, rel)
     lines = seen + ["Wrote " + archive]
     if no_history:
         print("\n".join(lines + ["It holds HEAD's files only: no history and no evidence (run records)."]))
@@ -107,6 +163,19 @@ def run(ctx, folder, no_history):
               "Restore: git clone {0} <dir>, then git -C <dir> fetch {0} '+refs/ordexa/*:refs/ordexa/*'".format(bundle)]
     print("\n".join(lines + [self_check(ctx, hists, bundle)]))
     return 0
+
+
+def _way_out(ctx, found, command):
+    """The printed path for the first E20 (P2c-2b item 2): --no-history for history and records, the source's
+    re-registration, or the fix commit; Ordexa's own file in HEAD has none (a limit)."""
+    first = found[0]
+    if all("history:" in f.message or f.location.startswith("refs/ordexa/") for f in found):
+        return [command + " --no-history"]
+    if "registered source" in first.message:
+        return ["ordexa intake add " + first.location, "git commit -m 'source updated'", "ordexa next"]
+    if "Ordexa's own file" in first.message:
+        return ["ordexa help delivery"]
+    return ["git commit -am 'remove the secret'", "ordexa next"]
 
 
 def self_check(ctx, hists, bundle):
