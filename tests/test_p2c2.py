@@ -24,12 +24,18 @@ class Case(Flow):
         return self.ship()
 
     def ship(self):
-        """Follow next to DELIVERABLE, committing the documents."""
-        if "write the delivery documents" in self.drive(10):
-            self.ordexa("handoff", expect=0)
-        if self.git("status", "--porcelain").strip():
-            self.git("add", "-A")
-            self.git("commit", "-q", "-m", "handoff")
+        """Follow next to DELIVERABLE: reruns, reviews, the documents and their commit."""
+        for _ in range(12):
+            out = self.ordexa("next")[1]
+            if "write the delivery documents" in out and "Commit everything" not in out:
+                self.ordexa("handoff", expect=0)
+            elif self.git("status", "--porcelain").strip():
+                self.git("add", "-A")
+                self.git("commit", "-q", "-m", "handoff")
+            elif "Everything is done" in out:
+                return out
+            else:
+                self.drive(1)
         return self.ordexa("next")[1]
 
 
@@ -193,9 +199,13 @@ class Demo(Case):
         self.assertIn("DEMO：不做交付声明", self.doc("plan/DELIVERY.md"))
         self.commit({}, "documents")
         out = self.switch("DELIVERY")                                        # back: the reopen list is required
-        self.assertIn('"reopen":["T-0002"]', out)
         self.assertIn("I02", out)
-        self.assertNotIn("I02", self.switch("DELIVERY", ["T-0002"]))
+        line = out.split("closed under DEMO: ", 1)[1].splitlines()[0]        # the printed line, as printed
+        self.assertTrue(line.startswith('{"kind":"amendment",'), line)
+        self.assertIn('"reopen":["T-0002"]', line)
+        (self.root / "ordexa.batch.jsonl").write_text(line + "\n", encoding="utf-8")
+        self.assertNotIn("I02", self.ordexa("amend", "propose", "--from", "ordexa.batch.jsonl", expect=0)[1])
+        self.walk(self.ordexa("next")[1])                                    # apply, the scope again, the rework
 
     def test_DEMO_control_under_DELIVERY_a_high_risk_close_needs_its_review(self):
         self.use("DONE")

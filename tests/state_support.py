@@ -108,6 +108,7 @@ class StateCase(BuildCase):
                 self.assertFalse(gone, "a hint deleted tests: {}".format(", ".join(sorted(gone))))
                 continue
             if args[1] == "next":
+                steps += 1  # a step of only git commands and next still counts: no endless follow
                 continue
             steps += 1
             code, out = self.ordexa(*args[1:])
