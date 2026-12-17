@@ -829,7 +829,7 @@ def apply_batch(ledger, config, batch_name, text, done=(), begun=None, obliged=N
         location = "{}:{}".format(batch_name, number)
         try:
             row = json.loads(line)
-            secrets.check(location, line)  # P2c-2 §2.6
+            secrets.check(location, row)  # every decoded string (P2c-2 §2.6, P2c-2b item 2)
             batch.first_pass(location, row)
             rows.append((location, row))
         except ValueError as exc:

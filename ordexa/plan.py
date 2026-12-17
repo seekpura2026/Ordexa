@@ -290,7 +290,8 @@ def render_scope(ctx):
         source = w["extra_note"].format(*detail.split(" ", 1)) if mark == "extra" else "{}“{}”".format(
             w["source_label"], _cell(detail))
         out.append("- {}{}：{}“{}”；{}".format(req["id"], w[mark], w["statement_label"], _cell(req["statement"]), source))
-    body = "\n".join(out) + "\n"
+    from ordexa import secrets  # the page never quotes a secret-shaped match (P2c-2b item 2)
+    body = secrets.redact("\n".join(out) + "\n")
     moved = source_changes(ctx, w)  # after the marker: a confirmation would empty it (P2b-2 §3.6)
     text = body + "\n" + META + "\n\n" + "\n".join(_changes(ctx, w) + (["", "## " + w["src_changes"], ""] + moved if
                                                                        moved else [])) + "\n" + _stamp(ctx)
@@ -454,12 +455,14 @@ def render_card(ctx, task, position, total, statuses):
 
 def render_all(ctx, with_cards):
     """Every view this project should have: {relative path: text}."""
-    views = {SCOPE: render_scope(ctx)[0]}
+    from ordexa import secrets  # views never hold a secret-shaped match (P2c-2b item 2)
+    views = {SCOPE: secrets.redact(render_scope(ctx)[0])}
     if with_cards:
         order = topo_order(ctx.ledger)
         statuses = coord.task_statuses(ctx.ledger, words(ctx.config))
         for position, task in enumerate(order, 1):
-            views["{}/{}.md".format(TASKS, task["id"])] = render_card(ctx, task, position, len(order), statuses)
+            views["{}/{}.md".format(TASKS, task["id"])] = secrets.redact(render_card(ctx, task, position, len(order),
+                                                                                    statuses))
     return views
 
 
@@ -499,7 +502,7 @@ def _gate(ctx, codes):
 def write_scope(ctx):
     """``plan --scope``: ledger integrity must hold; writes SCOPE.md."""
     _gate(ctx, verify.INTEGRITY)
-    paths.write_text(ctx.root, SCOPE, render_scope(ctx)[0])
+    paths.write_text(ctx.root, SCOPE, render_all(ctx, False)[SCOPE])
     return SCOPE
 
 

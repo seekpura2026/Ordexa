@@ -638,7 +638,8 @@ def register(root, target, kind, alias=None):
     old = existing.get(alias)
     if old and old["path"] != rel and paths.contained(root, old["path"]).exists():
         raise OrdexaError("I02", rel, "alias '{}' is already used by {}; pass --as".format(alias, old["path"]))
-    headings, blocks = parse(text, alias)  # a moved file (its recorded path gone) re-registers its alias (§3.9)
+    from ordexa import secrets  # the registry never holds a secret-shaped match (P2c-2b item 2)
+    headings, blocks = parse(secrets.redact(text), alias)  # a moved file (its recorded path gone) re-registers (§3.9)
     ids, sha = {block["id"] for block in blocks}, hashlib.sha256(text.encode("utf-8")).hexdigest()
     fresh, renamed = _anchor(old, headings, blocks, sha) if old else ([], [])
     kept = {b["id"]: b for b in (old or {}).get("blocks", [])}

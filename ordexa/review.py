@@ -81,6 +81,7 @@ def record_task(ctx, ident, verdict, channel, by, quote, commit, answers=None, d
     if answers and not any(r["id"] == answers for r in history.rejection_reviews(ctx, ident)[1]):
         raise OrdexaError("I02", "--answers", "{} is not a rejection of {}".format(answers, ident))
     disposition = {}
+    secrets.check("--dispose", list(dispose))  # keys and texts (P2c-2b item 2)
     for item in dispose:
         key, sep, value = item.partition("=")
         if not sep or not value.strip():

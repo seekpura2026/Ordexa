@@ -142,8 +142,8 @@ def write_run(root, task, record, prefix=RUNS):
     seq = len(read_runs(root, prefix).get(task, [])) + 1
     record = dict(record, task=task, seq=seq, runner="ordexa " + VERSION, time=int(time.time()))
     from ordexa import secrets
-    obj = git(root, ["hash-object", "-w", "--stdin"], secrets.redact(canonical(record)).encode("utf-8")).decode(
-        ).strip()  # no secret-shaped text in a record (P2c-2 §2.6)
+    obj = git(root, ["hash-object", "-w", "--stdin"], canonical(secrets.redact_all(record)).encode("utf-8")).decode(
+        ).strip()  # no secret-shaped text in a record: its decoded strings (P2c-2 §2.6, P2c-2b item 2)
     git(root, ["update-ref", "{}{}/{:04d}".format(prefix, task, seq), obj])
     return record
 
