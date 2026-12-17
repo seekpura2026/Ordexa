@@ -211,6 +211,14 @@ def relay_gap(ctx):
 REWRITE = ["ordexa handoff", "git add HANDOFF.md plan/DELIVERY.md", "git commit -m handoff", "ordexa next"]
 
 
+def _fetch_time(root):
+    """When the last fetch wrote FETCH_HEAD, or None."""
+    import os
+    path = (evidence.text(root, ["rev-parse", "--git-path", "FETCH_HEAD"]) or "").strip()
+    full = os.path.join(str(root), path) if path and not os.path.isabs(path) else path
+    return os.path.getmtime(full) if full and os.path.isfile(full) else None
+
+
 def fetch_step(ctx, gap, remember=False):
     """(do, then commands, details) for a relay gap: only what can be done (P2d-0 item 1). The fetch names a remote
     that exists; with none, or once a fetch brought nothing, HANDOFF.md is rewritten from this repository's
@@ -219,17 +227,19 @@ def fetch_step(ctx, gap, remember=False):
     import shlex
     remotes = evidence.remotes(ctx.root)
     marker = ".ordexa/local/relay.json"
-    tried = paths.contained(ctx.root, marker).is_file() and json.loads(paths.read_text(ctx.root, marker)).get(
-        "gap") == gap
-    if remember and not tried:
-        paths.write_text(ctx.root, marker, json.dumps({"gap": gap}) + "\n")
+    seen = json.loads(paths.read_text(ctx.root, marker)) if paths.contained(ctx.root, marker).is_file() else {}
+    fetched = _fetch_time(ctx.root)  # a fetch happened after the step was printed: judged from FETCH_HEAD (P2d-0b 2)
+    tried = seen.get("gap") == gap and seen.get("printed") is not None and fetched is not None and fetched > seen[
+        "printed"]
+    if remember and not tried and seen.get("gap") != gap:
+        import time
+        paths.write_text(ctx.root, marker, json.dumps({"gap": gap, "printed": time.time()}) + "\n")
     named = "Tasks HANDOFF.md marks DONE without a passing close here: " + ", ".join(gap)
     keep = "To keep the work: the original pushes its runs (there: ordexa init, then git push){}.".format(
         "" if remotes else "; add it here with git remote add origin <its URL>, then fetch")
-    if remotes and not tried:
-        remote = "origin" if "origin" in remotes else remotes[0]
+    if remotes and not tried:  # from every remote (P2d-0b item 2)
         return ("HANDOFF.md marks tasks DONE that have no run records here: fetch them.", [
-            "git fetch {} '+refs/ordexa/*:refs/ordexa/*'".format(shlex.quote(remote)), "ordexa next"], [
+            "git fetch {} '+refs/ordexa/*:refs/ordexa/*'".format(shlex.quote(r)) for r in remotes] + ["ordexa next"], [
             named, "If the fetch brings nothing: " + ", then ".join(REWRITE) + " (the tasks then restart). " + keep])
     return ("{}HANDOFF.md marks tasks DONE that have no run records here{}: rewrite HANDOFF.md from this repository's "
             "records (the tasks then restart).".format("Still no run records after the fetch step. " if tried else "",
