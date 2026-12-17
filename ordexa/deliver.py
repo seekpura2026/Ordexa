@@ -2,6 +2,8 @@
 (English, for the next agent). Both are tool files: ``next`` renders them and compares the text byte for byte, as
 ``plan --check`` does for views; ``ordexa handoff`` writes them. No wall-clock time and no test output."""
 from ordexa import evidence, milestone
+from ordexa.history import IN_PROGRESS
+from ordexa.ledger import holds
 from ordexa.classes import Classifier, in_scope
 from ordexa.util import paths
 
@@ -12,7 +14,8 @@ ZH = {"title": "交付说明", "note": "由 `ordexa handoff` 生成；手改会�
       "rerun": "全量重跑", "reviews": "里程碑评审", "s1": "1 已验证项及其等级", "s2": "2 只在 fake / sandbox 下验证的项",
       "s3": "3 未覆盖的 SHOULD / COULD", "s4": "4 未验证的非功能 / 外部 / 部署项", "s5": "5 聊天渠道的确认与决定（已记录、未验证）",
       "s6": "6 假设与排除", "s7": "7 变更", "s8": "8 不在任何已完成任务写范围里的计入代码",
-      "cols": "| 需求 | 优先级 | 令牌 | 任务 | 层 / 环境 | 等级 | 证明 | 全量重跑 |", "none": "无",
+      "cols": "| 需求 | 优先级 | 场景 | 令牌 | 任务 | 层 / 环境 | 等级 | 证明 | 全量重跑 |", "none": "无",
+      "retired": "已退役的场景", "envs": "任务收尾和全量重跑的环境不同",
       "nfr": "工具分不出哪些需求是非功能性的：请负责人逐条看需求。", "passed": "通过", "not_run": "未在全量重跑中",
       "demo": "DEMO：不做交付声明"}
 EN = {"title": "Delivery", "note": "Written by `ordexa handoff`; `ordexa next` finds and rewrites hand edits.",
@@ -22,7 +25,8 @@ EN = {"title": "Delivery", "note": "Written by `ordexa handoff`; `ordexa next` f
       "s3": "3 SHOULD / COULD not covered", "s4": "4 Non-functional, external and deployment items not verified",
       "s5": "5 Confirmations and decisions by chat (recorded, not verified)", "s6": "6 Assumptions and exclusions",
       "s7": "7 Changes", "s8": "8 Counted code outside every DONE task's write scope",
-      "cols": "| Requirement | Priority | Token | Task | Layer / env | Level | Proof | Full rerun |", "none": "none",
+      "cols": "| Requirement | Priority | Scenario | Token | Task | Layer / env | Level | Proof | Full rerun |",
+      "none": "none", "retired": "retired scenario", "envs": "a task close ran in another environment than the rerun",
       "nfr": "The tool cannot tell non-functional requirements apart: the owner reads each requirement.",
       "passed": "passed", "not_run": "not in the full rerun", "demo": "DEMO: no delivery claim"}
 
@@ -33,7 +37,7 @@ def demo(ctx):
 
 def status(ctx, hists):
     """§1.9's status line, plus the DEMO row."""
-    return (ZH if ctx.config.get("lang", "zh") == "zh" else EN)["demo"] if demo(ctx) else milestone.delivery(ctx, hists)
+    return milestone.delivery(ctx, hists)
 
 
 def _cell(text):
@@ -60,23 +64,31 @@ def delivery(ctx, hists):
             kind = milestone.proofs(hist).get(sc.get("token"), ("-",))[0] if hist else "-"
             flags = milestone.signals(hist, sc.get("token")) if hist and hist.state == "DONE" else []
             ran = (results.get(sc.get("token")) or {}).get("outcome")
-            rows.append("| {} | {} | {} | {} | {} / {} | {} | {} | {} |".format(
-                req["id"], req["priority"], sc.get("token"), task["id"], sc.get("layer") or "-", sc.get("env"),
-                ("L0" if demo(ctx) else "L1") if hist and hist.state == "DONE" else hist.state if hist else "-",
+            rows.append("| {} | {} | {} | {} | {} | {} / {} | {} | {} | {} |".format(
+                req["id"], req["priority"], _cell(sc.get("title")), sc.get("token"), task["id"], sc.get("layer") or "-",
+                sc.get("env"),
+                (hist.last("close", ok=True) or {}).get("level") or "L1" if hist and hist.state == "DONE" else
+                hist.state if hist else "-",
                 _cell("; ".join([kind] + flags)), w["passed"] if ran == "passed" else w["not_run"]))
             if sc.get("env") != "live":
                 partial.append("- {} {} ({}, {})".format(sc.get("token"), _cell(sc.get("title")), sc.get("env"),
                                                           task["id"]))
-    out += ["", "## " + w["s1"], "", w["cols"], "|---|---|---|---|---|---|---|---|"] + rows
+    out += ["", "## " + w["s1"], "", w["cols"], "|---|---|---|---|---|---|---|---|---|"] + rows
     out += ["", "## " + w["s2"], ""] + (partial or ["- " + w["none"]])
-    later = ["- {} {}: {}".format(r["id"], r["priority"], _cell(r.get("deferred"))) for r in ledger.of("requirement")
-             if r.get("deferred")] + ["- {} ({}): {}".format(r["id"], "withdrawn", _cell(r.get("statement"))) for r
-                                      in ledger.entries if r["_entity"] == "requirement" and r.get("withdrawn")]
+    later = ["- {} {} “{}”: {}".format(r["id"], r["priority"], _cell(r.get("statement")), _cell(r.get(
+        "deferred"))) for r in ledger.of("requirement") if r.get("deferred")] + [
+        "- {} ({}): {}".format(r["id"], "withdrawn", _cell(r.get("statement"))) for r in ledger.entries if r[
+            "_entity"] == "requirement" and r.get("withdrawn")] + [
+        "- {} ({}): {}".format(sc["id"], w["retired"], _cell(sc.get("title"))) for sc in ledger.entries if sc[
+            "_entity"] == "scenario" and sc.get("withdrawn")]
     out += ["", "## " + w["s3"], ""] + (later or ["- " + w["none"]])
     external = ["- {} {}: {}".format(x["id"], x.get("status"), _cell(x.get("text"))) for x in ledger.of(
         "external") if x.get("status") != "LIVE_VERIFIED"] + ["- {} MISSING: {}".format(r["id"], _cell(r.get(
             "text"))) for r in ledger.of("reference") if r.get("status") == "MISSING"]
-    out += ["", "## " + w["s4"], ""] + external + ["- " + w["nfr"]]
+    envs = sorted({"- {}: {} ({}; {})".format(w["envs"], t, milestone.environment(c.get("env")), env) for t, h in
+                   sorted(hists.items()) for c in [h.last("close", ok=True)] if rerun and c and milestone.environment(
+                       c.get("env")) != env})
+    out += ["", "## " + w["s4"], ""] + external + envs + ["- " + w["nfr"]]
     said = ["- {} {} {} ({}, {}): “{}”".format(r["id"], r.get("scope") or "task", r.get("task") or r.get(
         "milestone") or "", r.get("verdict"), r.get("channel"), _cell(r.get("quote"))) for r in ledger.of("review")] + [
         "- {} ({}, {}): {} “{}”".format(d["id"], d.get("class"), d.get("channel"), _cell(d.get("text")), _cell(d.get(
@@ -117,7 +129,8 @@ def handoff(ctx, hists):
     for task in tasks:
         hist = hists[task["id"]]
         close = hist.last("close", ok=True) or {}
-        tests = sorted({n.partition("::")[0] for n in (close.get("inventory") or {}).values()})
+        own = {(ctx.ledger.get("scenario", sc) or {}).get("token") for sc in task.get("scenarios", [])}
+        tests = sorted({n.partition("::")[0] for t, n in (close.get("inventory") or {}).items() if t in own})
         out.append("| {} | {} | {} | {} | {} | {} | {} | {} |".format(task["id"], _cell(task["outcome"]), hist.state,
                                                                     milestone.name(task), ctx.ledger.risk(task)[0],
                                                                     close.get("review") or "-", ", ".join(
@@ -126,7 +139,10 @@ def handoff(ctx, hists):
                                         milestone.names(ctx.ledger)]
     waits = sorted({"- {}: {}".format(i["id"], _cell(i.get("text"))) for t in tasks for i in coord.blocking_items(
         ctx.ledger, t)}) + ["- HOLD {}: {}".format(d["id"], _cell(d.get("text"))) for d in
-                                           ctx.ledger.of("decision") if d.get("hold")]
+                                           holds(ctx.ledger).values()]  # a released HOLD is not (P2c-2b item 9)
+    state = coord.state(ctx)
+    waits += ["- scope or plan waiting for the owner's confirmation ({}): ordexa next names it".format(state)] * (
+        state != "PLANNED")
     out += ["", "## Waiting for the owner", ""] + (waits or ["- nothing"])
     owed = ["- {} not covered by a full rerun".format(a["id"]) for a in milestone.uncovered(ctx)] + [
         "- {} has the open rejection {}".format(m, r["id"]) for m in milestone.names(ctx.ledger) for r in [
@@ -136,11 +152,12 @@ def handoff(ctx, hists):
     out += ["", "## Owed", ""] + (owed or ["- nothing"])
     out += ["", "## Known problems", ""] + (known(ctx, hists) or ["- none"])
     statuses = coord.task_statuses(ctx.ledger, done={t for t, h in hists.items() if h.state == "DONE"})
-    ready = next((t for t in tasks if hists[t["id"]].state in ("TODO", "REOPENED") and statuses[t["id"]][0] ==
-                  "TODO"), None)
+    busy = next((t for t in tasks if hists[t["id"]].state in IN_PROGRESS), None)  # named first (P2c-2b item 9)
+    ready = busy or next((t for t in tasks if hists[t["id"]].state in ("TODO", "REOPENED") and statuses[t["id"]][
+        0] == "TODO"), None)
     if ready:
         card = paths.contained(ctx.root, "plan/tasks/{}.md".format(ready["id"]))
-        out += ["", "## First ready task: {}".format(ready["id"]), "",
+        out += ["", "## {}: {}".format("Task in progress" if busy else "First ready task", ready["id"]), "",
                 "If this is out of date, `ordexa next` corrects it.", ""] + [
             "> " + line for line in (card.read_text("utf-8").splitlines() if card.is_file() else [])
             if not line.startswith("<!--")]
@@ -166,8 +183,38 @@ def known(ctx, hists):
     return found
 
 
+FETCH = "git fetch origin '+refs/ordexa/*:refs/ordexa/*'"
+
+
+def unpushed(root):
+    """Remotes a `git push` would leave the run records behind on (P2c-2b item 4), with the fix."""
+    return ["Remote {} lacks the refs/ordexa/* refspecs, so git push leaves the run records behind: run ordexa init "
+            "(it adds them), then git push".format(r) for r in evidence.remotes(root) if evidence.refspecs_missing(
+                root, r)] if evidence.is_repo(root) else []
+
+
+def runs_missing(root):
+    """True in a clone whose committed HANDOFF.md names DONE tasks but which holds no run record (P2c-2b item 4)."""
+    if not evidence.is_repo(root) or evidence.text(root, ["for-each-ref", "--count=1", "refs/ordexa/runs/"]):
+        return False
+    return "| DONE |" in (evidence.text(root, ["show", "HEAD:" + HANDOFF]) or "")
+
+
+def false_claims(ctx, hists=None):
+    """A document that says DELIVERABLE while the status does not (P2c-2b item 6), in any state."""
+    claims = [rel for rel in (DELIVERY, HANDOFF) if paths.contained(ctx.root, rel).is_file() and any(
+        "DELIVERABLE:" in line for line in paths.read_text(ctx.root, rel).splitlines()[:12])]
+    if not claims or not evidence.is_repo(ctx.root):
+        return []
+    from ordexa import history
+    now = milestone.delivery(ctx, hists if hists is not None else history.all_histories(ctx))
+    return [] if now.startswith("DELIVERABLE") else ["{} says DELIVERABLE, but the status now is: {}; ordexa handoff "
+                                                      "rewrites it".format(rel, now) for rel in claims]
+
+
 def render(ctx, hists):
-    return {DELIVERY: delivery(ctx, hists), HANDOFF: handoff(ctx, hists)}
+    from ordexa import secrets  # written redacted (P2c-2b item 2)
+    return {DELIVERY: secrets.redact(delivery(ctx, hists)), HANDOFF: secrets.redact(handoff(ctx, hists))}
 
 
 def stale(ctx, hists):

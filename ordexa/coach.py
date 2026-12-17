@@ -80,7 +80,7 @@ def next_action(ctx):
                 return milestone_step(ctx, name, sub, detail, hists, label, [counts])
     if done == len(tasks):  # 16
         status = milestone.delivery(ctx, hists)
-        if not status.startswith("DELIVERABLE"):
+        if not milestone.finished(status):
             name = milestone.deliverable(ctx, hists)[1] or milestone.names(ctx.ledger)[0]
             now = milestone.key(ctx, name, hists)
             ok, last = milestone.newest(ctx, name, ok=True), milestone.newest(ctx, name)
@@ -101,7 +101,8 @@ def next_action(ctx):
         return step(ctx, "DONE", "Everything is done: DELIVERABLE (plan/DELIVERY.md and HANDOFF.md are "
                     "current).", "ordexa next" if evidence.dirty(ctx.root) else
                     "nothing (ordexa verify shows the observations)", "delivery", [
-                        counts, status, "To ship it: ordexa handoff --export <folder> (ordexa help delivery)"])
+                        counts, status, "To ship it: ordexa handoff --export <folder> (ordexa help delivery)"] +
+                    deliver.unpushed(ctx.root))
     candidates = ready or [t for t in tasks if hists[t["id"]].state in ("TODO", "REOPENED")]
     for waits in (False, True):  # steps the agent can take come before waits (O2, H2-10)
         for task in candidates:

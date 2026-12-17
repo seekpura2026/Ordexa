@@ -182,8 +182,18 @@ def delivery(ctx, hists):
         files = Classifier(ctx).counted(evidence.changed_files(ctx.root, rerun["commit"], head)) if rerun else []
         return "counted files changed since the full rerun at {}: {}".format(
             rerun["commit"][:12] if rerun else "-", ", ".join(files[:5]) or "-")
-    return "DELIVERABLE: full rerun at {} ({}); only files that do not count changed since".format(
+    if ctx.config.get("profile") == "DEMO":  # the one status function: DEMO makes no claim (P2c-2b item 1)
+        return DEMO_ROW[ctx.config.get("lang", "zh") == "zh"]
+    return "DELIVERABLE: full rerun at {} ({}); only files that do not count changed since then".format(
         rerun["commit"][:12], where)
+
+
+DEMO_ROW = {True: "DEMO：不做交付声明", False: "DEMO: no delivery claim"}
+
+
+def finished(status):
+    """True when the status is the last row: DELIVERABLE, or under DEMO its no-claim row."""
+    return status.startswith("DELIVERABLE") or status in DEMO_ROW.values()
 
 
 def proofs(hist):

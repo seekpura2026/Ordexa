@@ -393,7 +393,8 @@ def cmd_build(args, ctx):
                     print("  " + line)
                 print("Next: ordexa review milestone {} (ordexa next writes its package).".format(args.task))
             else:
-                print("{} DONE@{}; regression of all DONE scenarios passed.".format(args.task, build.LEVEL["L1"]))
+                print("{} DONE@{}; regression of all DONE scenarios passed.".format(args.task, build.LEVEL[record.get(
+                    "level") or "L1"]))  # DEMO closes at L0 (P2c-2b item 1)
     return 0
 
 
@@ -426,11 +427,12 @@ def cmd_handoff(args, ctx):
         return 0
     hists = history.all_histories(ctx)
     print("Wrote " + ", ".join(deliver.write(ctx, hists)) + ".")
-    print("Status: " + deliver.status(ctx, hists))
+    print("\n".join(["Status: " + deliver.status(ctx, hists)] + deliver.unpushed(ctx.root)))
     return 0
 
 
 def cmd_verify(args, ctx):
+    from ordexa import deliver
     codes = ("E01", "E02", "E03", "E04", "E06", "E15") if args.quick else \
         verify.gating(ctx.config, ("E01", "E02", "E03", "E04", "E05", "E06", "E15"))
     ctx.ledger.done = build.done_tasks(ctx)
@@ -451,10 +453,13 @@ def cmd_verify(args, ctx):
         print_findings(found, sys.stdout, limit)
     if not args.quick:
         print("Observations (not blocking):")
-        print_findings(verify.observations(ctx), sys.stdout, limit)
+        print_findings(verify.observations(ctx) + ([f for f in verify.run(ctx.ledger, ctx.sources, ("E05",))] if (
+            ctx.config.get("profile") == "DEMO") else []), sys.stdout, limit)  # E05 observed under DEMO (P2c-2b 11)
         print("Tasks: {}.".format(coord.summary(ctx.ledger, ctx.ledger.done or ())))
         if evidence.is_repo(ctx.root):
             print("Delivery: " + milestone.delivery(ctx, hists))
+            for note in deliver.false_claims(ctx, hists):
+                print("Observation: " + note)  # P2c-2b item 6
     print("{} blocking finding(s).".format(len(found)))
     return 1 if found else 0
 

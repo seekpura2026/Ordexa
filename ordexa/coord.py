@@ -365,10 +365,30 @@ def heading_step(ctx, current, broken):
 
 
 def next_action(ctx):
+    """Exactly one next action as printable lines, plus a detail naming a stale or hand-made DELIVERABLE claim in
+    any state (P2c-2b item 6; step 16.2 already says it)."""
+    from ordexa import deliver
+    from ordexa.errors import OrdexaError
+    lines = _next_action(ctx)
+    if not any("write the delivery documents" in x for x in lines[:2]):
+        try:
+            notes = deliver.false_claims(ctx)
+        except OrdexaError:
+            notes = []
+        lines[2:2] = ["       " + note for note in notes]
+    return lines
+
+
+def _next_action(ctx):
     """Exactly one next action as printable lines."""
     from ordexa import VERSION, build
     from ordexa.project import compatible, newer
     PROFILE[0] = ctx.config.get("profile") or "DELIVERY"
+    from ordexa import deliver
+    if deliver.runs_missing(ctx.root):  # no Begin on finished work in a clone without its runs (P2c-2b item 4)
+        return action("BUILDING", "HANDOFF.md names DONE tasks, but this clone has no run records: fetch them.",
+                      "nothing", deliver.FETCH + ", then ordexa next", "delivery", [
+                          "If the fetch brings none, the original must push them (there: ordexa init, then git push)."])
     if not compatible(ctx.config):  # P2b-1 §3.12 step 2; a lock that is no version migrates (P2b-1b item 11)
         lock = ctx.config.get("ordexa") if isinstance(ctx.config.get("ordexa"), dict) else {}
         return action("INCOMPATIBLE", "The project is locked to ordexa {}; this is {}.".format(one_line(lock.get(

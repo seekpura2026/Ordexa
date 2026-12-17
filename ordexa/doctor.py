@@ -37,6 +37,11 @@ def report(cwd, canary=True):
         if evidence.refspecs_missing(root, remote):
             lines.append("refspec WARNING remote {} lacks refs/ordexa/* fetch/push refspecs "
                          "(ordexa init adds them)".format(remote))
+    from ordexa import deliver
+    if deliver.runs_missing(root):  # a relay that lost the run records (P2c-2b item 4)
+        ok = False
+        lines.append("runs    FAILED: HANDOFF.md names DONE tasks but there is no run record here: " + deliver.FETCH +
+                     "; if that brings none, the original must push them (there: ordexa init, then git push)")
     run = runner.Runner(root, config)
     lines.append("tmp     {} ({}; canary, run reports, L1 extracts; ordexa init --tmp <dir>)".format(run.tmp, (
         "config tmp" if config.get("tmp") and run.tmp == os.path.realpath(os.path.join(str(root), config["tmp"]))

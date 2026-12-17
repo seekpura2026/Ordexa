@@ -215,6 +215,10 @@ def active(ctx, hists):
 
 def begin(ctx, ident):
     """``begin <T>``: S1 row A. Records the base commit, the file classes, the branch and the environment."""
+    from ordexa import deliver
+    if deliver.runs_missing(ctx.root):  # never restart finished work in a clone without its runs (P2c-2b item 4)
+        refuse("S01", ident, "HANDOFF.md names DONE tasks, but this clone has no run records: fetch them first",
+               hint=[deliver.FETCH, "ordexa next"])
     task, hists, _hist = _task(ctx, ident)
     busy = [t for t, h in hists.items() if h.state in IN_PROGRESS]
     if busy:
