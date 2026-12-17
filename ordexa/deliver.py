@@ -141,8 +141,8 @@ def handoff(ctx, hists):
         ctx.ledger, t)}) + ["- HOLD {}: {}".format(d["id"], _cell(d.get("text"))) for d in
                                            holds(ctx.ledger).values()]  # a released HOLD is not (P2c-2b item 9)
     state = coord.state(ctx)
-    waits += ["- scope or plan waiting for the owner's confirmation ({}): ordexa next names it".format(state)] * (
-        state != "PLANNED")
+    waits += ["- the scope page waits for the owner's confirmation (ordexa review scope)"] * (
+        state == "SCOPE_PENDING")  # only while the owner owes a verdict (P2d-0 item 8)
     out += ["", "## Waiting for the owner", ""] + (waits or ["- nothing"])
     owed = ["- {} not covered by a full rerun".format(a["id"]) for a in milestone.uncovered(ctx)] + [
         "- {} has the open rejection {}".format(m, r["id"]) for m in milestone.names(ctx.ledger) for r in [
@@ -193,12 +193,48 @@ def unpushed(root):
                 root, r)] if evidence.is_repo(root) else []
 
 
-def runs_missing(root):
-    """True in a clone whose committed HANDOFF.md names DONE tasks but which holds no run record (P2c-2b item 4)."""
-    if not evidence.is_repo(root) or evidence.text(root, ["for-each-ref", "--count=1", "refs/ordexa/runs/"]):
-        return False
-    text = evidence.text(root, ["show", "HEAD:" + HANDOFF]) or ""
-    return text.startswith(FIRST) and "| DONE |" in text  # only a HANDOFF.md Ordexa wrote (P2c-2c item 3)
+def relay_gap(ctx):
+    """The tasks a committed HANDOFF.md of this project marks DONE that have no passing close here (P2d-0 item 1).
+    It is this project's by its rows: a task ID and outcome that match the ledger; its first line plays no part."""
+    root = ctx.root
+    if not evidence.is_repo(root):
+        return []
+    outcomes = {t["id"]: _cell(t["outcome"]) for t in ctx.ledger.of("task")}
+    rows = [[c.strip() for c in line.strip().strip("|").split("|")] for line in (evidence.text(root, [
+        "show", "HEAD:" + HANDOFF]) or "").splitlines() if line.startswith("| T-")]
+    ours = [r for r in rows if len(r) > 2 and outcomes.get(r[0]) == r[1]]
+    runs = evidence.read_runs(root) if ours else {}
+    return sorted(r[0] for r in ours if r[2] == "DONE" and not any(
+        x.get("phase") == "close" and x.get("ok") for x in runs.get(r[0], [])))
+
+
+REWRITE = ["ordexa handoff", "git add HANDOFF.md plan/DELIVERY.md", "git commit -m handoff", "ordexa next"]
+
+
+def fetch_step(ctx, gap, remember=False):
+    """(do, then commands, details) for a relay gap: only what can be done (P2d-0 item 1). The fetch names a remote
+    that exists; with none, or once a fetch brought nothing, HANDOFF.md is rewritten from this repository's
+    records (the tasks then restart), or the original is added as a remote."""
+    import json
+    import shlex
+    remotes = evidence.remotes(ctx.root)
+    marker = ".ordexa/local/relay.json"
+    tried = paths.contained(ctx.root, marker).is_file() and json.loads(paths.read_text(ctx.root, marker)).get(
+        "gap") == gap
+    if remember and not tried:
+        paths.write_text(ctx.root, marker, json.dumps({"gap": gap}) + "\n")
+    named = "Tasks HANDOFF.md marks DONE without a passing close here: " + ", ".join(gap)
+    keep = "To keep the work: the original pushes its runs (there: ordexa init, then git push){}.".format(
+        "" if remotes else "; add it here with git remote add origin <its URL>, then fetch")
+    if remotes and not tried:
+        remote = "origin" if "origin" in remotes else remotes[0]
+        return ("HANDOFF.md marks tasks DONE that have no run records here: fetch them.", [
+            "git fetch {} '+refs/ordexa/*:refs/ordexa/*'".format(shlex.quote(remote)), "ordexa next"], [
+            named, "If the fetch brings nothing: " + ", then ".join(REWRITE) + " (the tasks then restart). " + keep])
+    return ("{}HANDOFF.md marks tasks DONE that have no run records here{}: rewrite HANDOFF.md from this repository's "
+            "records (the tasks then restart).".format("Still no run records after the fetch step. " if tried else "",
+                                                       "" if remotes else ", and no remote to fetch from"),
+            REWRITE, [named, keep])
 
 
 def false_claims(ctx, hists=None):

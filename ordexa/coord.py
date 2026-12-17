@@ -385,10 +385,10 @@ def _next_action(ctx):
     from ordexa.project import compatible, newer
     PROFILE[0] = ctx.config.get("profile") or "DELIVERY"
     from ordexa import deliver
-    if deliver.runs_missing(ctx.root):  # no Begin on finished work in a clone without its runs (P2c-2b item 4)
-        return action("BUILDING", "HANDOFF.md names DONE tasks, but this clone has no run records: fetch them.",
-                      "nothing", deliver.FETCH + ", then ordexa next", "delivery", [
-                          "If the fetch brings none, the original must push them (there: ordexa init, then git push)."])
+    gap = deliver.relay_gap(ctx)
+    if gap:  # no Begin on finished work in a relay without its runs (P2c-2b item 4, P2d-0 item 1)
+        do, then, details = deliver.fetch_step(ctx, gap, remember=not getattr(ctx, "read_only", False))
+        return action("BUILDING", do, "nothing", ", then ".join(then), "delivery", details)
     if not compatible(ctx.config):  # P2b-1 §3.12 step 2; a lock that is no version migrates (P2b-1b item 11)
         lock = ctx.config.get("ordexa") if isinstance(ctx.config.get("ordexa"), dict) else {}
         return action("INCOMPATIBLE", "The project is locked to ordexa {}; this is {}.".format(one_line(lock.get(
