@@ -179,8 +179,18 @@ def changed_accepted(ctx, hists):
     newest = history.last_close(hists)
     if not newest or any(h.state in IN_PROGRESS for h in hists.values()):
         return {}
-    old, new = evidence.blobs(ctx.root, newest["commit"]), evidence.blobs(ctx.root, evidence.head(ctx.root))
-    return {p: ts for p, ts in accepted_tests(ctx, hists).items() if old.get(p) != new.get(p)}
+    head = evidence.head(ctx.root)
+    old, new = evidence.blobs(ctx.root, newest["commit"]), evidence.blobs(ctx.root, head)
+    nodes = {}
+    for task in [t for t in ctx.ledger.of("task") if hists.get(t["id"]) and hists[t["id"]].state == "DONE"]:
+        own = {(ctx.ledger.get("scenario", s) or {}).get("token") for s in task.get("scenarios", [])}
+        for token, node in ((hists[task["id"]].last("close", ok=True) or {}).get("inventory") or {}).items():
+            if token in own:
+                nodes.setdefault(node.partition("::")[0], []).append((task["id"], node))
+    # what E17 counts (P2d-0b item 1): a DONE test's own definition edited, or the file lost or changed code;
+    # additions (a new test, a comment, a constant) do not count
+    return {p: sorted({t for t, _n in pairs}) for p, pairs in nodes.items() if old.get(p) != new.get(p) and (
+        any(statics.edited(ctx.root, newest["commit"], n) for _t, n in pairs) or lost(ctx, newest["commit"], head, p))}
 
 
 def reopen_line(tasks, reason):
