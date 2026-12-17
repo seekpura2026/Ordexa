@@ -2,7 +2,9 @@
 ``refs/ordexa/*``) and a zip of HEAD's files, after E20's scan for high-confidence secrets and symlinks leaving the
 repository; then a self-check: a clone from the bundle, with the runs fetched, gives the same doctor result and
 delivery status (PLAN v4.31)."""
+import json
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -32,6 +34,16 @@ def _inside(path, folder):
     return False
 
 
+def _glob(ref):
+    """A for-each-ref pattern that matches the ref without printing its match: the match after its first four
+    characters becomes ?, and glob characters elsewhere are escaped."""
+    import re
+    match = secrets.find(ref)[0][1]
+    head, _sep, tail = ref.partition(match)
+    escape = (lambda t: re.sub(r"([*?\[])", r"\\\1", t))
+    return escape(head) + escape(match[:4]) + "?" * (len(match) - 4) + escape(tail)
+
+
 def _blob_text(root, obj):
     return evidence.git(root, ["cat-file", "-p", obj]).decode("utf-8", "replace")
 
@@ -45,9 +57,16 @@ def _hit(ctx, path, name, place):
     if tool_file(path) or path.startswith("refs/ordexa/"):
         return Finding("E20", path, "{} in Ordexa's own file: Ordexa does not rewrite its records (a limit); rotate a "
                        "real secret".format(name))
-    if path in {src["path"] for src in ctx.sources}:
-        return Finding("E20", path, "{} in the registered source: change it with the owner, ordexa intake add {}, "
-                       "commit, ordexa next (the scope is confirmed again); rotate a real secret".format(name, path))
+    kind = {src["path"]: src.get("kind") or "prd" for src in ctx.sources}.get(path)
+    if kind:  # P2d-0 item 5: the printed re-registration names its kind
+        return Finding("E20", path, "{} in the registered source: change it with the owner, ordexa intake add {} "
+                       "--kind {}, commit, ordexa next (the scope is confirmed again); rotate a real secret".format(
+                           name, shlex.quote(path), kind))
+    owners = (getattr(ctx, "accepted", None) or {}).get(path)
+    if owners:  # P2d-0 item 6: an accepted test of a DONE task changes through the amendment that reopens it
+        return Finding("E20", path, "{} in an accepted test of {}: change it through the amendment that reopens {} "
+                       "(the rules require it), then ordexa next; rotate a real secret".format(
+                           name, ", ".join(owners), ", ".join(owners)), entry=owners)
     return Finding("E20", path, "{} in HEAD: change the file, commit, then ordexa next; rotate a real secret".format(
         name))
 
@@ -62,34 +81,55 @@ def _judge(ctx, path, text, place, found, seen, allowed=False):
             found.append(_hit(ctx, path, name, place))
 
 
-def _paths(root, refs):
-    """blob -> {(path, commit)}: every path every file had in the bundled history, renamed ones included."""
-    out, commit = {}, None
-    for line in (evidence.text(root, ["log", "--no-renames", "--no-abbrev", "--raw", "--root", "-m", "--format=%H"] +
-                               refs) or
-                 "").splitlines():
-        if line and not line.startswith(":"):
-            commit = line.strip()
-        elif line.startswith(":"):
-            meta, _tab, path = line.partition("\t")
-            blob = meta.split()[3]
-            if set(blob) != {"0"}:
-                out.setdefault(blob, set()).add((path, commit))
-    return out
+def _tree(root, obj, recursive=False):
+    """[(mode, type, object, name)] of a tree or commit, from plumbing (no user config takes part)."""
+    out = evidence.git(root, ["ls-tree", "-z"] + ["--full-tree", "-r"] * bool(recursive) + [obj], check=False) or b""
+    rows = []
+    for item in out.decode("utf-8", "replace").split("\0"):
+        if item:
+            meta, _tab, name = item.partition("\t")
+            rows.append(tuple(meta.split()) + (name,))
+    return rows
+
+
+def _history(root, refs):
+    """(listing, kinds, blob -> {(path, commit)}, objects hung on a ref without a commit): what the bundle carries,
+    read from the objects themselves (P2d-0 item 3)."""
+    listing = [line.partition(" ") for line in (evidence.text(root, ["rev-list", "--objects"] + refs) or "").split(
+        "\n") if line]
+    kinds = dict(zip([o for o, _s, _p in listing], (evidence.git(root, ["cat-file", "--batch-check=%(objecttype)"], (
+        "\n".join(o for o, _s, _p in listing) + "\n").encode("ascii")).decode().split()) if listing else []))
+    had = {}
+    for commit in [o for o, _s, _p in listing if kinds.get(o) == "commit"]:
+        for _mode, kind, obj, path in _tree(root, commit, recursive=True):
+            if kind == "blob":
+                had.setdefault(obj, set()).add((path, commit))
+    hung = [ref for obj, kind, ref in (line.split(" ", 2) for line in (evidence.text(root, [
+        "for-each-ref", "--format=%(objectname) %(objecttype) %(refname)"] + refs) or "").splitlines()) if kind != (
+        "commit")]
+    reached = {o for o, _s, _p in [line.partition(" ") for line in (evidence.text(root, ["rev-list", "--objects"] +
+                                                                                    hung) or "").split("\n")]
+               if o} if hung else set()
+    return listing, kinds, had, reached
 
 
 def scan(ctx, head, history_too):
     """(E20 findings, observation lines) over everything the bundle and zip carry, as they carry it (P2c-2b item 3,
-    P2c-2c item 2): HEAD's blobs and path names, and unless ``--no-history`` every ref name, every object reachable
-    from the bundled refs (blobs, commit and tag messages, nested tags too) and every path a file had."""
+    P2c-2c item 2, P2d-0 item 3): HEAD's blobs and path names, and unless ``--no-history`` every ref name, every
+    object reachable from the bundled refs (blobs, commit and tag messages, nested tags), and every entry name of
+    every tree. A PEM header is an observation only for a blob reached through commits alone, at test-side paths."""
     root, classifier, found, seen = ctx.root, Classifier(ctx), [], []
     current = evidence.blobs(root, head)
     refs = _refs(root)
-    had = _paths(root, refs) if history_too else {}
+    listing, kinds, had, hung = _history(root, refs) if history_too else ([], {}, {}, set())
     side = ("test", "test-support")
+
+    def allowed(obj, paths):
+        return bool(paths) and obj not in hung and all(classifier.of(p) in side for p in paths)
+
     for path, obj in sorted(current.items()):
-        allowed = classifier.of(path) in side and all(classifier.of(p) in side for p, _c in had.get(obj, ()))
-        _judge(ctx, path, _blob_text(root, obj), "HEAD", found, seen, allowed)
+        _judge(ctx, path, _blob_text(root, obj), "HEAD", found, seen, allowed(obj, {path} | {
+            p for p, _c in had.get(obj, ())}))
         _judge(ctx, path, path, "HEAD", found, seen)
     with tempfile.TemporaryDirectory() as folder:
         found += [Finding("E20", path, "{}: the export would not restore it".format(why)) for path, why in
@@ -100,10 +140,9 @@ def scan(ctx, head, history_too):
         for name, _m in secrets.find(ref)[:1]:
             found.append(Finding("E20", "ref " + secrets.redact(ref), "{} in a ref name the bundle lists: {}; "
                                  "rotate a real secret".format(name, "rename the branch" if ref.startswith(
-                                     "refs/heads/") else "delete the ref (it is not Ordexa's own)")))
+                                     "refs/heads/") else "delete the ref (it is not Ordexa's own)"), entry=_glob(
+                                         ref)))
     done = set(current.values())
-    for path, commit in sorted({pc for pairs in had.values() for pc in pairs if pc[0] not in current}):
-        _judge(ctx, path, path, commit[:12], found, seen)  # every name a file had (P2c-2c item 2)
     direct = [line.split(" ", 2) for line in (evidence.text(root, ["for-each-ref", "--format=%(objectname) "
                                                                     "%(objecttype) %(refname)", "refs/ordexa/"]) or
                                                "").splitlines()]
@@ -111,21 +150,20 @@ def scan(ctx, head, history_too):
         done.add(obj)
         if kind in ("blob", "tag"):
             _judge(ctx, ref, _blob_text(root, obj), "HEAD" if kind == "blob" else obj[:12], found, seen)
-    listing = [line.partition(" ") for line in (evidence.text(root, ["rev-list", "--objects"] + refs) or "").split(
-        "\n") if line]
-    kinds = dict(zip([o for o, _s, _p in listing], (evidence.git(root, ["cat-file", "--batch-check=%(objecttype)"], (
-        "\n".join(o for o, _s, _p in listing) + "\n").encode("ascii")).decode().split()) if listing else []))
     for obj, _sep, path in listing:
         kind = kinds.get(obj)
-        if path and path not in current:
-            _judge(ctx, path, path, _added(root, refs, obj), found, seen)
-        if kind in ("commit", "tag"):  # nested tags too (P2c-2c item 2)
+        if kind == "tree":  # every entry name of every tree, gitlinks included (P2d-0 item 3)
+            for _mode, _kind, _obj, name in _tree(root, obj):
+                full = "{}/{}".format(path, name) if path else name
+                if full not in current:
+                    _judge(ctx, full, name, _added(root, refs, obj), found, seen)
+        elif kind in ("commit", "tag"):  # nested tags too (P2c-2c item 2)
             _judge(ctx, "{} {}".format(kind, obj[:12]), _blob_text(root, obj), obj[:12], found, seen)
         elif kind == "blob" and obj not in done:
             done.add(obj)
-            names = sorted(had.get(obj, ())) or [(path or obj[:12], None)]
-            allowed = all(classifier.of(p) in side for p, _c in names) and bool(path)
-            _judge(ctx, names[0][0], _blob_text(root, obj), _added(root, refs, obj), found, seen, allowed)
+            names = sorted(p for p, _c in had.get(obj, ())) or [path or obj[:12]]
+            _judge(ctx, names[0], _blob_text(root, obj), _added(root, refs, obj), found, seen, allowed(
+                obj, {p for p, _c in had.get(obj, ())}))
     unique = {(f.location, f.message): f for f in found}
     return list(unique.values()), sorted(set(seen))
 
@@ -161,12 +199,14 @@ def run(ctx, folder, no_history):
                           hint=["git add -A", "git commit -m handoff", "ordexa handoff --export " + folder])
     hists = history.all_histories(ctx)
     stale = deliver.stale(ctx, hists)
-    command = "ordexa handoff --export " + folder + " --no-history" * bool(no_history)
+    command = "ordexa handoff --export " + shlex.quote(folder) + " --no-history" * bool(no_history)
     if stale:
         deliver.write(ctx, hists)
         raise OrdexaError("S01", stale[0], "the delivery documents were out of date and are written now: commit "
                           "them, then export", hint=["git add " + " ".join(stale), "git commit -m handoff", command])
     head = evidence.head(root)
+    from ordexa.build import accepted_tests
+    ctx.accepted = accepted_tests(ctx, hists)
     found, seen = scan(ctx, head, not no_history)
     if found:
         raise OrdexaError(found[0].code, found[0].location, found[0].message, findings=found, hint=_way_out(
@@ -203,20 +243,25 @@ def _way_out(ctx, found, command):
     """The printed path for the first E20 (P2c-2b item 2): --no-history for history and records, the source's
     re-registration, or the fix commit; Ordexa's own file in HEAD has none (a limit)."""
     first = found[0]
-    if first.location.startswith("ref refs/heads/"):
-        return ["git branch -m delivery", command]
-    if first.location.startswith("ref refs/ordexa/"):
-        prefix = first.location[4:].split(secrets.REDACTED)[0]
-        prefix = prefix[:prefix.rfind("/") + 1]
-        if prefix.count("/") > 2 and not prefix.startswith(("refs/ordexa/runs/", "refs/ordexa/milestones/",
-                                                             "refs/ordexa/against/")):
-            return ["git for-each-ref --format='delete %(refname)' {} | git update-ref --stdin".format(prefix),
-                    command]
-        return ["git for-each-ref refs/ordexa/", command]
+    if first.location.startswith("ref refs/heads/"):  # a name that does not exist yet (P2d-0 item 4)
+        taken = set((evidence.text(ctx.root, ["for-each-ref", "--format=%(refname:short)", "refs/heads/"]) or
+                     "").split())
+        return ["git branch -m " + next(n for n in ["delivery"] + ["delivery-{}".format(i) for i in range(2, 99)]
+                                        if n not in taken), command]
+    if first.location.startswith("ref refs/ordexa/"):  # only that ref, never through a symbolic ref, quoted
+        return ["git for-each-ref --format='delete %(refname)' {} | git update-ref --no-deref --stdin".format(
+            shlex.quote(first.entry)), command]
+    if first.entry and "accepted test of" in first.message:
+        line = json.dumps({"kind": "amendment", "reason": "remove a secret-shaped value from an accepted test",
+                           "reopen": first.entry}, separators=(",", ":"))
+        return ["printf '%s\\n' {} > ordexa.batch.jsonl".format(shlex.quote(line)),
+                "ordexa amend propose --from ordexa.batch.jsonl", "ordexa amend apply", "ordexa next"]
     if all("history:" in f.message or f.location.startswith("refs/ordexa/") for f in found):
         return [command + " --no-history"]
     if "registered source" in first.message:
-        return ["ordexa intake add " + first.location, "git commit -m 'source updated'", "ordexa next"]
+        kind = {src["path"]: src.get("kind") or "prd" for src in ctx.sources}.get(first.location, "prd")
+        return ["ordexa intake add {} --kind {}".format(shlex.quote(first.location), kind), "git add -A",
+                "git commit -m 'source updated' -- {} .ordexa".format(shlex.quote(first.location)), "ordexa next"]
     if "Ordexa's own file" in first.message:
         return ["ordexa help delivery"]
     return ["git commit -am 'remove the secret'", "ordexa next"]
