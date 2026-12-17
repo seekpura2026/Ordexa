@@ -174,8 +174,10 @@ def deliverable(ctx, hists):
 def delivery(ctx, hists):
     """The delivery status line (§1.9): the first row that holds."""
     from ordexa import coord
-    if coord.state(ctx) != "PLANNED":
-        return "scope or plan waiting for confirmation"
+    current = coord.state(ctx)
+    if current != "PLANNED":  # the pending step, by whom (P2d-0 item 8)
+        return {"SCOPE_PENDING": "scope page waiting for the owner's confirmation", "SCOPED": "plan not built "
+                "(ordexa plan)"}.get(current, "scope not ready: the ledger does not cover the sources yet")
     open_ = [t for t in sorted(hists) if hists[t].state != "DONE"]
     if open_:
         return "{} task(s) not DONE ({})".format(len(open_), ", ".join(open_))

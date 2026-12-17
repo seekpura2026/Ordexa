@@ -105,11 +105,20 @@ def next_action(ctx):
         if deliver.demo(ctx):
             return step(ctx, "DONE", "Everything is done (DEMO: no delivery claim).", "ordexa next" if evidence.dirty(
                 ctx.root) else "nothing", "delivery", [counts])
+        unpushed = deliver.unpushed(ctx.root)  # the Then is the fix when a remote lacks the refspecs (P2d-0 item 7)
         return step(ctx, "DONE", "Everything is done: DELIVERABLE (plan/DELIVERY.md and HANDOFF.md are "
-                    "current).", "ordexa next" if evidence.dirty(ctx.root) else
-                    "nothing (ordexa verify shows the observations)", "delivery", [
+                    "current).", "ordexa next" if evidence.dirty(ctx.root) else "ordexa init, then git push" if unpushed
+                    else "nothing (ordexa verify shows the observations)", "delivery", [
                         counts, status, "To ship it: ordexa handoff --export <folder> (ordexa help delivery)"] +
                     deliver.unpushed(ctx.root))
+    from ordexa.build import changed_accepted, reopen_line
+    changed = changed_accepted(ctx, hists)
+    if changed:  # an accepted test changed outside an amendment: its owner reopens first (P2d-0 item 6)
+        path = sorted(changed)[0]
+        return act(label, "{}'s accepted test {} changed outside an amendment: reopen {} with an amendment.".format(
+            ", ".join(changed[path]), path, ", ".join(changed[path])), "{} with only {}".format(
+                coord.BATCH, reopen_line(changed[path], "accepted test {} changed outside an amendment".format(path))),
+            amend, "amend", [counts])
     candidates = ready or [t for t in tasks if hists[t["id"]].state in ("TODO", "REOPENED")]
     for waits in (False, True):  # steps the agent can take come before waits (O2, H2-10)
         for task in candidates:

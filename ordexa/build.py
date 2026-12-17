@@ -162,6 +162,32 @@ def reentry_guard(hist, ident, what):
                hint=["ordexa run red"])
 
 
+def accepted_tests(ctx, hists):
+    """{test file: [DONE tasks]}: the files of each DONE task's own scenario tests at its newest passing close."""
+    out = {}
+    for task in [t for t in ctx.ledger.of("task") if hists.get(t["id"]) and hists[t["id"]].state == "DONE"]:
+        own = {(ctx.ledger.get("scenario", s) or {}).get("token") for s in task.get("scenarios", [])}
+        for token, node in ((hists[task["id"]].last("close", ok=True) or {}).get("inventory") or {}).items():
+            if token in own:
+                out.setdefault(node.partition("::")[0], []).append(task["id"])
+    return out
+
+
+def changed_accepted(ctx, hists):
+    """{test file: [DONE tasks]} changed since the newest passing close while no task is in progress: the amendment
+    reopening them comes before any other task begins (P2d-0 item 6)."""
+    newest = history.last_close(hists)
+    if not newest or any(h.state in IN_PROGRESS for h in hists.values()):
+        return {}
+    old, new = evidence.blobs(ctx.root, newest["commit"]), evidence.blobs(ctx.root, evidence.head(ctx.root))
+    return {p: ts for p, ts in accepted_tests(ctx, hists).items() if old.get(p) != new.get(p)}
+
+
+def reopen_line(tasks, reason):
+    return json.dumps({"kind": "amendment", "reason": reason, "reopen": sorted(set(tasks))}, ensure_ascii=False,
+                      separators=(",", ":"))
+
+
 def e17_keys(ctx, task, hists):
     """E17 (P2b-1 §3.8): keys of accepted tests changed since the newest passing close that no amendment applied
     since then declares in ``tests``, as [(key, owners)]."""
@@ -216,10 +242,19 @@ def active(ctx, hists):
 def begin(ctx, ident):
     """``begin <T>``: S1 row A. Records the base commit, the file classes, the branch and the environment."""
     from ordexa import deliver
-    if deliver.runs_missing(ctx.root):  # never restart finished work in a clone without its runs (P2c-2b item 4)
-        refuse("S01", ident, "HANDOFF.md names DONE tasks, but this clone has no run records: fetch them first",
-               hint=[deliver.FETCH, "ordexa next"])
+    gap = deliver.relay_gap(ctx)
+    if gap:  # never restart finished work in a relay without its runs (P2c-2b item 4, P2d-0 item 1)
+        do, then, _details = deliver.fetch_step(ctx, gap)
+        refuse("S01", ident, do, hint=then)
     task, hists, _hist = _task(ctx, ident)
+    changed = changed_accepted(ctx, hists)
+    if changed:  # never charged to the next task (P2d-0 item 6)
+        path = sorted(changed)[0]
+        line = reopen_line(changed[path], "accepted test {} changed outside an amendment".format(path))
+        refuse("E17", path, "{}'s accepted test changed outside an amendment: the amendment reopening {} comes "
+               "first".format(", ".join(changed[path]), ", ".join(changed[path])), hint=[
+                   "printf '%s\\n' {} > {}".format(shlex.quote(line), coord.BATCH),
+                   "ordexa amend propose --from " + coord.BATCH, "ordexa amend apply", "ordexa next"])
     busy = [t for t, h in hists.items() if h.state in IN_PROGRESS]
     if busy:
         refuse("S01", busy[0], "{} is in progress; one task at a time".format(busy[0]), hint=["ordexa next"])
