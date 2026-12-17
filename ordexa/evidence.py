@@ -166,12 +166,12 @@ def entries(root, commit):
     return [tuple(item.split("\t", 1)[0].split()) + (item.split("\t", 1)[1],) for item in out.split("\0") if item]
 
 
-def extract(root, commit, target):
+def extract(root, commit, target, leave_out=None):
     """Write the commit's raw blobs into ``target`` with their modes (no git archive: eol, export rules and filters
     of .gitattributes do not apply). Returns [(path, reason)] for what P1 cannot check out: git submodules and
-    symlinks that leave the checkout."""
+    symlinks that leave the checkout. ``leave_out`` (the L2 job only): a test of paths not to write."""
     base, problems = os.path.realpath(str(target)), []
-    rows = entries(root, commit)
+    rows = [row for row in entries(root, commit) if not (leave_out and leave_out(row[3]))]
     blobs_ = [row for row in rows if row[1] == "blob"]
     problems += [(row[3], "a git submodule") for row in rows if row[1] == "commit"]
     data = git(root, ["cat-file", "--batch"], "".join(row[2] + "\n" for row in blobs_).encode("ascii"))

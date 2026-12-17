@@ -117,7 +117,7 @@ class Supervisor:
         os.replace(str(temp), str(self.places.heartbeat))
 
     def logged(self):
-        """(IDs in the log, (kind, name, key) with a non-error statement)."""
+        """(IDs in the log, (kind, name, commit) with a non-error statement)."""
         ids, done = set(), set()
         log = self.places.logfile
         for line in log.read_text("utf-8", "replace").splitlines() if log.exists() else ():
@@ -125,7 +125,7 @@ class Supervisor:
                 entry = protocol.loads(line)
                 ids.add(entry["id"])
                 if entry["outcome"] != "error":
-                    done.add((entry["kind"], entry["name"] if entry["kind"] == "task" else "-", entry["key"]))
+                    done.add((entry["kind"], entry["name"] if entry["kind"] == "task" else "-", entry["commit"]))
             except (Invalid, KeyError, TypeError):
                 continue
         return ids, done
@@ -202,13 +202,14 @@ class Supervisor:
             os.close(fd)
 
     def dropped(self, ident, request):
-        """§4.1 step 2's drop rules: an ID already logged; a task or suite whose claim already has a non-error
-        statement (suites by key alone). Audits are never dropped."""
+        """§4.1 step 2's drop rules: an ID already logged; a task or suite whose (kind, name, commit) already has a
+        non-error statement. Another commit with the same key always runs (its ledger may ask for more). Audits are
+        never dropped."""
         ids, done = self.logged()
         if ident in ids:
             return "the ID is already in the log"
-        if request and request["kind"] != "audit" and (request["kind"], request["name"], request["key"]) in done:
-            return "a non-error statement exists for {} {} at this key".format(request["kind"], request["name"])
+        if request and request["kind"] != "audit" and (request["kind"], request["name"], request["commit"]) in done:
+            return "a non-error statement exists for {} {} at this commit".format(request["kind"], request["name"])
         return None
 
     def prepare(self, ident, request):

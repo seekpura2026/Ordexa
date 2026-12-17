@@ -14,10 +14,15 @@ def counts(statement, fact, key):
         fact.get("tree") == statement.get("tree") and statement.get("key") == key
 
 
-def result(statement, token):
-    """A token's result in a statement, or None when the statement does not name the token."""
+def result(statement, token, need=0):
+    """A token's result in a statement, or None when the statement does not name the token. ``passed`` needs at
+    least ``need`` runs (the required runs at D), all passed; with fewer it is ``short`` (neither pass nor fail)."""
     entry = (statement.get("tokens") or {}).get(token)
-    return entry.get("result") if isinstance(entry, dict) else None
+    found = entry.get("result") if isinstance(entry, dict) else None
+    runs = entry.get("runs") if isinstance(entry, dict) else None
+    if found == "passed" and not (isinstance(runs, list) and len(runs) >= need and all(r == "passed" for r in runs)):
+        return "short"
+    return found
 
 
 def counting(statements, facts, key):
@@ -35,7 +40,7 @@ def _chain(statements, facts, key, mine, failed):
 
 
 def task_verdict(name, live, statements, facts, key, queued=()):
-    """One task's verdict at D (``live``: its live tokens at D)."""
+    """One task's verdict at D (``live``: {its live token at D: the runs D requires, max(3, repeat at D)})."""
     chosen = counting(statements, facts, key)
     own = [s for s in chosen if s["kind"] == "task" and s.get("name") == name]
     suites = [s for s in chosen if s["kind"] == "suite"]
@@ -48,7 +53,7 @@ def task_verdict(name, live, statements, facts, key, queued=()):
     if any(s["outcome"] == "fail" for s in own) or any(result(s, t) in ("failed", "missing") for s in suites
                                                        for t in live):
         out["verdict"] = "fail"
-    elif all(any(result(s, t) == "passed" for s in own + suites) for t in live):
+    elif all(any(result(s, t, live[t]) == "passed" for s in own + suites) for t in live):
         out["verdict"] = "pass"
     else:
         out["verdict"] = "pending"
@@ -58,7 +63,7 @@ def task_verdict(name, live, statements, facts, key, queued=()):
 
 
 def delivery_verdict(live, statements, facts, key, queued=()):
-    """Delivery at D (``live``: every live token at D)."""
+    """Delivery at D (``live``: {every live token at D: its required runs at D})."""
     chosen = counting(statements, facts, key)
     suites = [s for s in chosen if s["kind"] == "suite"]
     last, elsewhere = _chain(statements, facts, key, lambda s: s["kind"] == "suite",
@@ -74,18 +79,18 @@ def delivery_verdict(live, statements, facts, key, queued=()):
         out["reasons"] = ["a suite at this content has untokenized tests failing"] if not (
             out["failed"] or out["missing"]) else []
         return out
-    if any(all(result(s, t) == "passed" for t in live) for s in suites):
+    if any(all(result(s, t, live[t]) == "passed" for t in live) for s in suites):
         out["verdict"] = "pass"
     else:
-        out.update(verdict="pending", missing=sorted(t for t in live if not any(result(s, t) == "passed"
+        out.update(verdict="pending", missing=sorted(t for t in live if not any(result(s, t, live[t]) == "passed"
                                                                                   for s in suites)),
                    queued=sum(1 for q in queued if q.get("kind") == "suite" and q.get("key") == key))
     return out
 
 
 def audit(statements, facts, key, live, queued=()):
-    """The audit statement's ``tasks`` and ``delivery`` (§3.5); ``live``: {task: [its live tokens]} at D."""
-    every = sorted({t for tokens in live.values() for t in tokens})
+    """The audit statement's ``tasks`` and ``delivery`` (§3.5); ``live``: {task: {live token: required runs}} at D."""
+    every = {t: n for tokens in live.values() for t, n in tokens.items()}
     return {"tasks": {name: task_verdict(name, tokens, statements, facts, key, queued)
                       for name, tokens in sorted(live.items())},
             "delivery": delivery_verdict(every, statements, facts, key, queued)}

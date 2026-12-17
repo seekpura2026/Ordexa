@@ -26,6 +26,7 @@ from ordexa.verifier.protocol import Invalid  # noqa: E402
 
 PYTHON = os.environ.get("ORDEXA_TEST_PYTHON")
 NEEDS = unittest.skipUnless(PYTHON, "set ORDEXA_TEST_PYTHON to the toolchain python (pytest, tomli)")
+R3 = ["passed"] * 3
 HAS_PLAYWRIGHT = bool(PYTHON) and subprocess.run([PYTHON or "false", "-c", "import playwright"],
                                                  capture_output=True).returncode == 0
 LAUNCHER = REPO / "bin" / "ordexa-verifier"
@@ -306,7 +307,7 @@ class Pure(unittest.TestCase):
         self.assertEqual(self.ini("setup.cfg", "[metadata]\nname = x\naddopts = -o x\n"), ([], []))
 
     S = {"id": "s1", "kind": "task", "name": "T-0001", "commit": "c1", "tree": "t1", "key": "K", "outcome": "pass",
-         "time": 1, "tokens": {"SC_0001": {"result": "passed"}}}
+         "time": 1, "tokens": {"SC_0001": {"result": "passed", "runs": R3}}}
 
     def st(self, **change):
         return dict(self.S, **change)
@@ -314,7 +315,7 @@ class Pure(unittest.TestCase):
     def test_task_rules(self):
         fact = {"ancestor": True, "tree": "t1", "position": 0}
         verdict = lambda ss, facts, key="K", live=("SC_0001",), queued=(): status.task_verdict(  # noqa: E731
-            "T-0001", list(live), ss, facts, key, queued)["verdict"]
+            "T-0001", dict.fromkeys(live, 3), ss, facts, key, queued)["verdict"]
         self.assertEqual(verdict([self.st()], {"s1": fact}), "pass")
         self.assertEqual(verdict([self.st()], {"s1": fact}, key="K2"), "pending", "content key")
         self.assertEqual(verdict([self.st()], {"s1": dict(fact, ancestor=False)}), "pending", "orphan or other line")
@@ -327,40 +328,42 @@ class Pure(unittest.TestCase):
         self.assertEqual(verdict([fail], {"s2": empty}), "fail", "an empty commit on top gains nothing")
         suite = self.st(id="s3", kind="suite", name="-", outcome="ran", tokens={"SC_0001": {"result": "missing"}})
         self.assertEqual(verdict([self.st(), suite], {"s1": fact, "s3": fact}), "fail", "a suite missing the token")
-        suite_ok = dict(suite, tokens={"SC_0001": {"result": "passed"}})
+        suite_ok = dict(suite, tokens={"SC_0001": {"result": "passed", "runs": R3}})
         self.assertEqual(verdict([suite_ok], {"s3": fact}), "pass", "a suite pass counts for the task")
         self.assertEqual(verdict([self.st()], {"s1": fact}, live=()), "none")
         for ignored in ("error", "none"):
             self.assertEqual(verdict([self.st(outcome=ignored, tokens={"SC_0001": {"result": "failed"}})],
                                      {"s1": fact}), "pending")
-        queued = status.task_verdict("T-0001", ["SC_0001"], [], {}, "K", [{"kind": "task", "name": "T-0001",
+        queued = status.task_verdict("T-0001", {"SC_0001": 3}, [], {}, "K", [{"kind": "task", "name": "T-0001",
                                                                             "key": "K"}, {"kind": "suite",
                                                                                           "key": "K2"}])
         self.assertEqual((queued["verdict"], queued["queued"]), ("pending", 1))
         other = self.st(id="s4", key="K0", outcome="fail", time=5)
-        out = status.task_verdict("T-0001", ["SC_0001"], [self.st(), other], {"s1": fact, "s4": dict(
+        out = status.task_verdict("T-0001", {"SC_0001": 3}, [self.st(), other], {"s1": fact, "s4": dict(
             fact, position=0)}, "K")
         self.assertEqual((out["verdict"], out["fails_elsewhere"], out["last"]["id"]), ("pass", 1, "s4"))
 
     def test_delivery_rules(self):
         fact = {"ancestor": True, "tree": "t1", "position": 0}
         suite = self.st(id="d1", kind="suite", name="-", outcome="ran", others_ok=True, tokens={
-            "SC_0001": {"result": "passed"}, "SC_0002": {"result": "passed"}})
+            "SC_0001": {"result": "passed", "runs": R3}, "SC_0002": {"result": "passed", "runs": R3}})
         go = lambda ss, live=("SC_0001", "SC_0002"): status.delivery_verdict(  # noqa: E731
-            list(live), ss, {s["id"]: fact for s in ss}, "K")
+            dict.fromkeys(live, 3), ss, {s["id"]: fact for s in ss}, "K")
         self.assertEqual(go([suite])["verdict"], "pass")
         self.assertEqual(go([suite], live=())["verdict"], "fail", "zero tokens: nothing to deliver")
         self.assertEqual(go([self.st()])["verdict"], "pending", "a task pass is not a suite")
-        missing = dict(suite, id="d2", tokens={"SC_0001": {"result": "passed"}, "SC_0002": {"result": "missing"}})
+        missing = dict(suite, id="d2", tokens={"SC_0001": {"result": "passed", "runs": R3},
+                                               "SC_0002": {"result": "missing"}})
         self.assertEqual((go([suite, missing])["verdict"], go([missing])["missing"]), ("fail", ["SC_0002"]))
-        failed = dict(suite, id="d3", tokens={"SC_0001": {"result": "failed"}, "SC_0002": {"result": "passed"}})
+        failed = dict(suite, id="d3", tokens={"SC_0001": {"result": "failed"},
+                                              "SC_0002": {"result": "passed", "runs": R3}})
         self.assertEqual((go([failed, suite])["verdict"], go([failed])["failed"]), ("fail", ["SC_0001"]))
         task_fail = self.st(id="d4", outcome="fail", tokens={"SC_0001": {"result": "failed"}})
         self.assertEqual(go([suite, task_fail])["verdict"], "fail", "any statement with a failed token")
         self.assertEqual(go([dict(suite, others_ok=False)])["verdict"], "fail", "untokenized tests failing")
-        partial = dict(suite, tokens={"SC_0001": {"result": "passed"}})
+        partial = dict(suite, tokens={"SC_0001": {"result": "passed", "runs": R3}})
         self.assertEqual(go([partial])["verdict"], "pending", "a token the suite did not name")
-        out = status.audit([suite], {"d1": fact}, "K", {"T-0001": ["SC_0001"], "T-0002": ["SC_0002"]})
+        out = status.audit([suite], {"d1": fact}, "K", {"T-0001": {"SC_0001": 3}, "T-0002": {"SC_0002": 3}})
         self.assertEqual(({t: v["verdict"] for t, v in out["tasks"].items()}, out["delivery"]["verdict"]),
                          ({"T-0001": "pass", "T-0002": "pass"}, "pass"))
 
@@ -491,11 +494,13 @@ class Jobs(Rig):
         self.project(files={"tests/test_sample.py": "def test_adds__SC_0001():\n    assert False\n"})
         fail = self.run_one("task", "T-0001")
         self.assertEqual(fail["outcome"], "fail")
-        empty = self.commit({}, "retry", empty=True)
-        again = self.queue("task", "T-0001", empty)
+        again = self.queue("task", "T-0001", fail["commit"])
         self.drain()
-        self.assertFalse((self.p.results / (again + ".json")).exists(), "dropped: same kind, name and key")
+        self.assertFalse((self.p.results / (again + ".json")).exists(), "dropped: same kind, name and commit")
         self.assertIn("dropped", (self.p.work / "supervisor.log").read_text("utf-8"))
+        empty = self.commit({}, "retry", empty=True)
+        rerun = self.run_one("task", "T-0001", empty)  # P2d-1b item 4: another commit, same key, runs
+        self.assertEqual(rerun["outcome"], "fail")
         audit = self.run_one("audit", "-", empty)
         self.assertEqual(audit["tasks"]["T-0001"]["verdict"], "fail")
         self.assertEqual(audit["delivery"]["verdict"], "fail")

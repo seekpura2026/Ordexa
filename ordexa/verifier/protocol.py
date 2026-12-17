@@ -76,13 +76,17 @@ def check_request(value, ident=None):
 KEY = re.compile(r"^[0-9a-f]{64}$")
 
 
+def left_out(path):
+    """The paths the content key leaves out, and so a job's checkout too (§0)."""
+    return path.startswith(".ordexa/") or path in EXCLUDED
+
+
 def key_of(ls_tree):
-    """The content key (§0) from ``git ls-tree -r -z`` output: SHA-256 of the sorted entry lines, leaving out
-    ``.ordexa/``, HANDOFF.md and plan/DELIVERY.md."""
+    """The content key (§0) from ``git ls-tree -r -z`` output: SHA-256 of the sorted entry rows, each followed by a
+    NUL (a path may hold a newline, never a NUL), leaving out ``.ordexa/``, HANDOFF.md and plan/DELIVERY.md."""
     rows = [r for r in ls_tree.decode("utf-8", "surrogateescape").split("\0") if r]
-    kept = sorted(r for r in rows if not (r.split("\t", 1)[1].startswith(".ordexa/") or r.split("\t", 1)[1]
-                                          in EXCLUDED))
-    return hashlib.sha256("\n".join(kept).encode("utf-8", "surrogateescape")).hexdigest()
+    kept = sorted(r for r in rows if not left_out(r.split("\t", 1)[1]))
+    return hashlib.sha256("".join(r + "\0" for r in kept).encode("utf-8", "surrogateescape")).hexdigest()
 
 
 class Git:
@@ -114,9 +118,14 @@ def drop_folder():
 
 
 def put(folder, name, data):
-    """Write ``folder/name`` as ``.part``, then rename (§3.1)."""
+    """Write ``folder/name`` as ``<name>.part`` (created new, never through a link), then rename (§3.1)."""
     part = os.path.join(folder, name + ".part")
-    with open(part, "wb") as handle:
+    try:
+        fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    except OSError as exc:  # an OSError still, so callers handle it as any write failure
+        raise type(exc)(exc.errno, "cannot create {} ({}): a file or link of that name may already be there; "
+                        "nothing was written through it".format(part, exc.strerror))
+    with os.fdopen(fd, "wb") as handle:
         handle.write(data)
     os.rename(part, os.path.join(folder, name))
 

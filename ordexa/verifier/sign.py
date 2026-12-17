@@ -112,7 +112,7 @@ def decide_kind(out, message, places, error):
     if out["kind"] == "audit":
         facts = {k: v for k, v in message["facts"].items() if isinstance(v, dict)}
         found = status.audit(own_statements(places, set(facts)), facts, out["key"], {
-            k: [str(t) for t in v] for k, v in message["live"].items()}, message.get("queued") or [])
+            k: {str(t): int(n) for t, n in v.items()} for k, v in message["live"].items()}, message.get("queued") or [])
         return dict(out, outcome="audited", **found)
     if not message["tokens"]:
         return dict(out, outcome="none", reasons=["no L2 needed: " + str(message.get("none") or "no tokens")])

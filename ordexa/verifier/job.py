@@ -57,6 +57,7 @@ class Tree:
         self.git, self.repo, self.commit = git, repo, commit
         rows = git(repo, "ls-tree", "-r", "-z", "--full-tree", commit).decode("utf-8", "surrogateescape")
         self.blobs = {r.split("\t", 1)[1]: r.split()[2] for r in rows.split("\0") if r and r.split()[1] == "blob"}
+        self.modes = {r.split("\t", 1)[1]: r.split()[0] for r in rows.split("\0") if r}
 
     def read(self, path):
         return self.git(self.repo, "cat-file", "blob", self.blobs[path]).decode("utf-8", "replace")
@@ -116,6 +117,19 @@ def ini(tree):
     except Exception as exc:  # the commit's ini does not parse: pytest would not run it either
         return name, {"": "cannot be read: {}".format(str(exc).splitlines()[0][:200] if str(exc) else exc)}
     return name, values if isinstance(values, dict) else {}
+
+
+def hidden_ini(tree):
+    """Top-level entries pytest may take as its config while ``ini`` reads another file (§3.2 step 3, T77): a config
+    name in another letter case (this Mac's disk ignores case), or a config name that is a link, a submodule or a
+    folder (the runner follows links)."""
+    names = {n for n, _section in runner.INI_ORDER}
+    found = set()
+    for path, mode in tree.modes.items():
+        top, sep, _rest = path.partition("/")
+        if top.casefold() in names and (top not in names or sep or mode not in ("100644", "100755")):
+            found.add(top + sep)
+    return sorted(found)
 
 
 def _words(value):
@@ -286,9 +300,13 @@ def job(places, folder, request, tools):
     tasks = live(ledger)
     name, values = ini(tree)
     hits, plugins = ini_check(name, values)
-    message["result_files"] = result_files(tree, git, values, tools.get("shadow") or [], name, plugins)
+    odd = hidden_ini(tree)
+    hits += ["{}: a pytest config name in another letter case, a link or not a regular file: pytest may read it "
+             "unchecked".format(e) for e in odd]
+    message["result_files"] = sorted(set(result_files(tree, git, values, tools.get("shadow") or [], name, plugins))
+                                     | set(odd))
     if request["kind"] == "audit":
-        return dict(message, facts=facts(git, repo, commit, places), live={t: sorted(v) for t, v in tasks.items()},
+        return dict(message, facts=facts(git, repo, commit, places), live=tasks,
                     queued=queued(places))
     if request["kind"] == "task":
         tokens = tasks.get(request["name"]) or {}
@@ -307,7 +325,7 @@ def job(places, folder, request, tools):
     ctx = types.SimpleNamespace(root=repo, ledger=ledger, config=config, sources=[], milestones=None)
     classifier = Classifier(ctx)
     result = build.exercise(ctx, run_, commit, tokens, classifier.scopes, classifier, tokens,
-                            everything=request["kind"] == "suite")
+                            everything=request["kind"] == "suite", leave_out=protocol.left_out)
     message["report"], message["others"] = report(result, tokens)
     message["problems"] = [f.message for f in result["findings"] if f.code == "E11"]
     return message

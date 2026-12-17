@@ -386,9 +386,9 @@ def interval_rules(ctx, task, hist, classifier, phase, head):
 class Checkout:
     """A clean extract of a commit in the temp folder, optionally with the test side of another commit."""
 
-    def __init__(self, ctx, run, commit, test_side_from=None, classifier=None):
+    def __init__(self, ctx, run, commit, test_side_from=None, classifier=None, leave_out=None):
         self.folder = tempfile.mkdtemp(prefix="ordexa-co-", dir=run.tmp)
-        self.problems = evidence.extract(ctx.root, commit, self.folder)
+        self.problems = evidence.extract(ctx.root, commit, self.folder, leave_out)
         if test_side_from:
             for path in evidence.changed_files(ctx.root, test_side_from, commit):
                 if classifier.of(path) not in TEST_SIDE:
@@ -495,14 +495,16 @@ def _uncollected(classifier, folder, items, failures):
     return found
 
 
-def exercise(ctx, run, commit, tokens, scopes, classifier, repeats, test_side_from=None, everything=False):
+def exercise(ctx, run, commit, tokens, scopes, classifier, repeats, test_side_from=None, everything=False,
+             leave_out=None):
     """Run tests on a clean checkout of ``commit`` (D-05: the working tree is never evidence).
 
     Returns a dict: by_token, results, argvs, findings (inventory, execution, tree, import origin), unknown,
     env, collected identities of every scenario token, file digests, result-changing code (kept, flagged) and
-    the own-assert check of each selected test.
+    the own-assert check of each selected test. ``leave_out`` (the L2 job only): a test of paths the checkout
+    does not get.
     """
-    with Checkout(ctx, run, commit, test_side_from, classifier) as checkout:
+    with Checkout(ctx, run, commit, test_side_from, classifier, leave_out) as checkout:
         folder = checkout.folder
         frames = runner.project_frames(folder, classifier)
         items, report, scope = runner.collect(run, folder, scopes, frames)
