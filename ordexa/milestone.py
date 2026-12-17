@@ -156,6 +156,14 @@ def uncovered(ctx):
     return [a for a in ctx.ledger.of("amendment") if not a.get("_covered")]
 
 
+def demo_closed(ctx, hists):
+    """Under DELIVERY, the DONE tasks whose newest ok close is a DEMO close."""
+    if ctx.config.get("profile") == "DEMO":
+        return []
+    return sorted(t for t, h in hists.items() if h.state == "DONE" and (h.last("close", ok=True) or {}).get(
+        "profile") == "DEMO")
+
+
 def deliverable(ctx, hists):
     """(rerun, milestone): the newest approved current rerun of a live milestone, never merely the newest ok record
     (P2c-1b item 2); (None, None) when no milestone is CLOSED."""
@@ -171,6 +179,9 @@ def delivery(ctx, hists):
     open_ = [t for t in sorted(hists) if hists[t].state != "DONE"]
     if open_:
         return "{} task(s) not DONE ({})".format(len(open_), ", ".join(open_))
+    demo = demo_closed(ctx, hists)
+    if demo:  # nothing closed under DEMO counts under DELIVERY (P2c-2c item 1)
+        return "{} closed under DEMO only: an amendment reopens it".format(", ".join(demo))
     for milestone in names(ctx.ledger):
         if state(ctx, milestone, hists)[0] != "CLOSED":
             return "milestone {} not closed".format(milestone)

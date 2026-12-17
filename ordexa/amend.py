@@ -92,8 +92,8 @@ def compute(ctx, name, text):
         if d["replan"]:
             found.append(Finding("I02", d["replan"], "put {}'s reason in the amendment line: \"tasks\":{{\"{}\":\"<the "
                                  "same words>\"}}".format(t, t)))
-    for t in amendment.get("reopen", []):
-        if t not in done:
+    for t in amendment.get("reopen", []):  # a REOPENED task may stay listed: it stays reopened (P2c-2c item 1)
+        if t not in done and (hists.get(t) is None or hists[t].state != "REOPENED"):
             found.append(Finding("I02", where, "{} is not DONE: drop it from reopen and edit it in the batch".format(
                 t)))
     touched = {t for t, d in deltas.items() if any(d[k] for k in ("behaviour", "description", "basis", "drift"))}
@@ -113,8 +113,8 @@ def compute(ctx, name, text):
         "E04", "E05", "E06")))}
     found += [f for f in verify.run(merged, ctx.sources, verify.gating(proposed, ("E04", "E05", "E06"))) if (
         f.code, f.message) not in now]
-    back = sorted(t for t, h in hists.items() if h.state == "DONE" and (h.last("close", ok=True) or {}).get(
-        "profile") == "DEMO") if amendment.get("profile") == "DELIVERY" else []
+    back = sorted(t for t, h in hists.items() if (h.last("close", ok=True) or {}).get("profile") == "DEMO") if (
+        amendment.get("profile") == "DELIVERY") else []  # whatever its state now (P2c-2c item 1)
     if set(back) - set(reopen):  # switching back reopens every task closed under DEMO
         found.append(Finding("I02", where, "switching back to DELIVERY reopens every task closed under DEMO: {}".format(
             json.dumps(_switch_line(amendment, sorted(set(reopen) | set(back))), ensure_ascii=False,

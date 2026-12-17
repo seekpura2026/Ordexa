@@ -65,6 +65,13 @@ def next_action(ctx):
         first = sorted(drift)[0]
         return act(label, "{} is DONE but its basis changed outside an amendment ({}).".format(first, ", ".join(
             drift[first])), "{} with only {}".format(coord.BATCH, AMEND_LINE), amend, "amend", [counts])
+    from ordexa import milestone
+    demo = milestone.demo_closed(ctx, hists)
+    if demo:  # a DEMO close never counts under DELIVERY (P2c-2c item 1)
+        return act(label, "{} closed under DEMO only: reopen with an amendment so it closes under DELIVERY.".format(
+            ", ".join(demo)), "{} with only {}".format(coord.BATCH, json.dumps(
+                {"kind": "amendment", "reason": "closed under DEMO only", "reopen": demo}, ensure_ascii=False,
+                separators=(",", ":"))), amend, "amend", [counts])
     for task in [t for t in tasks if hists[t["id"]].state == "DONE" and open_rejection(ctx, t["id"])]:  # §3.11
         rejection = open_rejection(ctx, task["id"])
         quote = one_line(rejection.get("quote", ""))
