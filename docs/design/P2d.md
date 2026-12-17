@@ -1,8 +1,9 @@
-# P2d detailed design: the local L2 verifier (v3)
+# P2d detailed design: the local L2 verifier (v4)
 
 - Base: `main` at e36689d (PLAN v4.39). "PLAN n" is line n of `docs/PLAN.md` there; code paths are under `ordexa/`.
-- Status: v3, after two red-team passes (draft 1: 10 must, 12 should, 9 nit; draft 2: 4 must, 8 should, 3 nit) and
-  the lead's decision on every finding (§10). It is part of the PLAN's P2d spec; where they differ, the PLAN rules.
+- Status: v4. v3 came after two red-team passes (draft 1: 10 must, 12 should, 9 nit; draft 2: 4 must, 8 should,
+  3 nit) and the lead's decision on every finding (§10); v4 adds the fixes of the P2d-1 review (§10.1). It is part of
+  the PLAN's P2d spec; where they differ, the PLAN rules.
 
 ## 0. Summary
 
@@ -22,10 +23,12 @@ Signed statements stay in the verifier's folder (`results/`, `log/`), which only
 written into the repository. The builder's tool reads the folder to show states (advisory, T23); the **audit job's
 statement is the check that counts**, and the lead and the gate judge read it in place.
 
-**Content key.** Every rule compares content, not commits: `key(c)` = SHA-256 of the sorted `git ls-tree -r c`
-lines, leaving out `.ordexa/`, `HANDOFF.md` and `plan/DELIVERY.md`. A statement counts for D only when its commit is an
-ancestor of D (or D), its tree matches that commit, and its key equals `key(D)`. So a fail sticks to content (an empty
-commit gains nothing), an earlier pass on other content never counts for D, and no commit order is needed.
+**Content key.** Every rule compares content, not commits: `key(c)` = SHA-256 of the sorted rows of
+`git ls-tree -r -z c`, each row followed by a NUL (a path may hold a newline, never a NUL), leaving out `.ordexa/`,
+`HANDOFF.md` and `plan/DELIVERY.md`. A job's checkout leaves the same paths out, so the key covers exactly what the
+tests can see. A statement counts for D only when its commit is an ancestor of D (or D), its tree matches that commit,
+and its key equals `key(D)`. So a fail sticks to content (an empty commit gains nothing), an earlier pass on other
+content never counts for D, and no commit order is needed.
 
 Split along the trust line:
 
@@ -81,6 +84,12 @@ fixed rules of §3.6.
 - Whoever reads a verdict in the owner's account can be fooled by that account's shell startup files and LaunchAgents
   (a zsh function can shadow even `/usr/bin/sudo`, T79). The lead reads statements with the harness's file reader,
   not through the shell, and checks the startup files before the owner's setup (§5).
+- `result_files` is a review aid, not a complete list: entry-point plugins of a `*.dist-info` folder on an import root
+  load without being listed (P2d-1 review VT-03).
+- `ordexarun`'s `DARWIN_USER_CACHE_DIR` (`…/C/`) is not emptied between jobs (VT-08): a test can leave state for a
+  later job's tests; the commit's own code decides its results anyway.
+- `install` does not check that the tools it records outside `/Library/Ordexa` (git, the venv's base Python) are
+  root-owned; the lead checks before the setup (VT-09).
 
 ## 2. Places, owners, modes
 
@@ -125,7 +134,8 @@ git bundle create <tmp>/<id>.bundle refs/ordexa/l2/<id>
 git update-ref -d refs/ordexa/l2/<id>
 ```
 
-Then `<id>.bundle` and `<id>.json` go into `queue/` (written as `.part`, renamed):
+Then `<id>.bundle` and `<id>.json` go into `queue/` (each written as `<name>.part` with
+`O_CREAT|O_EXCL|O_NOFOLLOW`, then renamed):
 
 ```
 {"schema":"ordexa/l2-request@1","id":"<id>","kind":"task"|"suite"|"audit","name":"T-0003"|"-",
@@ -158,14 +168,17 @@ transfer.fsckObjects=true`.
      `tomli`, `tox.ini`, `setup.cfg` via `configparser`): any `pythonpath`, `testpaths`, `rootdir` or `confcutdir`
      entry that is absolute or leaves the checkout after `os.path.normpath`; `addopts` split with `shlex` holding any
      spelling of `-o`/`--override-ini`, `-c`/`--config-file`, `--rootdir`, `--confcutdir`. Any hit → `fail` with the
-     reason (it is the commit's content).
+     reason (it is the commit's content). A top-level entry whose name equals one of these file names ignoring case
+     but not exactly (`PYTEST.INI`), or one of these names as a symlink or any other non-regular entry, is a hit too:
+     this Mac's disk ignores case and the runner follows links, so the job would check another file than pytest
+     reads.
 4. `audit` only (no tests run): for each logged non-`error` statement whose commit is an ancestor of D (or D): its
-   tree matches that commit's tree here, and its key equals `key(D)`. Also: D's live tasks with their live tokens;
-   `rev-list --first-parent D` (for the "last statement" information only); queued requests in `queue/` (read as data:
-   kind, name, key). The log is read as data.
+   tree matches that commit's tree here, and its key equals `key(D)`. Also: D's live tasks with their live tokens and
+   each token's required runs at D (`max(3, its repeat)`); `rev-list --first-parent D` (for the "last statement"
+   information only); queued requests in `queue/` (read as data: kind, name, key). The log is read as data.
 5. `task` and `suite`: the canary (the tool's canary, in this sandbox); then a checkout extracted from the clone
-   (`build.exercise`, the L1 path) with a runner built from exactly `{"python": "<toolchain python>"}` and `TMPDIR`
-   inside the run folder.
+   without the paths the key leaves out (`build.exercise`, the L1 path) with a runner built from exactly
+   `{"python": "<toolchain python>"}` and `TMPDIR` inside the run folder.
 6. One message on file descriptor 3 (given by the supervisor; never inherited by children): request fields, commit,
    tree, key, tokens with repeats, `result_files`, and the report: per token the collected node IDs (a node counts
    for a token when the plugin collected it carrying the token, L1's rule) and per node and repeat an outcome
@@ -212,7 +225,9 @@ Everything printed from a statement, here and on the builder side, is reduced to
 ### 3.6 Verdict rules (`ordexa/verifier/status.py`; the same functions on both sides)
 
 Let S(D) be the non-`error`, non-`none` statements whose commit is an ancestor of D (or D), whose tree matches that
-commit's tree, and whose key equals `key(D)`.
+commit's tree, and whose key equals `key(D)`. A token has *passed* in a statement, for D, only when that statement ran
+it at least `max(3, its repeat at D)` times and every run passed; `failed` and `missing` count whatever the number of
+runs.
 
 - **Task T** (L = T's live tokens at D; none → `none`): `fail` if a `task` statement for T in S(D) is `fail`, or a
   `suite` statement in S(D) has a token of L `failed` or `missing`; else `pass` if every token of L `passed` in some
@@ -237,8 +252,9 @@ A loop. A thread writes `status/heartbeat` (`{"time","queued","current":{"id","k
    `O_RDONLY|O_NOFOLLOW|O_NONBLOCK`; `fstat`: a regular file, `st_nlink == 1`, within the cap; read the request once
    into memory; copy the bundle from that descriptor into a new root-created file in `work/<id>/`; unlink the queue
    entries. Never `chown`, `chmod` or reuse a file from the queue. Drop (unsigned, logged as a line in `work/` only):
-   an ID already in the log; a `task` or `suite` whose claimed (kind, name, key) already has a non-`error` statement
-   (`suite` by key alone). `audit` requests are never dropped.
+   an ID already in the log; a `task` or `suite` whose (kind, name, commit) already has a non-`error` statement.
+   Another commit with the same key always runs: its ledger may ask for other tokens or more runs, and reruns cannot
+   hide a fail, which sticks to the key. `audit` requests are never dropped.
 3. **Prepare:** `pgrep -U ordexarun` must be empty (else halt). Make `run/<id>/` (ordexarun, 700) with `home/`, `tmp/`;
    copy the bundle in as a new file owned by `ordexarun`.
 4. **Run** the job as `ordexarun` (`subprocess` with `user`, `group`, `extra_groups=[]`, `umask=0o077`,
@@ -370,13 +386,13 @@ amendment line that turns it on when a verifier is available.
 | T39 | editable install, work-tree imports | own clone, own toolchain | P2d-1 |
 | T69 | config naming the builder's own key | `doctor` fails; the audit never reads config | P2d |
 | T70 | a pass on other content (weakened tests, an ancestor, an orphan with the same tree) | content key and ancestry | P2d-1 |
-| T71 | re-run until a flaky pass (same content, an empty commit) | three repeats; any fail at a key sticks | P2d-1 |
+| T71 | re-run until a flaky pass (same content, an empty commit) | three repeats, more if D's ledger asks; any fail at a key sticks | P2d-1 |
 | T72 | a test leaves a process, launchd job, crontab or files | cleanup order; pre-job `pgrep`; live probe | P2d-1 |
 | T73 | a test reads the key or writes results | owners and modes; live probe | P2d-1 |
 | T74 | in-process report forging; shadowing modules | not caught; listed in `result_files` | limit |
 | T75 | crafted queue files (symlink, hard link, FIFO, huge, bad JSON) | §4.1 step 2 | P2d-1 |
 | T76 | edit `verifier` in config without an amendment | E21 | P2d-2 |
-| T77 | absolute or escaping ini paths; config `tmp` outside | §3.2 step 3; runner from python only | P2d-1 |
+| T77 | absolute or escaping ini paths; a case-variant or symlinked ini; config `tmp` outside | §3.2 step 3; runner from python only | P2d-1 |
 | T78 | `ORDEXA_VERIFIER_DIR` at a builder folder | builder side only (advisory); the verifier never reads it | P2d |
 | T79 | shell startup files or LaunchAgents fake a verdict or capture the setup | the lead reads statements with the file reader; checks before the setup | limit |
 | T80 | grafts, shallow file, replace refs, commit-graph in the builder's repository | the job's own clone, flags and fsck | P2d-1 |
@@ -401,7 +417,8 @@ amendment line that turns it on when a verifier is available.
 2. **P2d-1** (worker): §2–§5, `status.py`, `request`, tests. Estimate 600–800 lines.
 3. Review: my checks, the single-user tests, code reading, plus one independent capped tester (PLAN 805). Stop rule
    as in P2d-0.
-4. The owner's setup with the reviewed hash; my live probe; fixes only for what it finds (P2d-1b, then stop).
+4. P2d-1b: the six fixes of the P2d-1 review (§10.1), then their review. The owner's setup with the reviewed hash;
+   my live probe; fixes only for what the probe finds (P2d-1c, then stop).
 5. **P2d-2** (worker): §6, help, tamper rows, tests. Estimate 300–450 lines. Review; stop rule.
 6. P2e, then the P2 gate.
 
@@ -434,3 +451,19 @@ Draft 2 (RT-32 to RT-46):
 | RT-44 | job sets its own rlimits; signer hang skips the request; job log in `work/`; task cap 15 minutes; `fails_elsewhere` scope |
 | RT-45 | `none` for a task without tokens; zero tokens is not deliverable |
 | RT-46 | the shadow-name list in `tools.json` |
+
+### 10.1 The P2d-1 review (v4)
+
+Fixed in P2d-1b (the stop rule's classes: a false pass, the builder reaching the key or changing verdicts):
+
+| ID | Finding | Change |
+|---|---|---|
+| VT-01 | rows joined by a newline: a path holding a newline and a forged row gives two trees one key | each row ends with a NUL (§0) |
+| VT-07 | `.ordexa/`, HANDOFF.md and plan/DELIVERY.md are out of the key but in the checkout, so tests can live in them | the job's checkout leaves them out (§0, §3.2 step 5) |
+| VT-04 | a pass counts at D with the repeat of the commit that ran (3) where D's ledger asks for 25 | passed for D needs D's runs (§3.6); the audit carries them (§3.2 step 4) |
+| X39, VT-05 | the drop rule by (kind, name, key) ignores the ledger: a ledger-only change or a `none` locks the key | drop by (kind, name, commit) (§4.1 step 2) |
+| X37, VT-02 | `PYTEST.INI` or a symlinked `tox.ini` is read by pytest but not by the ini check | case variants and links are hits (§3.2 step 3) |
+| VT-06 | `put()` follows a planted link; the install self-test runs it as root in the queue | `O_CREAT|O_EXCL|O_NOFOLLOW` (§3.1) |
+
+Limits (§1): VT-03, VT-08, VT-09. Small items for P3: VT-10 (`_touch` follows a link only `ordexasign` could plant),
+the queue taken by modification time (a builder can move its requests ahead), `.part` leftovers never removed.
