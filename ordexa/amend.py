@@ -36,12 +36,22 @@ def _line(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
+def _switch_line(amendment, reopen):
+    """The switch-back line as it can be written back: it starts with the kind (P2c-2b item 5)."""
+    kept = {k: v for k, v in amendment.items() if not k.startswith("_") and k not in ("kind", "id", "reopen") and
+            v not in ({}, [], None)}
+    return dict({"kind": "amendment"}, **kept, reopen=reopen)
+
+
 def compute(ctx, name, text):
     """Merge the batch in amend mode and return (merged ledger, amendment line, impact, deltas); refuse (I02) with
     the line to write."""
     rows = [(n, line) for n, line in enumerate(text.splitlines(), 1) if line.strip()]
     for number, line in rows:  # P2c-2 §2.6
-        secrets.check("{}:{}".format(name, number), line)
+        try:
+            secrets.check("{}:{}".format(name, number), json.loads(line))  # decoded strings (P2c-2b item 2)
+        except ValueError:
+            secrets.check("{}:{}".format(name, number), line)
     lines, broken = [], []
     for number, line in rows:
         try:
@@ -107,8 +117,8 @@ def compute(ctx, name, text):
         "profile") == "DEMO") if amendment.get("profile") == "DELIVERY" else []
     if set(back) - set(reopen):  # switching back reopens every task closed under DEMO
         found.append(Finding("I02", where, "switching back to DELIVERY reopens every task closed under DEMO: {}".format(
-            json.dumps(dict(amendment, reopen=sorted(set(reopen) | set(back))), ensure_ascii=False, separators=(
-                ",", ":")))))
+            json.dumps(_switch_line(amendment, sorted(set(reopen) | set(back))), ensure_ascii=False,
+                       separators=(",", ":")))))
     found += build.progress_checks(ctx, merged) if not errors else []
     if found:
         _refuse(found)
