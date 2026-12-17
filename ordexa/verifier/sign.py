@@ -153,7 +153,9 @@ def write(statement, places, tools):
 
 
 def main(places, stream=None):
-    """``ordexa-verifier sign``: exit 0 when a statement was written and signed."""
+    """``ordexa-verifier sign``: exit 0 when a statement was written and signed. Statements, signatures and the
+    log are world-readable (§2), whatever umask the user switch gave."""
+    os.umask(0o022)
     raw = (stream or sys.stdin.buffer).read(ENVELOPE_CAP + 1)
     try:
         if len(raw) > ENVELOPE_CAP:

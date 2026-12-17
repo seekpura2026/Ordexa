@@ -407,6 +407,8 @@ class Jobs(Rig):
         self.assertEqual(found["audit"]["key"], found["task"]["key"])
         self.assertEqual(found["audit"]["verifier"]["key"], signer.fingerprint(self.p.pub.read_text("utf-8")))
         self.assertTrue(found["suite"]["others_ok"])
+        for name in (found["task"]["id"] + ".json", found["task"]["id"] + ".json.sig"):
+            self.assertEqual(os.stat(str(self.p.results / name)).st_mode & 0o777, 0o644, name)
 
     @unittest.skipUnless(HAS_PLAYWRIGHT, "NOT_RUN: the test python has no Playwright")
     def test_playwright_selftest_NOT_RUN_without_playwright(self):
