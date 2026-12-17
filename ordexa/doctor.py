@@ -39,10 +39,18 @@ def report(cwd, canary=True):
                          "(ordexa init adds them)".format(remote))
     from ordexa import deliver
     from ordexa import coord
-    gap = deliver.relay_gap(coord.Context(root)) if repo else []
+    from ordexa.errors import OrdexaError
+    try:
+        ctx = coord.Context(root) if repo else None
+        gap = deliver.relay_gap(ctx) if ctx else []
+    except OrdexaError as error:  # the report stays; the check that cannot run is one FAILED line (P2d-0b item 3)
+        ok, gap, ctx = False, [], None
+        first = error.findings[0]
+        lines.append("runs    FAILED: the relay check cannot read the project: {} {} - {}".format(
+            first.code, first.location, first.message))
     if gap:  # a relay without its runs (P2c-2b item 4, P2d-0 item 1): the same step as next
         ok = False
-        do, then, _details = deliver.fetch_step(coord.Context(root), gap)
+        do, then, _details = deliver.fetch_step(ctx, gap)
         lines.append("runs    FAILED: {} Then: {}".format(do, ", then ".join(then)))
     run = runner.Runner(root, config)
     lines.append("tmp     {} ({}; canary, run reports, L1 extracts; ordexa init --tmp <dir>)".format(run.tmp, (
