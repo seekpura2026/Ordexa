@@ -2,9 +2,9 @@
 """Enforce the P1a budgets (PLAN 9.1). Exit code 1 when any budget is exceeded.
 
 Measures:
-- core LOC: non-blank lines of ``ordexa/**/*.py``, ``ordexa_runtime/*.py`` and ``bin/ordexa`` (tests and
-  tools excluded); the P2 cumulative cap is 11,000 (PLAN v4.29 §11 V10) with the §9.1 tolerance: above 11,000 is
-  only reported, above 11,200 fails.
+- core LOC: non-blank lines of ``ordexa/**/*.py``, ``ordexa_runtime/*.py``, ``bin/ordexa`` and
+  ``bin/ordexa-verifier`` (tests and tools excluded); the P2 cumulative cap is 11,000 (PLAN v4.29 §11 V10) with
+  the §9.1 tolerance: above 11,000 is only reported, above 11,200 fails.
 - tokens: no tokenizer exists in the standard library, so tokens are approximated as
   ceil(ASCII characters / 3.5) + (non-ASCII characters x 1.0). English prose averages about
   four characters per token and CJK about one token per character, so this over-counts
@@ -41,7 +41,7 @@ def loc_status(total):
 def code_files():
     """Core code files (counted for LOC)."""
     return (sorted(ROOT.joinpath("ordexa").rglob("*.py")) + sorted(ROOT.joinpath("ordexa_runtime").glob("*.py"))
-            + [ROOT / "bin" / "ordexa"])
+            + [ROOT / "bin" / "ordexa", ROOT / "bin" / "ordexa-verifier"])
 
 
 def measure():

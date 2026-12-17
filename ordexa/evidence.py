@@ -18,12 +18,13 @@ RUNS = "refs/ordexa/runs/"
 MILESTONES = "refs/ordexa/milestones/"
 CANARY = ".ordexa/local/canary.json"
 LOCAL = (".ordexa/lock", ".ordexa/local/")
+GIT = ["git"]  # the L2 job replaces it with its own git and flags (design §3.2)
 
 
 def git(root, args, data=None, check=True):
     """Run git with list arguments; return stdout bytes. Raises S01 when git fails and ``check`` is set."""
     try:
-        done = subprocess.run(["git"] + list(args), cwd=str(root), input=data, capture_output=True, timeout=300)
+        done = subprocess.run(GIT + list(args), cwd=str(root), input=data, capture_output=True, timeout=300)
     except (OSError, subprocess.SubprocessError) as exc:
         raise OrdexaError("S01", "git", "git is not available: {}".format(exc))
     if check and done.returncode != 0:

@@ -551,7 +551,7 @@ def exercise(ctx, run, commit, tokens, scopes, classifier, repeats, test_side_fr
             "findings": found, "unknown": unknown, "env": meta.get("env") or report.get("env"), "own": own,
             "collected": collected, "hooks": kept, "flagged": flagged, "foreign": sorted(foreign),
             "unsupported": ["{} ({})".format(p, r) for p, r in checkout.problems], "uncommitted": uncommitted,
-            "scope": scope}
+            "scope": scope, "rounds": rounds}
 
 
 def _import_hint(ctx, task, result, classifier, message, then):
