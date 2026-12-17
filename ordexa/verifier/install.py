@@ -4,6 +4,7 @@ and every child argv, in order, with its environment, and changes nothing."""
 import json
 import os
 import platform
+import pwd
 import re
 import shlex
 import shutil
@@ -100,7 +101,6 @@ def free_ids(plan):
     found = {}
     for user in USERS:
         try:
-            import pwd
             entry = pwd.getpwnam(user)
             found[user] = (entry.pw_uid, entry.pw_gid)
         except KeyError:
