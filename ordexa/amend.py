@@ -113,8 +113,9 @@ def compute(ctx, name, text):
         "E04", "E05", "E06")))}
     found += [f for f in verify.run(merged, ctx.sources, verify.gating(proposed, ("E04", "E05", "E06"))) if (
         f.code, f.message) not in now]
-    back = sorted(t for t, h in hists.items() if (h.last("close", ok=True) or {}).get("profile") == "DEMO") if (
-        amendment.get("profile") == "DELIVERY") else []  # whatever its state now (P2c-2c item 1)
+    back = sorted(t for t, h in hists.items() if h.state in ("DONE", "REOPENED") and (h.last(
+        "close", ok=True) or {}).get("profile") == "DEMO") if amendment.get("profile") == "DELIVERY" else []
+    # DONE or REOPENED now; a task begun again closes under DELIVERY next time (P2c-2c item 1, P2d-0 item 2)
     if set(back) - set(reopen):  # switching back reopens every task closed under DEMO
         found.append(Finding("I02", where, "switching back to DELIVERY reopens every task closed under DEMO: {}".format(
             json.dumps(_switch_line(amendment, sorted(set(reopen) | set(back))), ensure_ascii=False,
