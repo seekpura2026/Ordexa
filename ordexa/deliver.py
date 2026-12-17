@@ -197,7 +197,8 @@ def runs_missing(root):
     """True in a clone whose committed HANDOFF.md names DONE tasks but which holds no run record (P2c-2b item 4)."""
     if not evidence.is_repo(root) or evidence.text(root, ["for-each-ref", "--count=1", "refs/ordexa/runs/"]):
         return False
-    return "| DONE |" in (evidence.text(root, ["show", "HEAD:" + HANDOFF]) or "")
+    text = evidence.text(root, ["show", "HEAD:" + HANDOFF]) or ""
+    return text.startswith(FIRST) and "| DONE |" in text  # only a HANDOFF.md Ordexa wrote (P2c-2c item 3)
 
 
 def false_claims(ctx, hists=None):
