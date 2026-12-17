@@ -14,19 +14,22 @@ from ordexa.errors import Finding, OrdexaError
 
 
 def _inside(path, folder):
-    """By file identity (P2c-2b item 7): any existing ancestor of ``path`` that is ``folder`` itself, so a case
-    variant on a case-insensitive file system or a symlink into the project counts."""
-    probe = os.path.abspath(path)
-    while True:
-        try:
-            if os.path.exists(probe) and os.path.samefile(probe, folder):
-                return True
-        except OSError:
-            pass
-        parent = os.path.dirname(probe)
-        if parent == probe:
-            return False
-        probe = parent
+    """By file identity (P2c-2b item 7): any existing ancestor of ``path``, as written or with its links resolved, that
+    is ``folder`` itself; so a case variant, a link to the project or a link into one of its folders counts (P2c-2c
+    item 3)."""
+    for start in (os.path.abspath(path), os.path.realpath(path)):
+        probe = start
+        while True:
+            try:
+                if os.path.exists(probe) and os.path.samefile(probe, folder):
+                    return True
+            except OSError:
+                pass
+            parent = os.path.dirname(probe)
+            if parent == probe:
+                break
+            probe = parent
+    return False
 
 
 def _blob_text(root, obj):
@@ -49,37 +52,65 @@ def _hit(ctx, path, name, place):
         name))
 
 
-def _judge(ctx, classifier, path, text, place, found, seen):
-    """Every pattern in a text (P2c-2b item 3); only a PEM header in a test or test-support file is an observation."""
+def _judge(ctx, path, text, place, found, seen, allowed=False):
+    """Every pattern in a text (P2c-2b item 3). A PEM header is an observation only when ``allowed``: every path the
+    blob had, in HEAD and in history, is a test or test-support file; a ref never is (P2c-2c item 2)."""
     for name in sorted({n for n, _m in secrets.find(text)}):
-        if name == "PEM private key" and classifier.of(path) in ("test", "test-support"):
+        if name == "PEM private key" and allowed:
             seen.append("observation: {} holds a PEM private-key header (a test-side file: exported)".format(path))
         else:
             found.append(_hit(ctx, path, name, place))
 
 
+def _paths(root, refs):
+    """blob -> {(path, commit)}: every path every file had in the bundled history, renamed ones included."""
+    out, commit = {}, None
+    for line in (evidence.text(root, ["log", "--no-renames", "--no-abbrev", "--raw", "--root", "-m", "--format=%H"] +
+                               refs) or
+                 "").splitlines():
+        if line and not line.startswith(":"):
+            commit = line.strip()
+        elif line.startswith(":"):
+            meta, _tab, path = line.partition("\t")
+            blob = meta.split()[3]
+            if set(blob) != {"0"}:
+                out.setdefault(blob, set()).add((path, commit))
+    return out
+
+
 def scan(ctx, head, history_too):
-    """(E20 findings, observation lines) over everything the bundle and zip carry (P2c-2b item 3): HEAD's blobs and
-    path names, and unless ``--no-history`` every object reachable from the bundled refs: blobs (also those a ref
-    points at directly, such as the run records), commit and tag messages, and path names."""
+    """(E20 findings, observation lines) over everything the bundle and zip carry, as they carry it (P2c-2b item 3,
+    P2c-2c item 2): HEAD's blobs and path names, and unless ``--no-history`` every ref name, every object reachable
+    from the bundled refs (blobs, commit and tag messages, nested tags too) and every path a file had."""
     root, classifier, found, seen = ctx.root, Classifier(ctx), [], []
     current = evidence.blobs(root, head)
+    refs = _refs(root)
+    had = _paths(root, refs) if history_too else {}
+    side = ("test", "test-support")
     for path, obj in sorted(current.items()):
-        _judge(ctx, classifier, path, _blob_text(root, obj), "HEAD", found, seen)
-        _judge(ctx, classifier, path, path, "HEAD", found, seen)
+        allowed = classifier.of(path) in side and all(classifier.of(p) in side for p, _c in had.get(obj, ()))
+        _judge(ctx, path, _blob_text(root, obj), "HEAD", found, seen, allowed)
+        _judge(ctx, path, path, "HEAD", found, seen)
     with tempfile.TemporaryDirectory() as folder:
         found += [Finding("E20", path, "{}: the export would not restore it".format(why)) for path, why in
                   evidence.extract(root, head, folder) if "symlink" in why]
     if not history_too:
         return found, seen
-    refs, done = _refs(root), set(current.values())
+    for ref in ["refs/heads/" + r if not r.startswith("refs/") else r for r in refs[1:]]:  # every ref name listed
+        for name, _m in secrets.find(ref)[:1]:
+            found.append(Finding("E20", "ref " + secrets.redact(ref), "{} in a ref name the bundle lists: {}; "
+                                 "rotate a real secret".format(name, "rename the branch" if ref.startswith(
+                                     "refs/heads/") else "delete the ref (it is not Ordexa's own)")))
+    done = set(current.values())
+    for path, commit in sorted({pc for pairs in had.values() for pc in pairs if pc[0] not in current}):
+        _judge(ctx, path, path, commit[:12], found, seen)  # every name a file had (P2c-2c item 2)
     direct = [line.split(" ", 2) for line in (evidence.text(root, ["for-each-ref", "--format=%(objectname) "
                                                                     "%(objecttype) %(refname)", "refs/ordexa/"]) or
                                                "").splitlines()]
-    for obj, kind, ref in direct:  # a blob or tag a ref points at directly
+    for obj, kind, ref in direct:  # a blob or tag a ref points at directly: never a test-side file
         done.add(obj)
         if kind in ("blob", "tag"):
-            _judge(ctx, classifier, ref, _blob_text(root, obj), "HEAD" if kind == "blob" else obj[:12], found, seen)
+            _judge(ctx, ref, _blob_text(root, obj), "HEAD" if kind == "blob" else obj[:12], found, seen)
     listing = [line.partition(" ") for line in (evidence.text(root, ["rev-list", "--objects"] + refs) or "").split(
         "\n") if line]
     kinds = dict(zip([o for o, _s, _p in listing], (evidence.git(root, ["cat-file", "--batch-check=%(objecttype)"], (
@@ -87,12 +118,14 @@ def scan(ctx, head, history_too):
     for obj, _sep, path in listing:
         kind = kinds.get(obj)
         if path and path not in current:
-            _judge(ctx, classifier, path, path, _added(root, refs, obj), found, seen)
-        if kind == "commit":
-            _judge(ctx, classifier, "commit " + obj[:12], _blob_text(root, obj), obj[:12], found, seen)
+            _judge(ctx, path, path, _added(root, refs, obj), found, seen)
+        if kind in ("commit", "tag"):  # nested tags too (P2c-2c item 2)
+            _judge(ctx, "{} {}".format(kind, obj[:12]), _blob_text(root, obj), obj[:12], found, seen)
         elif kind == "blob" and obj not in done:
             done.add(obj)
-            _judge(ctx, classifier, path or obj[:12], _blob_text(root, obj), _added(root, refs, obj), found, seen)
+            names = sorted(had.get(obj, ())) or [(path or obj[:12], None)]
+            allowed = all(classifier.of(p) in side for p, _c in names) and bool(path)
+            _judge(ctx, names[0][0], _blob_text(root, obj), _added(root, refs, obj), found, seen, allowed)
     unique = {(f.location, f.message): f for f in found}
     return list(unique.values()), sorted(set(seen))
 
@@ -110,6 +143,7 @@ def _refs(root):
 
 
 def run(ctx, folder, no_history):
+    os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"  # scan, zip and bundle read the same objects (P2c-2c item 2)
     root = str(ctx.root)
     target = os.path.abspath(os.path.join(root, folder) if not os.path.isabs(folder) else folder)
     name = os.path.basename(os.path.realpath(root))
@@ -169,6 +203,16 @@ def _way_out(ctx, found, command):
     """The printed path for the first E20 (P2c-2b item 2): --no-history for history and records, the source's
     re-registration, or the fix commit; Ordexa's own file in HEAD has none (a limit)."""
     first = found[0]
+    if first.location.startswith("ref refs/heads/"):
+        return ["git branch -m delivery", command]
+    if first.location.startswith("ref refs/ordexa/"):
+        prefix = first.location[4:].split(secrets.REDACTED)[0]
+        prefix = prefix[:prefix.rfind("/") + 1]
+        if prefix.count("/") > 2 and not prefix.startswith(("refs/ordexa/runs/", "refs/ordexa/milestones/",
+                                                             "refs/ordexa/against/")):
+            return ["git for-each-ref --format='delete %(refname)' {} | git update-ref --stdin".format(prefix),
+                    command]
+        return ["git for-each-ref refs/ordexa/", command]
     if all("history:" in f.message or f.location.startswith("refs/ordexa/") for f in found):
         return [command + " --no-history"]
     if "registered source" in first.message:
