@@ -32,7 +32,7 @@ agent 只写语义；工具决定下一步、亲自跑测试、记录证据，�
   （E22），记录在 `refs/ordexa/milestones/`，再由 `review milestone` 评审；`verify` 和 `next` 给出交付状态。
 - 交付（P2c-2）：`ordexa handoff` 写 `plan/DELIVERY.md` 和 `HANDOFF.md`；`handoff --export <目录>` 导出 git bundle
   和 HEAD 的 zip，并从导出包克隆自检（E20：密钥和指向仓库外的符号链接）；DEMO profile 只在负责人要求时使用。
-- 只有 DELIVERY 一个 profile。L2、修订、交接、里程碑在 P2。
+- profile 有 DELIVERY 和 DEMO（只在负责人要求时）；修订、里程碑和交接已在 P2 完成，L2 验证者在后续步骤。
 
 ## 运行
 
