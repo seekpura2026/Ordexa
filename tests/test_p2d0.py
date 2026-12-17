@@ -209,7 +209,7 @@ class Item6(P2d0):
     def test_item6_a_changed_accepted_test_reopens_its_owner_before_the_next_task(self):
         self.use("DONE")
         test = (self.root / "tests/test_add.py").read_text("utf-8")
-        self.commit({"tests/test_add.py": test + "\n\nSAMPLE = 'x'\n"}, "accepted test changed")
+        self.commit({"tests/test_add.py": test.replace("== 5", "== 2 + 3")}, "accepted test edited")  # P2d-0b 1
         out = self.ordexa("next")[1]
         self.assertIn("T-0001's accepted test tests/test_add.py changed outside an amendment", out)
         self.assertIn("E17", self.ordexa("begin", "T-0002", expect=1)[1])
