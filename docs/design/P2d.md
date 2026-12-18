@@ -421,8 +421,9 @@ amendment line that turns it on when a verifier is available.
 2. **P2d-1** (worker): §2–§5, `status.py`, `request`, tests. Estimate 600–800 lines.
 3. Review: my checks, the single-user tests, code reading, plus one independent capped tester (PLAN 805). Stop rule
    as in P2d-0.
-4. P2d-1b: the six fixes of the P2d-1 review (§10.1), then their review. The owner's setup with the reviewed hash;
-   my live probe; P2d-1c: the stop-rule items of the probe and of the P2d-1b review (§10.2), then stop.
+4. P2d-1b: the six fixes of the P2d-1 review (§10.1), then their review. P2d-1c: the three items of the P2d-1b
+   review (§10.2), then their review. The owner's setup with that hash (once); my live probe; P2d-1d: the probe's
+   stop-rule items only, then stop.
 5. **P2d-2** (worker): §6, help, tamper rows, tests. Estimate 300–450 lines. Review; stop rule.
 6. P2e, then the P2 gate.
 
