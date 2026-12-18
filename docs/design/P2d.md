@@ -1,9 +1,10 @@
-# P2d detailed design: the local L2 verifier (v4)
+# P2d detailed design: the local L2 verifier (v5)
 
 - Base: `main` at e36689d (PLAN v4.39). "PLAN n" is line n of `docs/PLAN.md` there; code paths are under `ordexa/`.
 - Status: v4. v3 came after two red-team passes (draft 1: 10 must, 12 should, 9 nit; draft 2: 4 must, 8 should,
-  3 nit) and the lead's decision on every finding (§10); v4 adds the fixes of the P2d-1 review (§10.1). It is part of
-  the PLAN's P2d spec; where they differ, the PLAN rules.
+  3 nit) and the lead's decision on every finding (§10); v4 adds the fixes of the P2d-1 review (§10.1); v5 the
+  findings of the P2d-1b review, for P2d-1c (§10.2). It is part of the PLAN's P2d spec; where they differ, the PLAN
+  rules.
 
 ## 0. Summary
 
@@ -171,7 +172,9 @@ transfer.fsckObjects=true`.
      reason (it is the commit's content). A top-level entry whose name equals one of these file names ignoring case
      but not exactly (`PYTEST.INI`), or one of these names as a symlink or any other non-regular entry, is a hit too:
      this Mac's disk ignores case and the runner follows links, so the job would check another file than pytest
-     reads.
+     reads. The check takes its values from the file as pytest reads it (the toolchain pytest's own reader: a
+     text-mode read, then `str.splitlines()`), so no line break pytest accepts (`\r`, `\x0c`, `\u2028`, …) can
+     hide an option from it; a file that reader cannot read is a hit (P2d-1c).
 4. `audit` only (no tests run): for each logged non-`error` statement whose commit is an ancestor of D (or D): its
    tree matches that commit's tree here, and its key equals `key(D)`. Also: D's live tasks with their live tokens and
    each token's required runs at D (`max(3, its repeat)`); `rev-list --first-parent D` (for the "last statement"
@@ -182,8 +185,9 @@ transfer.fsckObjects=true`.
 6. One message on file descriptor 3 (given by the supervisor; never inherited by children): request fields, commit,
    tree, key, tokens with repeats, `result_files`, and the report: per token the collected node IDs (a node counts
    for a token when the plugin collected it carrying the token, L1's rule) and per node and repeat an outcome
-   (`passed`, `failed`, `error`, `skipped`, `xfailed`, `xpassed`) with a short failure line; untokenized tests'
-   outcomes (`suite`); the canary result; for `audit`, the facts of step 4.
+   (`passed`, `failed`, `error`, `skipped`, `xfailed`, `xpassed`) with a short failure line (a run whose test call
+   never executed, as under `--setup-only`, is `error`: L1's E07 rule, P2d-1c); untokenized tests' outcomes
+   (`suite`); the canary result; for `audit`, the facts of step 4.
 
 ### 3.3 Outcomes (decided by the signer)
 
@@ -418,7 +422,7 @@ amendment line that turns it on when a verifier is available.
 3. Review: my checks, the single-user tests, code reading, plus one independent capped tester (PLAN 805). Stop rule
    as in P2d-0.
 4. P2d-1b: the six fixes of the P2d-1 review (§10.1), then their review. The owner's setup with the reviewed hash;
-   my live probe; fixes only for what the probe finds (P2d-1c, then stop).
+   my live probe; P2d-1c: the stop-rule items of the probe and of the P2d-1b review (§10.2), then stop.
 5. **P2d-2** (worker): §6, help, tamper rows, tests. Estimate 300–450 lines. Review; stop rule.
 6. P2e, then the P2 gate.
 
@@ -467,3 +471,17 @@ Fixed in P2d-1b (the stop rule's classes: a false pass, the builder reaching the
 
 Limits (§1): VT-03, VT-08, VT-09. Small items for P3: VT-10 (`_touch` follows a link only `ordexasign` could plant),
 the queue taken by modification time (a builder can move its requests ahead), `.part` leftovers never removed.
+
+### 10.2 The P2d-1b review (v5)
+
+The six fixes hold. Found by a fresh tester and the lead, for P2d-1c (the stop rule's classes, and a regression of
+P2d-1b itself):
+
+| ID | Finding | Change |
+|---|---|---|
+| VB-01, X40 | the ini check splits lines only at `\n`; pytest also at `\r`, `\x0b`, `\x0c`, `\x1c`-`\x1e`, `\x85`, `\u2028`, `\u2029`: an outside `pythonpath` and `-p` plugin written after one are live but unchecked (a failing test signed `pass`, `result_files` empty) | the check reads each file as pytest does (§3.2 step 3) |
+| VB-05 | a run counts as `passed` from its outcome alone: under `--setup-only` or `--setup-plan` (in any config file or an `@` args file) no test call runs, yet the outcome is `passed`, and the sample's audit says delivery `pass` | a run that did not execute is `error` (§3.2 step 6; L1's E07) |
+| VB-04 | `put()` gives the planted-link hint for every error, a missing or read-only queue folder too | the hint only when the name already exists |
+
+For P3: VB-03 (a task's `fail` sticks to its key after a ledger-only change retires the failing token; that
+failing test is still in the content, and an honest amendment changes the content).
