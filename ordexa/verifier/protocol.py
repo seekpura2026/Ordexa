@@ -1,5 +1,6 @@
 """The L2 protocol (design §3): names and caps, the limited JSON parser, git as the verifier calls it, the content
 key, and ``request`` (§3.1). Standard library only; the request side uses the caller's own git."""
+import errno
 import hashlib
 import json
 import os
@@ -123,8 +124,10 @@ def put(folder, name, data):
     try:
         fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
     except OSError as exc:  # an OSError still, so callers handle it as any write failure
-        raise type(exc)(exc.errno, "cannot create {} ({}): a file or link of that name may already be there; "
-                        "nothing was written through it".format(part, exc.strerror))
+        message = "cannot create {} ({})".format(part, exc.strerror)
+        if exc.errno == errno.EEXIST:
+            message += ": a file or link of that name may already be there; nothing was written through it"
+        raise type(exc)(exc.errno, message)
     with os.fdopen(fd, "wb") as handle:
         handle.write(data)
     os.rename(part, os.path.join(folder, name))

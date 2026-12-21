@@ -1,7 +1,6 @@
 """The job (design §3.2), run as ``ordexarun``: fetch one ref from the bundle into its own clone, read ledger and
 config from the commit's tree, check before any repository code runs, run the canary and the tests through the L1
 path, and send one message on the descriptor the supervisor gave it."""
-import configparser
 import json
 import os
 import posixpath
@@ -94,11 +93,71 @@ def live(ledger):
     return out
 
 
+def _ini_sections(text):
+    """Sections of an ini file by iniconfig's line rules over ``text.splitlines(True)`` (every line break pytest
+    accepts, not only ``\n``); a malformed file raises."""
+    sections, section, last = {}, None, None
+    for raw in text.splitlines(True):
+        line = "" if raw.lstrip()[:1] in ("#", ";") else raw.rstrip()
+        if not line:
+            continue
+        if line[0] == "[":
+            header = line
+            for mark in ("#", ";"):
+                header = header.split(mark)[0].rstrip()
+            if header.endswith("]"):
+                name = header[1:-1]
+                if not name:
+                    raise ValueError("empty section name")
+                if name in sections:
+                    raise ValueError("duplicate section {!r}".format(name))
+                sections[name], section, last = {}, name, None
+                continue
+        if not line[0].isspace() and line[0] != "[":
+            try:
+                name, value = line.split("=", 1)
+                if ":" in name:
+                    raise ValueError
+            except ValueError:
+                try:
+                    name, value = line.split(":", 1)
+                except ValueError:
+                    raise ValueError("unexpected line: {!r}".format(line))
+            name, value = name.strip(), value.strip()
+            if section is None:
+                raise ValueError("no section header defined")
+            if name in sections[section]:
+                raise ValueError("duplicate name {!r}".format(name))
+            sections[section][name] = value
+            last = name
+        else:
+            if last is None:
+                raise ValueError("unexpected value continuation")
+            before = sections[section][last]
+            sections[section][last] = "{}\n{}".format(before, line.strip()) if before else line.strip()
+    return sections
+
+
+def _ini_values(name, text):
+    """Values of the pytest section of an ini file as pytest reads it: the toolchain's iniconfig reader, or the
+    same line rules when it is not importable; parse errors raise."""
+    try:
+        import iniconfig
+    except ImportError:
+        sections = _ini_sections(text)
+    else:
+        sections = {key: dict(value) for key, value in iniconfig.IniConfig(name, data=text).sections.items()}
+    return sections.get("tool:pytest" if name == "setup.cfg" else "pytest", {})
+
+
 def ini(tree):
     """(file name, values) of the ini the runner passes with ``-c`` (runner.INI_ORDER), or (None, {})."""
     for name, section in runner.INI_ORDER:
         if name in tree.blobs:
-            text = tree.read(name)
+            try:
+                text = tree.read(name)
+            except Exception as exc:  # the reader could not read the file: a hit (design §3.2 step 3)
+                return name, {"": "cannot be read: {}".format(str(exc).splitlines()[0][:200] if str(exc) else exc)}
             if section is None or section in text:
                 break
     else:
@@ -108,10 +167,7 @@ def ini(tree):
             import tomli  # the toolchain's (pytest needs it on 3.9)
             values = tomli.loads(text).get("tool", {}).get("pytest", {}).get("ini_options", {})
         else:
-            parser = configparser.ConfigParser(interpolation=None)
-            parser.read_string(text)
-            part = "tool:pytest" if name == "setup.cfg" else "pytest"
-            values = dict(parser[part]) if parser.has_section(part) else {}
+            values = _ini_values(name, text)
     except ImportError:
         raise Invalid("the toolchain has no tomli")
     except Exception as exc:  # the commit's ini does not parse: pytest would not run it either
@@ -193,12 +249,16 @@ def result_files(tree, git, values, shadow, ini_name, plugins):
 
 
 def word(result):
-    """One repeat's outcome for a node (§3.2 step 6)."""
+    """One repeat's outcome for a node (§3.2 step 6); a test call that did not execute (``ran`` false, as under
+    ``--setup-only``) is ``error`` unless it failed: L1's E07 rule."""
     if not result:
         return "error"
     if result.get("xfail"):
         return "xpassed" if result.get("outcome") == "passed" else "xfailed"
-    return result.get("outcome") if result.get("outcome") in ("passed", "failed", "skipped") else "error"
+    outcome = result.get("outcome")
+    if outcome == "passed" and not result.get("ran"):
+        return "error"
+    return outcome if outcome in ("passed", "failed", "skipped") else "error"
 
 
 def report(result, tokens):
@@ -217,7 +277,13 @@ def report(result, tokens):
             out[token] = {"repeat": repeat, "nodes": item["nodeids"] or [item["nodeid"]], "runs": runs,
                           "first": (item["error"] or {}).get("first") or outcome.get("first") or outcome.get(
                               "message") or ""}
-    others = {k: v["outcome"] for k, v in result["results"].items() if k not in tokens}
+    others = {}
+    for key, value in result["results"].items():
+        if key in tokens:
+            continue
+        runs = result["rounds"].get(key) or []
+        others[key] = "error" if value["outcome"] == "passed" and any(word(r) == "error" for r in runs) else value[
+            "outcome"]
     return out, others
 
 
