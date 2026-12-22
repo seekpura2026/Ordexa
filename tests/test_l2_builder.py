@@ -288,6 +288,17 @@ class RuleTests(ProjectCase):
         self.assertEqual(config["verifier"], {"key": fingerprint(base), "dir": str(base.resolve())})
         out = self.ordexa("verify")[1]
         self.assertNotIn("E21", out)
+        # a hand edit of the verifier dir is refused too
+        path = self.root / ".ordexa" / "config.json"
+        edited = json.loads(path.read_text("utf-8"))
+        saved = edited["verifier"]["dir"]
+        edited["verifier"]["dir"] = str(self.root / "other-verifier")
+        path.write_text(json.dumps(edited), encoding="utf-8")
+        out = self.ordexa("verify")[1]
+        self.assertIn("E21 .ordexa/config.json", out)
+        self.assertIn("verifier", out)
+        edited["verifier"]["dir"] = saved
+        path.write_text(json.dumps(edited), encoding="utf-8")
         # null removes it through an amendment; hand edit after that is refused again
         self.batch([{"kind": "amendment", "reason": "remove verifier", "verifier": None}])
         self.ordexa("amend", "propose", "--from", "ordexa.batch.jsonl", expect=0)
