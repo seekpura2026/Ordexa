@@ -15,9 +15,10 @@ from pathlib import Path
 from ordexa import intake, secrets
 from ordexa.errors import OrdexaError
 
-FORMATS = {".md": "markdown", ".markdown": "markdown", ".csv": "csv", ".tsv": "tsv", ".json": "json"}
+FORMATS = {".md": "markdown", ".markdown": "markdown", ".csv": "csv", ".tsv": "tsv", ".json": "json",
+           ".yaml": "openapi", ".yml": "openapi"}
 TABLE = "table"
-SUPPORTED = ".md, .markdown, .csv, .tsv, .json"
+SUPPORTED = ".md, .markdown, .csv, .tsv, .json, .yaml, .yml"
 
 
 def _head(name):
@@ -45,7 +46,13 @@ def parse(rel, text, alias, fmt=None):
     if fmt in ("csv", "tsv"):
         blocks = _csv_blocks(rel, text, fmt)
     elif fmt == "json":
+        from ordexa import openapi
+        if openapi.json_is_openapi(text):
+            return openapi.parse(rel, text, alias, "json")
         return _json_table(rel, text, alias)
+    elif fmt == "openapi":
+        from ordexa import openapi
+        return openapi.parse(rel, text, alias, "yaml")
     else:
         raise OrdexaError("I02", rel, "no table importer for format '{}'".format(fmt))
     return _headings(), intake.assign_ids(alias, blocks)

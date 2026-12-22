@@ -353,11 +353,17 @@ def _record_texts(block):
     return _rnorm(block["text"]), _rnorm("|".join(rest)), _rnorm("|".join(bare)), keyword, block.get("ident")
 
 
+def _openapi_texts(block):
+    """Comparison text of an OpenAPI block: the whole block text; its stable identity is the ident."""
+    text = _rnorm(block["text"])
+    return text, text, text, "", block.get("ident")
+
+
 def texts(block):
     """(pass-1 text, pass-2 text, hashed text, keyword, ID) of a block (§2.3): pass 2 drops the span (and the
     row-number cell), the hashed text also the keyword."""
     if block.get("fields") is not None:
-        return _record_texts(block)
+        return _openapi_texts(block) if block.get("ident_kind") else _record_texts(block)
     kind, text = block["kind"], block["text"] if block["kind"] == "code" else unstrike(block["text"])
     if kind == "row":
         kw, ident, rest, bare = _row(text, block.get("rownum"))
@@ -529,6 +535,25 @@ def _rule1(gone, appeared, t, carried, equiv, keyword, copies=frozenset()):
     return renumbered
 
 
+def _identity(old_blocks, blocks, t, carried):
+    """Carry gone OpenAPI blocks to the one new block with the same (ident_kind, ident), unique in both versions."""
+    def keys(items):
+        found = {}
+        for block in items:
+            kind, ident = block.get("ident_kind"), t[block["id"]][4]
+            if kind and ident:
+                found.setdefault((kind, ident), []).append(block["id"])
+        return found
+
+    old_keys, new_keys, matched = keys(old_blocks), keys(blocks), set()
+    for key, old_ids in old_keys.items():
+        new_ids = new_keys.get(key, [])
+        if len(old_ids) == 1 and len(new_ids) == 1 and old_ids[0] not in carried and new_ids[0] not in carried.values():
+            carried[old_ids[0]] = new_ids[0]
+            matched.add(old_ids[0])
+    return matched
+
+
 def _rule2(old_blocks, blocks, gone, appeared, t, carried, renumbered):
     """Same source ID (§3.2 rule 2): on unless the prefix was renumbered, and then when none of the prefix's old IDs
     disappeared (P2b-2b item 8) or the neighbours agree. Returns {old block ID: what happened to the prefix's IDs}
@@ -598,6 +623,7 @@ def _anchor(old, headings, blocks, sha):
     carried, flip, keyword, replaced = {}, _flip(old["headings"], headings), set(), {}
     copies = _copies(old["blocks"], t) | _copies(blocks, t)
     _align(old["blocks"], blocks, t, carried, {}, replaced, copies)
+    identity = _identity(old["blocks"], blocks, t, carried)
     renumbered = _rule1(gone, appeared, t, carried, {}, keyword, copies)
     evidence, kept = dict(carried), {h["heading"] for h in headings}
     for head in [h for h in old["headings"] if h["heading"] not in kept]:  # copies are evidence of a rename too
@@ -611,7 +637,7 @@ def _anchor(old, headings, blocks, sha):
     renames = _renames(old["headings"], headings, evidence, old["blocks"], news, flip)
     _align(old["blocks"], blocks, t, carried, renames, replaced, copies)  # copies under a renamed heading
     renumbered |= _rule1(gone, appeared, t, carried, renames, keyword, copies)
-    exact = set(carried) - keyword
+    exact = set(carried) - keyword - identity
     off = _rule2(old["blocks"], blocks, gone, appeared, t, carried, renumbered)
     renames = _renames(old["headings"], headings, carried, old["blocks"], news, flip)
     ends = set(carried.values()) | {c.get("successor") for c in old.get("changed", [])}

@@ -1,0 +1,204 @@
+openapi: 3.0.3
+info:
+  title: 安家社区通知服务 API
+  version: 1.4.0
+  description: >-
+    外部通知服务，负责发送邮件与短信（站内消息由本系统自行保存，不经过本服务）。
+    所有接口需要 Bearer Token（环境变量 NOTIFY_API_TOKEN）；Base URL 来自 NOTIFY_API_BASE_URL。
+servers:
+  - url: https://notify.example.invalid
+    description: 生产占位；实际地址由 NOTIFY_API_BASE_URL 覆盖
+
+paths:
+  /v1/notifications:
+    post:
+      summary: 发送一条邮件或短信通知
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            maxLength: 128
+          description: >-
+            幂等键。同一键在 24 小时内只发送一次；重复请求返回 200 与原结果（不重复发送）。
+            调用方使用 `<工单号>:<事件码>:<渠道>` 生成。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NotificationRequest'
+      responses:
+        '202':
+          description: 已接受，排队发送
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationAccepted'
+        '200':
+          description: 幂等命中，返回已有记录（不再发送）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationAccepted'
+        '400':
+          description: 参数错误
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Token 无效或缺失
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: 触发限流（每个 Token 10 请求/秒）；响应头 Retry-After 给出建议等待秒数
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 服务暂不可用；可重试，响应头 Retry-After 给出建议等待秒数
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/notifications/{id}:
+    get:
+      summary: 查询发送状态
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 当前状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationStatus'
+        '401':
+          description: Token 无效或缺失
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+
+  schemas:
+    NotificationRequest:
+      type: object
+      required: [channel, template_code, recipient, ticket_id, event, variables]
+      additionalProperties: false
+      properties:
+        channel:
+          type: string
+          enum: [email, sms]
+        template_code:
+          type: string
+          enum:
+            - TICKET_CREATED
+            - TICKET_ASSIGNED
+            - TICKET_REASSIGNED
+            - TICKET_REJECTED
+            - TICKET_CANCELLED
+            - TICKET_MERGED
+            - TECH_REJECTED
+            - ARRIVAL_ANOMALY
+            - FEE_CONFIRM
+            - FEE_REJECTED
+            - FEE_TIMEOUT
+            - CONFIRM_DONE
+            - TICKET_DONE
+            - AUTO_CONFIRMED
+            - TICKET_REOPENED
+            - SLA_ESCALATED
+        recipient:
+          type: string
+          description: 邮箱（email 渠道）或中国大陆 11 位手机号（sms 渠道）
+        ticket_id:
+          type: string
+          description: 工单号，如 AJ-20261221-0001
+        event:
+          type: string
+          description: 业务事件码（如 TICKET_CREATED / FEE_CONFIRM / SLA_ESCALATED）
+        variables:
+          type: object
+          additionalProperties:
+            type: string
+          description: 模板变量，如 ticket_no、category、time_slot、fee、link
+    NotificationAccepted:
+      type: object
+      required: [id, status, channel, template_code]
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          enum: [queued, sent, failed]
+        channel:
+          type: string
+          enum: [email, sms]
+        template_code:
+          type: string
+        error:
+          type: string
+          nullable: true
+    NotificationStatus:
+      type: object
+      required: [id, status, channel, template_code]
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          enum: [queued, sent, failed]
+        channel:
+          type: string
+          enum: [email, sms]
+        template_code:
+          type: string
+        error:
+          type: string
+          nullable: true
+        updated_at:
+          type: string
+          format: date-time
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+
+security:
+  - bearerAuth: []

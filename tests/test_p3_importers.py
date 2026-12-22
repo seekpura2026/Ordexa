@@ -187,7 +187,9 @@ class JsonParser(unittest.TestCase):
         self.assertEqual(importers.detect("a.csv"), "csv")
         self.assertEqual(importers.detect("a.tsv"), "tsv")
         self.assertEqual(importers.detect("a.JSON"), "json")
-        for path in ("a.yaml", "a.xlsx", "a.txt", "README"):
+        self.assertEqual(importers.detect("a.yaml"), "openapi")
+        self.assertEqual(importers.detect("a.yml"), "openapi")
+        for path in ("a.xlsx", "a.txt", "README"):
             with self.assertRaises(OrdexaError) as cm:
                 importers.detect(path)
             finding = cm.exception.findings[0]
@@ -390,7 +392,7 @@ class ImportFlow(ProjectCase):
             ("bad_count.csv", "a,b\n1\n", "field(s); the header has 2"),
             ("bad.json", '[{"a": 1},', "invalid JSON"),
             ("nested.json", '[{"a": [1]}]', "must be scalars"),
-            ("bad.yaml", "a: 1\n", "unsupported source format '.yaml'"),
+            ("bad.yaml", "a: 1\n", "missing top-level 'openapi'"),
         ]
         for name, text, fragment in cases:
             self.write("docs/" + name, text)
