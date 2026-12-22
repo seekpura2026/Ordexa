@@ -285,12 +285,12 @@ def ensure_canary(ctx, run):
     result = run.canary()
     evidence.write_canary(ctx.root, result)
     if not result["ok"]:
-        refuse("D01", run.python, "runner canary failed: {}".format(result["detail"]), hint=["ordexa doctor"])
+        refuse("D01", run.label, "runner canary failed: {}".format(result["detail"]), hint=["ordexa doctor"])
 
 
 def canary_ok(ctx, run=None):
     """True when a passing canary is recorded on this machine for the current environment fingerprint."""
-    run = run or runner.Runner(ctx.root, ctx.config)
+    run = run or runner.create(ctx.root, ctx.config)
     recorded = evidence.read_canary(ctx.root)
     return bool(recorded and recorded.get("ok") and recorded.get("env") and recorded["env"] == run.fingerprint())
 
@@ -339,7 +339,7 @@ def begin(ctx, ident):
     if lacking:
         refuse("S01", ident, "scenarios need given/when/then first: " + ", ".join(lacking), hint=["ordexa next"])
     clean(ctx, hists[ident].classifier(), True, "ordexa begin " + ident)
-    run = runner.Runner(ctx.root, ctx.config)
+    run = runner.create(ctx.root, ctx.config)
     ensure_canary(ctx, run)
     commit = evidence.head(ctx.root)
     if hists[ident].state == "REOPENED":  # the re-entry record (P2b-1 §2.6): RED_OK on the identities of the last close
@@ -351,11 +351,12 @@ def begin(ctx, ident):
             "since": close.get("tree") or close["commit"], "since_commit": close["commit"],
             "identity_env": close.get("env"), "tree": evidence.tree_of(ctx.root, commit),
             "branch": evidence.branch(ctx.root), "env": run.fingerprint(), "level": "L0", "results": {},
-            "collected": collected, "inventory": {t: v["nodeid"] for t, v in collected.items()}})
+            "adapter": run.adapter, "collected": collected,
+            "inventory": {t: v["nodeid"] for t, v in collected.items()}})
     return evidence.write_run(ctx.root, ident, {
         "phase": "begin", "ok": True, "commit": commit, "tree": evidence.tree_of(ctx.root, commit), "level": "L0",
         "classes": ctx.config.get("classes") or DEFAULT_CLASSES, "branch": evidence.branch(ctx.root),
-        "env": run.fingerprint(), "risk": ctx.ledger.risk(task)[0]})
+        "adapter": run.adapter, "env": run.fingerprint(), "risk": ctx.ledger.risk(task)[0]})
 
 
 def progress_checks(ctx, merged):
@@ -561,18 +562,34 @@ def exercise(ctx, run, commit, tokens, scopes, classifier, repeats, test_side_fr
     with Checkout(ctx, run, commit, test_side_from, classifier, leave_out) as checkout:
         folder = checkout.folder
         frames = runner.project_frames(folder, classifier)
-        items, report, scope = runner.collect(run, folder, scopes, frames)
         known = {sc.get("token") for sc in ctx.ledger.entries if sc["_entity"] == "scenario"}
-        by_token, found, unknown = runner.inventory(items, tokens, known, report)
-        listed, gaps = {}, {}
-        if everything:
-            failures = report.get("failures") or []
-            by_token, listed = _everything(ctx, items, by_token, failures)
-            listed.update(_uncollected(classifier, folder, items + [{"nodeid": n} for n, _t in runner.deselected(
-                report)[0]], failures))  # a deselected test's file was collected (P2c-2 carried item 7)
-            gaps, deselected = _inventory_reasons(items, tokens, by_token, report)
-            listed.update(deselected)
-        rounds, argvs, meta = runner.execute(run, folder, by_token, repeats, ordered=everything)
+        junit = getattr(run, "adapter", "pytest") == "junit"
+        details, native = None, None
+        if junit:
+            bundle = run.execute_junit(
+                folder, tokens, repeats, known, everything,
+                choose=(lambda its, found: _everything(ctx, its, found, [])) if everything else None)
+            items, report, scope = bundle["items"], bundle["report"], runner.Scope(scopes)
+            by_token, found, unknown = bundle["by_token"], list(bundle["findings"]), bundle["unknown"]
+            listed, gaps = dict(bundle["listed"]), {}
+            if everything:
+                gaps, deselected = _inventory_reasons(items, tokens, by_token, report)
+                listed.update(deselected)
+            rounds, argvs, meta = bundle["rounds"], bundle["argvs"], bundle["meta"]
+            details, native = bundle["details"], bundle["native_report"]
+        else:
+            items, report, scope = runner.collect(run, folder, scopes, frames)
+            by_token, found, unknown = runner.inventory(items, tokens, known, report)
+            listed, gaps = {}, {}
+            if everything:
+                failures = report.get("failures") or []
+                by_token, listed = _everything(ctx, items, by_token, failures)
+                listed.update(_uncollected(classifier, folder, items + [{"nodeid": n} for n, _t in
+                                                                      runner.deselected(report)[0]],
+                                           failures))  # a deselected test's file was collected (P2c-2 item 7)
+                gaps, deselected = _inventory_reasons(items, tokens, by_token, report)
+                listed.update(deselected)
+            rounds, argvs, meta = runner.execute(run, folder, by_token, repeats, ordered=everything)
         late = runner.outcome_findings({t: i for t, i in by_token.items() if t in tokens}, rounds)
         found += late
         gaps.update({t: ("run time", [i["nodeid"]], "") for t, i in by_token.items() if everything and any(
@@ -594,20 +611,24 @@ def exercise(ctx, run, commit, tokens, scopes, classifier, repeats, test_side_fr
             (r.get("exc") or {}).get("module") for rs in rounds.values() for r in rs if r}
         uncommitted = sorted({c for m in missing if m for c in scope.candidates(m) if os.path.isfile(
             os.path.join(str(ctx.root), *c.split("/"))) and not os.path.exists(os.path.join(folder, *c.split("/")))})
-        own = {t: statics.find(folder, item["nodeid"]) for t, item in by_token.items()}
+        own = {t: None for t in by_token} if junit else {
+            t: statics.find(folder, item["nodeid"]) for t, item in by_token.items()}
         kept, flagged = hook_entries(classifier, set(report.get("hooks") or []) | meta["hooks"])
         files = report.get("files") or {}
         collected = {t: {"nodeid": item["nodeid"], "identity": item["identity"], "file": files.get(
             item["nodeid"].partition("::")[0]), "around": item.get("around")} for item in items for t in item["tokens"]}
-    results = runner.summarize(by_token, rounds, scope, frames)
+    results = runner.summarize(by_token, rounds, scope, frames, details=details)
     for key in [k for k in results if k not in tokens and not by_token[k]["error"]]:  # untokenized: a run-time
         if all(r and (r.get("outcome") in ("passed", "skipped") or r.get("xfail")) for r in rounds[key]):
             results[key]["outcome"] = "passed"  # skip or xfail is no failure (P2c-1 §1.4)
-    return {"by_token": by_token, "results": results, "argvs": argvs, "listed": listed, "gaps": gaps,
-            "findings": found, "unknown": unknown, "env": meta.get("env") or report.get("env"), "own": own,
-            "collected": collected, "hooks": kept, "flagged": flagged, "foreign": sorted(foreign),
-            "unsupported": ["{} ({})".format(p, r) for p, r in checkout.problems], "uncommitted": uncommitted,
-            "scope": scope, "rounds": rounds}
+    output = {"by_token": by_token, "results": results, "argvs": argvs, "listed": listed, "gaps": gaps,
+              "findings": found, "unknown": unknown, "env": meta.get("env") or report.get("env"), "own": own,
+              "collected": collected, "hooks": kept, "flagged": flagged, "foreign": sorted(foreign),
+              "unsupported": ["{} ({})".format(p, r) for p, r in checkout.problems], "uncommitted": uncommitted,
+              "scope": scope, "rounds": rounds}
+    if native is not None:
+        output["native_report"] = native
+    return output
 
 
 def _import_hint(ctx, task, result, classifier, message, then):
@@ -848,15 +869,18 @@ def _validate_against(ctx, task, classifier, against, head):
 
 def _record(ctx, phase, head, run, result, hists, classifier):
     """The fields every run record carries."""
-    return {"phase": phase, "commit": head, "tree": evidence.tree_of(ctx.root, head), "argv": result["argvs"],
-            "results": result["results"], "inventory": {t: i["nodeid"] for t, i in result["by_token"].items()},
-            "unknown_tokens": result["unknown"], "collected": result["collected"],
-            "hooks": result["hooks"], "observations": new_hooks(hists, result["flagged"]),
-            "failure_class": {t: r["class"] for t, r in result["results"].items() if r["class"]},
-            "dropped_env": run.dropped, "env": run.fingerprint(), "foreign_modules": result["foreign"],
-            "unsupported": result["unsupported"],
-            "uncommitted": result["uncommitted"], "plugins": (result["env"] or {}).get("plugins"),
-            "branch": evidence.branch(ctx.root)}
+    record = {"phase": phase, "commit": head, "tree": evidence.tree_of(ctx.root, head), "argv": result["argvs"],
+              "results": result["results"], "inventory": {t: i["nodeid"] for t, i in result["by_token"].items()},
+              "unknown_tokens": result["unknown"], "collected": result["collected"],
+              "hooks": result["hooks"], "observations": new_hooks(hists, result["flagged"]),
+              "failure_class": {t: r["class"] for t, r in result["results"].items() if r["class"]},
+              "dropped_env": run.dropped, "env": run.fingerprint(), "foreign_modules": result["foreign"],
+              "unsupported": result["unsupported"], "adapter": getattr(run, "adapter", "pytest"),
+              "uncommitted": result["uncommitted"], "plugins": (result["env"] or {}).get("plugins"),
+              "branch": evidence.branch(ctx.root)}
+    if result.get("native_report") is not None:
+        record["native_report"] = result["native_report"]
+    return record
 
 
 def run(ctx, phase, against=(), unproven=()):
@@ -884,7 +908,7 @@ def run(ctx, phase, against=(), unproven=()):
                    "GREEN attempt; before that a changed test counts as new, so drop --unproven",
                    hint=["ordexa next"])
     hist.remember_off()
-    run_ = runner.Runner(ctx.root, ctx.config)
+    run_ = runner.create(ctx.root, ctx.config)
     ensure_canary(ctx, run_)
     scopes = [p for t in ctx.ledger.of("task") for p in t.get("write_scope", [])]
     tokens = expected(ctx, task, hist)
@@ -976,9 +1000,9 @@ def submit(ctx, ident):
         refuse("E07", untested[0], "scenario tokens without a test: {}; write a failing test, commit, run red".format(
             ", ".join(untested)), hint=["ordexa next"])
     _unrun(ctx, classifier, final, head)
-    run_ = runner.Runner(ctx.root, ctx.config)
+    run_ = runner.create(ctx.root, ctx.config)
     if run_.fingerprint() != final.get("env"):
-        refuse("S01", run_.python, "the environment changed since {} ({} vs {}); run green in the new "
+        refuse("S01", run_.label, "the environment changed since {} ({} vs {}); run green in the new "
                "environment first".format(final["phase"], run_.fingerprint(), final.get("env")),
                hint=["ordexa run green"])
     hist.remember_off()
@@ -1041,7 +1065,7 @@ def close(ctx, ident):
         for token, repeat in expected(ctx, item, hists[item["id"]]).items():
             tokens[token], owners[token] = repeat, item["id"]
     scopes = [p for item in done for p in item["write_scope"]]
-    run_ = runner.Runner(ctx.root, ctx.config)
+    run_ = runner.create(ctx.root, ctx.config)
     result = exercise(ctx, run_, head, tokens, scopes, classifier, tokens)
     found = [f if f.code == "E11" else Finding("E23", f.location, f.message) for f in result["findings"]]
     missing_tokens = sorted(t for t in tokens if t not in result["by_token"])
@@ -1133,7 +1157,7 @@ def close_milestone(ctx, name):
     open_ = ["{} ({})".format(t, hists[t].state) for t in members if hists[t].state != "DONE"]
     if open_:
         refuse("E22", name, "members not DONE: " + ", ".join(open_), hint=["ordexa next"])
-    run_ = runner.Runner(ctx.root, ctx.config)
+    run_ = runner.create(ctx.root, ctx.config)
     k = milestone.key(ctx, name, hists, run_)
     last = milestone.newest(ctx, name, ok=True)
     if last and milestone.same(last.get("key"), k):

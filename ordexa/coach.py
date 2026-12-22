@@ -436,8 +436,9 @@ def in_progress(ctx, task, hist, label):
         if last["phase"] == "close" and "E16" not in codes:
             return _regression(ctx, task, hist, last, label, details)
         details += ["The checkout has no .git: P1 does not run tests that need git metadata (ordexa help evidence)."
-                    for r in (last.get("results") or {}).values() if "not a git repository" in r.get("message", "")
-                    or ("git" in r.get("message", "") and "128" in r.get("message", ""))][:1]
+                    for r in (last.get("results") or {}).values() if "not a git repository" in (
+                        r.get("message") or "") or ("git" in (r.get("message") or "") and "128" in (
+                            r.get("message") or ""))][:1]
     files = classifier.counted(evidence.changed_files(ctx.root, last["commit"], head)) if last else []
     if last and not last.get("ok") and last.get("foreign_modules") and not files:
         return act(label, "{}: {} loaded {} from outside the checkout; fix the test config (e.g. pythonpath).".format(
@@ -475,8 +476,8 @@ def in_progress(ctx, task, hist, label):
         return act(label, "HEAD has src changes that RED cannot take: park them, run {}, then bring them back."
                    .format(first), "nothing", steps[0] + ", then the $ lines", "rework",
                    details + ["$ " + line for line in steps])
-    broken = [r["message"] for r in (last or {}).get("results", {}).values() if "import it inside the fixture" in r.get(
-        "message", "")]
+    broken = [r["message"] for r in (last or {}).get("results", {}).values() if "import it inside the fixture" in (
+        r.get("message") or "")]
     if last and not last.get("ok") and broken and not files:
         return act(label, "{}: {}".format(ident, broken[0]), "the conftest or plugin fixed (or the import moved "
                    "into the fixture), committed", "ordexa run red", "tokens", details)

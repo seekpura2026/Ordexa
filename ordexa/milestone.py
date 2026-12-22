@@ -45,7 +45,7 @@ def key(ctx, milestone, hists, run=None):
     applied amendments and the runner fingerprint."""
     if run is None:
         from ordexa import runner
-        run = runner.Runner(ctx.root, ctx.config)
+        run = runner.create(ctx.root, ctx.config)
     head = evidence.head(ctx.root)
     return {"tree": counted_digest(ctx, head), "members": members(ctx.ledger, milestone),
             "closes": {t: h.last("close", ok=True)["seq"] for t, h in sorted(hists.items()) if h.state == "DONE"},
@@ -365,8 +365,11 @@ def edges(ctx, current, tasks):
 
 
 def environment(env):
-    """"python 3.9.6, pytest 8.4.2" (P2c-1b item 12)."""
+    """"python 3.9.6, pytest 8.4.2" (P2c-1b item 12), or the junit runner command."""
     env = env if isinstance(env, dict) else {}
+    if env.get("runner") == "junit":
+        return "junit {}, command {}".format(env.get("executable") or "-",
+                                             " ".join(env.get("command") or []) or "-")
     return "python {}, pytest {}".format(env.get("version") or "-", env.get("pytest") or "-")
 
 

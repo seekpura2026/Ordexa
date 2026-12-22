@@ -10,7 +10,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from ordexa import VERSION, build, coord, doctor, evidence, help as helppages, intake, plan, review, verify
+from ordexa import VERSION, build, coord, doctor, evidence, help as helppages, intake, plan, review, runner, verify
 from ordexa.errors import OrdexaError
 from ordexa.classes import DEFAULT_CLASSES
 from ordexa.ledger import apply_batch, as_list, one_line
@@ -46,6 +46,8 @@ def build_parser():
     init.add_argument("--tmp", help="folder for Ordexa's temp files (default: the system temp folder); "
                                     "relative paths are taken from the project root")
     init.add_argument("--verifier", help="L2 verifier folder (default $ORDEXA_VERIFIER_DIR if it has verifier.pub)")
+    init.add_argument("--runner", choices=("pytest", "junit"), help="test adapter (default pytest)")
+    init.add_argument("--junit-config", help="a JSON file with the junit config object (runner junit)")
     take = sub.add_parser("intake", help="register sources and list their blocks")
     take_sub = take.add_subparsers(dest="action", parser_class=Parser)
     take_add = take_sub.add_parser("add")
@@ -153,6 +155,27 @@ def load_classes(cwd, path):
     return dict(DEFAULT_CLASSES, **data)
 
 
+def _junit_command_ok(value):
+    return isinstance(value, dict) and isinstance(value.get("command"), list) and bool(value["command"]) and all(
+        isinstance(x, str) and x.strip() for x in value["command"])
+
+
+def load_junit_config(cwd, path, require_command=False):
+    """The junit object from a JSON file in the project, validated (I02 on schema errors, I03 without a command)."""
+    rel = paths.display(cwd, Path(os.getcwd()) / path)
+    if not paths.contained(cwd, rel).is_file():
+        raise OrdexaError("I03", rel, "no such junit config file; write the junit object as JSON first")
+    try:
+        data = json.loads(paths.read_text(cwd, rel))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        raise OrdexaError("I02", rel, "junit config file is not valid JSON: {}".format(exc))
+    if require_command and not _junit_command_ok(data):
+        raise OrdexaError("I03", "--runner", "runner junit needs a junit config with a non-empty command list: "
+                          "ordexa init --runner junit --junit-config <file>", hint=["ordexa doctor"])
+    runner.validate_junit(data)
+    return data
+
+
 def cmd_init(args, cwd):
     existing = paths.find_root(cwd) == Path(os.path.abspath(cwd))
     if existing:
@@ -161,13 +184,23 @@ def cmd_init(args, cwd):
     else:
         config = {"schema": "ordexa/config@1", "profile": "DELIVERY", "ordexa": compat_range(),
                   "modules": [args.module], "lang": args.lang, "python": "python3", "classes": DEFAULT_CLASSES}
-    for key, value in (("python", args.python), ("tmp", args.tmp),
+    for key, value in (("python", args.python), ("tmp", args.tmp), ("runner", args.runner),
                        ("classes", args.classes and load_classes(cwd, args.classes))):
         if value:
             config[key] = value
             if existing:
                 print("Set config classes (tasks begun from now on use them; commit .ordexa/config.json, then plan)."
                       if key == "classes" else "Set config {} to {} (commit .ordexa/config.json).".format(key, value))
+    if args.junit_config:
+        require = args.runner == "junit" or (args.runner is None and config.get("runner") == "junit")
+        config["junit"] = load_junit_config(cwd, args.junit_config, require)
+        if existing:
+            print("Set config junit (commit .ordexa/config.json).")
+    if config.get("runner") == "junit" and (args.runner == "junit" or args.junit_config):
+        if not _junit_command_ok(config.get("junit")):
+            raise OrdexaError("I03", "--runner", "runner junit needs a junit config with a non-empty command list: "
+                              "ordexa init --runner junit --junit-config <file>", hint=["ordexa doctor"])
+        runner.junit_config(config)
     verifier_dir = getattr(args, "verifier", None)
     env_dir = os.environ.get("ORDEXA_VERIFIER_DIR")
     if not verifier_dir and env_dir and os.path.isfile(os.path.join(env_dir, "verifier.pub")):
@@ -525,8 +558,7 @@ def dispatch(args, cwd):
         lines = coord.next_action(ctx)
         if paths.find_root(ctx.root) and not build.canary_ok(ctx):
             lines.insert(0, "WARNING D01: no passing runner canary recorded for {} on this machine; run ordexa "
-                            "doctor (planning works, begin needs it)".format(build.runner.interpreter(ctx.root,
-                                                                                                    ctx.config)))
+                            "doctor (planning works, begin needs it)".format(runner.label(ctx.root, ctx.config)))
         print("\n".join(lines))
         return 0
     writes = args.command in ("review", "begin", "run", "submit", "close", "amend", "handoff") or \

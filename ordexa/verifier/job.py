@@ -7,10 +7,13 @@ import posixpath
 import re
 import resource
 import shlex
+import shutil
+import tempfile
 import types
 
 from ordexa import build, evidence, runner
 from ordexa.classes import Classifier
+from ordexa.errors import OrdexaError
 from ordexa.ledger import ENTITIES, LEDGER, Ledger, effective_repeat
 from ordexa.project import canonical
 from ordexa.verifier import protocol
@@ -248,6 +251,40 @@ def result_files(tree, git, values, shadow, ini_name, plugins):
     return sorted(found) + ["{}: addopts -p {}".format(ini_name, p) for p in plugins]
 
 
+def junit_files(tree, config):
+    """Result-changing files of a junit adapter: its config and the scripts named by its commands."""
+    found = set()
+    if ".ordexa/config.json" in tree.blobs:
+        found.add(".ordexa/config.json")
+    junit = config.get("junit") if isinstance(config, dict) else None
+    commands = []
+    if isinstance(junit, dict):
+        if isinstance(junit.get("command"), list):
+            commands.append(junit["command"])
+        canary = junit.get("canary")
+        if isinstance(canary, dict) and isinstance(canary.get("command"), list):
+            commands.append(canary["command"])
+    for argv in commands:
+        for part in argv:
+            if not isinstance(part, str):
+                continue
+            candidates = [part]
+            if "=" in part:
+                candidates.append(part.split("=", 1)[1])
+            for candidate in candidates:
+                if not candidate or "{report}" in candidate:
+                    continue
+                clean = candidate.replace("\\", "/")
+                if posixpath.isabs(clean) or posixpath.normpath(clean).split("/")[0] == "..":
+                    continue
+                rel = posixpath.normpath(clean)
+                if rel.startswith("./"):
+                    rel = rel[2:]
+                if rel in tree.blobs:
+                    found.add(rel)
+    return found
+
+
 def word(result):
     """One repeat's outcome for a node (§3.2 step 6); a test call that did not execute (``ran`` false, as under
     ``--setup-only``) is ``error`` unless it failed: L1's E07 rule."""
@@ -363,14 +400,20 @@ def job(places, folder, request, tools):
         ledger, config = tree.ledger(), tree.config()
     except Invalid as exc:
         raise Invalid("the ledger or config at the commit cannot be read: {}".format(exc))
+    try:
+        adapter = runner.adapter(config)
+    except OrdexaError as exc:
+        raise Invalid("the config runner is invalid: {}".format(exc.findings[0].message))
     tasks = live(ledger)
     name, values = ini(tree)
     hits, plugins = ini_check(name, values)
     odd = hidden_ini(tree)
     hits += ["{}: a pytest config name in another letter case, a link or not a regular file: pytest may read it "
              "unchecked".format(e) for e in odd]
-    message["result_files"] = sorted(set(result_files(tree, git, values, tools.get("shadow") or [], name, plugins))
-                                     | set(odd))
+    files = set(result_files(tree, git, values, tools.get("shadow") or [], name, plugins)) | set(odd)
+    if adapter == "junit":
+        files |= junit_files(tree, config)
+    message["result_files"] = sorted(files)
     if request["kind"] == "audit":
         return dict(message, facts=facts(git, repo, commit, places), live=tasks,
                     queued=queued(places))
@@ -383,18 +426,40 @@ def job(places, folder, request, tools):
     message.update(tokens=tokens, ini=hits)
     if not tokens or hits:
         return message
-    run_ = runner.Runner(repo, {"python": tools["python"]})
-    canary = run_.canary()
-    message.update(canary={"ok": canary["ok"], "detail": canary["detail"]}, env=run_.fingerprint())
-    if not canary["ok"]:
+    probe = None
+    if adapter == "junit":
+        probe = tempfile.mkdtemp(prefix="ordexa-l2-co-")
+        try:
+            evidence.extract(repo, commit, probe, protocol.left_out)
+            run_ = runner.JunitRunner(probe, {"runner": "junit", "junit": config.get("junit")})
+        except (OrdexaError, OSError) as exc:
+            shutil.rmtree(probe, ignore_errors=True)
+            detail = exc.findings[0].message if isinstance(exc, OrdexaError) else str(exc)
+            message.update(canary={"ok": False, "detail": detail}, env=None)
+            return message
+    else:
+        run_ = runner.Runner(repo, {"python": tools["python"]})
+    try:
+        canary = run_.canary()
+        message.update(canary={"ok": canary["ok"], "detail": canary["detail"]}, env=run_.fingerprint())
+        if not canary["ok"]:
+            return message
+        ctx = types.SimpleNamespace(root=repo, ledger=ledger, config=config, sources=[], milestones=None)
+        classifier = Classifier(ctx)
+        try:
+            result = build.exercise(ctx, run_, commit, tokens, classifier.scopes, classifier, tokens,
+                                    everything=request["kind"] == "suite", leave_out=protocol.left_out)
+        except OrdexaError as exc:
+            if adapter == "junit":
+                message["error"] = "the JUnit run failed: " + exc.findings[0].message
+                return message
+            raise
+        message["report"], message["others"] = report(result, tokens)
+        message["problems"] = [f.message for f in result["findings"] if f.code == "E11"]
         return message
-    ctx = types.SimpleNamespace(root=repo, ledger=ledger, config=config, sources=[], milestones=None)
-    classifier = Classifier(ctx)
-    result = build.exercise(ctx, run_, commit, tokens, classifier.scopes, classifier, tokens,
-                            everything=request["kind"] == "suite", leave_out=protocol.left_out)
-    message["report"], message["others"] = report(result, tokens)
-    message["problems"] = [f.message for f in result["findings"] if f.code == "E11"]
-    return message
+    finally:
+        if probe is not None:
+            shutil.rmtree(probe, ignore_errors=True)
 
 
 def main(places, folder, fd, harness=False):

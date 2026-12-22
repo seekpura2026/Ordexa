@@ -3,8 +3,8 @@
 
 Measures:
 - core LOC: non-blank lines of ``ordexa/**/*.py``, ``ordexa_runtime/*.py``, ``bin/ordexa`` and
-  ``bin/ordexa-verifier`` (tests and tools excluded); the P3 start cap is 14,500 (docs/design/P3-importers.md
-  §Budget) with the §9.1 tolerance: above 14,500 is only reported, above 14,700 fails.
+  ``bin/ordexa-verifier`` (tests and tools excluded); the P3 cap is 16,000 (docs/design/P3-adapters.md §6,
+  raised for stage B adapter wiring) with the §9.1 tolerance: above 16,000 is only reported, above 16,200 fails.
 - tokens: no tokenizer exists in the standard library, so tokens are approximated as
   ceil(ASCII characters / 3.5) + (non-ASCII characters x 1.0). English prose averages about
   four characters per token and CJK about one token per character, so this over-counts
@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-LIMITS = {"core_loc": 14700, "report_loc": 14500, "skill_tokens": 2500, "help_tokens": 1200,
+LIMITS = {"core_loc": 16200, "report_loc": 16000, "skill_tokens": 2500, "help_tokens": 1200,
           "line": 120, "commands": 15, "block_rules": 23}
 
 

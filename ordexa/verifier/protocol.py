@@ -78,8 +78,9 @@ KEY = re.compile(r"^[0-9a-f]{64}$")
 
 
 def left_out(path):
-    """The paths the content key leaves out, and so a job's checkout too (§0)."""
-    return path.startswith(".ordexa/") or path in EXCLUDED
+    """The paths the content key leaves out, and so a job's checkout too (§0). The runner config is kept:
+    ``runner`` / ``junit`` changes choose the test command and are part of the content key (P3-3)."""
+    return (path.startswith(".ordexa/") and path != ".ordexa/config.json") or path in EXCLUDED
 
 
 def key_of(ls_tree):
