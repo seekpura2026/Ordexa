@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""CLI of the Ordexa Linux container L2 verifier (docs/design/P2d-alt.md): install, serve, status.
+
+A single-user sandbox whose account has passwordless sudo is not a cryptographically strong L2: the builder can
+become root there. Use another host or CI for a strong external anchor.
+"""
+import argparse
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from ordexa.verifier import container  # noqa: E402
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(
+        prog="ordexa-verifier-linux",
+        description="Ordexa Linux container L2 verifier. A single-user sandbox with passwordless sudo is not a "
+                    "cryptographically strong L2: the builder can become root there.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    ins = sub.add_parser("install", help="install the verifier into a base folder and build the base image")
+    ins.add_argument("--base", default=os.environ.get("ORDEXA_VERIFIER_DIR") or container.DEFAULT_BASE)
+    ins.add_argument("--source", required=True)
+    ins.add_argument("--commit", required=True)
+    ins.add_argument("--base-image", default="python:3.12-slim")
+    ins.add_argument("--docker", default=None, help="docker command (default $ORDEXA_DOCKER or docker)")
+    ins.add_argument("--dns", default=None, help="build-time DNS servers (default $ORDEXA_DOCKER_DNS)")
+    ins.add_argument("--dry-run", action="store_true")
+    srv = sub.add_parser("serve", help="drain the queue and sign statements")
+    srv.add_argument("--base", default=os.environ.get("ORDEXA_VERIFIER_DIR") or container.DEFAULT_BASE)
+    srv.add_argument("--once", action="store_true", help="drain the queue, then exit")
+    st = sub.add_parser("status", help="show folders, images, queue and the last statement")
+    st.add_argument("--base", default=os.environ.get("ORDEXA_VERIFIER_DIR") or container.DEFAULT_BASE)
+    args = parser.parse_args(argv)
+    if args.command == "install":
+        try:
+            container.install(args.base, args.source, args.commit, base_image=args.base_image,
+                              docker=args.docker, dns=args.dns, dry=args.dry_run)
+        except (container.Refused, OSError) as exc:
+            print("install: refused: {}".format(exc), file=sys.stderr)
+            return 1
+        return 0
+    if args.command == "serve":
+        try:
+            return container.serve(args.base, once=args.once)
+        except (container.Refused, OSError, ValueError) as exc:
+            print("serve: {}".format(exc), file=sys.stderr)
+            return 1
+    return container.status(args.base)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
