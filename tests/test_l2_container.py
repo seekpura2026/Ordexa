@@ -61,6 +61,29 @@ SAMPLE = {
                             "\n\ndef test_fails__SC_0002():\n    assert add(2, 2) == 5\n",
 }
 R3 = ["passed"] * 3
+BROWSER_TEST = """import os
+
+from playwright.sync_api import sync_playwright
+from sample import add
+
+
+def test_browser__SC_0001():
+    assert add(2, 3) == 5
+    executable = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE", "/usr/bin/chromium")
+    assert os.path.isfile(executable), executable
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=executable, headless=True,
+                                     args=["--no-sandbox", "--disable-dev-shm-usage"])
+        try:
+            assert browser.version
+            page = browser.new_page()
+            page.set_content("<h1 id='msg'>Ordexa L2 browser</h1>")
+            assert page.inner_text("#msg") == "Ordexa L2 browser"
+            page.goto("data:text/html,<p id='d'>browser-e2e-ok</p>")
+            assert page.inner_text("#d") == "browser-e2e-ok"
+        finally:
+            browser.close()
+"""
 
 
 def git(folder, *args):
@@ -161,6 +184,12 @@ class Unit(unittest.TestCase):
         self.assertIn("TMPDIR=/tmp", argv)
         self.assertEqual(argv[-6:], ["img:1", "python", "-m", "ordexa.verifier.container_entry",
                                      "/work/request.json", "/work/message.json"])
+
+    def test_base_dockerfile_has_chromium_and_fonts(self):
+        text = container.base_dockerfile("python:3.12-slim")
+        self.assertIn("--no-install-recommends git ca-certificates chromium fonts-liberation", text)
+        self.assertIn("rm -rf /var/lib/apt/lists/*", text)
+        self.assertIn("source=/dns.conf,target=/etc/resolv.conf", text)
 
     def test_requirements_validation(self):
         self.assertEqual(container.requirements_lines(
@@ -444,6 +473,21 @@ class DockerTests(unittest.TestCase):
                               capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(done.stdout.strip(), tools["images"][names[0]])
+
+    def test_project_browser_playwright_e2e_NOT_RUN_without_docker(self):
+        repo = self.tmp / "browser-project"
+        head = make_project(repo, {
+            "requirements.txt": "playwright==1.66.1\n",
+            "tests/test_sample.py": BROWSER_TEST,
+        })
+        ident = self.queue("task", "T-0001", head, repo=repo)
+        self.serve()
+        found = self.statement(ident)
+        self.assertEqual(found["outcome"], "pass", found.get("reasons"))
+        self.assertEqual(found["tokens"]["SC_0001"]["result"], "passed")
+        self.assertEqual(found["tokens"]["SC_0001"]["runs"], R3)
+        self.assertEqual(found["tokens"]["SC_0001"]["nodes"],
+                         ["tests/test_sample.py::test_browser__SC_0001"])
 
     def test_timeout_NOT_RUN_without_docker(self):
         head = commit(self.repo, {"tests/test_sample.py":

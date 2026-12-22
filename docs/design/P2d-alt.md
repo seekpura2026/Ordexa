@@ -45,7 +45,7 @@ builder 侧只读 `<base>/results/<id>.json(+.sig)`、`allowed_signers`、`verif
      - 容器内：`job.job(None, folder, request, tools)`，其中 `tools` 为容器内 `git`（`/usr/bin/git`）、`python`（`/usr/local/bin/python`/`sys.executable`）与 `shadow` 列表（按 `install.SHADOW` 片段计算）；产物 message 与 P2d §3.2 step 6 同结构。任何异常 → `{"request":..., "error": ...}`。
   5. 宿主机将 message 包装成现有 `sign.decide` 所需 envelope（`id`、`request`、`message` 字符串、`exit`/`timed_out`），用 `AltPlaces` 适配（`results`、`logfile`、`key`、`pub`、`verifier/COMMIT`、`tools`）调用 `sign.decide` → `sign.write`，写 `results/<id>.json` + `.sig` 与 `results.log`。
   6. 结果/失败处理：任何拒绝（坏请求/坏 bundle/内容键不符/超时/崩溃）都写成 `error` 语句并记日志；不删除/不修改已写结论。
-- 基础镜像：`<base>/code/Dockerfile.verifier`（`python:3.12-slim` + `git` + `pytest==8.4.2` + `tomli==2.5.0` + `iniconfig==2.1.0`；构建参数 `BUILD_DNS` 默认 `1.1.1.1 8.8.8.8`，与 community-repair Dockerfile 相同的 resolv.conf bind-mount 技巧）。Playwright/Chromium 不进基础镜像（后续配置项目 requirements/扩展）；v1 采用项目镜像按 requirements 安装，若需要浏览器由项目 requirements/后续增量提供。
+- 基础镜像：`<base>/code/Dockerfile.verifier`（`python:3.12-slim` + `git` + `ca-certificates` + `chromium` + `fonts-liberation` + `pytest==8.4.2` + `tomli==2.5.0` + `iniconfig==2.1.0`；构建参数 `BUILD_DNS` 默认 `1.1.1.1 8.8.8.8`，与 community-repair Dockerfile 相同的 resolv.conf bind-mount 技巧）。浏览器 E2E 由项目在自己的 `requirements.txt` 声明 `playwright`（项目镜像层安装），测试用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium` 或 `executable_path="/usr/bin/chromium"` 启动 `chromium`（配合 `--no-sandbox --disable-dev-shm-usage`）；Playwright 自带浏览器下载路径不在镜像内，离线容器不能下载。
 - CLI `ordexa-verifier-linux`:
   - `install --base <dir> --source <repo> --commit <id> [--base-image python:3.12-slim] [--docker <cmd>] [--dry-run]`：创建目录、复制代码、生成密钥、写 `allowed_signers`/`verifier.pub`/`tools.json`/`COMMIT`、构建基础镜像（非 dry-run）。
   - `serve [--base <dir>] [--once]`：drain 队列（`--once` 处理到空并退出；否则循环）。
@@ -118,9 +118,12 @@ builder 侧只读 `<base>/results/<id>.json(+.sig)`、`allowed_signers`、`verif
   基础目录默认 `/var/lib/ordexa-verifier`，显式 `--base` 可在非 root 下使用。
 - 测试：`tests/test_l2_container.py`（Unit 无 Docker 始终跑；`DockerTests` 用真实 Docker，缺 Docker/ssh-keygen
   时以 `NOT_RUN` 跳过）；覆盖 task/suite/audit、失败与脱敏、各类 error、重复/并发同批请求、无网络
-  （`--network none` + 容器内连接外部地址得到 `ENETUNREACH`）、`requirements.txt` 项目镜像（`six`）、超时清理、
+  （`--network none` + 容器内连接外部地址得到 `ENETUNREACH`）、`requirements.txt` 项目镜像（`six`）、
+  Playwright + `/usr/bin/chromium` 浏览器 E2E（`playwright==1.66.1`）、超时清理、
   签名 `ssh-keygen -Y verify` 与 CLI `install`/`serve --once`/`status`。
-- 已知限制：基础镜像不含 Playwright/Chromium（后续由项目 requirements 或扩展基础镜像提供）；单用户拥有免密
-  `sudo` 的沙箱不是密码学强 L2（构建者可取得 root）；`serve` 假定单进程顺序运行，无跨进程锁；无 launchd
-  风格的守护/心跳/重启恢复（崩溃遗留的 `work/<id>` 由下次同 ID 处理时清理或手工清理，不补签未完成请求）；
-  builder 侧未接线。
+- 已知限制：基础镜像含 `chromium` + `fonts-liberation`，但不含 Playwright 及其下载的浏览器——项目须在
+  `requirements.txt` 声明 `playwright`，测试启动 `/usr/bin/chromium`（或设
+  `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium`），离线容器不能下载浏览器；容器无外网、无宿主机 Docker
+  daemon（依赖宿主 Docker/外网的部署测试不能作为 L2 场景测试）；单用户拥有免密 `sudo` 的沙箱不是密码学强 L2
+  （构建者可取得 root）；`serve` 假定单进程顺序运行，无跨进程锁；无 launchd 风格的守护/心跳/重启恢复
+  （崩溃遗留的 `work/<id>` 由下次同 ID 处理时清理或手工清理，不补签未完成请求）；builder 侧未接线。

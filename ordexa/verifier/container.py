@@ -23,6 +23,7 @@ DEFAULT_BASE = "/var/lib/ordexa-verifier"
 TIMEOUT = {"task": 15 * 60, "suite": 60 * 60, "audit": 15 * 60}
 DNS = "1.1.1.1 8.8.8.8"
 BASE_PACKAGES = "pytest==8.4.2 tomli==2.5.0 iniconfig==2.1.0 pluggy==1.6.0 packaging==26.3 pygments==2.21.0"
+BASE_APT = "git ca-certificates chromium fonts-liberation"
 REQ_LINE = re.compile(
     r"^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9._,-]+\])?"
     r"((==|>=|<=|~=|!=|>|<)[A-Za-z0-9.*+-]+(,(==|>=|<=|~=|!=|>|<)[A-Za-z0-9.*+-]+)*)?"
@@ -73,7 +74,7 @@ def _image_id(docker, image):
 
 
 def base_dockerfile(base_image, dns=DNS):
-    """The verifier base image: python slim, git, pytest, tomli, iniconfig, with the DNS bind-mount trick."""
+    """The verifier base image: python slim, git, chromium + fonts-liberation, pytest, with the DNS bind-mount trick."""
     return (
         "# syntax=docker/dockerfile:1\n"
         "FROM {b} AS dnscfg\n"
@@ -82,7 +83,7 @@ def base_dockerfile(base_image, dns=DNS):
         "FROM {b}\n"
         "ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1\n"
         "RUN --mount=type=bind,from=dnscfg,source=/dns.conf,target=/etc/resolv.conf \\\n"
-        "    apt-get update && apt-get install -y --no-install-recommends git ca-certificates \\\n"
+        "    apt-get update && apt-get install -y --no-install-recommends " + BASE_APT + " \\\n"
         "    && rm -rf /var/lib/apt/lists/* && pip install --no-cache-dir " + BASE_PACKAGES + "\n"
     ).format(b=base_image, d=dns)
 

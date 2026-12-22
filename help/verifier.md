@@ -35,3 +35,8 @@ On a Linux sandbox where the single `user` has passwordless `sudo`, the builder 
 verifier protects against ordinary path and tool tampering, not a cryptographic attacker. A strong external anchor
 needs another host or CI. Keep the verifier folder owner-controlled; do not point `verifier.dir` at a builder-writable
 folder (that is `ORDEXA_VERIFIER_DIR` at a builder folder, advisory only).
+
+The verifier base image includes `chromium` (`/usr/bin/chromium`) and `fonts-liberation`. Browser E2E tests must
+declare `playwright` in `requirements.txt` and launch `/usr/bin/chromium` (`PLAYWRIGHT_CHROMIUM_EXECUTABLE` or
+`executable_path`); Playwright's own browser path is not in the image and the offline container cannot download
+one. The container has no network and no host Docker daemon, so tests needing either cannot run as L2 scenarios.
