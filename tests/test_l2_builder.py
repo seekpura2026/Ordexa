@@ -2,6 +2,7 @@
 close, signed-statement verification and statuses (DONE@L2, L2 pending, L2 error, L2 failed, no L2 needed),
 DELIVERY.md/HANDOFF.md/next/verify output, E18 and E21. No Docker needed: a fake verifier base is signed with the
 real ssh-keygen."""
+import hashlib
 import json
 import os
 import shutil
@@ -631,6 +632,163 @@ class L2Flow(unittest.TestCase):
         self.commit({"plan/DELIVERY.md": delivery.replace("DELIVERABLE at L2", "可交付")}, "hand edit")
         out = self.ordexa("next")[1]
         self.assertIn("write the delivery documents", out)
+
+    def test_superseded_task_fail_is_DONE_L2_from_HEAD_signed_suite(self):
+        self.to_done_first()
+        close = self.head()
+        req = requests(self.base)[0]
+        answer(self.base, self.root, req, outcome="fail", failing=("SC_0001",))
+        before = builder.status(self.context())
+        self.assertEqual(before["tasks"]["T-0001"]["status"], builder.FAILED)
+        self.assertEqual(before["lowest"], "L1")
+        # a later content commit whose signed suite passes every live token supersedes the old close failure
+        self.commit({"README.md": "fixed\n"}, "fix after failed close")
+        head = self.head()
+        git = protocol.Git(hardened=False)
+        self.assertNotEqual(git.key(str(self.root), close), git.key(str(self.root), head))
+        tokens = tokens_for(self.root, {"kind": "suite", "name": "-"})
+        write_statement(self.base, self.root, "a" * 32, "suite", "-", head, "pass", tokens)
+        st = builder.status(self.context())
+        item = st["tasks"]["T-0001"]
+        self.assertEqual(item["status"], builder.PASS)
+        self.assertEqual(item["level"], "L2")
+        self.assertEqual(item["verdict"], "pass")
+        self.assertIn("DONE@L2 (via signed suite at HEAD", item["label"])
+        self.assertIn("superseded", item["label"])
+        self.assertIn(close[:12], item["label"])
+        self.assertEqual(item["failed"], [])
+        old = item["superseded_fail"]
+        self.assertEqual(old["close"], close)
+        self.assertEqual(old["key"], git.key(str(self.root), close))
+        self.assertEqual(old["verdict"], "fail")
+        self.assertEqual(old["failed"], ["SC_0001"])
+        self.assertIn("DONE@L1, L2 failed", old["label"])
+        self.assertTrue(old["reasons"])
+        self.assertEqual(st["delivery"]["verdict"], "pass")
+        self.assertEqual(st["lowest"], "L2")
+        self.assertEqual(builder.doc_level_cell(st, "T-0001", "L1"), "L2")
+        lines = builder.report_lines(st)
+        self.assertFalse(any("DONE@L1, L2 failed" in line for line in lines))
+        self.assertTrue(any("T-0001" in line and "superseded" in line for line in lines))
+        self.assertTrue(any("T-0001 DONE@L2 (via signed suite at HEAD" in line for line in lines))
+        docs = builder.doc_lines(st, "en")
+        self.assertIn("Lowest level L2 (independent rerun)", docs)
+        self.assertTrue(any("T-0001" in line and "superseded" in line for line in docs))
+        out = self.ordexa("verify")[1]
+        self.assertNotIn("L2 failed", out)
+        self.assertIn("T-0001 DONE@L2 (via signed suite at HEAD", out)
+        self.assertIn("Lowest level L2 (independent rerun)", out)
+        out = self.ordexa("handoff", expect=0)[1]
+        delivery = (self.root / "plan" / "DELIVERY.md").read_text("utf-8")
+        self.assertIn("最低等级：L2（独立重跑）", delivery)
+        self.assertIn("T-0001 DONE@L2 (via signed suite at HEAD", delivery)
+        self.assertIn("| L2 |", delivery)
+        self.assertNotIn("DONE@L1, L2 failed", delivery)
+        handoff = (self.root / "HANDOFF.md").read_text("utf-8")
+        self.assertIn("Lowest level L2 (independent rerun)", handoff)
+        self.assertIn("superseded", handoff)
+        from ordexa import history
+        self.assertEqual(history.all_histories(self.context())["T-0001"].state, "DONE")
+
+    def test_same_key_or_missing_HEAD_suite_fail_is_not_superseded(self):
+        self.to_done_first()
+        req = requests(self.base)[0]
+        answer(self.base, self.root, req, outcome="fail", failing=("SC_0001",))
+        st = builder.status(self.context())
+        item = st["tasks"]["T-0001"]
+        self.assertEqual(item["status"], builder.FAILED)
+        self.assertEqual(item["verdict"], "fail")
+        self.assertIsNone(item["superseded_fail"])
+        self.assertIn("DONE@L1, L2 failed", item["label"])
+        self.assertEqual(st["lowest"], "L1")
+        self.assertEqual(builder.doc_level_cell(st, "T-0001", "L1"), "L1 (L2 failed)")
+        self.assertTrue(any("L2 T-0001: DONE@L1, L2 failed" in line for line in builder.report_lines(st)))
+        # a content change with no passing suite at HEAD keeps the failure too
+        self.commit({"README.md": "changed without suite\n"}, "change")
+        st = builder.status(self.context())
+        item = st["tasks"]["T-0001"]
+        self.assertEqual(item["status"], builder.FAILED)
+        self.assertIsNone(item["superseded_fail"])
+        self.assertIn("DONE@L1, L2 failed", item["label"])
+        self.assertEqual(st["lowest"], "L1")
+        self.assertEqual(builder.doc_level_cell(st, "T-0001", "L1"), "L1 (L2 failed)")
+        self.assertIn("DONE@L1, L2 failed", self.ordexa("verify")[1])
+
+    def test_forged_or_unverified_HEAD_suite_does_not_supersede(self):
+        self.to_done_first()
+        req = requests(self.base)[0]
+        answer(self.base, self.root, req, outcome="fail", failing=("SC_0001",))
+        self.commit({"README.md": "fixed\n"}, "change")
+        head = self.head()
+        tokens = tokens_for(self.root, {"kind": "suite", "name": "-"})
+        ident = "b" * 32
+        write_statement(self.base, self.root, ident, "suite", "-", head, "pass", tokens)
+        # tamper after signing: the log hash matches, the signature does not
+        path = self.base / "results" / (ident + ".json")
+        statement = json.loads(path.read_text("utf-8"))
+        statement["reasons"] = ["edited after signing"]
+        data = canonical(statement).encode("utf-8")
+        path.write_bytes(data)
+        log = self.base / "log" / "results.log"
+        rows = log.read_text("utf-8").splitlines()
+        entry = json.loads(rows[-1])
+        entry["sha256"] = hashlib.sha256(data).hexdigest()
+        rows[-1] = json.dumps(entry, separators=(",", ":"))
+        log.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        st = builder.status(self.context())
+        item = st["tasks"]["T-0001"]
+        self.assertEqual(len(st["rejected"]), 1)
+        self.assertIn("signature does not verify", st["rejected"][0]["reason"])
+        self.assertEqual(item["status"], builder.FAILED)
+        self.assertIsNone(item["superseded_fail"])
+        self.assertIn("DONE@L1, L2 failed", item["label"])
+        self.assertEqual(st["lowest"], "L1")
+        self.assertEqual(builder.doc_level_cell(st, "T-0001", "L1"), "L1 (L2 failed)")
+        # the same signed suite read without signature verification is advisory only
+        write_statement(self.base, self.root, "c" * 32, "suite", "-", head, "pass", tokens)
+        allowed = self.base / "allowed_signers"
+        backup = self.base / "allowed_signers.bak"
+        allowed.rename(backup)
+        try:
+            st = builder.status(self.context())
+            self.assertEqual(st["mode"], "unverified")
+            item = st["tasks"]["T-0001"]
+            self.assertEqual(item["status"], "L2 unverified")
+            self.assertIn("DONE@L1, L2 failed (unverified advisory)", item["label"])
+            self.assertIsNone(item["superseded_fail"])
+            self.assertEqual(st["lowest"], "L1")
+            self.assertEqual(builder.doc_level_cell(st, "T-0001", "L1"), "L1 (L2 unverified)")
+        finally:
+            backup.rename(allowed)
+
+    def test_HEAD_suite_missing_or_failing_task_token_does_not_supersede(self):
+        self.to_done_first()
+        req = requests(self.base)[0]
+        answer(self.base, self.root, req, outcome="fail", failing=("SC_0001",))
+        self.commit({"README.md": "fixed\n"}, "change")
+        head = self.head()
+        missing = tokens_for(self.root, {"kind": "suite", "name": "-"})
+        del missing["SC_0001"]
+        write_statement(self.base, self.root, "d" * 32, "suite", "-", head, "pass", missing)
+        st = builder.status(self.context())
+        item = st["tasks"]["T-0001"]
+        self.assertEqual(item["status"], builder.FAILED)
+        self.assertIsNone(item["superseded_fail"])
+        self.assertIn("DONE@L1, L2 failed", item["label"])
+        self.assertEqual(st["lowest"], "L1")
+        self.assertEqual(builder.doc_level_cell(st, "T-0001", "L1"), "L1 (L2 failed)")
+        # a suite at HEAD with a failing token does not supersede either
+        self.commit({"README.md": "fixed again\n"}, "change 2")
+        head = self.head()
+        failing = tokens_for(self.root, {"kind": "suite", "name": "-"}, failing=("SC_0001",))
+        write_statement(self.base, self.root, "e" * 32, "suite", "-", head, "pass", failing)
+        st = builder.status(self.context())
+        item = st["tasks"]["T-0001"]
+        self.assertEqual(item["status"], builder.FAILED)
+        self.assertIsNone(item["superseded_fail"])
+        self.assertIn("DONE@L1, L2 failed", item["label"])
+        self.assertEqual(st["lowest"], "L1")
+        self.assertEqual(builder.doc_level_cell(st, "T-0001", "L1"), "L1 (L2 failed)")
 
     def test_demo_profile_makes_no_L2_request(self):
         # switch to DEMO before any task runs, then close T-0001 at L0 and check the queue stays empty

@@ -22,7 +22,9 @@ already queued or has a non-error statement; after two error statements the tool
 with its queue position, `L2 error`, `L2 failed` with tokens, or `no L2 needed`) and the delivery verdict at HEAD
 (`pass`, `pending` with missing tokens, `fail` with failed/missing tokens). `DELIVERABLE at L2 (independent rerun)`
 is shown only when signatures verify and the delivery suite at HEAD passed every live token; otherwise the status
-stays at L1 (`self-verified`).
+stays at L1 (`self-verified`). An earlier close's `L2 failed` is shown as `DONE@L2 (superseded)` when signatures
+verify and a signed suite at the HEAD content key passes every live token of that task; the earlier failure stays
+recorded in `superseded_fail` and the task is not reopened.
 
 ## Signature checks and limits
 
@@ -40,3 +42,6 @@ The verifier base image includes `chromium` (`/usr/bin/chromium`) and `fonts-lib
 declare `playwright` in `requirements.txt` and launch `/usr/bin/chromium` (`PLAYWRIGHT_CHROMIUM_EXECUTABLE` or
 `executable_path`); Playwright's own browser path is not in the image and the offline container cannot download
 one. The container has no network and no host Docker daemon, so tests needing either cannot run as L2 scenarios.
+Keep tests and README claims portable: never assert a host tool's exact version or path (such as a Chromium
+version); resolve the browser via `/usr/bin/chromium` or an environment variable, and make README promises match
+the test helper.

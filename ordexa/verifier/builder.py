@@ -431,7 +431,8 @@ def _task_state(tid, live_tokens, close_commit, key, statements, facts, queue, m
     verdict = l2status.task_verdict(tid, live_tokens, statements, facts, key, queue)
     found = {"id": tid, "status": NONE, "label": NONE, "verdict": verdict.get("verdict"), "failed": [],
              "reasons": [], "queued": 0, "position": None, "queue_id": None, "error": None, "error_count": 0,
-             "statements": verdict.get("statements") or [], "close": close_commit, "key": key, "level": "L1"}
+             "statements": verdict.get("statements") or [], "close": close_commit, "key": key, "level": "L1",
+             "superseded_fail": None}
     if verdict.get("verdict") == "none" or not live_tokens:
         found.update(status=NONE, label=NONE, verdict="none")
         return found
@@ -469,6 +470,20 @@ def _task_state(tid, live_tokens, close_commit, key, statements, facts, queue, m
         return found
     found.update(status=PENDING, label="DONE@L1, L2 pending")
     return found
+
+
+def _superseded_fail(item, head_verdict):
+    """Turn a failed DONE task's row into DONE@L2 when the signed HEAD-key suite passed every live token, keeping
+    the earlier close failure in ``superseded_fail`` for audit."""
+    old = {"close": item.get("close"), "key": item.get("key"), "verdict": item.get("verdict"),
+           "failed": list(item.get("failed") or []), "reasons": list(item.get("reasons") or []),
+           "label": item.get("label"), "statements": list(item.get("statements") or [])}
+    item.update(level="L2", verdict="pass", status=PASS, failed=[], reasons=[], queued=0, position=None,
+                queue_id=None, error=None, error_count=0,
+                label="DONE@L2 (via signed suite at HEAD; earlier L2 failure at {} superseded)".format(
+                    str(item.get("close") or "")[:12]),
+                statements=list(head_verdict.get("statements") or []), superseded_fail=old)
+    return item
 
 
 def status(ctx, hists=None):
@@ -510,10 +525,20 @@ def status(ctx, hists=None):
             out["tasks"][tid] = {"id": tid, "status": "L2 unavailable", "label": "L2 unavailable (no content key)",
                                  "verdict": None, "failed": [], "reasons": [], "queued": 0, "position": None,
                                  "error": None, "error_count": 0, "statements": [], "close": commit, "key": None,
-                                 "level": "L1"}
+                                 "level": "L1", "superseded_fail": None}
             continue
         out["tasks"][tid] = _task_state(tid, live.get(tid) or {}, commit, key, loaded["statements"], facts_head,
                                         queue, inf["mode"])
+    if head and head_key and inf["mode"] == "verified":
+        for tid, item in out["tasks"].items():
+            if item.get("status") != FAILED or item.get("key") == head_key:
+                continue
+            tokens = live.get(tid) or {}
+            if not tokens:
+                continue
+            head_verdict = l2status.task_verdict(tid, tokens, loaded["statements"], facts_head, head_key, queue)
+            if head_verdict.get("verdict") == "pass":
+                _superseded_fail(item, head_verdict)
     if head and head_key:
         every = {t: n for tokens in live.values() for t, n in tokens.items()}
         facts = facts_head
@@ -626,8 +651,11 @@ def report_lines(st):
             "{} ({})".format(r["id"], r["reason"]) for r in st["rejected"][:3])))
     queue_by_id = {q["id"]: q for q in st.get("queue") or []}
     for tid, item in sorted((st.get("tasks") or {}).items()):
-        if item.get("status") in (FAILED, ERROR) or (item.get("status") == "L2 unverified" and "failed" in
-                                                      (item.get("label") or "")):
+        if item.get("superseded_fail"):
+            lines.append("L2 {}: superseded earlier close failure at {} (HEAD signed suite pass)".format(
+                tid, str(item["superseded_fail"].get("close") or "")[:12]))
+        elif item.get("status") in (FAILED, ERROR) or (item.get("status") == "L2 unverified" and "failed" in
+                                                        (item.get("label") or "")):
             lines.append("L2 {}: {}".format(tid, item.get("label")))
         elif item.get("status") == PENDING and item.get("queue_id") in queue_by_id:
             q = queue_by_id[item["queue_id"]]

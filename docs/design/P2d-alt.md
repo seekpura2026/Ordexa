@@ -86,7 +86,8 @@ builder 侧只读 `<base>/results/<id>.json(+.sig)`、`allowed_signers`、`verif
   shallow/grafted 仓库要求 amendment）；amendment 接受 `verifier`（对象或 null），apply 写 config；`help/verifier.md`
   新增，`help/verify.md` 增 E18 并保持 ≤1,200 tokens。规则总数 23（cap 23）。
 - **偏差/遗留**：`verify --audit` 未新增（可直接用 `ordexa-verifier-linux` 侧请求 audit 或读签名结论）；L2 fail
-  不自动改写任务为 REOPENED（只在状态/next/verify 报 `L2 failed` 与 tokens）；无 Linux 心跳，doctor 的 verifier
+  不自动改写任务为 REOPENED（只在状态/next/verify 报 `L2 failed` 与 tokens；旧 close 的 L2 失败若被 HEAD 键的已验签
+  suite 覆盖，按 §6 以 `DONE@L2 (superseded)` 展示，不重开任务、不改台账/历史）；无 Linux 心跳，doctor 的 verifier
   行显示 key/dir/commit/queued/results/最近结论；`init` 不自动探测 `/var/lib/ordexa-verifier`（用 `--verifier`
   或 env）；`verify` 的 L2 失败是 advisory。
 - 代码：`ordexa/verifier/container.py`（安装、队列服务、Docker 运行、宿主机审计、签名）、
@@ -127,3 +128,26 @@ builder 侧只读 `<base>/results/<id>.json(+.sig)`、`allowed_signers`、`verif
   daemon（依赖宿主 Docker/外网的部署测试不能作为 L2 场景测试）；单用户拥有免密 `sudo` 的沙箱不是密码学强 L2
   （构建者可取得 root）；`serve` 假定单进程顺序运行，无跨进程锁；无 launchd 风格的守护/心跳/重启恢复
   （崩溃遗留的 `work/<id>` 由下次同 ID 处理时清理或手工清理，不补签未完成请求）；builder 侧未接线。
+
+## 6. 历史任务级 L2 失败：superseded 展示
+
+当任务在旧 close 内容键上的 L2 请求失败（例如断言绑定单机环境），随后 HEAD 的内容/测试已修复并由已验签 suite
+覆盖时，builder 在状态展示层把旧失败标为被取代，而不是重开任务或篡改历史。
+
+- **触发条件（全部满足）**：`mode == "verified"`（语句经 `ssh-keygen -Y verify` 验签，未验签 advisory 不处理）；
+  任务在 close 键上的状态为 `L2 failed`（`verdict == "fail"`；`L2 unverified` 的未验签失败不处理）；close 内容键
+  `key != head_key`（HEAD 已有内容变更；同键不处理）；用
+  `status.task_verdict(tid, live_tokens, statements, facts_head, head_key, queue)` 在 HEAD 键重算得到
+  `verdict == "pass"`（HEAD 键上已验签的 suite 语句覆盖并通过该任务全部 live 令牌）。HEAD 无通过 suite、suite 缺
+  令牌或某令牌失败时保持原 `L2 failed` 行为；只对失败任务做这一次额外判定。
+- **结果**：任务项 `status` 为 `DONE@L2`（`PASS`）、`level == "L2"`、`verdict == "pass"`、
+  `label = "DONE@L2 (via signed suite at HEAD; earlier L2 failure at <close-short> superseded)"`；`doc_level_cell`
+  返回 `"L2"`（DELIVERY.md/HANDOFF.md 等级列显示 L2），`lowest_level` 在交付也 `pass` 且其余任务无非 pass 时为
+  `"L2"`（不再出现“最低等级 L1 + delivery L2 pass”的矛盾）。`report_lines` 不再输出未解决的 `L2 failed` 行，只保留
+  一行 `superseded earlier close failure at <short>` note；`summary_line`/`doc_lines` 展示新 label 与 superseded。
+- **历史字段**：任务项保留 `superseded_fail = {"close", "key", "verdict", "failed", "reasons", "label",
+  "statements"}`，记录旧 close 提交/内容键、失败令牌与原因、原标签与原语句；旧失败仍是历史事实，只是不再算作当前
+  未解决状态。builder 只读状态展示，不修改台账、run 记录或 `history.derive` 的任务状态（任务仍为 DONE，不自动
+  REOPENED）。
+- **不处理**：未验签/伪造签名（被拒绝的语句不进入判定）、close 键以外键上的失败（本来就不影响 close 键判定）、
+  HEAD 键与 close 键相同（同一内容）、HEAD 键 suite 未覆盖任务令牌或令牌失败。
