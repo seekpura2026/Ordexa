@@ -170,3 +170,12 @@ builder 的 `request_job`（`close`、自动 suite、`handoff`）在解析出请
   `key`（真实计入内容键的变更）始终按正常流程请求，同一 commit 重复调用幂等。验证者侧 `serve` 仍按
   `(kind, name, commit)` 精确去重/跳过而不按内容键，因此整套去重依赖 builder 侧：建议在 HEAD（或其后仅有
   非计数提交时）请求；本规则生效前已投递的同 key 不同 commit 请求不会被 builder 追加，但既有请求仍各自重跑。
+
+## 8. 无 live 场景令牌时的交付状态
+
+已配置验证者的项目在 INTAKE 等尚无需求/场景的阶段没有 live 场景令牌（`every` 为空）。此时 builder 的
+`status()` 不采用 `status.delivery_verdict` 对空 `live` 返回的 `fail`（`nothing to deliver: no live scenario
+tokens`；纯函数本身行为不变），而是把 `delivery` 记为 `pending`（`failed`/`missing`/`details`/`reasons` 为空，
+`queue`/`queue_id`/`error` 为空，`error_count` 为 0，附 `empty: true`）。因此 `next`/`verify`/`DELIVERY.md`/
+`HANDOFF.md` 显示 `L2 pending` 而非 `L2 delivery failed`，`lowest_level` 保持 `L1`；`maybe_request_suite` 不对
+这种空交付请求 suite。有 live 场景令牌时行为不变。

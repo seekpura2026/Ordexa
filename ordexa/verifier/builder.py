@@ -542,11 +542,18 @@ def status(ctx, hists=None):
     if head and head_key:
         every = {t: n for tokens in live.values() for t, n in tokens.items()}
         facts = facts_head
-        dv = l2status.delivery_verdict(every, loaded["statements"], facts, head_key, queue)
-        errors = _error_statements(loaded["statements"], head_key, "suite", "-")
-        matches = _queue_matches(queue, head_key, kind="suite")
-        delivery_error = _error_text(errors) if errors and not matches and not dv.get("verdict") == "pass" else None
-        out["delivery"] = _delivery_status(dv, loaded["statements"], facts, head_key, every, queue, delivery_error)
+        if not every:
+            # no live scenario tokens yet (e.g. INTAKE): nothing is deliverable, so L2 delivery stays pending
+            out["delivery"] = {"verdict": "pending", "failed": [], "missing": [], "details": [], "reasons": [],
+                               "queue": None, "queue_id": None, "error": None, "error_count": 0, "empty": True}
+        else:
+            dv = l2status.delivery_verdict(every, loaded["statements"], facts, head_key, queue)
+            errors = _error_statements(loaded["statements"], head_key, "suite", "-")
+            matches = _queue_matches(queue, head_key, kind="suite")
+            delivery_error = _error_text(errors) if errors and not matches and not dv.get("verdict") == "pass" \
+                else None
+            out["delivery"] = _delivery_status(dv, loaded["statements"], facts, head_key, every, queue,
+                                               delivery_error)
     else:
         out["delivery"] = {"verdict": "pending", "failed": [], "missing": [], "details": [], "reasons": [],
                            "queue": None, "queue_id": None, "error": None, "error_count": 0}
@@ -927,7 +934,7 @@ def maybe_request_suite(ctx, hists=None):
     if st.get("mode") != "verified":
         return None
     dv = st.get("delivery") or {}
-    if dv.get("verdict") != "pending":
+    if dv.get("verdict") != "pending" or dv.get("empty"):
         return None
     if dv.get("error_count", 0) >= 2:
         return {"requested": False, "status": "error", "errors": dv.get("error_count"),

@@ -21,6 +21,7 @@ from ordexa import coord  # noqa: E402
 from ordexa.project import canonical  # noqa: E402
 from ordexa.verifier import builder, container, protocol  # noqa: E402
 from ordexa.verifier import sign as l2sign  # noqa: E402
+from ordexa.verifier import status as l2status  # noqa: E402
 
 SSH = shutil.which("ssh-keygen") or ("/usr/bin/ssh-keygen" if os.access("/usr/bin/ssh-keygen", os.X_OK) else None)
 NEEDS_SSH = unittest.skipUnless(SSH, "NOT_RUN: no ssh-keygen")
@@ -307,6 +308,40 @@ class RuleTests(ProjectCase):
         config = json.loads((self.root / ".ordexa" / "config.json").read_text("utf-8"))
         self.assertNotIn("verifier", config)
         self.assertNotIn("E21", self.ordexa("verify")[1])
+
+
+@NEEDS_SSH
+class EmptyLiveDeliveryTests(ProjectCase):
+    """A verifier is configured but no live scenario tokens exist yet (e.g. INTAKE): delivery stays pending."""
+
+    def test_no_live_tokens_delivery_is_pending_and_not_failed(self):
+        base = make_base()
+        self.addCleanup(shutil.rmtree, str(base), True)
+        self.ordexa("init", "--verifier", str(base), expect=0)
+        self.commit({}, "initial")
+        st = builder.status(coord.Context(str(self.root)))
+        self.assertEqual((st["state"], st["mode"]), ("ok", "verified"))
+        self.assertEqual(st["tasks"], {})
+        self.assertEqual(st["delivery"], {
+            "verdict": "pending", "failed": [], "missing": [], "details": [], "reasons": [],
+            "queue": None, "queue_id": None, "error": None, "error_count": 0, "empty": True})
+        self.assertEqual(st["lowest"], "L1")
+        # status.py's pure rule keeps its own behaviour: an empty live map is still a fail there
+        self.assertEqual(l2status.delivery_verdict({}, [], {}, st["head_key"])["verdict"], "fail")
+        self.assertEqual(l2status.delivery_verdict({}, [], {}, st["head_key"])["reasons"],
+                         ["nothing to deliver: no live scenario tokens"])
+        lines = builder.report_lines(st) + builder.doc_lines(st, "en") + builder.doc_lines(st, "zh")
+        lines += [builder.summary_line(st, "en"), builder.summary_line(st, "zh"), builder.delivery_text(st)]
+        self.assertIn("L2 pending", builder.delivery_text(st))
+        for line in lines:
+            self.assertNotIn("delivery failed", line)
+            self.assertNotIn("nothing to deliver", line)
+        for command in ("next", "verify"):
+            code, out = self.ordexa(command)
+            self.assertEqual(code, 0, out)
+            self.assertNotIn("delivery failed", out)
+            self.assertNotIn("nothing to deliver", out)
+        self.assertEqual(requests(base), [])
 
 
 @NEEDS_SSH
