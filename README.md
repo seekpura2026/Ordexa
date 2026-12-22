@@ -173,6 +173,23 @@ ORDEXA_TEST_PYTHON=<带 pytest 的 python> python3 -m unittest discover -s tests
 - 打包脚本测试在 `tests/test_package_skill.py`（运行脚本到临时 zip，检查布局/排除项和解压后启动器）。
 - 完整开发包校验工具测试在 `tests/test_pack_tools.py`（有效/缺失/空文件/占位符/坏 JSON/`--json`/坏路径）。
 
+## CI（GitHub Actions）
+
+`.github/workflows/ci.yml`（workflow 名 `CI`）在 `push`（所有分支）、`pull_request` 与 `workflow_dispatch` 触发，
+权限仅 `contents: read`：
+
+- `unit` job（ubuntu-latest，Python 3.12，`pytest==8.4.2`，`timeout-minutes: 15`）：设置
+  `ORDEXA_TEST_PYTHON=python`，运行 `tests/test_p3_importers.py`、`tests/test_p3_openapi.py`、
+  `tests/test_pack_tools.py`、`tests/test_package_skill.py`、`tests/test_l2_builder.py` 与
+  `tests/test_l2_container.py -k "not DockerTests"`（Unit 子集）。不需要 Docker、私有服务或额外网络
+  （除安装 pytest），也不依赖固定的本机 venv 路径。
+- `verifier-docker` job（仅 `workflow_dispatch` 手动触发，ubuntu-latest，`timeout-minutes: 30`）：设置
+  `ORDEXA_TEST_PYTHON=python`、`ORDEXA_DOCKER=docker`，运行 `tests/test_l2_container.py` 全量（含 DockerTests：
+  构建 `python:3.12-slim` 基础镜像/安装 Chromium、容器内重跑与签名等）。它会拉镜像、装包并运行真实容器，
+  较慢且依赖 runner 的 Docker 与网络；在真实 GitHub runner 上验证前不要改成自动触发。
+- 限制：该 workflow 加入时尚未在真实 GitHub runner 上实际运行过；本地已用同一 `unit` pytest 命令验证通过
+  （109 passed，约 104 秒，本地 Python 3.14 + pytest 8.4.2），真实 runner 的 Python 3.12 行为待 push 后首次运行确认。
+
 ## 预算（`python3 tools/check_budgets.py`，测试里也会跑）
 
 上限以 `docs/PLAN.md` §9.1 与 `docs/design/P3-importers.md` §8 为准；`python3 tools/check_budgets.py` 打印每一项的
