@@ -87,6 +87,9 @@ def build_parser():
     ver = sub.add_parser("verify", help="blocking rules and observations")
     ver.add_argument("--quick", action="store_true")
     ver.add_argument("--all", action="store_true", help="print every finding")
+    ver.add_argument("--audit", action="store_true", help="request or print the verifier's signed audit for HEAD")
+    ver.add_argument("--audit-timeout", type=float, default=600.0, metavar="SECONDS",
+                     help="--audit: wait at most this many seconds (default 600)")
     hlp = sub.add_parser("help", help="explain a rule code or a topic")
     hlp.add_argument("name", nargs="?")
     sub.add_parser("doctor", help="check Python, git, version and project lock").add_argument(
@@ -458,6 +461,13 @@ def cmd_handoff(args, ctx):
 
 
 def cmd_verify(args, ctx):
+    if args.audit:
+        from ordexa.verifier import builder
+        if not args.audit_timeout >= 0:
+            raise OrdexaError("I03", "--audit-timeout", "--audit-timeout must be a non-negative number of seconds")
+        result = builder.audit(ctx, timeout=args.audit_timeout)
+        print("\n".join(result["lines"]))
+        return 0 if result.get("ok") else 1
     from ordexa import deliver
     codes = ("E01", "E02", "E03", "E04", "E06", "E15", "E18") if args.quick else \
         verify.gating(ctx.config, ("E01", "E02", "E03", "E04", "E05", "E06", "E15", "E18"))

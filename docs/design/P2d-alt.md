@@ -63,8 +63,8 @@ builder 侧只读 `<base>/results/<id>.json(+.sig)`、`allowed_signers`、`verif
   13,000（失败 13,200，`tools/check_budgets.py`），范围仅本次接入的 builder 代码与接线。
 
 - v1 验证者侧 + CLI 可手工通过 `protocol.request`/`ordexa-verifier request` 投递请求并读结论；builder 侧已接入（见 §5）。
-- **builder 侧（P2d-2 等价）已接入**：`ordexa/verifier/builder.py` 与 `init/doctor/next/verify/close/handoff` 的接线。
-  未接入项见 §5 末尾（`verify --audit` 入口、L2 fail 自动 reopen、心跳）。本设计中的 CLI 仍是其调用对象。
+- **builder 侧（P2d-2 等价）已接入**：`ordexa/verifier/builder.py` 与 `init/doctor/next/verify/close/handoff` 的接线，
+  含 `verify --audit`（见 §5）。未接入项见 §5 末尾（L2 fail 自动 reopen、心跳）。本设计中的 CLI 仍是其调用对象。
 - 强外部锚：GitHub Actions 等价流程后续接入（L2-CI）。
 - 完成后更新 `README.md`/`SKILL.md` 中 L2 相关限制说明（仅本分支，范围为 P2d-alt 文档/测试；避免破坏 P2d macOS 语义）。
 
@@ -81,11 +81,22 @@ builder 侧只读 `<base>/results/<id>.json(+.sig)`、`allowed_signers`、`verif
   advisory，不按 L2 计入。DONE 任务按各自最新通过 close 的内容键判定（P2d §6.2），交付按 HEAD 的内容键。
   `next` 在交付只差 L2（任务/里程碑与文档已齐）时自动请求 suite（`handoff` 也会），`verify`/`next` 的 L2 摘要
   为 advisory，不改变退出码（`E18`/`E21` 除外）。
+- **`verify --audit`**：`ordexa verify --audit [--audit-timeout <秒>]`（默认 600 秒，1 秒轮询）读取 HEAD 内容键上
+  已验签（`results.log` sha256 + `allowed_signers`/`ssh-keygen`）的 `audit` 语句（`kind=audit, outcome=audited`，
+  commit 为 HEAD 或祖先；多份取最新）；已有则立即打印，没有则以 `request_job(..., "audit", "-", head)` 请求一次
+  （按内容键 + 祖先去重，audit 不按 name，error 两次后停止），等待已验签结论出现；对应 error 或超时退出 1。
+  输出 HEAD 短提交、完整内容键 `key SHA256:…`、audit statement id、签名/verifier 来源（key/signer/dir/commit）、
+  delivery verdict 与 failed/missing tokens、每个任务的 verdict 与失败令牌、被拒绝语句。已验签的 audit 即使
+  verdict 为 fail/pending 也打印并退出 0（明确显示失败，不冒充通过）；未配置/状态失败/DEMO/未验签/error/超时
+  退出 1；未验签模式只列 advisory 且不请求 audit；未配置时输出 `L2 audit unavailable: …`，不崩溃。
+  `verify --audit` 是独立模式，不运行常规 verify 规则；`--quick`/`--all` 仍只影响非 audit 模式。
 - **E18**：新增规则与 `verify`/`next`/`close`/`handoff` 阻断（review/confirmation 带 `verified: true`）；
   **E21**：扩展为 `verifier` 配置也须匹配最新 amendment（无 amendment 时比对 git 历史中 config 首次加入的值；
   shallow/grafted 仓库要求 amendment）；amendment 接受 `verifier`（对象或 null），apply 写 config；`help/verifier.md`
   新增，`help/verify.md` 增 E18 并保持 ≤1,200 tokens。规则总数 23（cap 23）。
-- **偏差/遗留**：`verify --audit` 未新增（可直接用 `ordexa-verifier-linux` 侧请求 audit 或读签名结论）；L2 fail
+- **偏差/遗留**：`verify --audit` 已实现（见上），其 `audit` 需验证者 `serve` 在运行，由宿主机只读验证者自己的
+  结果与日志（不进容器）；打印签名 audit 退出 0（verdict 为 fail/pending 也不冒充通过），不可用/未验签/error/
+  超时退出 1。L2 fail
   不自动改写任务为 REOPENED（只在状态/next/verify 报 `L2 failed` 与 tokens；旧 close 的 L2 失败若被 HEAD 键的已验签
   suite 覆盖，按 §6 以 `DONE@L2 (superseded)` 展示，不重开任务、不改台账/历史）；无 Linux 心跳，doctor 的 verifier
   行显示 key/dir/commit/queued/results/最近结论；`init` 不自动探测 `/var/lib/ordexa-verifier`（用 `--verifier`
@@ -127,7 +138,8 @@ builder 侧只读 `<base>/results/<id>.json(+.sig)`、`allowed_signers`、`verif
   `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium`），离线容器不能下载浏览器；容器无外网、无宿主机 Docker
   daemon（依赖宿主 Docker/外网的部署测试不能作为 L2 场景测试）；单用户拥有免密 `sudo` 的沙箱不是密码学强 L2
   （构建者可取得 root）；`serve` 假定单进程顺序运行，无跨进程锁；无 launchd 风格的守护/心跳/重启恢复
-  （崩溃遗留的 `work/<id>` 由下次同 ID 处理时清理或手工清理，不补签未完成请求）；builder 侧未接线。
+  （崩溃遗留的 `work/<id>` 由下次同 ID 处理时清理或手工清理，不补签未完成请求）；builder 侧 `verify --audit`
+  依赖 `serve` 运行，宿主机 audit 只读验证者自己的结果。
 
 ## 6. 历史任务级 L2 失败：superseded 展示
 

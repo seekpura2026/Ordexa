@@ -11,6 +11,7 @@ import re
 import shutil
 import stat
 import subprocess
+import time
 from pathlib import Path
 
 from ordexa import evidence
@@ -22,6 +23,7 @@ FINGERPRINT = re.compile(r"^SHA256:[A-Za-z0-9+/=]{8,}$")
 LOG_CAP = 32 * 2 ** 20
 RESULT_CAP = 16 * 2 ** 20
 PASS, PENDING, ERROR, FAILED, NONE = "DONE@L2", "L2 pending", "L2 error", "L2 failed", "no L2 needed"
+AUDIT_TIMEOUT, AUDIT_POLL = 600.0, 1.0
 
 
 def _read(path, cap):
@@ -832,7 +834,7 @@ def _commit_of(ctx, commit):
 
 
 def request_job(ctx, kind, name, commit=None):
-    """Request one ``task``/``suite`` job when active and not already queued or answered.
+    """Request one ``task``/``suite``/``audit`` job when active and not already queued or answered.
 
     Returns None when no verifier is active, else a dict: ``{"requested": bool, ...}``. Never raises."""
     if not active(ctx):
@@ -840,7 +842,7 @@ def request_job(ctx, kind, name, commit=None):
     inf = info(ctx.root, ctx.config)
     if inf["state"] != "ok":
         return {"requested": False, "status": "unavailable", "reason": inf["reason"] or "verifier unavailable"}
-    if kind not in ("task", "suite") or not isinstance(name, str):
+    if kind not in ("task", "suite", "audit") or not isinstance(name, str) or (kind == "audit" and name != "-"):
         return {"requested": False, "status": "failed", "reason": "invalid request kind or name"}
     full = _commit_of(ctx, commit)
     if not full:
@@ -907,6 +909,199 @@ def request_line(req):
     if req.get("status") == "unavailable":
         return "L2 unavailable: {}.".format(req.get("reason"))
     return "L2 not requested: {}.".format(req.get("reason") or req.get("status") or "unavailable")
+
+
+def _audit_matches(statements, git, root, head, key, outcome="audited"):
+    """(index, statement) of audit statements at HEAD's key whose commit is HEAD or an ancestor of HEAD."""
+    found = []
+    for index, statement in enumerate(statements):
+        if statement.get("kind") == "audit" and statement.get("outcome") == outcome and \
+                statement.get("key") == key and _ancestor(git, root, statement.get("commit"), head):
+            found.append((index, statement))
+    return found
+
+
+def _newest(found):
+    """The newest of ``(index, statement)`` pairs by statement time, then log/index order."""
+    def rank(pair):
+        stamp = pair[1].get("time")
+        return (stamp if isinstance(stamp, (int, float)) and not isinstance(stamp, bool) else 0, pair[0])
+    return max(found, key=rank)[1] if found else None
+
+
+def _rejected_lines(loaded):
+    if not loaded.get("rejected"):
+        return []
+    return ["L2 audit rejected {} statement(s): {}".format(len(loaded["rejected"]), "; ".join(
+        "{} ({})".format(r["id"], r["reason"]) for r in loaded["rejected"][:3]))]
+
+
+def _task_failed_tokens(statements, facts, key, tid, tokens):
+    """Failed or missing tokens of task ``tid`` at ``key`` from the counting task/suite statements."""
+    if not tokens:
+        return []
+    try:
+        failed, _reasons = _failure_reasons(statements, facts, key, tokens, task_name=tid)
+        return failed
+    except Exception:
+        return []
+
+
+def _audit_lines(ctx, inf, head, key, found, statements, advisory=None):
+    """Human lines for a signed (or, with ``advisory``, unverified) audit statement at HEAD."""
+    prefix = "L2 audit advisory" if advisory else "L2 audit"
+    ident = found.get("id")
+    if advisory:
+        lines = ["L2 audit advisory (signatures not verified: {}): statement {} at HEAD {} key SHA256:{}".format(
+            advisory, ident, str(head)[:12], key)]
+    else:
+        lines = ["L2 audit (verified): statement {} at HEAD {} key SHA256:{}".format(
+            ident, str(head)[:12], key)]
+    verifier = found.get("verifier") if isinstance(found.get("verifier"), dict) else {}
+    signer = verifier.get("key") if isinstance(verifier.get("key"), str) else inf.get("key")
+    vcommit = verifier.get("commit")
+    lines.append("{} verifier: key {}, signer {}, dir {}, commit {}; signature {}".format(
+        prefix, inf.get("key"), signer, inf.get("dir"),
+        str(vcommit)[:12] if isinstance(vcommit, str) else "-",
+        "unverified (advisory)" if advisory else "verified"))
+    delivery = found.get("delivery") if isinstance(found.get("delivery"), dict) else {}
+    details = []
+    for field in ("failed", "missing"):
+        values = delivery.get(field) if isinstance(delivery.get(field), list) else []
+        if values:
+            details.append("{} tokens: {}".format(field, ", ".join(str(v) for v in values)))
+    line = "{} delivery: verdict {}".format(prefix, delivery.get("verdict"))
+    if details:
+        line += " (" + "; ".join(details) + ")"
+    lines.append(line)
+    tasks = found.get("tasks") if isinstance(found.get("tasks"), dict) else {}
+    facts = _facts(ctx.root, head, statements)
+    live = _live(ctx.ledger)
+    bad = set()
+    for field in ("failed", "missing"):
+        values = delivery.get(field) if isinstance(delivery.get(field), list) else []
+        bad.update(str(v) for v in values)
+    for tid in sorted(tasks):
+        item = tasks[tid] if isinstance(tasks[tid], dict) else {}
+        parts = []
+        if item.get("verdict") == "fail":
+            failed = _task_failed_tokens(statements, facts, key, tid, live.get(tid) or {})
+            if not failed:
+                failed = sorted(set(live.get(tid) or {}) & bad)
+            if failed:
+                parts.append("failed tokens: " + ", ".join(failed))
+        listed = item.get("statements") if isinstance(item.get("statements"), list) else []
+        if listed:
+            parts.append("statements: " + ", ".join(str(x) for x in listed[:8]))
+        line = "{} task {}: verdict {}".format(prefix, tid, item.get("verdict"))
+        if parts:
+            line += " (" + "; ".join(parts) + ")"
+        lines.append(line)
+    return lines
+
+
+def audit(ctx, timeout=None, interval=None):
+    """Read or request the signed audit for HEAD (P2d §6.3): wait up to ``timeout`` seconds (default 600).
+
+    Returns ``{"ok", "state", "lines", ...}``; only a signature-verified ``audited`` statement counts. Never raises
+    for a missing/unconfigured verifier, a rejected statement, a queue error or a timeout."""
+    timeout = AUDIT_TIMEOUT if timeout is None else float(timeout)
+    if not timeout >= 0:
+        timeout = 0.0
+    interval = AUDIT_POLL if interval is None else max(0.01, float(interval))
+    inf = info(ctx.root, ctx.config)
+    if inf["state"] == "none":
+        reason = "no verifier configured (ordexa init --verifier <dir>)"
+        return {"ok": False, "state": "unavailable", "reason": reason,
+                "lines": ["L2 audit unavailable: " + reason]}
+    if inf["state"] == "failed":
+        reason = inf["reason"] or "verifier unavailable"
+        return {"ok": False, "state": "unavailable", "reason": reason,
+                "lines": ["L2 audit unavailable: " + reason]}
+    if not active(ctx):
+        reason = "verifier is inactive under profile {}".format(ctx.config.get("profile"))
+        return {"ok": False, "state": "unavailable", "reason": reason,
+                "lines": ["L2 audit unavailable: " + reason]}
+    head = evidence.head(ctx.root) if evidence.is_repo(ctx.root) else None
+    if not head:
+        reason = "no git HEAD to audit"
+        return {"ok": False, "state": "unavailable", "reason": reason,
+                "lines": ["L2 audit unavailable: " + reason]}
+    key = _key_of(ctx.root, head)
+    if not key:
+        reason = "no content key for HEAD"
+        return {"ok": False, "state": "unavailable", "reason": reason,
+                "lines": ["L2 audit unavailable: " + reason]}
+    git = protocol.Git(hardened=False)
+    loaded = load_statements(inf)
+    if inf["mode"] != "verified":
+        reason = inf["reason"] or "ssh-keygen or allowed_signers unavailable"
+        advisory = _newest(_audit_matches(loaded["statements"], git, ctx.root, head, key))
+        note = "L2 audit unavailable: signatures not verified ({}); an audit is advisory only".format(reason)
+        if advisory:
+            lines = _rejected_lines(loaded) + _audit_lines(ctx, inf, head, key, advisory,
+                                                           loaded["statements"], advisory=reason)
+            return {"ok": False, "state": "advisory", "reason": reason, "id": advisory.get("id"),
+                    "statement": advisory, "lines": lines}
+        return {"ok": False, "state": "unavailable", "reason": reason, "lines": _rejected_lines(loaded) + [note]}
+    found = _newest(_audit_matches(loaded["statements"], git, ctx.root, head, key))
+    if found:
+        lines = _rejected_lines(loaded) + _audit_lines(ctx, inf, head, key, found, loaded["statements"])
+        return {"ok": True, "state": "audited", "id": found.get("id"), "statement": found, "lines": lines}
+    req = request_job(ctx, "audit", "-", head)
+    if req is None:
+        reason = "verifier unavailable"
+        return {"ok": False, "state": "unavailable", "reason": reason,
+                "lines": ["L2 audit unavailable: " + reason]}
+    notice = []
+    if req.get("requested"):
+        notice.append("L2 requested: audit - at {} (request {}, queue position {}); waiting up to {:g}s.".format(
+            str(req.get("commit") or head)[:12], req.get("id"), req.get("position"), timeout))
+    elif req.get("status") == "queued":
+        notice.append("L2 requested: audit - at {} (request {}, queue position {}); already queued, waiting up to "
+                      "{:g}s.".format(str(req.get("commit") or head)[:12], req.get("id"), req.get("position"),
+                                      timeout))
+    elif req.get("status") == "error":
+        reason = req.get("reason") or "error"
+        return {"ok": False, "state": "error", "reason": reason,
+                "lines": ["L2 audit error: {}; the owner looks".format(reason)]}
+    elif req.get("status") == "concluded":
+        loaded = load_statements(inf)
+        found = _newest(_audit_matches(loaded["statements"], git, ctx.root, head, key))
+        if found:
+            lines = _rejected_lines(loaded) + _audit_lines(ctx, inf, head, key, found, loaded["statements"])
+            return {"ok": True, "state": "audited", "id": found.get("id"), "statement": found, "lines": lines}
+        reason = "an audit statement exists ({}) but is not an audited statement for HEAD".format(req.get("id"))
+        return {"ok": False, "state": "unavailable", "reason": reason,
+                "lines": _rejected_lines(loaded) + ["L2 audit unavailable: " + reason]}
+    else:
+        reason = req.get("reason") or req.get("status") or "request failed"
+        return {"ok": False, "state": "unavailable", "reason": reason,
+                "lines": ["L2 audit unavailable: " + reason]}
+    deadline = time.monotonic() + timeout
+    while True:
+        loaded = load_statements(inf)
+        statements = loaded["statements"]
+        found = _newest(_audit_matches(statements, git, ctx.root, head, key))
+        if found:
+            lines = notice + _rejected_lines(loaded) + _audit_lines(ctx, inf, head, key, found, statements)
+            return {"ok": True, "state": "audited", "id": found.get("id"), "statement": found, "lines": lines}
+        errors = [s for _index, s in _audit_matches(statements, git, ctx.root, head, key, outcome="error")]
+        pending = [q for q in queue_requests(inf["dir"]) if q.get("kind") == "audit" and q.get("key") == key
+                   and _ancestor(git, ctx.root, q.get("commit"), head)]
+        if errors and not pending:
+            reason = _error_text(errors) or "error"
+            return {"ok": False, "state": "error", "reason": reason,
+                    "lines": notice + _rejected_lines(loaded) + ["L2 audit error: {}; the owner looks".format(reason)]}
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            tail = "L2 audit timeout: no signed audit for HEAD {} (key SHA256:{}) within {:g}s".format(
+                str(head)[:12], key, timeout)
+            if pending:
+                tail += "; request {} still queued (position {})".format(pending[0]["id"], pending[0]["position"])
+            return {"ok": False, "state": "timeout", "reason": "timeout",
+                    "lines": notice + _rejected_lines(loaded) + [tail]}
+        time.sleep(min(interval, remaining))
 
 
 def request_for_close(ctx, ident, record):

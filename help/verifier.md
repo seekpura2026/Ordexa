@@ -26,6 +26,15 @@ stays at L1 (`self-verified`). An earlier close's `L2 failed` is shown as `DONE@
 verify and a signed suite at the HEAD content key passes every live token of that task; the earlier failure stays
 recorded in `superseded_fail` and the task is not reopened.
 
+## Audit
+
+`ordexa verify --audit [--audit-timeout SECONDS]` prints HEAD's signed audit, or queues an `audit` request
+(deduplicated by content key and ancestry) and waits up to 600 s (1 s polls). Output names HEAD, key, statement
+id, signer/verifier, delivery verdict with failed/missing tokens, and each task's verdict and failed tokens. Exit
+0 means a signature-verified audit was printed (its verdict may still be fail); 1 means unavailable, unverified,
+rejected, error or timeout. Without verified signatures the audit is advisory only and never counts. The
+verifier's `serve` must run; host audit reads its own results, no container.
+
 ## Signature checks and limits
 
 The tool verifies each statement in `results/<id>.json` against `results/<id>.json.sig` with

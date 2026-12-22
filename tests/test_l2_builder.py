@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -44,7 +46,8 @@ def make_base(folder=None):
     (base / "allowed_signers").write_text('ordexa-verifier namespaces="{}" {}\n'.format(
         protocol.NAMESPACE, " ".join(pub.split()[:2])), "utf-8")
     (base / "COMMIT").write_text("b" * 40 + "\n", "utf-8")
-    (base / "tools.json").write_text(json.dumps({"ssh_keygen": SSH}), "utf-8")
+    (base / "tools.json").write_text(json.dumps({"ssh_keygen": SSH, "git": shutil.which("git") or "/usr/bin/git",
+                                                 "python": PYTHON or sys.executable, "shadow": []}), "utf-8")
     (base / "log" / "results.log").write_text("", "utf-8")
     return base
 
@@ -88,6 +91,16 @@ def write_statement(base, root, ident, kind, name, commit, outcome, tokens, othe
                  "reasons": list(reasons)}
     if kind == "suite":
         statement["others_ok"] = True if others_ok is None else others_ok
+    l2sign.write(statement, container.AltPlaces(base), {"ssh_keygen": SSH})
+    return statement
+
+
+def write_audit(base, root, ident, commit, tasks, delivery):
+    """Sign and write one audit statement through the verifier's signer (real signature and log line)."""
+    key, tree = git_key(root, commit)
+    statement = {"schema": "ordexa/l2@1", "id": ident, "kind": "audit", "name": "-", "commit": commit,
+                 "tree": tree, "key": key, "outcome": "audited", "tokens": {}, "result_files": [],
+                 "reasons": [], "tasks": tasks, "delivery": delivery}
     l2sign.write(statement, container.AltPlaces(base), {"ssh_keygen": SSH})
     return statement
 
@@ -342,6 +355,45 @@ class EmptyLiveDeliveryTests(ProjectCase):
             self.assertNotIn("delivery failed", out)
             self.assertNotIn("nothing to deliver", out)
         self.assertEqual(requests(base), [])
+
+
+@NEEDS_SSH
+class AuditUnavailableTests(ProjectCase):
+    """verify --audit with no usable verifier: explicit reason, exit 1, no crash."""
+
+    def test_no_verifier_configured(self):
+        self.ordexa("init", expect=0)
+        code, out = self.ordexa("verify", "--audit")
+        self.assertEqual(code, 1, out)
+        self.assertIn("L2 audit unavailable: no verifier configured", out)
+        self.assertNotIn("Traceback", out)
+
+    def test_failed_verifier_state_is_reported(self):
+        base = make_base()
+        self.ordexa("init", "--verifier", str(base), expect=0)
+        shutil.rmtree(str(base), True)
+        code, out = self.ordexa("verify", "--audit", "--audit-timeout", "0")
+        self.assertEqual(code, 1, out)
+        self.assertIn("L2 audit unavailable: verifier dir", out)
+        self.assertNotIn("Traceback", out)
+
+    def test_negative_timeout_is_input_error(self):
+        self.ordexa("init", expect=0)
+        code, out = self.ordexa("verify", "--audit", "--audit-timeout", "-1")
+        self.assertEqual(code, 1, out)
+        self.assertIn("--audit-timeout", out)
+
+    def test_demo_profile_has_no_audit(self):
+        base = make_base()
+        self.addCleanup(shutil.rmtree, str(base), True)
+        self.ordexa("init", "--verifier", str(base), expect=0)
+        path = self.root / ".ordexa" / "config.json"
+        config = json.loads(path.read_text("utf-8"))
+        config["profile"] = "DEMO"
+        path.write_text(json.dumps(config), encoding="utf-8")
+        code, out = self.ordexa("verify", "--audit", "--audit-timeout", "0")
+        self.assertEqual(code, 1, out)
+        self.assertIn("L2 audit unavailable: verifier is inactive under profile DEMO", out)
 
 
 @NEEDS_SSH
@@ -896,6 +948,215 @@ class L2Flow(unittest.TestCase):
         self.assertIn("DONE@L1, L2 failed", item["label"])
         self.assertEqual(st["lowest"], "L1")
         self.assertEqual(builder.doc_level_cell(st, "T-0001", "L1"), "L1 (L2 failed)")
+
+    def test_verify_audit_prints_existing_signed_audit_without_requesting(self):
+        self.to_done_first()
+        req = requests(self.base)[0]
+        answer(self.base, self.root, req)
+        head = self.head()
+        ident = "1" * 32
+        tasks = {"T-0001": {"verdict": "pass", "statements": [req["id"]], "last": None, "fails_elsewhere": 0}}
+        delivery = {"verdict": "pending", "statements": [req["id"]], "failed": [], "missing": ["SC_0002"],
+                    "fails_elsewhere": 0}
+        write_audit(self.base, self.root, ident, head, tasks, delivery)
+        key = protocol.Git(hardened=False).key(str(self.root), head)
+        code, out = self.ordexa("verify", "--audit", "--audit-timeout", "0")
+        self.assertEqual(code, 0, out)
+        self.assertIn("L2 audit (verified): statement " + ident, out)
+        self.assertIn("HEAD " + head[:12], out)
+        self.assertIn("key SHA256:" + key, out)
+        self.assertIn("signature verified", out)
+        self.assertIn("delivery: verdict pending", out)
+        self.assertIn("T-0001: verdict pass", out)
+        self.assertIn("SC_0002", out)
+        self.assertEqual(requests(self.base), [])
+
+    def test_verify_audit_shows_delivery_fail_and_task_failed_tokens(self):
+        self.to_done_first()
+        req = requests(self.base)[0]
+        answer(self.base, self.root, req, outcome="fail", failing=("SC_0001",))
+        head = self.head()
+        ident = "2" * 32
+        tasks = {"T-0001": {"verdict": "fail", "statements": [req["id"]], "last": None, "fails_elsewhere": 0},
+                 "T-0002": {"verdict": "pending", "statements": [], "last": None, "fails_elsewhere": 0}}
+        delivery = {"verdict": "fail", "statements": [req["id"]], "failed": ["SC_0001"], "missing": ["SC_0002"],
+                    "fails_elsewhere": 0}
+        write_audit(self.base, self.root, ident, head, tasks, delivery)
+        code, out = self.ordexa("verify", "--audit", "--audit-timeout", "0")
+        self.assertEqual(code, 0, out)
+        self.assertIn("delivery: verdict fail", out)
+        self.assertIn("failed tokens: SC_0001", out)
+        self.assertIn("missing tokens: SC_0002", out)
+        task_line = next(line for line in out.splitlines() if "task T-0001" in line)
+        self.assertIn("verdict fail", task_line)
+        self.assertIn("failed tokens: SC_0001", task_line)
+        self.assertIn("T-0002: verdict pending", out)
+
+    def test_verify_audit_waits_for_real_verifier_audit(self):
+        self.to_done_first()
+        req = requests(self.base)[0]
+        answer(self.base, self.root, req)
+        outcome = {}
+
+        def serve_audit():
+            deadline = time.time() + 15
+            while time.time() < deadline:
+                if any(r["kind"] == "audit" for r in requests(self.base)):
+                    try:
+                        outcome["code"] = container.serve(str(self.base), once=True)
+                    except Exception as exc:
+                        outcome["error"] = repr(exc)
+                    return
+                time.sleep(0.05)
+            outcome["error"] = "no audit request was queued"
+
+        worker = threading.Thread(target=serve_audit)
+        from ordexa import evidence
+        saved_git, saved_env = evidence.GIT, dict(os.environ)
+        worker.start()
+        try:
+            code, out = self.ordexa("verify", "--audit", "--audit-timeout", "10")
+        finally:
+            worker.join(20)
+            evidence.GIT = saved_git
+            os.environ.clear()
+            os.environ.update(saved_env)
+        self.assertNotIn("error", outcome)
+        self.assertEqual(outcome.get("code"), 0, outcome)
+        self.assertEqual(code, 0, out)
+        self.assertIn("L2 requested: audit - at", out)
+        self.assertIn("L2 audit (verified): statement", out)
+        head = self.head()
+        self.assertIn("HEAD " + head[:12], out)
+        self.assertIn("delivery: verdict pending", out)
+        self.assertIn("T-0001: verdict pass", out)
+        log = [json.loads(x) for x in (self.base / "log" / "results.log").read_text("utf-8").splitlines()
+               if x.strip()]
+        audits = [entry for entry in log if entry["kind"] == "audit"]
+        self.assertEqual(len(audits), 1)
+        self.assertIn(audits[0]["id"], out)
+        self.assertEqual(audits[0]["commit"], head)
+        self.assertEqual(requests(self.base), [])
+
+    def test_verify_audit_times_out_and_reuses_queued_request(self):
+        self.to_done_first()
+        answer(self.base, self.root, requests(self.base)[0])
+        code, out = self.ordexa("verify", "--audit", "--audit-timeout", "0")
+        self.assertEqual(code, 1, out)
+        self.assertIn("L2 requested: audit - at", out)
+        self.assertIn("L2 audit timeout", out)
+        queued = requests(self.base)
+        self.assertEqual(len(queued), 1)
+        req = queued[0]
+        head = self.head()
+        self.assertEqual((req["kind"], req["name"], req["commit"]), ("audit", "-", head))
+        self.assertEqual(req["key"], protocol.Git(hardened=False).key(str(self.root), head))
+        code, out = self.ordexa("verify", "--audit", "--audit-timeout", "0")
+        self.assertEqual(code, 1, out)
+        self.assertIn("already queued", out)
+        self.assertIn("still queued", out)
+        self.assertEqual(requests(self.base), [req])
+        tasks = {"T-0001": {"verdict": "pass", "statements": [], "last": None, "fails_elsewhere": 0}}
+        delivery = {"verdict": "pending", "statements": [], "failed": [], "missing": ["SC_0002"],
+                    "fails_elsewhere": 0}
+        write_audit(self.base, self.root, req["id"], head, tasks, delivery)
+        for suffix in (".json", ".bundle"):
+            (self.base / "queue" / (req["id"] + suffix)).unlink()
+        code, out = self.ordexa("verify", "--audit", "--audit-timeout", "0")
+        self.assertEqual(code, 0, out)
+        self.assertIn(req["id"], out)
+        self.assertEqual(requests(self.base), [])
+
+    def test_request_job_audit_kind_validation_and_dedupe(self):
+        ctx = self.context()
+        bad = builder.request_job(ctx, "audit", "T-0001", self.head())
+        self.assertFalse(bad["requested"])
+        self.assertEqual(bad["status"], "failed")
+        a = self.head()
+        first = builder.request_job(ctx, "audit", "-", a)
+        self.assertTrue(first["requested"])
+        self.assertEqual(first["kind"], "audit")
+        queued = requests(self.base)
+        self.assertEqual(len(queued), 1)
+        self.assertEqual((queued[0]["kind"], queued[0]["name"], queued[0]["commit"]), ("audit", "-", a))
+        again = builder.request_job(ctx, "audit", "-", a)
+        self.assertFalse(again["requested"])
+        self.assertEqual((again["status"], again["id"]), ("queued", first["id"]))
+        self.commit({"HANDOFF.md": "only handoff\n"}, "handoff only")
+        b = self.head()
+        self.assertNotEqual(a, b)
+        self.assertEqual(protocol.Git(hardened=False).key(str(self.root), b),
+                         protocol.Git(hardened=False).key(str(self.root), a))
+        reuse = builder.request_job(ctx, "audit", "-", b)
+        self.assertFalse(reuse["requested"])
+        self.assertEqual((reuse["status"], reuse["id"]), ("queued", first["id"]))
+        self.assertEqual(len(requests(self.base)), 1)
+
+    def test_verify_audit_unverified_mode_is_advisory_only(self):
+        self.to_done_first()
+        req = requests(self.base)[0]
+        answer(self.base, self.root, req)
+        head = self.head()
+        ident = "3" * 32
+        tasks = {"T-0001": {"verdict": "pass", "statements": [req["id"]], "last": None, "fails_elsewhere": 0}}
+        delivery = {"verdict": "pass", "statements": [req["id"]], "failed": [], "missing": [],
+                    "fails_elsewhere": 0}
+        write_audit(self.base, self.root, ident, head, tasks, delivery)
+        allowed = self.base / "allowed_signers"
+        backup = self.base / "allowed_signers.bak"
+        allowed.rename(backup)
+        try:
+            code, out = self.ordexa("verify", "--audit", "--audit-timeout", "0")
+            self.assertEqual(code, 1, out)
+            self.assertIn("L2 audit advisory", out)
+            self.assertIn("not verified", out)
+            self.assertIn("unverified", out)
+            self.assertIn(ident, out)
+            self.assertNotIn("L2 audit (verified)", out)
+            self.assertIn("signature unverified (advisory)", out)
+            self.assertEqual(requests(self.base), [])
+            (self.base / "results" / (ident + ".json")).unlink()
+            (self.base / "results" / (ident + ".json.sig")).unlink()
+            log = self.base / "log" / "results.log"
+            kept = [x for x in log.read_text("utf-8").splitlines()
+                    if x.strip() and json.loads(x)["id"] != ident]
+            log.write_text("\n".join(kept) + "\n", encoding="utf-8")
+            code, out = self.ordexa("verify", "--audit", "--audit-timeout", "0")
+            self.assertEqual(code, 1, out)
+            self.assertIn("signatures not verified", out)
+            self.assertIn("advisory", out)
+            self.assertNotIn("L2 audit (verified)", out)
+            self.assertEqual(requests(self.base), [])
+        finally:
+            backup.rename(allowed)
+
+    def test_verify_audit_rejects_tampered_signature_and_never_prints_it(self):
+        self.to_done_first()
+        req = requests(self.base)[0]
+        answer(self.base, self.root, req)
+        head = self.head()
+        ident = "4" * 32
+        tasks = {"T-0001": {"verdict": "pass", "statements": [req["id"]], "last": None, "fails_elsewhere": 0}}
+        delivery = {"verdict": "pass", "statements": [req["id"]], "failed": [], "missing": [],
+                    "fails_elsewhere": 0}
+        write_audit(self.base, self.root, ident, head, tasks, delivery)
+        path = self.base / "results" / (ident + ".json")
+        statement = json.loads(path.read_text("utf-8"))
+        statement["reasons"] = ["tampered after signing"]
+        data = canonical(statement).encode("utf-8")
+        path.write_bytes(data)
+        log = self.base / "log" / "results.log"
+        rows = log.read_text("utf-8").splitlines()
+        entry = json.loads(rows[-1])
+        entry["sha256"] = hashlib.sha256(data).hexdigest()
+        rows[-1] = json.dumps(entry, separators=(",", ":"))
+        log.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        code, out = self.ordexa("verify", "--audit", "--audit-timeout", "0")
+        self.assertEqual(code, 1, out)
+        self.assertIn("L2 audit rejected 1 statement(s)", out)
+        self.assertIn("signature does not verify", out)
+        self.assertNotIn("L2 audit (verified)", out)
+        self.assertNotIn("verdict pass", out)
 
     def test_demo_profile_makes_no_L2_request(self):
         # switch to DEMO before any task runs, then close T-0001 at L0 and check the queue stays empty
