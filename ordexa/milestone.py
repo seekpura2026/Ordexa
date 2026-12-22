@@ -171,8 +171,9 @@ def deliverable(ctx, hists):
     return max(found, key=lambda p: p[0].get("time", 0)) if found else (None, None)
 
 
-def delivery(ctx, hists):
-    """The delivery status line (§1.9): the first row that holds."""
+def delivery(ctx, hists, l2=True):
+    """The delivery status line (§1.9): the first row that holds; with a configured L2 verifier the final
+    DELIVERABLE row also needs the signed delivery verdict at HEAD (l2=False: the L1 row alone)."""
     from ordexa import coord
     current = coord.state(ctx)
     if current != "PLANNED":  # the pending step, by whom (P2d-0 item 8)
@@ -197,8 +198,13 @@ def delivery(ctx, hists):
             rerun["commit"][:12] if rerun else "-", ", ".join(files[:5]) or "-")
     if ctx.config.get("profile") == "DEMO":  # the one status function: DEMO makes no claim (P2c-2b item 1)
         return DEMO_ROW[ctx.config.get("lang", "zh") == "zh"]
-    return "DELIVERABLE: full rerun at {} ({}); only files that do not count changed since then".format(
+    base = "DELIVERABLE: full rerun at {} ({}); only files that do not count changed since then".format(
         rerun["commit"][:12], where)
+    if l2:
+        from ordexa.verifier import builder
+        if builder.active(ctx):
+            return builder.delivery_status(ctx, hists, base)
+    return base
 
 
 DEMO_ROW = {True: "DEMO：不做交付声明", False: "DEMO: no delivery claim"}

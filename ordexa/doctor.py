@@ -20,6 +20,9 @@ def report(cwd, canary=True):
     root = paths.find_root(cwd)
     if root is None:
         lines.append("project none here (run ordexa init)")
+        from ordexa.verifier import builder
+        line, _vok = builder.doctor_line(None, {})
+        lines.append(line)
         return lines, ok
     config = load_config(root)
     lock = config.get("ordexa") if isinstance(config.get("ordexa"), dict) else {}
@@ -64,6 +67,10 @@ def report(cwd, canary=True):
         lines.append("canary  " + ("ok: " if result["ok"] else "D01 FAILED: ") + result["detail"])
         if not runner.has_pytest(run.python):
             lines += fix_lines(root, run.python)
+    from ordexa.verifier import builder
+    vline, vok = builder.doctor_line(root, config)
+    lines.append(vline)
+    ok = ok and vok
     return lines, ok
 
 

@@ -30,7 +30,7 @@ needs a new confirmation. When every task is DONE, `next` says so.
 
 ## Commands in this version
 
-`init [--lang zh|en] [--python <path>] [--tmp <dir>]`, `intake add|blocks`, `add --from|--list`, `plan [--scope|--check]`,
+`init [--lang zh|en] [--python <path>] [--tmp <dir>] [--verifier <dir>]`, `intake add|blocks`, `add --from|--list`, `plan [--scope|--check]`,
 `review scope|task|milestone`, `next`, `verify [--quick] [--all]`, `help <code|topic>`, `doctor`,
 `begin <T>`, `run red|green|refactor`, `submit <T>`, `close <T|M>`, `amend propose|apply`, `doctor --migrate`,
 `handoff [--export <folder> [--no-history]]` (`ordexa help delivery`).
@@ -44,4 +44,4 @@ Read that help page; do not read the tool's source.
 ## Topics
 
 `intake`, `ledger`, `references`, `scope`, `open`, `plan`, `verify`, `build`, `rework`, `tokens`,
-`failures`, `evidence`, `amend`, `milestone`, `delivery`.
+`failures`, `evidence`, `amend`, `milestone`, `delivery`, `verifier`.

@@ -99,6 +99,60 @@ def profile_drift(ctx):
         ctx.config.get("profile"), want, amend_line({"profile": want})))
 
 
+def _same_verifier(expected, actual):
+    """Compare config verifier values; an amendment that names only the key keeps the local dir."""
+    if expected is None:
+        return actual is None
+    if not isinstance(expected, dict) or not isinstance(actual, dict):
+        return False
+    if expected.get("key") != actual.get("key"):
+        return False
+    return expected.get("dir") == actual.get("dir") if "dir" in expected else True
+
+
+def verifier_expected(ctx):
+    """(expected config verifier, where it comes from) for E21: newest amendment that set it, else the config as
+    first added in git history; in a shallow or grafted repository only an amendment can set it."""
+    for amendment in reversed(ctx.ledger.of("amendment")):
+        if "verifier" in amendment:
+            return amendment.get("verifier"), "amendment {}".format(amendment.get("id"))
+    if not evidence.is_repo(ctx.root):
+        return ctx.config.get("verifier"), "the config"
+    shallow = evidence.text(ctx.root, ["rev-parse", "--is-shallow-repository"]) == "true"
+    if shallow or evidence.grafted(ctx.root):
+        return None, "a shallow or grafted repository (an amendment is required)"
+    log = evidence.text(ctx.root, ["log", "--first-parent", "--diff-filter=A", "--format=%H", "--",
+                                   ".ordexa/config.json"]) or ""
+    commits = [c for c in log.split() if c]
+    if not commits:
+        return ctx.config.get("verifier"), "the config"
+    base = commits[-1]
+    raw = evidence.text(ctx.root, ["show", "{}:.ordexa/config.json".format(base)])
+    try:
+        config = json.loads(raw or "{}")
+    except ValueError:
+        config = {}
+    return (config.get("verifier") if isinstance(config, dict) else None), "the config first added in " + base[:12]
+
+
+def verifier_drift(ctx):
+    """E21: config verifier differs from the newest amendment that set it (or the initial config value)."""
+    actual = ctx.config.get("verifier")
+    expected, source = verifier_expected(ctx)
+    if _same_verifier(expected, actual):
+        return None
+    shown_actual = json.dumps(actual, ensure_ascii=False, separators=(",", ":"))
+    shown_expected = json.dumps(expected, ensure_ascii=False, separators=(",", ":"))
+    return Finding("E21", ".ordexa/config.json", "the verifier in config is {} but {} sets {}: {}".format(
+        shown_actual, source, shown_expected, amend_line({"verifier": expected})))
+
+
+def config_drift(ctx):
+    """E21 findings for the profile and the verifier in config."""
+    found = [profile_drift(ctx), verifier_drift(ctx)]
+    return [f for f in found if f]
+
+
 def amend_line(extra=None):
     """The one amendment step a refusal prints (P2b-1 §5)."""
     return "ordexa.batch.jsonl with only {}, then ordexa amend propose --from ordexa.batch.jsonl and ordexa amend " \
@@ -134,8 +188,8 @@ def overlays(ctx, task, phase="run"):
         refuse("S01", task["id"], "{} is {}: {} ({} tasks cannot {})".format(
             task["id"], status, reason, status.lower(), "begin, run, submit or close" if status == "BLOCKED" else
             "begin"), hint=["ordexa next"])
-    if profile_drift(ctx):
-        _fail([profile_drift(ctx)], hint=["ordexa next"])
+    if profile_drift(ctx) or verifier_drift(ctx):
+        _fail(config_drift(ctx), hint=["ordexa next"])
     found = verify.run(ctx.ledger, ctx.sources, verify.gating(ctx.config, ("E04", "E05", "E06"))) + plan.check(ctx)
     if found:
         _fail(found, hint=["ordexa next"])
@@ -946,6 +1000,9 @@ def submit(ctx, ident):
 def close(ctx, ident):
     """``close <T>``: S1 column 8 (§5.5.3 close); ``close <M>``: a milestone's full rerun (P2c-1 §1.4)."""
     from ordexa import milestone
+    verified = verify.run(ctx.ledger, ctx.sources, ("E18",))
+    if verified:
+        _fail(verified, hint=["ordexa next"])
     if ctx.ledger.get("task", ident, withdrawn=True) is None:
         if ident in milestone.names(ctx.ledger):
             return close_milestone(ctx, ident)
@@ -1007,6 +1064,10 @@ def close(ctx, ident):
         record["baseline"] = {t: v for t, v in result["collected"].items() if t in tokens}
         record.update(definition=history.define(ctx.ledger, task), done=[item["id"] for item in done])
     _write(ctx, ident, record, found)
+    from ordexa.verifier import builder
+    request = builder.request_for_close(ctx, ident, record)
+    if request is not None:
+        record["l2_request"] = request
     return record
 
 
@@ -1024,8 +1085,8 @@ def project_overlays(ctx):
     if hold:
         refuse("S01", hold["id"], "the project is on HOLD by the owner's decision {}: “{}”".format(
             hold["id"], one_line(hold["quote"])), hint=["ordexa next"])
-    if profile_drift(ctx):
-        _fail([profile_drift(ctx)], hint=["ordexa next"])
+    if profile_drift(ctx) or verifier_drift(ctx):
+        _fail(config_drift(ctx), hint=["ordexa next"])
     found = verify.run(ctx.ledger, ctx.sources, verify.gating(ctx.config, ("E04", "E05", "E06"))) + plan.check(ctx)
     if found:
         _fail(found, hint=["ordexa next"])
@@ -1052,6 +1113,9 @@ def close_milestone(ctx, name):
     """``close <M>`` (P2c-1 §1.4): the seven steps. A refusal writes no record."""
     from ordexa import milestone
     from ordexa.classes import Classifier
+    verified = verify.run(ctx.ledger, ctx.sources, ("E18",))
+    if verified:
+        _fail(verified, hint=["ordexa next"])
     hists = all_histories(ctx)
     busy = sorted(t for t, h in hists.items() if h.state in history.IN_PROGRESS)
     if busy:
@@ -1134,6 +1198,10 @@ def close_milestone(ctx, name):
     evidence.write_run(ctx.root, name, record, evidence.MILESTONES)
     if found:
         _fail(found, hint=["ordexa next"])
+    from ordexa.verifier import builder
+    request = builder.request_for_close(ctx, name, record)
+    if request is not None:
+        record["l2_request"] = request
     return record
 
 

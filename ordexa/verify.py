@@ -306,6 +306,13 @@ def check_e15(ledger, _sources):
             if item.get("status") == "closed" and item["id"] not in closers]
 
 
+def check_e18(ledger, _sources):
+    """E18: the tool never writes verified: true; a review or confirmation carrying it blocks."""
+    return [location_finding("E18", review, "{} records verified: true; the tool never writes verified: true; undo the "
+                            "edit that set it with git, do not edit the JSON by hand".format(review.get("id")))
+            for review in ledger.of("review") if review.get("verified") is True]
+
+
 PUNCT = str.maketrans({"。": ".", "、": ",", "“": '"', "”": '"', "‘": "'", "’": "'", "《": "<", "》": ">",
                        "–": "-", "—": "-", "‐": "-", "−": "-"})
 
@@ -398,7 +405,7 @@ def marks(ledger, sources):
 
 
 CHECKS = {"E01": check_e01, "E02": check_e02, "E03": check_e03, "E04": check_e04,
-          "E05": check_e05, "E06": check_e06, "E15": check_e15}
+          "E05": check_e05, "E06": check_e06, "E15": check_e15, "E18": check_e18}
 
 
 def gating(config, codes):

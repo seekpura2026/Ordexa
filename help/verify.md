@@ -16,10 +16,11 @@ Exit code 1 means at least one blocking finding.
 | E06 | each requirement has a scenario, or is a deferred SHOULD/COULD without one |
 | E14 | plan views match their recomputation; sources match intake |
 | E15 | a closed OPEN or conflict has a closing decision |
+| E18 | no review or confirmation carries `verified: true` |
 | E19 | a DONE task's basis changed outside an amendment (`begin` refuses too); once all tasks are DONE, an amendment no full rerun covers |
-| E21 | the profile is the one amendments set |
+| E21 | the profile and verifier are the ones amendments set (or init) |
 
-Building rules, checked by `begin`, `run`, `submit` and `close` (see `ordexa help build`):
+Building rules, checked by `begin`, `run`, `submit` and `close` (`ordexa help build`):
 E07 inventory, E08 RED only tests/config, E09 RED proves a failure, E10 GREEN only src in scope,
 E11 L1 reproduction, E12 clean tree where required (also sources at review scope), E13 version range, E16 level and reviews at close, E17 DONE tests changed without a test revision,
 E23 regression at close, E22 the milestone rerun (`close <M>`), E20 the export. Last line: the delivery status.
@@ -34,13 +35,13 @@ mention, and entries whose question left the list (`ordexa help omissions`); O11
 owner) with no scope decision `on` that requirement. The last lines summarise "N blocked, M waiting on blocked".
 O09 (in `verify`, `next` and the review package): mandatory observations of a BUILDING task, each
 with a key for `review task --dispose <key>=<disposition>`:
-`hook:<hook>@<origin>` (from a project file, a file outside the project, or code without a file such
-as `<string>`; the real stdlib and site-packages do not count), `autouse:<fixture>@<origin>` (from a
-conftest or a plugin module; autouse fixtures in test modules and classes count like `setUp`),
+`hook:<hook>@<origin>` (project file, outside file, or code without a file such as `<string>`; the
+real stdlib and site-packages do not count), `autouse:<fixture>@<origin>` (from a conftest or plugin;
+autouse fixtures in test modules and classes count like `setUp`),
 `patched:<module>:<name>@<file>` (a pytest function replaced from a project file),
 `replaced:<module>:<name>@<file>` (a function or class a write-scope module defines now refers to
 something else: another file's function, a builtin, a partial; class members too, with staticmethods,
-classmethods, properties and nested classes; the module's own decorators, reassignments and imports do
+classmethods, properties and nested classes; its own decorators, reassignments and imports do
 not count). Limit (T47): a method of a module-level instance or a function in a registry dict, replaced
 from a conftest before the first GREEN attempt, is not seen; after it, that code is a test change (E16),
 `missing-test-function:<token>` and `two-tokens:<test>`. Hooks are found at run time and

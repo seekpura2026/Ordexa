@@ -1,6 +1,6 @@
 # P2d-alt: Linux 容器 L2 验证者（替代方案，v1 草案）
 
-状态：v1 已实现（验证者侧 + CLI，`ordexa-l2-alt`），作为 `docs/design/P2d.md`（macOS 本机验证者，冻结）的 Linux 替代；builder 侧（P2d-2 等价）未接入。
+状态：v1 已实现（验证者侧 + CLI，`ordexa-l2-alt`；builder 侧接入 `ordexa-l2-builder`），作为 `docs/design/P2d.md`（macOS 本机验证者，冻结）的 Linux 替代。
 基线：`ordexa-p2d1` @ `a55fad2`（含 P2d-1c）。目标：在 Linux 主机上提供可用的 L2 独立重跑与签名结论，并复用 P2d 的协议、判定规则与任务逻辑。
 
 ## 1. 目标与边界
@@ -59,13 +59,36 @@ builder 侧只读 `<base>/results/<id>.json(+.sig)`、`allowed_signers`、`verif
 
 ## 4. 验证边界与后续
 
-- v1 只做验证者侧 + CLI（可手工通过 `protocol.request`/`ordexa-verifier request` 投递请求并读结论）。
-- **builder 侧（P2d-2 等价）留待下一步**：`init/doctor/next/verify/close/handoff` 读写 `verifier` 配置、请求任务/suite、`DONE@L2`/`DELIVERY` 等级、E18/E21、结果文件与 `diagnose`。本设计中的 CLI 是它未来的调用对象。
+- **预算**：原 P2 核心上限 11,000（失败 11,200）未计 builder 接入；本次 P2d-alt builder 侧把核心累计上限调到
+  13,000（失败 13,200，`tools/check_budgets.py`），范围仅本次接入的 builder 代码与接线。
+
+- v1 验证者侧 + CLI 可手工通过 `protocol.request`/`ordexa-verifier request` 投递请求并读结论；builder 侧已接入（见 §5）。
+- **builder 侧（P2d-2 等价）已接入**：`ordexa/verifier/builder.py` 与 `init/doctor/next/verify/close/handoff` 的接线。
+  未接入项见 §5 末尾（`verify --audit` 入口、L2 fail 自动 reopen、心跳）。本设计中的 CLI 仍是其调用对象。
 - 强外部锚：GitHub Actions 等价流程后续接入（L2-CI）。
 - 完成后更新 `README.md`/`SKILL.md` 中 L2 相关限制说明（仅本分支，范围为 P2d-alt 文档/测试；避免破坏 P2d macOS 语义）。
 
 ## 5. v1 实现记录与偏差
 
+- **builder 侧（`ordexa-l2-builder`）**：新增 `ordexa/verifier/builder.py`（配置检查、`results/*.json` 经
+  `log/results.log` 的 sha256 与 `allowed_signers` + `ssh-keygen -Y verify -n ordexa-l2@1` 验签、队列读取、
+  `status.py` 的 task/delivery 判定、请求去重、doctor/next/verify/DELIVERY/HANDOFF 文案）。
+  `init --verifier <dir>`（或 `ORDEXA_VERIFIER_DIR` 下存在 `verifier.pub` 时自动采用）写
+  `config["verifier"] = {"key", "dir"}`；`close T` 成功后请求 `task`、`close M` 成功后请求 `suite`（DEMO/未配置
+  保持旧行为；同 (kind,name,commit) 未出错结论或队列中已存在则不重复；第二个 error 后停止）；`close`/`next`/
+  `handoff`/`verify` 显示请求、pending（队列位置）、error、failed、no L2 needed；`DELIVERY.md`/`HANDOFF.md`
+  的等级列只在验签通过的 DONE@L2 显示 L2；验签不可用（缺 ssh-keygen/allowed_signers）时只读未验签并在输出标注
+  advisory，不按 L2 计入。DONE 任务按各自最新通过 close 的内容键判定（P2d §6.2），交付按 HEAD 的内容键。
+  `next` 在交付只差 L2（任务/里程碑与文档已齐）时自动请求 suite（`handoff` 也会），`verify`/`next` 的 L2 摘要
+  为 advisory，不改变退出码（`E18`/`E21` 除外）。
+- **E18**：新增规则与 `verify`/`next`/`close`/`handoff` 阻断（review/confirmation 带 `verified: true`）；
+  **E21**：扩展为 `verifier` 配置也须匹配最新 amendment（无 amendment 时比对 git 历史中 config 首次加入的值；
+  shallow/grafted 仓库要求 amendment）；amendment 接受 `verifier`（对象或 null），apply 写 config；`help/verifier.md`
+  新增，`help/verify.md` 增 E18 并保持 ≤1,200 tokens。规则总数 23（cap 23）。
+- **偏差/遗留**：`verify --audit` 未新增（可直接用 `ordexa-verifier-linux` 侧请求 audit 或读签名结论）；L2 fail
+  不自动改写任务为 REOPENED（只在状态/next/verify 报 `L2 failed` 与 tokens）；无 Linux 心跳，doctor 的 verifier
+  行显示 key/dir/commit/queued/results/最近结论；`init` 不自动探测 `/var/lib/ordexa-verifier`（用 `--verifier`
+  或 env）；`verify` 的 L2 失败是 advisory。
 - 代码：`ordexa/verifier/container.py`（安装、队列服务、Docker 运行、宿主机审计、签名）、
   `ordexa/verifier/container_entry.py`（容器内入口）、`bin/ordexa-verifier-linux`（`install`/`serve`/`status`）。
   复用 `protocol.py`、`job.py`、`sign.py`、`status.py`，未改动既有验证者模块（`job.job` 的 task/suite 路径原本就不读

@@ -86,8 +86,12 @@ def next_action(ctx):
             if sub.startswith("R."):
                 return milestone_step(ctx, name, sub, detail, hists, label, [counts])
     if done == len(tasks):  # 16
+        base = milestone.delivery(ctx, hists, l2=False)
         status = milestone.delivery(ctx, hists)
-        if not milestone.finished(status):
+        from ordexa.verifier import builder
+        l2 = builder.status(ctx, hists) if builder.active(ctx) else None
+        l2_pass = False
+        if not milestone.finished(base):
             name = milestone.deliverable(ctx, hists)[1] or milestone.names(ctx.ledger)[0]
             now = milestone.key(ctx, name, hists)
             ok, last = milestone.newest(ctx, name, ok=True), milestone.newest(ctx, name)
@@ -95,7 +99,42 @@ def next_action(ctx):
                 "R.unrev" if ok and milestone.same(ok.get("key"), now) and not milestone.approval(ctx, name, ok) \
                 else "R.norun"  # a failed re-close is R.fail; State is not DONE while a rerun is owed (carried 8)
             return milestone_step(ctx, name, sub, last if sub == "R.fail" else ok, hists, "BUILDING", [
-                counts, "The delivery is not current: " + status])
+                counts, "The delivery is not current: " + base])
+        if l2 and l2.get("state") == "ok" and l2.get("mode") == "verified":
+            dv = l2.get("delivery") or {}
+            verdict = dv.get("verdict")
+            if verdict != "pass":
+                from ordexa import deliver as deliver_mod
+                report = builder.report_lines(l2)
+                tokens = builder.delivery_tokens(dv)
+                details = "; ".join(dv.get("details") or [])
+                if verdict == "fail":
+                    do = "L2 failed" + (": tokens " + ", ".join(tokens) if tokens else "")
+                    if details:
+                        do += " (" + details + ")"
+                    return act("DONE", do + "; the delivery is not independently verified.", "nothing",
+                               "wait for the owner: fix the code with an amendment, or ask the owner about the "
+                               "verifier", "delivery", [counts, status] + report)
+                stale = deliver_mod.stale(ctx, hists)
+                if stale:
+                    return step(ctx, "DONE", "The delivery waits for the L2 verifier; write the delivery documents "
+                               "({}).".format(", ".join(stale)), "ordexa handoff", "delivery", [counts, status] +
+                               report)
+                requested = builder.maybe_request_suite(ctx, hists) if not getattr(
+                    ctx, "read_only", False) else None
+                if requested and requested.get("requested"):
+                    do = "L2 pending: the delivery is current; L2 suite requested (queue position {}).".format(
+                        requested.get("position"))
+                    return act("DONE", do, "nothing", "wait for the verifier; ordexa verify shows the L2 state",
+                               "delivery", [counts, status] + report)
+                if dv.get("error"):
+                    return act("DONE", "L2 error: {}; the owner looks.".format(dv["error"]), "nothing",
+                               "wait for the owner; ordexa verify shows the L2 state", "delivery",
+                               [counts, status] + report)
+                return act("DONE", "L2 pending: the delivery is current; waiting for the verifier.", "nothing",
+                           "wait for the verifier; ordexa verify shows the L2 state", "delivery",
+                           [counts, status] + report)
+            l2_pass = True
         from ordexa import deliver  # 16.2 and 16.3 (P2c-2 §2.8), through step(): documents are committed first
         stale = deliver.stale(ctx, hists)
         if stale:
@@ -106,8 +145,19 @@ def next_action(ctx):
             return step(ctx, "DONE", "Everything is done (DEMO: no delivery claim).", "ordexa next" if evidence.dirty(
                 ctx.root) else "nothing", "delivery", [counts])
         unpushed = deliver.unpushed(ctx.root)  # the Then is the fix when a remote lacks the refspecs (P2d-0 item 7)
-        return step(ctx, "DONE", "Everything is done: DELIVERABLE (plan/DELIVERY.md and HANDOFF.md are "
-                    "current).", "ordexa next" if evidence.dirty(ctx.root) else "ordexa init, then git push" if unpushed
+        if l2_pass:
+            done_text = "Everything is done: DELIVERABLE at L2 (independent rerun) (plan/DELIVERY.md and HANDOFF.md " \
+                        "are current)."
+        elif l2 and l2.get("state") == "failed":
+            done_text = "Everything is done: DELIVERABLE at L1 (self-verified); L2 unavailable: {} (plan/DELIVERY.md " \
+                        "and HANDOFF.md are current).".format(l2.get("reason"))
+        elif l2 and l2.get("mode") != "verified":
+            done_text = "Everything is done: DELIVERABLE at L1 (self-verified); L2 unverified ({}), not counted as " \
+                        "L2 (plan/DELIVERY.md and HANDOFF.md are current).".format(l2.get("reason"))
+        else:
+            done_text = "Everything is done: DELIVERABLE (plan/DELIVERY.md and HANDOFF.md are current)."
+        return step(ctx, "DONE", done_text,
+                    "ordexa next" if evidence.dirty(ctx.root) else "ordexa init, then git push" if unpushed
                     else "nothing (ordexa verify shows the observations)", "delivery", [
                         counts, status, "To ship it: ordexa handoff --export <folder> (ordexa help delivery)"] +
                     deliver.unpushed(ctx.root))

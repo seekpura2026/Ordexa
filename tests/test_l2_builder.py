@@ -1,0 +1,652 @@
+"""P2d-alt builder side (docs/design/P2d-alt.md): init/doctor configuration, automatic task/suite requests at
+close, signed-statement verification and statuses (DONE@L2, L2 pending, L2 error, L2 failed, no L2 needed),
+DELIVERY.md/HANDOFF.md/next/verify output, E18 and E21. No Docker needed: a fake verifier base is signed with the
+real ssh-keygen."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from build_support import ADD_SRC, ADD_TEST, DIV_SRC, DIV_TEST, PYTHON
+from support import REPO, ProjectCase
+
+sys.path.insert(0, str(REPO))
+
+from ordexa import coord  # noqa: E402
+from ordexa.project import canonical  # noqa: E402
+from ordexa.verifier import builder, container, protocol  # noqa: E402
+from ordexa.verifier import sign as l2sign  # noqa: E402
+
+SSH = shutil.which("ssh-keygen") or ("/usr/bin/ssh-keygen" if os.access("/usr/bin/ssh-keygen", os.X_OK) else None)
+NEEDS_SSH = unittest.skipUnless(SSH, "NOT_RUN: no ssh-keygen")
+NEEDS_BUILD = unittest.skipUnless(PYTHON, "set ORDEXA_TEST_PYTHON to a Python with pytest to run building tests")
+R3 = ["passed"] * 3
+
+
+def make_base(folder=None):
+    """A minimal verifier base (layout as container.AltPlaces): key, pub, allowed_signers, COMMIT, tools, log."""
+    base = Path(folder) if folder is not None else Path(tempfile.mkdtemp(prefix="ordexa-vbase-"))
+    for name in ("queue", "results", "log", "keys", "code", "work"):
+        path = base / name
+        path.mkdir(parents=True, exist_ok=True)
+    key = base / "keys" / "id_ed25519"
+    if not key.exists():
+        subprocess.run([SSH, "-q", "-t", "ed25519", "-N", "", "-C", "ordexa-verifier", "-f", str(key)],
+                       check=True)
+    pub = Path(str(key) + ".pub").read_text("utf-8").strip()
+    (base / "verifier.pub").write_text(pub + "\n", "utf-8")
+    (base / "allowed_signers").write_text('ordexa-verifier namespaces="{}" {}\n'.format(
+        protocol.NAMESPACE, " ".join(pub.split()[:2])), "utf-8")
+    (base / "COMMIT").write_text("b" * 40 + "\n", "utf-8")
+    (base / "tools.json").write_text(json.dumps({"ssh_keygen": SSH}), "utf-8")
+    (base / "log" / "results.log").write_text("", "utf-8")
+    return base
+
+
+def clean_base(base):
+    """Drop queue, results and log content between tests (keep the key and public files)."""
+    for name in ("queue", "results"):
+        folder = base / name
+        for item in folder.iterdir() if folder.is_dir() else []:
+            if item.is_dir() and not item.is_symlink():
+                shutil.rmtree(str(item), ignore_errors=True)
+            else:
+                item.unlink()
+    (base / "log" / "results.log").write_text("", "utf-8")
+
+
+def fingerprint(base):
+    return l2sign.fingerprint((base / "verifier.pub").read_text("utf-8"))
+
+
+def requests(base):
+    """The valid request objects currently in <base>/queue, oldest first."""
+    found = []
+    for path in sorted((base / "queue").glob("*.json")):
+        if protocol.ID.match(path.name[:-5]):
+            value = protocol.loads(path.read_text("utf-8"))
+            found.append(protocol.check_request(value, path.name[:-5]))
+    return found
+
+
+def git_key(root, commit):
+    git = protocol.Git(hardened=False)
+    return git.key(str(root), commit), git.text(str(root), "rev-parse", commit + "^{tree}")
+
+
+def write_statement(base, root, ident, kind, name, commit, outcome, tokens, others_ok=None, reasons=()):
+    """Sign and write one statement through the verifier's signer (real ssh-keygen signature and log line)."""
+    key, tree = git_key(root, commit)
+    statement = {"schema": "ordexa/l2@1", "id": ident, "kind": kind, "name": name, "commit": commit,
+                 "tree": tree, "key": key, "outcome": outcome, "tokens": tokens, "result_files": [],
+                 "reasons": list(reasons)}
+    if kind == "suite":
+        statement["others_ok"] = True if others_ok is None else others_ok
+    l2sign.write(statement, container.AltPlaces(base), {"ssh_keygen": SSH})
+    return statement
+
+
+def live_map(root):
+    return builder._live(coord.Context(root).ledger)
+
+
+def tokens_for(root, req, outcome="passed", failing=()):
+    """Per-token results for a request at the current ledger: tokens from the task or every live task."""
+    live = live_map(root)
+    tokens = live.get(req["name"]) if req["kind"] == "task" else {
+        t: n for values in live.values() for t, n in values.items()}
+    out = {}
+    for token, need in sorted((tokens or {"SC_UNKNOWN": 3}).items()):
+        result = "failed" if token in failing else "passed"
+        runs = ["failed" if result == "failed" else "passed"] * max(3, need)
+        out[token] = {"result": result, "nodes": ["tests/test_{}.py::test_{}".format(token.lower(), token.lower())],
+                      "runs": runs, "first": "assertion" if result == "failed" else ""}
+    return out
+
+
+def answer(base, root, req, outcome="pass", failing=()):
+    """Write a signed statement answering one request and remove its queue files."""
+    kind, name, commit = req["kind"], req["name"], req["commit"]
+    if outcome == "error":
+        statement = write_statement(base, root, req["id"], kind, name, commit, "error", {},
+                                    reasons=["timeout"])
+    else:
+        tokens = tokens_for(root, req, failing=failing)
+        statement = write_statement(base, root, req["id"], kind, name, commit, outcome, tokens,
+                                    others_ok=True, reasons=["{} failed".format(t) for t in failing])
+    for suffix in (".json", ".bundle"):
+        path = base / "queue" / (req["id"] + suffix)
+        if path.exists():
+            path.unlink()
+    return statement
+
+
+@NEEDS_SSH
+class ConfigTests(ProjectCase):
+    """init --verifier, env adoption, doctor verifier line and the unconfigured path."""
+
+    def base(self):
+        base = make_base()
+        self.addCleanup(shutil.rmtree, str(base), True)
+        return base
+
+    def test_init_verifier_writes_key_and_dir(self):
+        base = self.base()
+        code, out = self.ordexa("init", "--verifier", str(base), expect=0)
+        self.assertIn("Set config verifier to {}".format(fingerprint(base)), out)
+        config = json.loads((self.root / ".ordexa" / "config.json").read_text("utf-8"))
+        self.assertEqual(config["verifier"], {"key": fingerprint(base), "dir": str(base.resolve())})
+        self.assertEqual(config["profile"], "DELIVERY")
+        # an existing verifier is kept when init runs again without --verifier
+        self.ordexa("init", "--lang", "en", expect=0)
+        config = json.loads((self.root / ".ordexa" / "config.json").read_text("utf-8"))
+        self.assertEqual(config["verifier"]["key"], fingerprint(base))
+        second = self.base()
+        self.ordexa("init", "--verifier", str(second), expect=0)
+        config = json.loads((self.root / ".ordexa" / "config.json").read_text("utf-8"))
+        self.assertEqual(config["verifier"]["dir"], str(second.resolve()))
+        # a bad explicit folder is refused and writes nothing
+        self.ordexa("init", "--verifier", str(self.root / "nope"), expect=1)
+        bad = self.root / "bad"
+        bad.mkdir()
+        out = self.ordexa("init", "--verifier", str(bad), expect=1)[1]
+        self.assertIn("--verifier", out)
+        self.assertIn("verifier.pub", out)
+
+    def test_init_adopts_ORDEXA_VERIFIER_DIR_when_pub_exists(self):
+        base = self.base()
+        self.ordexa("init", expect=0, env={"ORDEXA_VERIFIER_DIR": str(base)})
+        config = json.loads((self.root / ".ordexa" / "config.json").read_text("utf-8"))
+        self.assertEqual(config["verifier"]["dir"], str(base.resolve()))
+        empty = Path(tempfile.mkdtemp(prefix="ordexa-vempty-"))
+        self.addCleanup(shutil.rmtree, str(empty), True)
+        other = self.root.parent / (self.root.name + "-env")
+        other.mkdir()
+        done = subprocess.run([sys.executable, "-I", str(REPO / "bin" / "ordexa"), "init"], cwd=str(other),
+                              capture_output=True, text=True, encoding="utf-8",
+                              env=dict(os.environ, ORDEXA_VERIFIER_DIR=str(empty)))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        cfg = json.loads((other / ".ordexa" / "config.json").read_text("utf-8"))
+        self.assertNotIn("verifier", cfg)
+        shutil.rmtree(str(other), True)
+
+    def test_doctor_verifier_none_ok_and_failed(self):
+        out = self.ordexa("doctor")[1]
+        self.assertIn("verifier none", out)
+        base = self.base()
+        self.ordexa("init", "--verifier", str(base), expect=0)
+        self.ordexa("init", "--python", PYTHON or sys.executable, expect=0)
+        code, out = self.ordexa("doctor")
+        self.assertIn("verifier ok: key {}".format(fingerprint(base)), out)
+        self.assertIn("dir {}".format(base.resolve()), out)
+        # hand edit of config key: doctor says FAILED
+        path = self.root / ".ordexa" / "config.json"
+        config = json.loads(path.read_text("utf-8"))
+        good = config["verifier"]["key"]
+        config["verifier"]["key"] = "SHA256:" + "A" * 43
+        path.write_text(json.dumps(config), encoding="utf-8")
+        code, out = self.ordexa("doctor")
+        self.assertEqual(code, 1, out)
+        self.assertIn("verifier FAILED: project verifier key", out)
+        # a missing folder/pub is FAILED, not a crash
+        config["verifier"] = {"key": good, "dir": str(self.root / "missing-verifier")}
+        path.write_text(json.dumps(config), encoding="utf-8")
+        code, out = self.ordexa("doctor")
+        self.assertEqual(code, 1, out)
+        self.assertIn("verifier FAILED: verifier dir", out)
+        # next and verify name the unavailable verifier instead of crashing
+        out = self.ordexa("next")[1]
+        self.assertIn("L2 unavailable", out)
+        out = self.ordexa("verify")[1]
+        self.assertNotIn("Traceback", out)
+
+    def test_unconfigured_outputs_stay_unchanged(self):
+        self.ordexa("init", "--python", PYTHON or sys.executable, expect=0)
+        self.write("docs/PRD.md", (REPO / "examples" / "meeting-room" / "PRD.md").read_text("utf-8"))
+        self.ordexa("intake", "add", "docs/PRD.md", "--kind", "prd", expect=0)
+        self.add(self.fixture("meeting_scope.jsonl"))
+        self.ordexa("plan", "--scope", expect=0)
+        self.commit({}, "sources")
+        self.ordexa("review", "scope", "--verdict", "confirmed", "--channel", "chat", "--quote", "OK", expect=0)
+        self.add(self.fixture("meeting_tasks.jsonl"))
+        self.ordexa("plan", expect=0)
+        self.commit({}, "plan")
+        self.ordexa("handoff", expect=0)
+        delivery = (self.root / "plan" / "DELIVERY.md").read_text("utf-8")
+        self.assertIn("- 最低等级 L1（自验证、未独立重跑）：没有配置 L2 验证者", delivery)
+        self.assertNotIn("## L2", delivery)
+        self.assertNotIn("L2 已配置", delivery)
+        handoff = (self.root / "HANDOFF.md").read_text("utf-8")
+        self.assertNotIn("## L2", handoff)
+        out = self.ordexa("verify")[1]
+        self.assertNotIn("L2:", out)
+
+
+@NEEDS_SSH
+class RuleTests(ProjectCase):
+    """E18 and E21 (verifier)."""
+
+    def base(self):
+        base = make_base()
+        self.addCleanup(shutil.rmtree, str(base), True)
+        return base
+
+    def test_E18_verified_true_blocks(self):
+        self.start()
+        self.add(self.fixture("meeting_scope.jsonl"))
+        self.ordexa("plan", "--scope", expect=0)
+        self.commit({}, "sources")
+        self.ordexa("review", "scope", "--verdict", "confirmed", "--channel", "chat", "--quote", "OK", expect=0)
+        self.commit({}, "review")
+        path = self.root / ".ordexa" / "ledger" / "project" / "review.jsonl"
+        rows = path.read_text("utf-8").splitlines()
+        row = json.loads(rows[0])
+        row["verified"] = True
+        path.write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
+        self.commit({}, "hand edit")
+        out = self.ordexa("next")[1]
+        self.assertIn("E18", out)
+        self.assertIn("never writes verified: true", out)
+        out = self.ordexa("verify", expect=1)[1]
+        self.assertIn("E18 .ordexa/ledger/project/review.jsonl", out)
+        out = self.ordexa("handoff", expect=1)[1]
+        self.assertIn("E18", out)
+        out = self.ordexa("close", "T-0001", expect=1)[1]
+        self.assertIn("E18", out)
+        out = self.ordexa("help", "E18", expect=0)[1]
+        self.assertIn("verified: true", out)
+
+    def test_E21_verifier_edited_by_hand(self):
+        self.start()
+        self.add(self.fixture("meeting_scope.jsonl"))
+        self.ordexa("plan", "--scope", expect=0)
+        self.commit({}, "sources")
+        self.ordexa("review", "scope", "--verdict", "confirmed", "--channel", "chat", "--quote", "OK", expect=0)
+        self.add(self.fixture("meeting_tasks.jsonl"))
+        self.ordexa("plan", expect=0)
+        self.commit({}, "planned")
+        base = self.base()
+        self.ordexa("init", "--verifier", str(base), expect=0)
+        self.commit({}, "verifier in config without an amendment")
+        out = self.ordexa("verify", expect=1)[1]
+        self.assertIn("E21 .ordexa/config.json", out)
+        self.assertIn("verifier", out)
+        out = self.ordexa("next")[1]
+        self.assertIn("E21", out)
+        self.assertIn("verifier", out)
+        # the amendment the next line prints fixes it and keeps the local dir for a key-only value
+        line = {"kind": "amendment", "reason": "install verifier", "verifier": {"key": fingerprint(base)}}
+        self.batch([line])
+        out = self.ordexa("amend", "propose", "--from", "ordexa.batch.jsonl", expect=0)[1]
+        self.assertIn("AM-", out)
+        self.ordexa("amend", "apply", expect=0)
+        config = json.loads((self.root / ".ordexa" / "config.json").read_text("utf-8"))
+        self.assertEqual(config["verifier"], {"key": fingerprint(base), "dir": str(base.resolve())})
+        out = self.ordexa("verify")[1]
+        self.assertNotIn("E21", out)
+        # null removes it through an amendment; hand edit after that is refused again
+        self.batch([{"kind": "amendment", "reason": "remove verifier", "verifier": None}])
+        self.ordexa("amend", "propose", "--from", "ordexa.batch.jsonl", expect=0)
+        self.ordexa("amend", "apply", expect=0)
+        config = json.loads((self.root / ".ordexa" / "config.json").read_text("utf-8"))
+        self.assertNotIn("verifier", config)
+        self.assertNotIn("E21", self.ordexa("verify")[1])
+
+
+@NEEDS_SSH
+class L2Flow(unittest.TestCase):
+    """End-to-end builder flows against a fake verifier base (no Docker; real ssh-keygen signatures)."""
+
+    base = None
+    template = None
+
+    @classmethod
+    def setUpClass(cls):
+        if not PYTHON:
+            raise unittest.SkipTest("set ORDEXA_TEST_PYTHON to a Python with pytest to run building tests")
+        cls.base = make_base()
+        cls.addClassCleanup(shutil.rmtree, str(cls.base), True)
+        folder = Path(tempfile.mkdtemp(prefix="ordexa-l2-template-"))
+        cls.addClassCleanup(shutil.rmtree, str(folder), True)
+        cls.template = folder / "calc"
+        maker = ProjectCase("run")
+        maker.root = cls.template
+        shutil.copytree(str(REPO / "tests" / "fixtures" / "calc"), str(cls.template))
+        maker.ordexa("init", "--python", PYTHON, "--verifier", str(cls.base), expect=0)
+        maker.ordexa("intake", "add", "PRD.md", "--kind", "prd", expect=0)
+        maker.commit({}, "source")
+        lines = {b["line"]: b["id"] for b in maker.blocks()}
+        maker.add([{"kind": "requirement", "as": "c1", "source_ids": ["C1"], "blocks": [lines[4]],
+                    "priority": "MUST", "statement": "add(a, b) 返回 a 与 b 的和。"},
+                   {"kind": "requirement", "as": "c2", "source_ids": ["C2"], "blocks": [lines[5]],
+                    "priority": "MUST", "risk": "high",
+                    "statement": "div(a, b) 返回 a 除以 b 的商；b 为 0 时抛出 ValueError。"},
+                   {"kind": "scenario", "requirement": "@c1", "title": "两数相加", "layer": "unit",
+                    "given": "a=2, b=3", "when": "调用 add", "then": "返回 5"},
+                   {"kind": "scenario", "requirement": "@c2", "title": "除以零抛出 ValueError", "negative": True,
+                    "layer": "unit", "given": "b=0", "when": "调用 div(1, 0)", "then": "抛出 ValueError"}])
+        maker.ordexa("plan", "--scope", expect=0)
+        maker.ordexa("review", "scope", "--verdict", "confirmed", "--channel", "chat", "--quote", "确认", expect=0)
+        maker.add([{"kind": "task", "as": "t1", "outcome": "加法", "scenarios": ["SC-0001"],
+                    "write_scope": ["src/calc/add.py"]},
+                   {"kind": "task", "outcome": "除法", "scenarios": ["SC-0002"], "write_scope": ["src/calc/div.py"],
+                    "depends_on": ["@t1"], "risk": "high"}])
+        maker.ordexa("plan", expect=0)
+        maker.commit({}, "project")
+
+    def setUp(self):
+        clean_base(self.base)
+        folder = Path(tempfile.mkdtemp(prefix="ordexa-l2-case-"))
+        self.addCleanup(shutil.rmtree, str(folder), True)
+        self.root = folder / "calc"
+        shutil.copytree(str(self.template), str(self.root), symlinks=True)
+
+    def context(self):
+        return coord.Context(str(self.root))
+
+    def ordexa(self, *args, expect=None):
+        done = subprocess.run([sys.executable, "-I", str(REPO / "bin" / "ordexa")] + list(args),
+                              cwd=str(self.root), capture_output=True, text=True, encoding="utf-8",
+                              timeout=300, env=dict(os.environ))
+        output = done.stdout + done.stderr
+        if expect is not None:
+            self.assertEqual(done.returncode, expect, output)
+        return done.returncode, output
+
+    def git(self, *args):
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid", GIT_CONFIG_NOSYSTEM="1")
+        done = subprocess.run(["git"] + list(args), cwd=str(self.root), env=env, capture_output=True,
+                              text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout
+
+    def commit(self, files, message="change"):
+        for rel, text in files.items():
+            path = self.root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        if not (self.root / ".git").exists():
+            self.git("init", "-q")
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+
+    def head(self):
+        return self.git("rev-parse", "HEAD").strip()
+
+    def to_done_first(self, output=False):
+        self.ordexa("begin", "T-0001", expect=0)
+        self.commit({"tests/test_add.py": ADD_TEST}, "red")
+        self.ordexa("run", "red", expect=0)
+        self.commit({"src/calc/add.py": ADD_SRC}, "green")
+        self.ordexa("run", "green", expect=0)
+        self.ordexa("submit", "T-0001", expect=0)
+        code, out = self.ordexa("close", "T-0001", expect=0)
+        return out if output else None
+
+    def finish_t2(self):
+        self.ordexa("begin", "T-0002", expect=0)
+        self.commit({"tests/test_div.py": DIV_TEST}, "red 2")
+        self.ordexa("run", "red", expect=0)
+        self.commit({"src/calc/div.py": DIV_SRC}, "green 2")
+        self.ordexa("run", "green", expect=0)
+        self.ordexa("submit", "T-0002", expect=0)
+        self.ordexa("next")  # write the review package
+        self.ordexa("review", "task", "T-0002", "--verdict", "approve", "--channel", "chat", "--by",
+                    "fresh-session", "--commit", "HEAD", "--quote", "看过了", expect=0)
+        self.commit({}, "approved")
+        return self.ordexa("close", "T-0002", expect=0)[1]
+
+    def test_close_task_requests_once_and_signed_pass_is_DONE_L2(self):
+        out = self.to_done_first(output=True)
+        self.assertIn("L2 requested: task T-0001 at", out)
+        self.assertIn("queue position 1", out)
+        queued = requests(self.base)
+        self.assertEqual(len(queued), 1)
+        req = queued[0]
+        self.assertEqual((req["kind"], req["name"], req["commit"]), ("task", "T-0001", self.head()))
+        self.assertEqual(req["key"], protocol.Git(hardened=False).key(str(self.root), req["commit"]))
+        # no duplicate while queued
+        ctx = self.context()
+        again = builder.request_job(ctx, "task", "T-0001", req["commit"])
+        self.assertFalse(again["requested"])
+        self.assertEqual(again["status"], "queued")
+        self.assertEqual(len(requests(self.base)), 1)
+        # doctor, next and verify show the pending request
+        out = self.ordexa("doctor")[1]
+        self.assertIn("verifier ok: key {}".format(fingerprint(self.base)), out)
+        self.assertIn("queued 1", out)
+        out = self.ordexa("next")[1]
+        self.assertIn("T-0001 DONE@L1, L2 pending (queue position 1)", out)
+        out = self.ordexa("verify")[1]
+        self.assertIn("L2:", out)
+        self.assertIn("T-0001 DONE@L1, L2 pending (queue position 1)", out)
+        self.assertNotIn("DELIVERABLE", out)
+        # sign the pass; no duplicate once concluded
+        answer(self.base, self.root, req)
+        again = builder.request_job(ctx, "task", "T-0001", req["commit"])
+        self.assertFalse(again["requested"])
+        self.assertEqual(again["status"], "concluded")
+        self.assertEqual(len(requests(self.base)), 0)
+        ctx2 = self.context()
+        st = builder.status(ctx2)
+        self.assertEqual(st["state"], "ok")
+        self.assertEqual(st["mode"], "verified")
+        self.assertEqual(st["tasks"]["T-0001"]["status"], "DONE@L2")
+        self.assertEqual(st["tasks"]["T-0001"]["level"], "L2")
+        self.assertEqual(st["delivery"]["verdict"], "pending")
+        self.assertEqual(st["delivery"]["missing"], ["SC_0001", "SC_0002"])
+        out = self.ordexa("verify")[1]
+        self.assertIn("T-0001 DONE@L2", out)
+        self.assertNotIn("L2 pending (queue", out)
+        out = self.ordexa("doctor")[1]
+        self.assertIn("last task T-0001 pass", out)
+        out = self.ordexa("handoff", expect=0)[1]
+        delivery = (self.root / "plan" / "DELIVERY.md").read_text("utf-8")
+        self.assertIn("最低等级：L1（自验证）", delivery)
+        self.assertIn("L2 已配置", delivery)
+        self.assertIn("T-0001 DONE@L2", delivery)
+        self.assertIn("交付: L2 pending", delivery)
+        self.assertIn("| L2 |", delivery)
+        handoff = (self.root / "HANDOFF.md").read_text("utf-8")
+        self.assertIn("## L2", handoff)
+        self.assertIn("L2 T-0001: DONE@L2", handoff)
+        self.assertIn("L2 delivery: L2 pending", handoff)
+
+    def test_failed_task_and_suite_report_tokens_and_never_claim_L2_pass(self):
+        self.to_done_first()
+        req = requests(self.base)[0]
+        answer(self.base, self.root, req, outcome="fail", failing=("SC_0001",))
+        st = builder.status(self.context())
+        item = st["tasks"]["T-0001"]
+        self.assertEqual(item["status"], "L2 failed")
+        self.assertEqual(item["failed"], ["SC_0001"])
+        self.assertIn("SC_0001", item["label"])
+        self.assertEqual(st["delivery"]["verdict"], "fail")
+        self.assertEqual(st["delivery"]["failed"], ["SC_0001"])
+        out = self.ordexa("verify")[1]
+        self.assertIn("L2 T-0001: DONE@L1, L2 failed", out)
+        self.assertIn("SC_0001", out)
+        self.assertIn("L2 delivery failed: tokens SC_0001", out)
+        self.assertNotIn("DELIVERABLE", out)
+        out = self.ordexa("next")[1]
+        self.assertIn("L2 T-0001:", out)
+        self.assertIn("SC_0001", out)
+        self.assertNotIn("DELIVERABLE", out)
+
+    def test_error_statement_is_L2_error(self):
+        self.to_done_first()
+        req = requests(self.base)[0]
+        answer(self.base, self.root, req, outcome="error")
+        st = builder.status(self.context())
+        self.assertEqual(st["tasks"]["T-0001"]["status"], "L2 error")
+        self.assertIn("timeout", st["tasks"]["T-0001"]["label"])
+        out = self.ordexa("verify")[1]
+        self.assertIn("L2 error: timeout", out)
+        # one more request may be made after one error; two are not
+        ctx = self.context()
+        second = builder.request_job(ctx, "task", "T-0001", self.head())
+        self.assertTrue(second["requested"])
+        req2 = [r for r in requests(self.base) if r["id"] == second["id"]][0]
+        answer(self.base, self.root, req2, outcome="error")
+        third = builder.request_job(ctx, "task", "T-0001", self.head())
+        self.assertFalse(third["requested"])
+        self.assertEqual(third["status"], "error")
+
+    def test_forged_signature_is_rejected_and_not_counted(self):
+        self.to_done_first()
+        req = requests(self.base)[0]
+        answer(self.base, self.root, req)
+        path = self.base / "results" / (req["id"] + ".json")
+        statement = json.loads(path.read_text("utf-8"))
+        statement["reasons"] = ["edited after signing"]
+        data = canonical(statement).encode("utf-8")
+        path.write_bytes(data)
+        log = self.base / "log" / "results.log"
+        rows = log.read_text("utf-8").splitlines()
+        entry = json.loads(rows[-1])
+        entry["sha256"] = __import__("hashlib").sha256(data).hexdigest()
+        log.write_text(json.dumps(entry, separators=(",", ":")) + "\n", encoding="utf-8")
+        st = builder.status(self.context())
+        self.assertEqual(st["tasks"]["T-0001"]["status"], "L2 pending")
+        self.assertEqual(len(st["rejected"]), 1)
+        self.assertIn("signature does not verify", st["rejected"][0]["reason"])
+        out = self.ordexa("verify")[1]
+        self.assertIn("L2 rejected 1 statement(s)", out)
+        self.assertNotIn("DONE@L2", out)
+
+    def test_log_sha_mismatch_is_rejected(self):
+        self.to_done_first()
+        req = requests(self.base)[0]
+        answer(self.base, self.root, req)
+        path = self.base / "results" / (req["id"] + ".json")
+        path.write_bytes(path.read_bytes() + b" ")
+        st = builder.status(self.context())
+        self.assertEqual(st["tasks"]["T-0001"]["status"], "L2 pending")
+        self.assertEqual(len(st["rejected"]), 1)
+        self.assertIn("log sha256 differs", st["rejected"][0]["reason"])
+
+    def test_no_live_tokens_is_no_L2_needed(self):
+        item = builder._task_state("T-0001", {}, "a" * 40, "b" * 64, [], {}, [], "verified")
+        self.assertEqual(item["status"], "no L2 needed")
+        self.assertEqual(item["label"], "no L2 needed")
+
+    def test_missing_allowed_signers_is_advised_unverified(self):
+        self.to_done_first()
+        req = requests(self.base)[0]
+        answer(self.base, self.root, req)
+        allowed = self.base / "allowed_signers"
+        backup = self.base / "allowed_signers.bak"
+        allowed.rename(backup)
+        try:
+            st = builder.status(self.context())
+            self.assertEqual(st["mode"], "unverified")
+            self.assertEqual(st["tasks"]["T-0001"]["status"], "L2 unverified")
+            self.assertEqual(st["lowest"], "L1")
+            out = self.ordexa("verify")[1]
+            self.assertIn("unverified", out)
+            self.assertIn("signatures not checked", out)
+            self.assertIn("advisory pass", out)
+            out = self.ordexa("doctor")[1]
+            self.assertIn("signatures unverified", out)
+            delivery = self.ordexa("handoff", expect=0)[1]
+            text = (self.root / "plan" / "DELIVERY.md").read_text("utf-8")
+            self.assertIn("未验签（advisory", text)
+            self.assertNotIn("DELIVERABLE at L2 (independent rerun)", text)
+        finally:
+            backup.rename(allowed)
+
+    def test_close_milestone_requests_suite_and_delivery_passes_at_L2(self):
+        self.to_done_first()
+        req1 = requests(self.base)[0]
+        answer(self.base, self.root, req1)
+        self.finish_t2()
+        out = self.ordexa("next")[1]
+        self.assertIn("ordexa close M1", out)
+        code, out = self.ordexa("close", "M1", expect=0)
+        self.assertIn("M1 rerun green", out)
+        self.assertIn("L2 requested: suite - at", out)
+        suite = [r for r in requests(self.base) if r["kind"] == "suite"]
+        self.assertEqual(len(suite), 1)
+        self.assertEqual(suite[0]["name"], "-")
+        self.assertEqual(suite[0]["commit"], self.head())
+        # milestone review, then the delivery waits for the signed suite
+        out = self.ordexa("next")[1]
+        self.assertIn("ordexa review milestone M1", out)
+        self.ordexa("review", "milestone", "M1", "--verdict", "approve", "--channel", "chat", "--by",
+                    "fresh-session", "--quote", "看过了，可以", expect=0)
+        self.commit({}, "approved")
+        out = self.ordexa("verify")[1]
+        self.assertIn("Delivery: L2 pending", out)
+        self.assertIn("suite queued, position", out)
+        self.assertNotIn("DELIVERABLE", out)
+        out = self.ordexa("next")[1]
+        self.assertIn("L2 pending", out)
+        self.assertNotIn("DELIVERABLE", out)
+        # a lost request is queued again by handoff when the delivery only lacks L2
+        for path in (self.base / "queue").iterdir():
+            path.unlink()
+        out = self.ordexa("handoff", expect=0)[1]
+        self.assertIn("L2 requested: suite - at", out)
+        suite = [r for r in requests(self.base) if r["kind"] == "suite"]
+        self.assertEqual(len(suite), 1)
+        # sign the suite pass: every live token, then delivery documents
+        answer(self.base, self.root, suite[0])
+        st = builder.status(self.context())
+        self.assertEqual(st["delivery"]["verdict"], "pass")
+        self.assertEqual(st["tasks"]["T-0001"]["status"], "DONE@L2")
+        self.assertEqual(st["tasks"]["T-0002"]["status"], "DONE@L2")
+        self.assertEqual(st["lowest"], "L2")
+        out = self.ordexa("verify", expect=0)[1]
+        self.assertIn("Delivery: DELIVERABLE at L2 (independent rerun, key SHA256:", out)
+        self.assertIn("L2 pass", out)
+        out = self.ordexa("handoff", expect=0)[1]
+        delivery = (self.root / "plan" / "DELIVERY.md").read_text("utf-8")
+        self.assertIn("DELIVERABLE at L2 (independent rerun", delivery)
+        self.assertIn("最低等级：L2（独立重跑）", delivery)
+        self.assertIn("交付: L2 pass (key SHA256:", delivery)
+        self.assertIn("| L2 |", delivery)
+        handoff = (self.root / "HANDOFF.md").read_text("utf-8")
+        self.assertIn("Lowest level L2 (independent rerun)", handoff)
+        self.assertIn("L2 delivery: L2 pass", handoff)
+        self.commit({}, "documents")
+        out = self.ordexa("next")[1]
+        self.assertIn("Everything is done: DELIVERABLE at L2 (independent rerun)", out)
+        # a hand edit to the verified document still claims DELIVERABLE and is flagged
+        self.commit({"plan/DELIVERY.md": delivery.replace("DELIVERABLE at L2", "可交付")}, "hand edit")
+        out = self.ordexa("next")[1]
+        self.assertIn("write the delivery documents", out)
+
+    def test_demo_profile_makes_no_L2_request(self):
+        # switch to DEMO before any task runs, then close T-0001 at L0 and check the queue stays empty
+        self.batch_file({"kind": "amendment", "reason": "demo", "profile": "DEMO"})
+        self.ordexa("amend", "propose", "--from", "ordexa.batch.jsonl", expect=0)
+        self.ordexa("amend", "apply", expect=0)
+        self.ordexa("plan", "--scope", expect=0)
+        self.commit({}, "demo scope")
+        self.ordexa("review", "scope", "--verdict", "confirmed", "--channel", "chat", "--quote", "demo",
+                    expect=0)
+        self.commit({}, "confirmed")
+        self.ordexa("plan", expect=0)
+        self.commit({}, "plan")
+        self.ordexa("begin", "T-0001", expect=0)
+        self.commit({"tests/test_add.py": ADD_TEST}, "red")
+        self.ordexa("run", "red", expect=0)
+        self.commit({"src/calc/add.py": ADD_SRC}, "green")
+        self.ordexa("run", "green", expect=0)
+        code, out = self.ordexa("close", "T-0001", expect=0)
+        self.assertIn("DONE@L0", out)
+        self.assertNotIn("L2 requested", out)
+        self.assertEqual(requests(self.base), [])
+
+    def batch_file(self, row):
+        (self.root / "ordexa.batch.jsonl").write_text(json.dumps(row, ensure_ascii=False) + "\n",
+                                                      encoding="utf-8")
+
+
+if __name__ == "__main__":
+    unittest.main()

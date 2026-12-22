@@ -70,8 +70,8 @@ def compute(ctx, name, text):
     where = "{}:{}".format(name, number)
     unknown = sorted(set(line) - set(SPEC["amendment"]) - {"kind"})
     if unknown or "reason" not in line:
-        _refuse([Finding("I02", where, "the amendment line takes reason*, tasks, reopen, tests, profile (unknown or "
-                         "missing: {})".format(", ".join(unknown) or "reason"))])
+        _refuse([Finding("I02", where, "the amendment line takes reason*, tasks, reopen, tests, profile, verifier "
+                         "(unknown or missing: {})".format(", ".join(unknown) or "reason"))])
     try:
         amendment = {f: _check_value("amendment", f, line[f], where) for f in SPEC["amendment"] if f in line}
     except OrdexaError as error:
@@ -103,7 +103,8 @@ def compute(ctx, name, text):
     if bad:
         found.append(Finding("I02", where, "tests takes only the keys E17 reports now ({}); not: {}".format(
             ", ".join(sorted(keys)) or "none", ", ".join(bad))))
-    if not found and not (touched or reopen or amendment.get("tests") or amendment.get("profile")):
+    if not found and not (touched or reopen or amendment.get("tests") or amendment.get("profile") or
+                          "verifier" in amendment):
         found.append(Finding("I02", where, "nothing here needs an amendment: remove the amendment line and run "
                              "ordexa add --from {}".format(name)))
     merged.done = done - set(reopen)
@@ -277,7 +278,8 @@ def apply(ctx):
     types = [k for k, on in (("behaviour", any(d["behaviour"] for d in deltas.values())), (
         "description", any(d["description"] for d in deltas.values())), ("basis", any(
             d["basis"] or d["drift"] for d in deltas.values())), ("reopen", amendment.get("reopen")), (
-        "tests", amendment.get("tests")), ("profile", amendment.get("profile"))) if on]
+        "tests", amendment.get("tests")), ("profile", amendment.get("profile")), (
+        "verifier", "verifier" in amendment)) if on]
     old = ctx.ledger.by_id
     changed = {}
     for entry in merged.entries:
@@ -297,6 +299,17 @@ def apply(ctx):
     Ledger(merged.entries + [record], merged.sources).save(ctx.root)
     if amendment.get("profile"):
         ctx.config["profile"] = amendment["profile"]
+    if "verifier" in amendment:
+        value = amendment["verifier"]
+        if value is None:
+            ctx.config.pop("verifier", None)
+        else:
+            item = dict(value)
+            old = ctx.config.get("verifier")
+            if "dir" not in item and isinstance(old, dict) and isinstance(old.get("dir"), str):
+                item["dir"] = old["dir"]
+            ctx.config["verifier"] = item
+    if amendment.get("profile") or "verifier" in amendment:
         save_config(ctx.root, ctx.config)
     paths.remove(ctx.root, PROPOSAL)
     return ident, report(ident, impact) + coord.overturn_hint(Ledger(merged.entries, merged.sources), [

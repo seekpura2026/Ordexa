@@ -46,11 +46,15 @@ def _cell(text):
 
 def delivery(ctx, hists):
     w, ledger = ZH if ctx.config.get("lang", "zh") == "zh" else EN, ctx.ledger
+    from ordexa.verifier import builder
+    l2 = builder.status(ctx, hists) if builder.active(ctx) else None
     rerun, where = milestone.deliverable(ctx, hists)
     results = (rerun or {}).get("results") or {}
     env = milestone.environment((rerun or {}).get("env"))
+    level_line = builder.summary_line(l2, "zh" if ctx.config.get("lang", "zh") == "zh" else "en") if l2 else (
+        w["demo_level"] if demo(ctx) else w["level"])
     out = ["# " + w["title"], "", w["note"], "", "## " + w["status"], "", "- " + status(ctx, hists),
-           "- " + (w["demo_level"] if demo(ctx) else w["level"])]
+           "- " + level_line]
     if rerun:
         out.append("- {}: {} {} ({}, {} tests)".format(w["rerun"], where, rerun["commit"][:12], env, len(results)))
     out.append("- {}: {}".format(w["reviews"], "; ".join("{} {} {} ({})".format(r["id"], r["milestone"], r[
@@ -64,11 +68,13 @@ def delivery(ctx, hists):
             kind = milestone.proofs(hist).get(sc.get("token"), ("-",))[0] if hist else "-"
             flags = milestone.signals(hist, sc.get("token")) if hist and hist.state == "DONE" else []
             ran = (results.get(sc.get("token")) or {}).get("outcome")
+            level = (hist.last("close", ok=True) or {}).get("level") or "L1" if hist and hist.state == "DONE" else \
+                hist.state if hist else "-"
+            if l2 and hist and hist.state == "DONE":
+                level = builder.doc_level_cell(l2, task["id"], level)
             rows.append("| {} | {} | {} | {} | {} | {} / {} | {} | {} | {} |".format(
                 req["id"], req["priority"], _cell(sc.get("title")), sc.get("token"), task["id"], sc.get("layer") or "-",
-                sc.get("env"),
-                (hist.last("close", ok=True) or {}).get("level") or "L1" if hist and hist.state == "DONE" else
-                hist.state if hist else "-",
+                sc.get("env"), level,
                 _cell("; ".join([kind] + flags)), w["passed"] if ran == "passed" else w["not_run"]))
             if sc.get("env") != "live":
                 partial.append("- {} {} ({}, {})".format(sc.get("token"), _cell(sc.get("title")), sc.get("env"),
@@ -118,14 +124,18 @@ def outside_scopes(ctx, hists):
 
 def handoff(ctx, hists):
     from ordexa import coord
+    from ordexa.verifier import builder
+    l2 = builder.status(ctx, hists) if builder.active(ctx) else None
     tasks = ctx.ledger.of("task")
     out = [FIRST, "", "# Handoff", "", "## State", "",
            "- Profile {}, ordexa series {}, python {}".format(ctx.config.get("profile"), (ctx.config.get(
                "ordexa") or {}).get("series"), ctx.config.get("python")),
            "- Status: " + status(ctx, hists),
-           "- Tasks: {} ({} DONE)".format(len(tasks), sum(1 for t in tasks if hists[t["id"]].state == "DONE")), "",
-           "## Tasks", "", "| Task | Outcome | State | Milestone | Risk | Own review | Write scope | Tests |",
-           "|---|---|---|---|---|---|---|---|"]
+           "- Tasks: {} ({} DONE)".format(len(tasks), sum(1 for t in tasks if hists[t["id"]].state == "DONE"))]
+    if l2:
+        out += ["", "## L2", ""] + ["- " + line for line in builder.doc_lines(l2, "en")]
+    out += ["", "## Tasks", "", "| Task | Outcome | State | Milestone | Risk | Own review | Write scope | Tests |",
+            "|---|---|---|---|---|---|---|---|"]
     for task in tasks:
         hist = hists[task["id"]]
         close = hist.last("close", ok=True) or {}
@@ -250,7 +260,8 @@ def fetch_step(ctx, gap, remember=False):
 def false_claims(ctx, hists=None):
     """A document that says DELIVERABLE while the status does not (P2c-2b item 6), in any state."""
     claims = [rel for rel in (DELIVERY, HANDOFF) if paths.contained(ctx.root, rel).is_file() and any(
-        "DELIVERABLE:" in line for line in paths.read_text(ctx.root, rel).splitlines()[:12])]
+        "DELIVERABLE:" in line or "DELIVERABLE at L1" in line or "DELIVERABLE at L2" in line
+        for line in paths.read_text(ctx.root, rel).splitlines()[:12])]
     if not claims or not evidence.is_repo(ctx.root):
         return []
     from ordexa import history
