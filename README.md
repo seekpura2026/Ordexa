@@ -3,9 +3,12 @@
 Ordexa（原 engineering-delivery v7）：一个“需求 → 场景 → 任务 → 证据”的施工协调器 skill。
 agent 只写语义；工具决定下一步、亲自跑测试、记录证据，并如实标注可信等级与评审来源。
 
-- 状态：当前分支已到 P3（P1 + P2a–P2d-alt + P3-1/P3-2 + P3-3 阶段 A/B + `help pack`）：**15 个命令、23 条
-  阻断规则**；核心代码预算为 P3 上限 16,000 行（超过 16,200 行判定失败；当前 14,913 行）。版本记录见
+- 状态：当前分支已到 P3（P1 + P2a–P2d-alt + P3-1/P3-2 + P3-3 阶段 A/B + P3-live + `help pack`）：**15 个命令、23 条
+  阻断规则**；核心代码预算为 P3 上限 16,000 行（超过 16,200 行判定失败；当前 14,978 行）。版本记录见
   `docs/PLAN.md` 开头的版本记录（每一版一行，最新的在最后）；这里不重复写，免得过时。
+- P3-live `env=live` 策略 v1（`docs/design/P3-live.md`）：每个执行阶段只跑 1 次（`repeat`、高风险默认 3
+  与失败放大都不生效；RED/GREEN/L1 内环仍各跑一次），`DELIVERY.md` 写明每个 live 场景最近一次通过的
+  收尾或里程碑重跑提交，规划卡片显示实际次数 `1（live 只跑一次）`；非 live 行为逐字不变。
 - P3-3 通用 JUnit 适配器（`docs/design/P3-adapters.md`）：阶段 A 严格 JUnit XML 解析与卫生检查
   (`ordexa/junit.py`) 已交付；阶段 B 已接入 `runner`（`JunitRunner`）、`run red/green/refactor`、`submit`、
   `close`、里程碑 `everything`、`init --runner junit --junit-config <file>`、`doctor`/`next`/证据记录
@@ -96,8 +99,10 @@ agent 只写语义；工具决定下一步、亲自跑测试、记录证据，�
   字段/ident 不保留密钥形状）；新导入器不改源文件，坏文件失败 I02 且不写登记表。
 - P3 剩余未做（如实列出）：测试规格导入器、Excel/多工作表/单文件多表、嵌套 JSON、YAML 多文档/锚点等
   完整 YAML 特性、guard 负例、构建/冒烟/P95 适配器、性能优化；强外部 L2 锚（CI）也未做；JUnit 适配器未实现
-  `env=live` 策略、按节点过滤/`alone` 重跑（每轮整条命令）、L2 容器内 Node/Playwright 运行时（基础镜像仍只有
+  按节点过滤/`alone` 重跑（每轮整条命令）、L2 容器内 Node/Playwright 运行时（基础镜像仍只有
   Python+pytest）、测试身份检查（`identity: null`、`around: []`）与 `own` 静态断言检查（记 observation）。
+  `env=live` 策略已由 P3-live v1 实现（`docs/design/P3-live.md`），JUnit 整条命令仍会在其他令牌需要多轮时
+  多次调用命令。
 
 ## `help pack`：完整开发包清单
 
@@ -196,7 +201,8 @@ ORDEXA_TEST_PYTHON=<带 pytest 的 python> python3 -m unittest discover -s tests
 
 - `unit` job（ubuntu-latest，Python 3.12，`pytest==8.4.2`，`timeout-minutes: 15`）：设置
   `ORDEXA_TEST_PYTHON=python`，运行 `tests/test_p3_importers.py`、`tests/test_p3_openapi.py`、
-  `tests/test_pack_tools.py`、`tests/test_package_skill.py`、`tests/test_l2_builder.py` 与
+  `tests/test_pack_tools.py`、`tests/test_package_skill.py`、`tests/test_junit.py`、
+  `tests/test_junit_adapter.py`、`tests/test_live_policy.py`、`tests/test_l2_builder.py` 与
   `tests/test_l2_container.py -k "not DockerTests"`（Unit 子集）。不需要 Docker、私有服务或额外网络
   （除安装 pytest），也不依赖固定的本机 venv 路径。
 - `verifier-docker` job（仅 `workflow_dispatch` 手动触发，ubuntu-latest，`timeout-minutes: 30`）：设置
@@ -210,7 +216,7 @@ ORDEXA_TEST_PYTHON=<带 pytest 的 python> python3 -m unittest discover -s tests
 
 上限以 `docs/PLAN.md` §9.1 与 `docs/design/P3-importers.md` §8 为准；`python3 tools/check_budgets.py` 打印每一项的
 当前用量和上限：核心代码行数（`ordexa/`、`ordexa_runtime/`、`bin/ordexa`、`bin/ordexa-verifier`，非空行，不含测试
-和工具；P3 上限 16,000 行，超过 16,200 行才失败，见 `docs/design/P3-adapters.md` §6；当前 14,913 行）、
+和工具；P3 上限 16,000 行，超过 16,200 行才失败，见 `docs/design/P3-adapters.md` §6；当前 14,978 行）、
 SKILL.md（≤ 2,500）和单个说明页
 （≤ 1,200）的 token 数（近似：ASCII 字符 / 3.5 + 每个非 ASCII 字符 1）、15 个命令、23 条阻断规则、单行长度 ≤ 120。
 

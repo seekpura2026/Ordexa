@@ -543,14 +543,17 @@ branching, and the L2 probe/result-file guard. Actual usage stays well below the
 
 **Open questions / `env=live` semantics (small note, P3 pre-work requirement)**:
 
-- PLAN P3 asks to decide how `env: live` scenarios run at close and milestone: recommended
-  policy is one run per task close and one per milestone close (no repeat amplification, no RED/
-  GREEN runs), with DELIVERY.md listing the last passing commit per live scenario. For the JUnit
-  whole-command adapter a filter may not exist, so v1 would still run the whole command and only
-  select live token outcomes at those stages, recording that the policy was applied by selection
-  rather than by excluding the command; needs owner/plan confirmation before stage B implements
-  live handling. JUnit adapter stage B can land without changing live semantics and note the
-  limitation.
+- **Resolved by P3-live v1** (`docs/design/P3-live.md`, branch `ordexa-p3-live`): an active
+  `env=live` scenario token runs once per stage (no repeat/high-risk/failed amplification; v1 keeps
+  RED/GREEN/L1 once each), `DELIVERY.md` lists each live scenario's last passing task-close or
+  milestone-rerun commit, and `job.live`/`builder._live` share `ledger.l2_runs`. The JUnit
+  whole-command caveat (other tokens' rounds still invoke the configured command) is recorded
+  there.
+- Historical note: PLAN P3 asked to decide how `env: live` scenarios run at close and milestone;
+  the recommended policy was one run per task close and one per milestone close (no repeat
+  amplification, no RED/GREEN runs), with DELIVERY.md listing the last passing commit per live
+  scenario. The JUnit adapter is whole-command, so P3-live records the JUnit physical-invocation
+  limit rather than excluding tests from the command.
 - Should the L2 container gain a pinned Node runtime for vitest/Playwright JUnit commands, or
   is builder-side L0/L1 enough until P5 CI/L2 work? (Current container has Python+pytest only.)
 - Should stage B add a `junit.filter_template`/node-id selection mechanism (to avoid whole-suite
@@ -629,8 +632,9 @@ Implemented in `ordexa-p3-junit-b`:
 
 ### Not implemented / limits (unchanged or explicit)
 
-- **`env=live` policy** (§6 open question): not implemented; behavior is unchanged (no stage B
-  live special-casing). Needs owner/plan decision.
+- **`env=live` policy** (§6 open question): implemented by P3-live v1 (`docs/design/P3-live.md`);
+  stage B itself had no live special-casing. JUnit's whole-command adapter still executes every
+  configured invocation when other tokens need rounds; P3-live records that caveat.
 - **Node / vitest / Playwright runtime in L2 container**: the base image still has only
   Python+pytest; the job can run JUnit commands that use the container's Python (e.g.
   pytest `--junitxml={report}` or a Python script) but not Node tools unless a separate image /
