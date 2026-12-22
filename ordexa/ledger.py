@@ -96,6 +96,21 @@ def effective_repeat(scenario, requirement):
     return max(scenario.get("repeat") or 1, 3 if (requirement or {}).get("risk") == "high" else 1)
 
 
+def scenario_runs(scenario, requirement, failed=False):
+    """Runs one scenario token gets in a task's own stages (P3-live v1): 1 for an env=live scenario, never
+    repeated or amplified even after a failure; otherwise the effective repeat, tripled (at least 3) after a
+    token that failed in an L1 or close run (D-05, T51)."""
+    if scenario.get("env") == "live":
+        return 1
+    repeat = effective_repeat(scenario, requirement)
+    return max(3, 3 * repeat) if failed else repeat
+
+
+def l2_runs(scenario, requirement):
+    """Runs the L2 verifier asks of one scenario token: 1 for env=live (P3-live v1), else max(3, its repeat)."""
+    return 1 if scenario.get("env") == "live" else max(3, effective_repeat(scenario, requirement))
+
+
 def holds(ledger):
     """Task ID (or "*" for the project) -> the process decision that holds it, directly (D-07, S2-U8 v4.6)."""
     void = corrected(ledger)

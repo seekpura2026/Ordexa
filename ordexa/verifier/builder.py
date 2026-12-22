@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 from ordexa import evidence
-from ordexa.ledger import effective_repeat
+from ordexa.ledger import l2_runs
 from ordexa.verifier import heartbeat, protocol, sign as l2sign, status as l2status
 
 SCHEMA = "ordexa/l2@1"
@@ -321,7 +321,8 @@ def load_statements(inf):
 
 
 def _live(ledger):
-    """{task: {token: runs}} for the live tasks, as the job computes it (job.live)."""
+    """{task: {token: runs}} for the live tasks, as the job computes it (job.live): env=live tokens run
+    once (P3-live v1), the others max(3, their repeat) (ledger.l2_runs)."""
     out = {}
     for task in ledger.of("task"):
         out[task["id"]] = {}
@@ -329,7 +330,7 @@ def _live(ledger):
             scenario = ledger.get("scenario", sid)
             if scenario and scenario.get("token"):
                 requirement = ledger.get("requirement", scenario.get("requirement")) or {}
-                out[task["id"]][scenario["token"]] = max(3, effective_repeat(scenario, requirement))
+                out[task["id"]][scenario["token"]] = l2_runs(scenario, requirement)
     return out
 
 

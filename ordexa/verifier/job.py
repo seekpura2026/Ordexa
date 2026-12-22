@@ -14,7 +14,7 @@ import types
 from ordexa import build, evidence, runner
 from ordexa.classes import Classifier
 from ordexa.errors import OrdexaError
-from ordexa.ledger import ENTITIES, LEDGER, Ledger, effective_repeat
+from ordexa.ledger import ENTITIES, LEDGER, Ledger, l2_runs
 from ordexa.project import canonical
 from ordexa.verifier import protocol
 from ordexa.verifier.protocol import ID, Invalid
@@ -84,7 +84,8 @@ class Tree:
 
 
 def live(ledger):
-    """{task: {token: runs}} for the live tasks: each live scenario token runs max(3, its repeat) times."""
+    """{task: {token: runs}} for the live tasks: an env=live scenario token runs once (P3-live v1), the
+    others max(3, its repeat) times (ledger.l2_runs)."""
     out = {}
     for task in ledger.of("task"):
         out[task["id"]] = {}
@@ -92,7 +93,7 @@ def live(ledger):
             scenario = ledger.get("scenario", sid)
             if scenario and scenario.get("token"):
                 requirement = ledger.get("requirement", scenario.get("requirement")) or {}
-                out[task["id"]][scenario["token"]] = max(3, effective_repeat(scenario, requirement))
+                out[task["id"]][scenario["token"]] = l2_runs(scenario, requirement)
     return out
 
 

@@ -50,7 +50,8 @@ WORDS = {
         "card_note": "进度与状态见 `ordexa next`（卡片不显示进度）。",
         "card_BLOCKED": "阻塞（来自台账）", "card_WAITING": "等待（依赖被阻塞）", "default_mark": "（默认）",
         "order": "顺序", "milestone": "里程碑", "depends": "依赖", "risk": "风险", "risk_from": "（来自 {}）",
-        "risk_begin": "（开工时）", "repeat_risk": "（来自风险）", "repeat_set": "（已设）", "risk_begin_of": "（{} 开工时）",
+        "risk_begin": "（开工时）", "repeat_risk": "（来自风险）", "repeat_set": "（已设）",
+        "repeat_live": "（live 只跑一次）", "risk_begin_of": "（{} 开工时）",
         "inherited": "接手 {}", "inherited_note": "它的非自评驳回和改测转到本任务，关闭前要评审（`ordexa next` 列出触发项）。",
         "answered": "（已由 {} 回答）", "confirmed_by": "（{} 已确认）", "if_open": "（未完成时）", "wait_done": "（依赖已 DONE 时不算等待）",
         "if_done": "；已 DONE 的任务：依据或行为要变，走修订（ordexa help amend）",
@@ -131,6 +132,7 @@ WORDS = {
         "wait_done": " (a DONE dependency is no wait)", "if_done": "; a DONE task: a changed basis or behaviour goes "
         "through an amendment (ordexa help amend)",
         "risk_begin": " (at begin)", "repeat_risk": " (from risk)", "repeat_set": " (set)",
+        "repeat_live": " (live runs once)",
         "risk_begin_of": " (at {}'s begin)", "inherited": "Taken over from {}",
         "inherited_note": "Its non-self rejections and test changes come to this task; close needs a review "
                           "(`ordexa next` lists the triggers).",

@@ -11,7 +11,7 @@ from ordexa import coord, evidence, history, plan
 from ordexa.build import LEVEL, against_diff, amend_line, drifted, e17_keys, expected, looks_like_test, \
     missing_details, pair_line, red_owed, restore, withdraw_line
 from ordexa.classes import TEST_SIDE, in_scope
-from ordexa.ledger import ALL, AMEND_LINE, effective_repeat, holds, one_line
+from ordexa.ledger import ALL, AMEND_LINE, holds, one_line, scenario_runs
 from ordexa.history import IN_PROGRESS, all_histories, approval, begin_scenarios, flaky, last_close, \
     observations, open_rejection, rejection_reviews, triggers
 from ordexa.util import paths
@@ -686,7 +686,7 @@ def write_package(ctx, task, hist, found):
                 "then"), new.get("layer"), new.get("env")))
             continue
         req = ctx.ledger.get("requirement", new.get("requirement"))  # both under today's risk: a raise is no change
-        old, new = dict(old, repeat=effective_repeat(old, req)), dict(new, repeat=effective_repeat(new, req))  # S1
+        old, new = dict(old, repeat=scenario_runs(old, req)), dict(new, repeat=scenario_runs(new, req))  # S1
         for field in ("given", "when", "then", "layer", "env", "repeat"):
             if old.get(field) != new.get(field):
                 out.append("- {} {}: {} → {}".format(sid, field, old.get(field), new.get(field)))

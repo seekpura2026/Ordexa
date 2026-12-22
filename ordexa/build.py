@@ -16,7 +16,7 @@ import tempfile
 from ordexa import coord, evidence, history, plan, runner, statics, verify
 from ordexa.classes import DEFAULT_CLASSES, TEST_SIDE, in_scope
 from ordexa.errors import Finding, OrdexaError
-from ordexa.ledger import ALL, as_list, effective_repeat, holds, one_line
+from ordexa.ledger import ALL, as_list, holds, one_line, scenario_runs
 from ordexa.history import IN_PROGRESS, all_histories, approval, last_close, lost, observations, triggers
 
 looks_like_test = runner.looks_like_test
@@ -38,15 +38,15 @@ def _fail(findings, hint=None):
 
 
 def expected(ctx, task, hist=None):
-    """Scenario token -> effective repeat: max(given, 3 for a high-risk requirement else 1); a token that failed in
-    an L1 or close run of the task runs 3x that, at least 3 (D-05, T51)."""
+    """Scenario token -> runs per stage: 1 for an env=live scenario (P3-live v1: never repeated or amplified,
+    even after a failure); otherwise max(given, 3 for a high-risk requirement else 1), tripled (at least 3)
+    after a token that failed in an L1 or close run of the task (D-05, T51)."""
     found, failed = {}, hist.failed_tokens() if hist else set()
     for sid in task.get("scenarios", []):
         scenario = ctx.ledger.get("scenario", sid)
         if scenario:
             requirement = ctx.ledger.get("requirement", scenario.get("requirement")) or {}
-            repeat = effective_repeat(scenario, requirement)
-            found[scenario["token"]] = max(3, 3 * repeat) if scenario["token"] in failed else repeat
+            found[scenario["token"]] = scenario_runs(scenario, requirement, scenario["token"] in failed)
     return found
 
 
@@ -563,6 +563,8 @@ def exercise(ctx, run, commit, tokens, scopes, classifier, repeats, test_side_fr
         folder = checkout.folder
         frames = runner.project_frames(folder, classifier)
         known = {sc.get("token") for sc in ctx.ledger.entries if sc["_entity"] == "scenario"}
+        live = {sc.get("token") for sc in ctx.ledger.entries if sc["_entity"] == "scenario"
+                and not sc.get("withdrawn") and sc.get("env") == "live"}
         junit = getattr(run, "adapter", "pytest") == "junit"
         details, native = None, None
         if junit:
@@ -589,7 +591,7 @@ def exercise(ctx, run, commit, tokens, scopes, classifier, repeats, test_side_fr
                                            failures))  # a deselected test's file was collected (P2c-2 item 7)
                 gaps, deselected = _inventory_reasons(items, tokens, by_token, report)
                 listed.update(deselected)
-            rounds, argvs, meta = runner.execute(run, folder, by_token, repeats, ordered=everything)
+            rounds, argvs, meta = runner.execute(run, folder, by_token, repeats, ordered=everything, single=live)
         late = runner.outcome_findings({t: i for t, i in by_token.items() if t in tokens}, rounds)
         found += late
         gaps.update({t: ("run time", [i["nodeid"]], "") for t, i in by_token.items() if everything and any(
@@ -1174,8 +1176,9 @@ def close_milestone(ctx, name):
     failed = {k for m in sorted(ctx.milestones or {}) for r in milestone.records(ctx, m) if not r.get("ok")
               for k in r.get("failing") or {}}  # any milestone's failed rerun (P2c-1b item 12)
     scopes = [p for t in ctx.ledger.of("task") for p in t["write_scope"]]
-    result = exercise(ctx, run_, head, tokens, scopes, classifier, dict(
-        {k: 3 for k in failed}, **{t: r for t, r in tokens.items()}), everything=True)
+    repeats = {k: 3 for k in failed}
+    repeats.update(tokens)  # tokens' 1 for env=live scenarios wins over a failed token's 3x (P3-live v1)
+    result = exercise(ctx, run_, head, tokens, scopes, classifier, repeats, everything=True)
     unfinished = sorted(t for t, h in hists.items() if h.state != "DONE")
     found = [f for f in result["findings"] if f.code == "E11"] + [Finding(
         "E11", p, "exists only in the working tree; the rerun uses committed files only")

@@ -872,8 +872,9 @@ def _merge(results):
     return failed or {"outcome": "passed", "xfail": False, "exc": None, "ran": all(r.get("ran") for r in results)}
 
 
-def execute(run, root, by_token, repeats, ordered=False):
-    """Run the selected tests; tokens with ``repeat`` n run n times, each round in a fresh process.
+def execute(run, root, by_token, repeats, ordered=False, single=()):
+    """Run the selected tests; tokens with ``repeat`` n run n times, each round in a fresh process. In an ordered
+    run a first-round failure runs twice more alone unless it is in ``single`` (env=live tokens: P3-live v1).
 
     Returns (token -> list of result dicts, one per round; argvs; meta with the environment, the imported modules
     by name and the result-changing code found). Tests with collection errors are not run.
@@ -894,7 +895,8 @@ def execute(run, root, by_token, repeats, ordered=False):
         if chosen:
             one_round(chosen)
         if ordered and number == 1:  # each full-order failure runs twice more in its own process (P2c-1c item 4)
-            alone = [t for t in order if rounds[t] and rounds[t][0] and rounds[t][0].get("outcome") == "failed"]
+            alone = [t for t in order if t not in single and rounds[t] and rounds[t][0] and rounds[t][0].get(
+                "outcome") == "failed"]
     for token in alone:
         for _again in range(2):
             one_round([token])
