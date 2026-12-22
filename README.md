@@ -4,8 +4,10 @@ Ordexa（原 engineering-delivery v7）：一个“需求 → 场景 → 任务 
 agent 只写语义；工具决定下一步、亲自跑测试、记录证据，并如实标注可信等级与评审来源。
 
 - 状态：当前分支已到 P3 起步（P1 + P2a–P2d-alt + P3-1/P3-2 + `help pack`）：**15 个命令、23 条阻断规则**；
-  核心代码预算为 P3 起始上限 14,500 行（超过 14,700 行判定失败；当前 14,075 行）。版本记录见 `docs/PLAN.md`
+  核心代码预算为 P3 起始上限 14,500 行（超过 14,700 行判定失败；当前 14,302 行）。版本记录见 `docs/PLAN.md`
   开头的版本记录（每一版一行，最新的在最后）；这里不重复写，免得过时。
+- P3-3 适配器阶段 A：已交付 `ordexa/junit.py`（严格 JUnit XML 解析与卫生检查）、`tests/test_junit.py`
+  和 `docs/design/P3-adapters.md`；尚未接入 runner / `run` / `submit` / `close`（阶段 B）。
 - 规划：`docs/PLAN.md`（唯一依据）。初版规则目录：`docs/rules.p1.json`；各阶段详细设计在 `docs/design/`。
 - 测试数据：`examples/` 下的示例 PRD（只用于测试，不是文档示例）。
 - 约束：Python 3.9+ 标准库，零依赖；不使用 POSIX 专用 API；单行 ≤ 120 字符。
