@@ -19,7 +19,7 @@ from support import GIT_ENV, REPO
 
 sys.path.insert(0, str(REPO))
 
-from ordexa.verifier import container, protocol  # noqa: E402
+from ordexa.verifier import container, protocol, service  # noqa: E402
 from ordexa.verifier.protocol import Invalid  # noqa: E402
 
 GIT = shutil.which("git") or "git"
@@ -122,6 +122,21 @@ def commit(folder, files, message="change"):
     git(folder, "add", "-A")
     git(folder, "commit", "-q", "--allow-empty", "-m", message)
     return git(folder, "rev-parse", "HEAD")
+
+
+def gone(pid):
+    """True when ``pid`` is gone or a zombie (not a live serve)."""
+    try:
+        raw = Path("/proc/{}/stat".format(pid)).read_text("utf-8", "replace")
+        if raw.rsplit(")", 1)[1].split()[0] in ("Z", "X"):
+            return True
+    except (OSError, IndexError):
+        pass
+    try:
+        os.kill(pid, 0)
+        return False
+    except OSError:
+        return True
 
 
 def verify_sig(base, ident):
@@ -241,7 +256,7 @@ class Unit(unittest.TestCase):
         low = " ".join(done.stdout.lower().split())
         self.assertIn("not a cryptographically strong l2", low)
         self.assertIn("passwordless sudo", low)
-        for word in ("install", "serve", "status"):
+        for word in ("install", "serve", "status", "start", "stop"):
             self.assertIn(word, done.stdout)
         tmp = Path(tempfile.mkdtemp(prefix="ordexa-l2-cli-"))
         self.addCleanup(shutil.rmtree, str(tmp), True)
@@ -360,6 +375,161 @@ class Unit(unittest.TestCase):
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()
+
+    @unittest.skipUnless(SSH_KEYGEN, "NOT_RUN: no ssh-keygen in PATH")
+    def test_service_start_status_stop(self):
+        tmp = Path(tempfile.mkdtemp(prefix="ordexa-l2-service-"))
+        self.addCleanup(shutil.rmtree, str(tmp), True)
+        p = minimal_base(tmp / "base")
+        holder = [None]
+
+        def cleanup():
+            if holder[0]:
+                try:
+                    os.kill(holder[0], signal.SIGKILL)
+                except OSError:
+                    pass
+        self.addCleanup(cleanup)
+        out = io.StringIO()
+        self.assertEqual(container.status(str(p.base), out=out), 0)
+        self.assertIn("service: not running (no pid file)", out.getvalue())
+        missing = tmp / "missing"
+        refused = subprocess.run([sys.executable, str(CLI), "start", "--base", str(missing)],
+                                 capture_output=True, text=True, timeout=60)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("not an installed base (no tools.json)", refused.stderr)
+        self.assertFalse(missing.exists())
+        (p.base / "serve.pid").write_text("{broken", "utf-8")
+        log = p.log / "serve.out"
+        log.write_text("earlier output\n", "utf-8")
+        started = subprocess.run([sys.executable, str(CLI), "start", "--base", str(p.base)],
+                                 capture_output=True, text=True, timeout=60)
+        self.assertEqual(started.returncode, 0, started.stderr)
+        match = re.search(r"started \(pid (\d+), base ", started.stdout)
+        self.assertIsNotNone(match, started.stdout)
+        pid = int(match.group(1))
+        holder[0] = pid
+        self.assertIn(str(p.base.resolve()), started.stdout)
+        data = json.loads((p.base / "serve.pid").read_text("utf-8"))
+        self.assertEqual((data["schema"], data["pid"], data["base"]),
+                         ("ordexa-verifier-service@1", pid, str(p.base.resolve())))
+        self.assertIsInstance(data["started_at"], float)
+        self.assertEqual(os.stat(str(p.base / "serve.pid")).st_mode & 0o777, 0o644)
+        self.assertTrue(log.read_text("utf-8").startswith("earlier output\n"))
+        os.kill(pid, 0)
+        beat = json.loads(p.heartbeat.read_text("utf-8"))
+        self.assertEqual((beat["state"], beat["pid"]), ("idle", pid))
+        out = io.StringIO()
+        self.assertEqual(container.status(str(p.base), out=out), 0)
+        text = out.getvalue()
+        self.assertIn("heartbeat: idle", text)
+        self.assertRegex(text, r"service: running \(pid {}, started \d+[smhd] ago, pid file ".format(pid))
+        again = subprocess.run([sys.executable, str(CLI), "start", "--base", str(p.base)],
+                               capture_output=True, text=True, timeout=60)
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertIn("already running (pid {}, base ".format(pid), again.stdout)
+        self.assertEqual(json.loads((p.base / "serve.pid").read_text("utf-8"))["pid"], pid)
+        stopped = subprocess.run([sys.executable, str(CLI), "stop", "--base", str(p.base)],
+                                 capture_output=True, text=True, timeout=60)
+        self.assertEqual(stopped.returncode, 0, stopped.stderr)
+        self.assertIn("stopped (pid {}".format(pid), stopped.stdout)
+        self.assertFalse((p.base / "serve.pid").exists())
+        deadline = time.time() + 5
+        while time.time() < deadline and not gone(pid):
+            time.sleep(0.05)
+        self.assertTrue(gone(pid))
+        holder[0] = None
+        beat = json.loads(p.heartbeat.read_text("utf-8"))
+        self.assertEqual((beat["state"], beat["pid"]), ("stopped", pid))
+        out = io.StringIO()
+        self.assertEqual(container.status(str(p.base), out=out), 0)
+        text = out.getvalue()
+        self.assertIn("service: not running (no pid file)", text)
+        self.assertRegex(text, r"heartbeat: stopped \d+[smhd] ago \(pid {}, processed 0, last_id -\)".format(pid))
+        stopped = subprocess.run([sys.executable, str(CLI), "stop", "--base", str(p.base)],
+                                 capture_output=True, text=True, timeout=60)
+        self.assertEqual(stopped.returncode, 0, stopped.stderr)
+        self.assertIn("not running (no pid file)", stopped.stdout)
+
+    @unittest.skipUnless(SSH_KEYGEN, "NOT_RUN: no ssh-keygen in PATH")
+    def test_service_stale_pid_files_and_no_miskill(self):
+        tmp = Path(tempfile.mkdtemp(prefix="ordexa-l2-stale-"))
+        self.addCleanup(shutil.rmtree, str(tmp), True)
+        p = minimal_base(tmp / "base")
+        pidfile = p.base / "serve.pid"
+        entry = {"schema": "ordexa-verifier-service@1", "pid": 1, "started_at": time.time(),
+                 "base": str(p.base.resolve())}
+        for text in ("{not json", json.dumps(dict(entry, pid="x")),
+                     json.dumps(dict(entry, pid=99999999)),
+                     json.dumps(dict(entry, base=str(tmp / "other")))):
+            pidfile.write_text(text, "utf-8")
+            out = io.StringIO()
+            self.assertEqual(container.status(str(p.base), out=out), 0)
+            self.assertIn("service: stale pid file (", out.getvalue())
+        stopped = subprocess.run([sys.executable, str(CLI), "stop", "--base", str(p.base)],
+                                 capture_output=True, text=True, timeout=60)
+        self.assertEqual(stopped.returncode, 0, stopped.stderr)
+        self.assertIn("not running (removed stale pid file", stopped.stdout)
+        self.assertFalse(pidfile.exists())
+        dead = subprocess.Popen([sys.executable, "-c", "pass"])
+        dead.wait()
+        pidfile.write_text(json.dumps(dict(entry, pid=dead.pid)), "utf-8")
+        out = io.StringIO()
+        self.assertEqual(container.status(str(p.base), out=out), 0)
+        self.assertIn("pid {} is not running".format(dead.pid), out.getvalue())
+        stopped = subprocess.run([sys.executable, str(CLI), "stop", "--base", str(p.base)],
+                                 capture_output=True, text=True, timeout=60)
+        self.assertEqual(stopped.returncode, 0, stopped.stderr)
+        self.assertIn("not running (removed stale pid file", stopped.stdout)
+        self.assertFalse(pidfile.exists())
+        other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        self.addCleanup(lambda: (other.kill(), other.wait()))
+        pidfile.write_text(json.dumps(dict(entry, pid=other.pid)), "utf-8")
+        out = io.StringIO()
+        self.assertEqual(container.status(str(p.base), out=out), 0)
+        self.assertIn("is not this base's serve", out.getvalue())
+        stopped = subprocess.run([sys.executable, str(CLI), "stop", "--base", str(p.base)],
+                                 capture_output=True, text=True, timeout=60)
+        self.assertEqual(stopped.returncode, 0, stopped.stderr)
+        self.assertIn("not running (removed stale pid file", stopped.stdout)
+        self.assertFalse(pidfile.exists())
+        self.assertIsNone(other.poll())
+        outside = tmp / "outside.pid"
+        outside.write_text("{keep", "utf-8")
+        os.symlink(str(outside), str(pidfile))
+        out = io.StringIO()
+        self.assertEqual(container.status(str(p.base), out=out), 0)
+        self.assertIn("service: stale pid file (", out.getvalue())
+        stopped = subprocess.run([sys.executable, str(CLI), "stop", "--base", str(p.base)],
+                                 capture_output=True, text=True, timeout=60)
+        self.assertEqual(stopped.returncode, 0, stopped.stderr)
+        self.assertFalse(pidfile.is_symlink() or pidfile.exists())
+        self.assertEqual(outside.read_text("utf-8"), "{keep")
+
+    @unittest.skipUnless(SSH_KEYGEN, "NOT_RUN: no ssh-keygen in PATH")
+    def test_service_stop_sigkill_fallback(self):
+        tmp = Path(tempfile.mkdtemp(prefix="ordexa-l2-kill-"))
+        self.addCleanup(shutil.rmtree, str(tmp), True)
+        p = minimal_base(tmp / "base")
+        ready = tmp / "ready"
+        other = subprocess.Popen([sys.executable, "-c",
+                                  "import pathlib, signal, time; "
+                                  "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                                  "pathlib.Path({!r}).write_text('ready'); time.sleep(60)".format(str(ready)),
+                                  "serve", str(p.base)])
+        self.addCleanup(lambda: (other.kill(), other.wait()))
+        deadline = time.time() + 5
+        while time.time() < deadline and not ready.exists():
+            time.sleep(0.02)
+        self.assertTrue(ready.exists())
+        entry = {"schema": "ordexa-verifier-service@1", "pid": other.pid, "started_at": time.time(),
+                 "base": str(p.base)}
+        (p.base / "serve.pid").write_text(json.dumps(entry), "utf-8")
+        out = io.StringIO()
+        self.assertEqual(service.stop(str(p.base), out=out, wait=0.3), 0)
+        self.assertIn("stopped (pid {} after SIGKILL".format(other.pid), out.getvalue())
+        self.assertFalse((p.base / "serve.pid").exists())
+        self.assertIsNotNone(other.wait(timeout=5))
 
 
 @NEEDS_DOCKER

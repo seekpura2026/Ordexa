@@ -32,8 +32,9 @@ recorded in `superseded_fail` and the task is not reopened.
 (deduplicated by content key and ancestry) and waits up to 600 s (1 s polls). Output names HEAD, key, statement
 id, signer/verifier, delivery verdict with failed/missing tokens, and each task's verdict and failed tokens. Exit
 0 means a signature-verified audit was printed (its verdict may still be fail); 1 means unavailable, unverified,
-rejected, error or timeout. Without verified signatures the audit is advisory only and never counts. The
-verifier's `serve` must run and writes `<dir>/heartbeat` (age, not liveness); host audit reads its own results, no
+rejected, error or timeout. Without verified signatures the audit is advisory only and never counts.
+`ordexa-verifier-linux start|stop [--base <dir>]` runs `serve` in the background (`serve.pid`,
+`log/serve.out`); `serve` writes `<dir>/heartbeat` (age, not liveness); host audit reads its own results, no
 container.
 
 ## Signature checks and limits
@@ -48,10 +49,9 @@ verifier protects against ordinary path and tool tampering, not a cryptographic 
 needs another host or CI. Keep the verifier folder owner-controlled; do not point `verifier.dir` at a builder-writable
 folder (that is `ORDEXA_VERIFIER_DIR` at a builder folder, advisory only).
 
-The verifier base image includes `chromium` (`/usr/bin/chromium`) and `fonts-liberation`. Browser E2E tests must
-declare `playwright` in `requirements.txt` and launch `/usr/bin/chromium` (`PLAYWRIGHT_CHROMIUM_EXECUTABLE` or
-`executable_path`); Playwright's own browser path is not in the image and the offline container cannot download
-one. The container has no network and no host Docker daemon, so tests needing either cannot run as L2 scenarios.
-Keep tests and README claims portable: never assert a host tool's exact version or path (such as a Chromium
-version); resolve the browser via `/usr/bin/chromium` or an environment variable, and make README promises match
-the test helper.
+The base image has `/usr/bin/chromium` and `fonts-liberation`. Browser E2E tests declare `playwright`
+in `requirements.txt` and launch `/usr/bin/chromium` (`PLAYWRIGHT_CHROMIUM_EXECUTABLE` or `executable_path`);
+Playwright's own browser path is absent and the offline container cannot download it. The container has no
+network or host Docker daemon, so tests needing either cannot run as L2 scenarios. Keep tests and README
+portable: never assert a host tool's exact version or path; resolve the browser via `/usr/bin/chromium` or an
+environment variable, and match README promises to the test helper.

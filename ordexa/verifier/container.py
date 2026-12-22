@@ -259,6 +259,8 @@ def status(base, out=None):
         pass
     print("last: {}".format(last), file=out)
     print("heartbeat: {}".format(heartbeat.text(heartbeat.read(p.base))), file=out)
+    from ordexa.verifier import service
+    print("service: {}".format(service.status_text(p.base)), file=out)
     return 0
 
 
@@ -529,6 +531,14 @@ def serve(base, once=False, out=None):
             _note(p, "heartbeat write failed: {}".format(error))
 
     beat("idle")
+
+    def terminate(signum, frame):
+        raise KeyboardInterrupt
+
+    try:
+        previous = signal.signal(signal.SIGTERM, terminate)
+    except (AttributeError, OSError, ValueError):
+        previous = None
     try:
         while True:
             ident = _pick(p)
@@ -558,3 +568,9 @@ def serve(base, once=False, out=None):
     except BaseException:
         beat("stopped")
         raise
+    finally:
+        if previous is not None:
+            try:
+                signal.signal(signal.SIGTERM, previous)
+            except (OSError, ValueError):
+                pass

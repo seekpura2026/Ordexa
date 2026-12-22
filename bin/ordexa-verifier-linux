@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CLI of the Ordexa Linux container L2 verifier (docs/design/P2d-alt.md): install, serve, status.
+"""CLI of the Ordexa Linux container L2 verifier (docs/design/P2d-alt.md): install, serve, start, stop, status.
 
 A single-user sandbox whose account has passwordless sudo is not a cryptographically strong L2: the builder can
 become root there. Use another host or CI for a strong external anchor.
@@ -10,7 +10,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from ordexa.verifier import container  # noqa: E402
+from ordexa.verifier import container, service  # noqa: E402
 
 
 def main(argv):
@@ -32,7 +32,17 @@ def main(argv):
     srv.add_argument("--once", action="store_true", help="drain the queue, then exit")
     st = sub.add_parser("status", help="show folders, images, queue and the last statement")
     st.add_argument("--base", default=os.environ.get("ORDEXA_VERIFIER_DIR") or container.DEFAULT_BASE)
+    go = sub.add_parser("start", help="start serve in the background and write serve.pid")
+    go.add_argument("--base", default=os.environ.get("ORDEXA_VERIFIER_DIR") or container.DEFAULT_BASE)
+    halt = sub.add_parser("stop", help="stop the background serve and remove serve.pid")
+    halt.add_argument("--base", default=os.environ.get("ORDEXA_VERIFIER_DIR") or container.DEFAULT_BASE)
     args = parser.parse_args(argv)
+    if args.command in ("start", "stop"):
+        try:
+            return getattr(service, args.command)(args.base)
+        except (container.Refused, OSError) as exc:
+            print("{}: {}".format(args.command, exc), file=sys.stderr)
+            return 1
     if args.command == "install":
         try:
             container.install(args.base, args.source, args.commit, base_image=args.base_image,

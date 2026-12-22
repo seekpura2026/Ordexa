@@ -4,7 +4,7 @@ Ordexa（原 engineering-delivery v7）：一个“需求 → 场景 → 任务 
 agent 只写语义；工具决定下一步、亲自跑测试、记录证据，并如实标注可信等级与评审来源。
 
 - 状态：当前分支已到 P3 起步（P1 + P2a–P2d-alt + P3-1/P3-2 + `help pack`）：**15 个命令、23 条阻断规则**；
-  核心代码预算为 P3 起始上限 14,500 行（超过 14,700 行判定失败；当前 13,726 行）。版本记录见 `docs/PLAN.md`
+  核心代码预算为 P3 起始上限 14,500 行（超过 14,700 行判定失败；当前 14,075 行）。版本记录见 `docs/PLAN.md`
   开头的版本记录（每一版一行，最新的在最后）；这里不重复写，免得过时。
 - 规划：`docs/PLAN.md`（唯一依据）。初版规则目录：`docs/rules.p1.json`；各阶段详细设计在 `docs/design/`。
 - 测试数据：`examples/` 下的示例 PRD（只用于测试，不是文档示例）。
@@ -40,7 +40,8 @@ agent 只写语义；工具决定下一步、亲自跑测试、记录证据，�
 ## P2d-alt：Linux 容器 L2 验证者
 
 - 验证者侧独立组件 `bin/ordexa-verifier-linux`（`install --base <dir> --source <repo> --commit <id>`、
-  `serve [--once]`、`status --base <dir>`）：`serve` 扫描队列里的 `task`/`suite` 请求，校验 git bundle 与内容键，
+  `serve [--once]`、`start`/`stop`、`status --base <dir>`）：`start`/`stop` 单机后台管理 `serve`（`<base>/serve.pid`
+  与 `log/serve.out`，无 systemd/自动重启）；`serve` 扫描队列里的 `task`/`suite` 请求，校验 git bundle 与内容键，
   在一次性 Docker 容器内（`--network none`、只读验证者代码、独立 `/tmp` 与 `/work`）用固定工具链重跑测试，
   再用 ed25519（`ssh-keygen -Y sign`）把结论签成 `results/<id>.json` + `.json.sig` 并追加 `log/results.log`；
   `audit` 请求只在宿主机只读验证者自己的已签结果与日志，不运行仓库代码。
@@ -69,7 +70,8 @@ agent 只写语义；工具决定下一步、亲自跑测试、记录证据，�
   且其提交是当前提交的祖先时不再请求；同 key 的 error 结论达到两次后停止请求）；验证者 `serve` 仍按
   `(kind, name, commit)` 精确去重/跳过。
 - 如实限制：只有一个拥有免密 `sudo` 的 `user` 的单用户沙箱不是密码学强 L2（构建者可取得 root），强外部锚
-  （另一台主机/CI）未接入；L2 失败不会自动重开任务；无守护进程/自动重启/崩溃恢复（只有 `serve` 写的心跳文件）；
+  （另一台主机/CI）未接入；L2 失败不会自动重开任务；无守护进程/自动重启/崩溃恢复（`start`/`stop` 只做单机
+  后台进程管理，`serve` 写心跳文件）；
   `init` 不自动探测默认 `/var/lib/ordexa-verifier`（用 `--verifier` 或环境变量）；`verify`/`next` 的 L2
   摘要仍是 advisory（不改变退出码）；`serve` 假定单进程顺序运行，无跨进程锁。详见 `docs/design/P2d-alt.md`。
 
@@ -164,7 +166,7 @@ ORDEXA_TEST_PYTHON=<带 pytest 的 python> python3 -m unittest discover -s tests
 
 上限以 `docs/PLAN.md` §9.1 与 `docs/design/P3-importers.md` §8 为准；`python3 tools/check_budgets.py` 打印每一项的
 当前用量和上限：核心代码行数（`ordexa/`、`ordexa_runtime/`、`bin/ordexa`、`bin/ordexa-verifier`，非空行，不含测试
-和工具；P3 起始上限 14,500 行，超过 14,700 行才失败；当前 13,726 行）、SKILL.md（≤ 2,500）和单个说明页
+和工具；P3 起始上限 14,500 行，超过 14,700 行才失败；当前 14,075 行）、SKILL.md（≤ 2,500）和单个说明页
 （≤ 1,200）的 token 数（近似：ASCII 字符 / 3.5 + 每个非 ASCII 字符 1）、15 个命令、23 条阻断规则、单行长度 ≤ 120。
 
 规则目录：`python3 tools/build_rules.py [--check]`，由 `docs/rules.p1.json` 生成 `rules.json`。

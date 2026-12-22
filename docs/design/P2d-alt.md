@@ -19,6 +19,8 @@
   queue/                 所有构建者可写（1777/在 harness 中普通目录）：<id>.json + <id>.bundle（协议同 P2d §3.1）
   results/               仅验证者写：<id>.json + <id>.json.sig（ssh-keygen -Y sign -n ordexa-l2@1）
   log/results.log        追加式日志（一行一结论的摘要）
+  log/serve.out          后台 serve 的 stdout/stderr 追加日志（`start` 以 O_APPEND 打开，不触碰 results.log）
+  serve.pid              后台服务 PID 文件（`start` 原子写入 JSON：schema/pid/started_at/base，0644；`stop` 清理）
   keys/id_ed25519        ed25519 私钥（root/验证者所有）
   verifier.pub           公钥
   allowed_signers        `ordexa-verifier namespaces="ordexa-l2@1" <pub>`
@@ -49,10 +51,11 @@ builder 侧只读 `<base>/results/<id>.json(+.sig)`、`allowed_signers`、`verif
 - 基础镜像：`<base>/code/Dockerfile.verifier`（`python:3.12-slim` + `git` + `ca-certificates` + `chromium` + `fonts-liberation` + `pytest==8.4.2` + `tomli==2.5.0` + `iniconfig==2.1.0`；构建参数 `BUILD_DNS` 默认 `1.1.1.1 8.8.8.8`，与 community-repair Dockerfile 相同的 resolv.conf bind-mount 技巧）。浏览器 E2E 由项目在自己的 `requirements.txt` 声明 `playwright`（项目镜像层安装），测试用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium` 或 `executable_path="/usr/bin/chromium"` 启动 `chromium`（配合 `--no-sandbox --disable-dev-shm-usage`）；Playwright 自带浏览器下载路径不在镜像内，离线容器不能下载。
 - CLI `ordexa-verifier-linux`:
   - `install --base <dir> --source <repo> --commit <id> [--base-image python:3.12-slim] [--docker <cmd>] [--dry-run]`：创建目录、复制代码、生成密钥、写 `allowed_signers`/`verifier.pub`/`tools.json`/`COMMIT`、构建基础镜像（非 dry-run）。
-  - `serve [--base <dir>] [--once]`：drain 队列（`--once` 处理到空并退出；否则循环）；在 `<base>/heartbeat` 写心跳（见 §9）。
-  - `status [--base <dir>]`：打印目录/镜像/队列/最近结论/心跳摘要（只读）。
+  - `serve [--base <dir>] [--once]`：drain 队列（`--once` 处理到空并退出；否则循环）；在 `<base>/heartbeat` 写心跳（见 §9）；SIGTERM/SIGINT 写 `stopped` 并退出 0。
+  - `start [--base <dir>]` / `stop [--base <dir>]`：后台启动/停止 `serve`（见 §10）；已有存活服务时 `start` 报告 already running 并退出 0。
+  - `status [--base <dir>]`：打印目录/镜像/队列/最近结论/心跳摘要与 `service:` 行（只读）。
   - 环境变量：`ORDEXA_VERIFIER_DIR`（默认 base）、`ORDEXA_DOCKER`（默认 `docker`，本沙箱可用 `sudo -n docker`）、`ORDEXA_DOCKER_DNS`。
-- 测试：`tests/test_l2_container.py`（需 Docker；无 Docker 时相关用例按 NOT_RUN 跳过，纯函数/路径用例始终跑）。
+- 测试：`tests/test_l2_container.py`（需 Docker 时跑真实容器用例，其余 Unit/service 用例始终跑；无 Docker 时 Docker 用例按 NOT_RUN 跳过）。
   - 用现有测试夹具风格创建小型 Ordexa 项目（例如复用 `install.sample(repo, browser=False)` 或临时项目），走完整链路：`protocol.request(repo, "task", "T-0001", commit, queue=<base>/queue)` → `container.serve(base, once=True)` → 读 `results/<id>.json`（+`.sig`）→ 断言 pass/fail/错误分类、返回字段与 P2d 协议一致；再发 `suite`/`audit` 请求，断言 `audit` 结论（task/delivery verdict）。
   - 安全负例：bundle 错误、内容键不符、请求乱码、重复请求同 (kind,name,commit) 不再产生第二份结果、symlink 队列文件被拒绝、容器无网络（可在测试内用容器内尝试连接失败或从 message 检查）。
   - `sign.write` 生成的签名必须可用 `allowed_signers` 验证（`ssh-keygen -Y verify` 或 `sign`/`status` 辅助）。
@@ -103,7 +106,8 @@ builder 侧只读 `<base>/results/<id>.json(+.sig)`、`allowed_signers`、`verif
   verifier 行显示 key/dir/commit/queued/results/最近结论/heartbeat；`init` 不自动探测 `/var/lib/ordexa-verifier`
   （用 `--verifier` 或 env）；`verify` 的 L2 失败是 advisory。
 - 代码：`ordexa/verifier/container.py`（安装、队列服务、Docker 运行、宿主机审计、签名）、
-  `ordexa/verifier/container_entry.py`（容器内入口）、`bin/ordexa-verifier-linux`（`install`/`serve`/`status`）。
+  `ordexa/verifier/service.py`（后台服务 start/stop/status）、
+  `ordexa/verifier/container_entry.py`（容器内入口）、`bin/ordexa-verifier-linux`（`install`/`serve`/`start`/`stop`/`status`）。
   复用 `protocol.py`、`job.py`、`sign.py`、`status.py`，未改动既有验证者模块（`job.job` 的 task/suite 路径原本就不读
   `places`，容器入口传 `None` 即可）。
 - `tools.json`：`git`、`ssh_keygen`、`python`、`shadow`（宿主机审计静态结果文件列表用）、`docker`（命令字符串）、
@@ -139,9 +143,10 @@ builder 侧只读 `<base>/results/<id>.json(+.sig)`、`allowed_signers`、`verif
   `requirements.txt` 声明 `playwright`，测试启动 `/usr/bin/chromium`（或设
   `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium`），离线容器不能下载浏览器；容器无外网、无宿主机 Docker
   daemon（依赖宿主 Docker/外网的部署测试不能作为 L2 场景测试）；单用户拥有免密 `sudo` 的沙箱不是密码学强 L2
-  （构建者可取得 root）；`serve` 假定单进程顺序运行，无跨进程锁；无 launchd 风格的守护/自动重启/崩溃恢复
-  （`serve` 只写 `<base>/heartbeat` 供检查，见 §9；崩溃遗留的 `work/<id>` 由下次同 ID 处理时清理或手工清理，
-  不补签未完成请求）；builder 侧 `verify --audit` 依赖 `serve` 运行，宿主机 audit 只读验证者自己的结果。
+  （构建者可取得 root）；`serve` 假定单进程顺序运行，无跨进程锁；无 launchd/systemd 风格的守护/自动重启/崩溃恢复
+  （`serve` 只写 `<base>/heartbeat` 供检查，见 §9；`start`/`stop` 只做单机后台进程管理，见 §10；崩溃遗留的
+  `work/<id>` 由下次同 ID 处理时清理或手工清理，不补签未完成请求）；builder 侧 `verify --audit` 依赖 `serve`
+  运行，宿主机 audit 只读验证者自己的结果。
 
 ## 6. 历史任务级 L2 失败：superseded 展示
 
@@ -209,7 +214,7 @@ tokens`；纯函数本身行为不变），而是把 `delivery` 记为 `pending`
   `updated` 为 Unix 秒（浮点）；`processed` 为本次 `serve` 启动后已处理的请求数（每次启动从 0 计，含被丢弃的
   重复/坏请求）；`last_id` 为本次最近处理的请求 ID 或 `null`。
 - 更新时机：启动写 `idle`（0/null）；取到请求写 `serving`，处理完计数并写 `idle`（`last_id` 更新）；空闲循环
-  每约 2 秒重写 `idle`；`--once` 队列空写 `once_done` 并保留文件；KeyboardInterrupt/异常退出写 `stopped`。
+  每约 2 秒重写 `idle`；`--once` 队列空写 `once_done` 并保留文件；KeyboardInterrupt（含 SIGINT/SIGTERM）/异常退出写 `stopped`。
   写心跳失败只记入 `<base>/work/serve.log`（同一错误去重），不影响 serve 主流程。
 - 可见性：`ordexa-verifier-linux status` 增加 `heartbeat: none` / `heartbeat: malformed (...)` /
   `heartbeat: <state> <age> (pid N, processed N, last_id <id|->)` 行（只读、坏文件不崩）；builder 的
@@ -218,3 +223,40 @@ tokens`；纯函数本身行为不变），而是把 `delivery` 记为 `pending`
   只表示“最近一次心跳”，**不证明进程当前存活**，也不判断 `pid` 是否仍存在。
 - 限制（v1 不做）：无守护/自动重启/崩溃恢复（由外部 systemd/CI/cron 负责拉起）；无跨主机/远程心跳、无认证
   （与 base 目录权限同一信任边界）；不替代已签 audit/status 判定；不做跨进程锁或并发 `serve` 仲裁。
+
+## 10. 后台服务管理 `start`/`stop`/`status`（v1）
+
+单机、单用户的轻量后台 `serve` 管理（不要求 root/systemd，可在沙箱/普通 Linux 用户下工作）；目标是免去手工
+`nohup`/前台运行，让 `verify --audit` 所需的 `serve` 由一条命令拉起与停止。**不做**：systemd/launchd 单元、
+自动重启/崩溃恢复、跨主机或远程管理、Windows、多用户隔离、跨进程锁（`serve` 仍假定单进程顺序运行）。
+
+- **PID 文件** `<base>/serve.pid`（0644，临时文件 `O_NOFOLLOW` + `os.replace` 原子写）：
+  `{"schema":"ordexa-verifier-service@1","pid":123,"started_at":1766440000.5,"base":"<resolved base>"}`。
+  读取用 `O_NOFOLLOW` + `fstat` 校验普通文件/单链接/≤4096 字节，并校验 schema、`pid` 为 `2..2^22` 的整数、
+  `started_at` 有限数值、`base` 与解析后的 base 完全一致；损坏、越界、非数字、符号链接、base 不符均按 stale
+  处理（`start`/`stop` 清理，`status` 标 stale 不崩溃）。
+- **`start [--base <dir>]`**：先按 `serve` 相同规则拒绝未安装 base（无 `tools.json`）；若已有存活服务（pid 文件
+  有效、`kill(pid,0)` 存活、`/proc/<pid>/cmdline` 含解析后的 base）则打印
+  `already running (pid N, base <dir>)` 并**退出 0**（幂等），不启动第二个；陈旧/损坏 pid 文件先清理。随后用
+  `subprocess.Popen([sys.executable, <bin>/ordexa-verifier-linux, "serve", "--base", <dir>], stdin=DEVNULL,
+  stdout/stderr 追加 <base>/log/serve.out, start_new_session=True)` 启动；`<base>/log` 缺失时建 0755、拒绝
+  符号链接；`start` 自身退出不影响子进程（新会话、无控制终端）。写 pid 文件后最多等 5 秒轮询子进程存活与
+  heartbeat 的 `pid` 匹配；子进程提前退出则清理 pid 文件并退出 1（日志见 `log/serve.out`）；成功打印
+  `started (pid N, base <dir>, log <base>/log/serve.out)` 并退出 0。
+- **`stop [--base <dir>]`**：读 pid 文件；缺失或进程已退出/为僵尸或 cmdline 不匹配该 base
+  （`/proc/<pid>/cmdline` 可读时不含该 base）→ 清理陈旧 pid 文件，打印
+  `not running (removed stale pid file: ...)`（缺失时 `not running (no pid file)`），退出 0，**绝不向不相关进程
+  发信号**。存活则发送 SIGTERM，每 0.05 秒轮询最多 10 秒；仍存活则 SIGKILL 并最多再等 2 秒；清理 pid 文件，
+  打印 `stopped (pid N[, after SIGKILL], base <dir>)` 退出 0。`/proc` 不可用或 cmdline 不可读（非权限/存在性
+  错误）时保守降级为 pid + `kill(pid,0)` 存活判断；僵尸视为已退出（`/proc/<pid>/stat` 状态 `Z`）。
+- **`serve` 信号**：`SIGTERM` 与 `SIGINT` 一样触发 `<base>/heartbeat` 写 `stopped` 并以 0 退出（非主线程安装
+  失败时忽略）；`--once` 仍写 `once_done`。`start` 启动的后台 serve 被 `stop` 后 heartbeat 为 `stopped`。
+- **`status [--base <dir>]`**：保留原有目录/队列/镜像/最近结论/心跳行，追加只读一行：
+  `service: running (pid N, started <age>, pid file <base>/serve.pid)` /
+  `service: stale pid file (<path>: <reason>)` / `service: not running (no pid file)`；`heartbeat:` 行照旧显示
+  `idle`/`serving`/`stopped`/`once_done` 或 `none`/`malformed`。不修改任何文件。
+- **日志与竞争**：`log/serve.out` 以 `O_APPEND|O_NOFOLLOW` 打开追加 `serve` 的 stdout/stderr，不触碰
+  `results.log`；`start` 先检查已有服务再启动，`stop` 等待（必要时 SIGKILL）进程退出后才删 pid 文件，避免留下
+  孤儿或在旧进程存活时再启动。审计/结论文件与 §3/§5 相同，不由服务管理改动。
+- **限制（v1 不做）**：无 systemd/launchd、自动重启、崩溃恢复或开机自启；无跨主机/远程与 Windows 支持；无跨进程
+  锁（并发 `start` 极小窗口仍可能竞争）；`start` 只跟踪自己写下的 pid 文件，不接管手工启动的无 pid 文件 `serve`。
