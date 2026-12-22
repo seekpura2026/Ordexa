@@ -179,7 +179,7 @@ def stale_citations(ledger, sources):
                 if end.startswith("gone:"):
                     ident = intake.texts(last)[4] or ""
                     why = "edited or deleted (in this save the IDs of {} were {})".format(re.sub(
-                        r"[^A-Z].*", "", ident), last.get("ids") or "changed") if last.get(
+                        r"[^A-Z].*", "", ident) or ident, last.get("ids") or "changed") if last.get(
                             "how") == "ids-changed" else "deleted"
                     near = index.get(last.get("closest"))
                     hint = "; closest: {} ({}) “{}”".format(_where(near[0]) if near else "", last.get("ratio"), _one(
@@ -357,6 +357,8 @@ def _rewritten(statement, text):
 def _units(block):
     """The units of a block (D-02): table cells, or sentences of a paragraph or list item; leading labels such as
     "MUST R1：" or "OPEN Q1：" are taken off first."""
+    if block.get("fields") is not None:
+        return [intake.cell(name, value) for name, value in block["fields"]]
     parts = block["text"].strip().strip("|").split("|") if block.get("kind") == "row" else SENTENCE.split(block["text"])
     units = []
     for part in (p.strip() for p in parts):
