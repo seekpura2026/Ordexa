@@ -3,6 +3,7 @@
 HEAD and at each DONE task's newest passing close, queue ``task`` and ``suite`` requests, and render the status
 lines of doctor, next, verify, DELIVERY.md and HANDOFF.md. Advisory: the verifier's audit statement is the check
 that counts."""
+import base64
 import hashlib
 import json
 import os
@@ -79,6 +80,27 @@ def _ssh_keygen(base):
     return path if os.access(path, os.X_OK) else None
 
 
+def _allowed_has_key(path, key):
+    """True when ``allowed_signers`` holds a public key whose fingerprint is ``key``."""
+    try:
+        text = _read(path, 65536).decode("utf-8", "replace")
+    except OSError:
+        return False
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        match = re.search(r"(?:^|\s)((?:ssh|ecdsa|sk)-[A-Za-z0-9-]+)\s+([A-Za-z0-9+/=]+)", line)
+        if not match:
+            continue
+        try:
+            blob = base64.b64decode(match.group(2))
+        except (ValueError, TypeError):
+            continue
+        if "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode("ascii").rstrip("=") == key:
+            return True
+    return False
+
+
 def info(root, config):
     """Inspect ``config["verifier"]`` and its folder: state none | failed | ok, key, dir, verification mode."""
     value = config.get("verifier") if isinstance(config, dict) else None
@@ -127,6 +149,9 @@ def info(root, config):
     if not ssh or not _regular(base / "allowed_signers"):
         out["mode"] = "unverified"
         out["reason"] = "ssh-keygen is unavailable" if not ssh else "allowed_signers is missing"
+    elif not _allowed_has_key(base / "allowed_signers", key):
+        out.update(state="failed", reason="allowed_signers in {} does not list the configured verifier key {}".format(
+            base, key))
     else:
         out["mode"] = "verified"
     return out
