@@ -44,4 +44,4 @@ Read that help page; do not read the tool's source.
 ## Topics
 
 `intake`, `ledger`, `references`, `scope`, `open`, `plan`, `verify`, `build`, `rework`, `tokens`,
-`failures`, `evidence`, `amend`, `milestone`, `delivery`, `verifier`.
+`failures`, `evidence`, `amend`, `milestone`, `delivery`, `verifier`, `pack`.
