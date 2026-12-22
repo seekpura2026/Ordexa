@@ -151,3 +151,22 @@ builder 侧只读 `<base>/results/<id>.json(+.sig)`、`allowed_signers`、`verif
   REOPENED）。
 - **不处理**：未验签/伪造签名（被拒绝的语句不进入判定）、close 键以外键上的失败（本来就不影响 close 键判定）、
   HEAD 键与 close 键相同（同一内容）、HEAD 键 suite 未覆盖任务令牌或令牌失败。
+
+## 7. 请求去重（内容键 + 祖先关系）
+
+builder 的 `request_job`（`close`、自动 suite、`handoff`）在解析出请求提交并算出内容键 `key` 后，按保守规则
+去重，避免仅改变不计入内容键的文件（`HANDOFF.md`、`plan/DELIVERY.md`、`.ordexa/...`）的相邻提交重复投递同一
+内容键的 suite：
+
+- **队列中已有**：同 `kind`/`name`、同 `key`，且队列项的 `commit` 是当前请求 `commit` 的祖先（含相等）时，
+  不调用 `protocol.request`/不新增队列文件；返回 `status: "queued"`，引用原队列项的 `id`/`position`/`commit`。
+- **已有非 error 结论**：同 `kind`/`name`、同 `key`、`outcome != "error"`，且语句的 `commit` 是当前请求
+  `commit` 的祖先（含相等）时，不再请求；返回 `status: "concluded"`，引用原语句的 `id`/`outcome`/`commit`。
+- **错误计数**：`outcome == "error"` 的语句也按同 `key` 且其 `commit` 是当前 `commit` 的祖先统计，达到 2 次
+  后不再请求（返回 `status: "error"`），避免同 key 新提交上无限重试。
+- 祖先关系用 `git merge-base --is-ancestor`（`hardened=False` 的 `protocol.Git`）判断；提交非 40 位格式或
+  git 无法判断时保守视为不匹配。
+- **限制**：同 `key` 但无祖先关系（平行分支，或已有队列项/语句在当前提交的后代）不合并，仍会请求；不同
+  `key`（真实计入内容键的变更）始终按正常流程请求，同一 commit 重复调用幂等。验证者侧 `serve` 仍按
+  `(kind, name, commit)` 精确去重/跳过而不按内容键，因此整套去重依赖 builder 侧：建议在 HEAD（或其后仅有
+  非计数提交时）请求；本规则生效前已投递的同 key 不同 commit 请求不会被 builder 追加，但既有请求仍各自重跑。

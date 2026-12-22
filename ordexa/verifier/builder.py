@@ -804,6 +804,18 @@ def doctor_line(root, config):
     return line, True
 
 
+def _ancestor(git, root, old, new):
+    """True when commit ``old`` is an ancestor of (or equal to) ``new``; False when git cannot tell."""
+    if not isinstance(old, str) or not protocol.COMMIT.match(old):
+        return False
+    if old == new:
+        return True
+    try:
+        return git(root, "merge-base", "--is-ancestor", old, new, check=False) is not None
+    except Exception:
+        return False
+
+
 def _commit_of(ctx, commit):
     head = commit or (evidence.head(ctx.root) if evidence.is_repo(ctx.root) else None)
     if not head:
@@ -826,6 +838,10 @@ def request_job(ctx, kind, name, commit=None):
     full = _commit_of(ctx, commit)
     if not full:
         return {"requested": False, "status": "failed", "reason": "no commit to request at"}
+    key = _key_of(ctx.root, full)
+    if not key:
+        return {"requested": False, "status": "failed", "reason": "no content key for commit", "kind": kind,
+                "name": name, "commit": full}
     base = Path(inf["dir"])
     queue_dir = base / "queue"
     if not _dir(queue_dir):
@@ -834,19 +850,23 @@ def request_job(ctx, kind, name, commit=None):
         loaded = load_statements(inf)
         statements = loaded["statements"]
         queue = queue_requests(inf["dir"])
+        git = protocol.Git(hardened=False)
         same_queue = [q for q in queue if q.get("kind") == kind and q.get("name") == name and
-                      q.get("commit") == full]
+                      q.get("key") == key and _ancestor(git, ctx.root, q.get("commit"), full)]
         if same_queue:
             return {"requested": False, "status": "queued", "reason": "already queued", "id": same_queue[0]["id"],
-                    "position": same_queue[0]["position"], "kind": kind, "name": name, "commit": full}
+                    "position": same_queue[0]["position"], "kind": kind, "name": name,
+                    "commit": same_queue[0]["commit"]}
         same = [s for s in statements if s.get("kind") == kind and s.get("name") == name and
-                s.get("commit") == full and s.get("outcome") != "error"]
+                s.get("key") == key and s.get("outcome") != "error" and
+                _ancestor(git, ctx.root, s.get("commit"), full)]
         if same:
             return {"requested": False, "status": "concluded", "reason": "a statement exists",
                     "id": same[-1].get("id"), "outcome": same[-1].get("outcome"), "kind": kind, "name": name,
-                    "commit": full}
+                    "commit": same[-1].get("commit")}
         errors = [s for s in statements if s.get("kind") == kind and s.get("name") == name and
-                  s.get("commit") == full and s.get("outcome") == "error"]
+                  s.get("key") == key and s.get("outcome") == "error" and
+                  _ancestor(git, ctx.root, s.get("commit"), full)]
         if len(errors) >= 2:
             return {"requested": False, "status": "error", "errors": len(errors),
                     "reason": _error_text(errors) or "error", "kind": kind, "name": name, "commit": full}
