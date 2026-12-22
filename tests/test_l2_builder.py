@@ -242,6 +242,47 @@ class ConfigTests(ProjectCase):
 
 
 @NEEDS_SSH
+class HeartbeatTests(ProjectCase):
+    """The Linux verifier heartbeat file in builder info, status and doctor output."""
+
+    def verifier_base(self):
+        base = make_base()
+        self.addCleanup(shutil.rmtree, str(base), True)
+        self.ordexa("init", "--verifier", str(base), expect=0)
+        return base
+
+    def test_heartbeat_missing_valid_and_malformed(self):
+        base = self.verifier_base()
+        ctx = coord.Context(str(self.root))
+        self.assertIsNone(builder.info(self.root, ctx.config)["heartbeat"])
+        self.assertIsNone(builder.status(ctx)["heartbeat"])
+        out = self.ordexa("doctor")[1]
+        self.assertIn("verifier ok: key {}".format(fingerprint(base)), out)
+        self.assertIn("; heartbeat none", out)
+        ident = "c" * 32
+        beat = {"schema": "ordexa-verifier-heartbeat@1", "pid": 4321, "state": "idle",
+                "updated": time.time() - 12, "processed": 3, "last_id": ident}
+        (base / "heartbeat").write_text(json.dumps(beat), "utf-8")
+        out = self.ordexa("doctor")[1]
+        self.assertRegex(out, r"heartbeat idle \d+[smhd] ago \(pid 4321, processed 3, last_id c{32}\)")
+        info = builder.info(self.root, ctx.config)
+        self.assertEqual((info["heartbeat"]["state"], info["heartbeat"]["pid"],
+                          info["heartbeat"]["processed"], info["heartbeat"]["last_id"]),
+                         ("idle", 4321, 3, ident))
+        st = builder.status(coord.Context(str(self.root)))
+        self.assertEqual((st["heartbeat"]["state"], st["heartbeat"]["processed"]), ("idle", 3))
+        self.assertGreaterEqual(st["heartbeat"]["age"], 12)
+        (base / "heartbeat").write_text("{broken", "utf-8")
+        out = self.ordexa("doctor")[1]
+        self.assertIn("heartbeat malformed", out)
+        self.assertNotIn("Traceback", out)
+        self.assertIn("error", builder.status(coord.Context(str(self.root)))["heartbeat"])
+        (base / "heartbeat").write_text(json.dumps({"schema": "other"}), "utf-8")
+        out = self.ordexa("doctor")[1]
+        self.assertIn("heartbeat malformed", out)
+
+
+@NEEDS_SSH
 class RuleTests(ProjectCase):
     """E18 and E21 (verifier)."""
 

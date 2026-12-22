@@ -54,6 +54,8 @@ agent 只写语义；工具决定下一步、亲自跑测试、记录证据，�
   `suite`，交付只差 L2 时 `next`/`handoff` 也会请求 suite。构建者读取 `results/*.json`、核对日志 sha256，用
   `ssh-keygen -Y verify -f <dir>/allowed_signers -I ordexa-verifier -n ordexa-l2@1` 验签；
   验签结果与 L2 状态显示在 `DELIVERY.md`、`HANDOFF.md`、`next`、`verify`、`doctor`。
+  验证者 `serve` 写 `<base>/heartbeat`（JSON：schema/pid/state/updated/processed/last_id），`status` 与 `doctor`
+  显示最近心跳状态/年龄（仅最近活动，不证明进程存活）。
   E18 阻断把评审/确认记录写成 `verified: true`，E21 要求 profile 或 verifier 配置变更必须走 amendment。
   `ordexa verify --audit [--audit-timeout <秒>]` 读取 HEAD 内容键上已验签的 audit（没有则请求一次、默认最多等
   600 秒），打印 statement、签名/verifier 来源、delivery verdict 与 failed/missing tokens、每个任务的 verdict
@@ -67,7 +69,7 @@ agent 只写语义；工具决定下一步、亲自跑测试、记录证据，�
   且其提交是当前提交的祖先时不再请求；同 key 的 error 结论达到两次后停止请求）；验证者 `serve` 仍按
   `(kind, name, commit)` 精确去重/跳过。
 - 如实限制：只有一个拥有免密 `sudo` 的 `user` 的单用户沙箱不是密码学强 L2（构建者可取得 root），强外部锚
-  （另一台主机/CI）未接入；L2 失败不会自动重开任务；没有 Linux 心跳/守护进程；
+  （另一台主机/CI）未接入；L2 失败不会自动重开任务；无守护进程/自动重启/崩溃恢复（只有 `serve` 写的心跳文件）；
   `init` 不自动探测默认 `/var/lib/ordexa-verifier`（用 `--verifier` 或环境变量）；`verify`/`next` 的 L2
   摘要仍是 advisory（不改变退出码）；`serve` 假定单进程顺序运行，无跨进程锁。详见 `docs/design/P2d-alt.md`。
 

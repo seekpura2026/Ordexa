@@ -7,9 +7,11 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -230,7 +232,7 @@ class Unit(unittest.TestCase):
         self.assertEqual(container.status(str(tmp / "absent"), out=out), 0)
         self.assertFalse((tmp / "absent").exists())
         text = out.getvalue()
-        for piece in ("base: ", "queue: ", "results: ", "images: none", "last: none"):
+        for piece in ("base: ", "queue: ", "results: ", "images: none", "last: none", "heartbeat: none"):
             self.assertIn(piece, text)
 
     def test_cli_help_limit_and_dry_run(self):
@@ -270,6 +272,94 @@ class Unit(unittest.TestCase):
             self.assertTrue(found["reasons"][0].startswith("invalid request: "), found["reasons"])
         self.assertEqual(outside.read_text("utf-8"), '{"schema":"x"}')
         self.assertEqual(os.listdir(str(p.queue)), [])
+
+    @unittest.skipUnless(SSH_KEYGEN, "NOT_RUN: no ssh-keygen in PATH")
+    def test_heartbeat_once_status_malformed_and_write_failure(self):
+        tmp = Path(tempfile.mkdtemp(prefix="ordexa-l2-beat-"))
+        self.addCleanup(shutil.rmtree, str(tmp), True)
+        p = minimal_base(tmp / "base")
+        out = io.StringIO()
+        self.assertEqual(container.status(str(p.base), out=out), 0)
+        self.assertIn("heartbeat: none", out.getvalue())
+        ident = "a" * 32
+        (p.queue / (ident + ".json")).write_text("{not json", "utf-8")
+        before = time.time()
+        self.assertEqual(container.serve(str(p.base), once=True), 0)
+        beat = json.loads(p.heartbeat.read_text("utf-8"))
+        self.assertEqual(beat["schema"], "ordexa-verifier-heartbeat@1")
+        self.assertEqual((beat["pid"], beat["state"], beat["processed"], beat["last_id"]),
+                         (os.getpid(), "once_done", 1, ident))
+        self.assertIsInstance(beat["updated"], (int, float))
+        self.assertGreaterEqual(beat["updated"], before)
+        self.assertLessEqual(beat["updated"], time.time() + 1)
+        self.assertEqual(os.stat(str(p.heartbeat)).st_mode & 0o777, 0o644)
+        out = io.StringIO()
+        self.assertEqual(container.status(str(p.base), out=out), 0)
+        self.assertRegex(out.getvalue(), r"heartbeat: once_done \d+[smhd] ago \(pid {}, processed 1, "
+                                         r"last_id {}\)".format(os.getpid(), ident))
+        self.assertEqual((p.results / (ident + ".json")).exists(), True)
+        # each serve run counts its own processed requests
+        first_updated = beat["updated"]
+        self.assertEqual(container.serve(str(p.base), once=True), 0)
+        beat = json.loads(p.heartbeat.read_text("utf-8"))
+        self.assertEqual((beat["state"], beat["processed"], beat["last_id"]), ("once_done", 0, None))
+        self.assertGreaterEqual(beat["updated"], first_updated)
+        # malformed heartbeat files are reported, never crash status
+        p.heartbeat.write_text("{broken", "utf-8")
+        out = io.StringIO()
+        self.assertEqual(container.status(str(p.base), out=out), 0)
+        self.assertIn("heartbeat: malformed", out.getvalue())
+        # a heartbeat write failure is noted but does not stop serve
+        p.heartbeat.unlink()
+        p.heartbeat.mkdir()
+        out = io.StringIO()
+        self.assertEqual(container.status(str(p.base), out=out), 0)
+        self.assertIn("heartbeat: malformed", out.getvalue())
+        other = "b" * 32
+        (p.queue / (other + ".json")).write_text("{not json", "utf-8")
+        self.assertEqual(container.serve(str(p.base), once=True), 0)
+        self.assertTrue((p.results / (other + ".json")).is_file())
+        self.assertIn("heartbeat write failed", (p.work / "serve.log").read_text("utf-8"))
+        self.assertFalse((p.base / "heartbeat.tmp").exists())
+
+    @unittest.skipUnless(SSH_KEYGEN, "NOT_RUN: no ssh-keygen in PATH")
+    def test_heartbeat_idle_refresh_and_interrupt(self):
+        tmp = Path(tempfile.mkdtemp(prefix="ordexa-l2-idle-"))
+        self.addCleanup(shutil.rmtree, str(tmp), True)
+        p = minimal_base(tmp / "base")
+        proc = subprocess.Popen([sys.executable, str(CLI), "serve", "--base", str(p.base)],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            beat = None
+            deadline = time.time() + 10
+            while time.time() < deadline:
+                try:
+                    beat = json.loads(p.heartbeat.read_text("utf-8"))
+                    if beat.get("state") == "idle":
+                        break
+                except (OSError, ValueError):
+                    pass
+                time.sleep(0.05)
+            self.assertIsNotNone(beat)
+            self.assertEqual((beat["state"], beat["pid"], beat["processed"], beat["last_id"]),
+                             ("idle", proc.pid, 0, None))
+            first = beat["updated"]
+            deadline = time.time() + 6
+            while time.time() < deadline and beat["updated"] <= first:
+                time.sleep(0.1)
+                try:
+                    beat = json.loads(p.heartbeat.read_text("utf-8"))
+                except (OSError, ValueError):
+                    pass
+            self.assertGreater(beat["updated"], first)
+            proc.send_signal(signal.SIGINT)
+            self.assertEqual(proc.wait(timeout=10), 0)
+            stopped = json.loads(p.heartbeat.read_text("utf-8"))
+            self.assertEqual((stopped["state"], stopped["pid"]), ("stopped", proc.pid))
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
 
 
 @NEEDS_DOCKER
@@ -532,11 +622,16 @@ class DockerTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
         found = verify_sig(base, ident)
         self.assertEqual(found["outcome"], "pass")
+        beat = json.loads((base / "heartbeat").read_text("utf-8"))
+        self.assertEqual(beat["schema"], "ordexa-verifier-heartbeat@1")
+        self.assertEqual((beat["state"], beat["processed"], beat["last_id"]), ("once_done", 1, ident))
+        self.assertIsInstance(beat["pid"], int)
+        self.assertIsInstance(beat["updated"], (int, float))
         done = subprocess.run([sys.executable, str(CLI), "status", "--base", str(base)],
                               capture_output=True, text=True, timeout=120, env=env)
         self.assertEqual(done.returncode, 0, done.stderr)
         for piece in (str(base), "queued: 0", "results: 1", "ordexa-verifier-base:", "last: ",
-                      '"outcome":"pass"'):
+                      '"outcome":"pass"', "heartbeat: once_done "):
             self.assertIn(piece, done.stdout)
 
 

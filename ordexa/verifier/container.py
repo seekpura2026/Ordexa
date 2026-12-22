@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 from ordexa.project import canonical
+from ordexa.verifier import heartbeat
 from ordexa.verifier import install as macinstall
 from ordexa.verifier import job as jobs
 from ordexa.verifier import protocol, sign as signer
@@ -45,6 +46,7 @@ class AltPlaces:
         self.logfile, self.keys = self.log / "results.log", b / "keys"
         self.key, self.pub, self.allowed = self.keys / "id_ed25519", b / "verifier.pub", b / "allowed_signers"
         self.code, self.work, self.tools, self.verifier = b / "code", b / "work", b / "tools.json", b
+        self.heartbeat = b / "heartbeat"
 
 
 def _which(name):
@@ -256,6 +258,7 @@ def status(base, out=None):
     except OSError:
         pass
     print("last: {}".format(last), file=out)
+    print("heartbeat: {}".format(heartbeat.text(heartbeat.read(p.base))), file=out)
     return 0
 
 
@@ -517,14 +520,26 @@ def serve(base, once=False, out=None):
     if not p.tools.is_file():
         raise Refused("{} is not an installed base (no tools.json)".format(base))
     tools = json.loads(p.tools.read_text("utf-8"))
+    processed, last_id, noted = 0, None, set()
+
+    def beat(state):
+        error = heartbeat.write(p.base, state, processed, last_id)
+        if error is not None and str(error) not in noted:
+            noted.add(str(error))
+            _note(p, "heartbeat write failed: {}".format(error))
+
+    beat("idle")
     try:
         while True:
             ident = _pick(p)
             if ident is None:
                 if once:
+                    beat("once_done")
                     return 0
+                beat("idle")
                 time.sleep(2)
                 continue
+            beat("serving")
             try:
                 _process(p, tools, ident)
             except Exception as exc:
@@ -534,5 +549,12 @@ def serve(base, once=False, out=None):
                 _sign_envelope(p, tools, ident, {
                     "id": ident, "request": None, "reason": "the verifier failed: {}: {}".format(
                         type(exc).__name__, exc)[:300]})
+            processed += 1
+            last_id = ident
+            beat("idle")
     except KeyboardInterrupt:
+        beat("stopped")
         return 0
+    except BaseException:
+        beat("stopped")
+        raise

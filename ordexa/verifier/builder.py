@@ -16,7 +16,7 @@ from pathlib import Path
 
 from ordexa import evidence
 from ordexa.ledger import effective_repeat
-from ordexa.verifier import protocol, sign as l2sign, status as l2status
+from ordexa.verifier import heartbeat, protocol, sign as l2sign, status as l2status
 
 SCHEMA = "ordexa/l2@1"
 FINGERPRINT = re.compile(r"^SHA256:[A-Za-z0-9+/=]{8,}$")
@@ -107,7 +107,7 @@ def info(root, config):
     """Inspect ``config["verifier"]`` and its folder: state none | failed | ok, key, dir, verification mode."""
     value = config.get("verifier") if isinstance(config, dict) else None
     out = {"configured": value is not None, "state": "none", "reason": None, "key": None, "dir": None,
-           "pub_key": None, "mode": "none", "verifier_commit": None, "ssh_keygen": None}
+           "pub_key": None, "mode": "none", "verifier_commit": None, "ssh_keygen": None, "heartbeat": None}
     if value is None:
         return out
     if not isinstance(value, dict):
@@ -129,6 +129,7 @@ def info(root, config):
     if not _dir(base):
         out.update(state="failed", reason="verifier dir {} does not exist".format(base))
         return out
+    out["heartbeat"] = heartbeat.read(base)
     try:
         pub_text = _read(base / "verifier.pub", 65536).decode("utf-8")
         pub_key = l2sign.fingerprint(pub_text)
@@ -492,9 +493,9 @@ def status(ctx, hists=None):
     """The builder's L2 status: inspect the folder, verify statements, evaluate DONE tasks and delivery at HEAD."""
     inf = info(ctx.root, ctx.config)
     out = {"configured": inf["configured"], "state": inf["state"], "reason": inf["reason"], "info": inf,
-           "mode": inf["mode"], "key": inf["key"], "dir": inf["dir"], "head": None, "head_key": None,
-           "tasks": {}, "delivery": None, "queue": [], "statements": [], "rejected": [], "ignored": 0,
-           "results": 0, "queued": 0, "lowest": "L1"}
+           "mode": inf["mode"], "key": inf["key"], "dir": inf["dir"], "heartbeat": inf.get("heartbeat"),
+           "head": None, "head_key": None, "tasks": {}, "delivery": None, "queue": [], "statements": [],
+           "rejected": [], "ignored": 0, "results": 0, "queued": 0, "lowest": "L1"}
     if inf["state"] == "none":
         return out
     queued, results = _counts(inf["dir"])
@@ -804,8 +805,9 @@ def doctor_line(root, config):
         statement = loaded["statements"][-1]
         last = "{} {} {} ({})".format(statement.get("kind"), statement.get("name"), statement.get("outcome"),
                                       str(statement.get("id"))[:8])
-    line = "verifier ok: key {}, dir {}; commit {}; queued {}, results {}; last {}".format(
-        inf["key"], inf["dir"], (inf.get("verifier_commit") or "-")[:12], queued, results, last)
+    line = "verifier ok: key {}, dir {}; commit {}; queued {}, results {}; last {}; heartbeat {}".format(
+        inf["key"], inf["dir"], (inf.get("verifier_commit") or "-")[:12], queued, results, last,
+        heartbeat.text(inf.get("heartbeat")))
     if inf["mode"] != "verified":
         line += " (signatures unverified: {})".format(inf["reason"])
     if loaded["rejected"]:

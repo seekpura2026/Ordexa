@@ -26,6 +26,7 @@
   work/                  每次任务的临时目录（bundle 校验、container 输入/输出）
   tools.json             运行所需工具路径与构建参数
   COMMIT                 验证者代码副本来历（版本/提交标记）
+  heartbeat              serve 写入的心跳 JSON（schema/pid/state/updated/processed/last_id；0644，原子写入）
 ```
 
 `ORDEXA_VERIFIER_DIR` 指向 `<base>`（与现有 `protocol.drop_folder()` 兼容；`protocol.request` 写入 `<base>/queue`）。
@@ -48,8 +49,8 @@ builder 侧只读 `<base>/results/<id>.json(+.sig)`、`allowed_signers`、`verif
 - 基础镜像：`<base>/code/Dockerfile.verifier`（`python:3.12-slim` + `git` + `ca-certificates` + `chromium` + `fonts-liberation` + `pytest==8.4.2` + `tomli==2.5.0` + `iniconfig==2.1.0`；构建参数 `BUILD_DNS` 默认 `1.1.1.1 8.8.8.8`，与 community-repair Dockerfile 相同的 resolv.conf bind-mount 技巧）。浏览器 E2E 由项目在自己的 `requirements.txt` 声明 `playwright`（项目镜像层安装），测试用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium` 或 `executable_path="/usr/bin/chromium"` 启动 `chromium`（配合 `--no-sandbox --disable-dev-shm-usage`）；Playwright 自带浏览器下载路径不在镜像内，离线容器不能下载。
 - CLI `ordexa-verifier-linux`:
   - `install --base <dir> --source <repo> --commit <id> [--base-image python:3.12-slim] [--docker <cmd>] [--dry-run]`：创建目录、复制代码、生成密钥、写 `allowed_signers`/`verifier.pub`/`tools.json`/`COMMIT`、构建基础镜像（非 dry-run）。
-  - `serve [--base <dir>] [--once]`：drain 队列（`--once` 处理到空并退出；否则循环）。
-  - `status [--base <dir>]`：打印目录/镜像/队列/最近结论摘要（只读）。
+  - `serve [--base <dir>] [--once]`：drain 队列（`--once` 处理到空并退出；否则循环）；在 `<base>/heartbeat` 写心跳（见 §9）。
+  - `status [--base <dir>]`：打印目录/镜像/队列/最近结论/心跳摘要（只读）。
   - 环境变量：`ORDEXA_VERIFIER_DIR`（默认 base）、`ORDEXA_DOCKER`（默认 `docker`，本沙箱可用 `sudo -n docker`）、`ORDEXA_DOCKER_DNS`。
 - 测试：`tests/test_l2_container.py`（需 Docker；无 Docker 时相关用例按 NOT_RUN 跳过，纯函数/路径用例始终跑）。
   - 用现有测试夹具风格创建小型 Ordexa 项目（例如复用 `install.sample(repo, browser=False)` 或临时项目），走完整链路：`protocol.request(repo, "task", "T-0001", commit, queue=<base>/queue)` → `container.serve(base, once=True)` → 读 `results/<id>.json`（+`.sig`）→ 断言 pass/fail/错误分类、返回字段与 P2d 协议一致；再发 `suite`/`audit` 请求，断言 `audit` 结论（task/delivery verdict）。
@@ -64,7 +65,7 @@ builder 侧只读 `<base>/results/<id>.json(+.sig)`、`allowed_signers`、`verif
 
 - v1 验证者侧 + CLI 可手工通过 `protocol.request`/`ordexa-verifier request` 投递请求并读结论；builder 侧已接入（见 §5）。
 - **builder 侧（P2d-2 等价）已接入**：`ordexa/verifier/builder.py` 与 `init/doctor/next/verify/close/handoff` 的接线，
-  含 `verify --audit`（见 §5）。未接入项见 §5 末尾（L2 fail 自动 reopen、心跳）。本设计中的 CLI 仍是其调用对象。
+  含 `verify --audit`（见 §5）。未接入项见 §5 末尾（L2 fail 自动 reopen）；心跳 v1 见 §9。本设计中的 CLI 仍是其调用对象。
 - 强外部锚：GitHub Actions 等价流程后续接入（L2-CI）。
 - 完成后更新 `README.md`/`SKILL.md` 中 L2 相关限制说明（仅本分支，范围为 P2d-alt 文档/测试；避免破坏 P2d macOS 语义）。
 
@@ -98,9 +99,9 @@ builder 侧只读 `<base>/results/<id>.json(+.sig)`、`allowed_signers`、`verif
   结果与日志（不进容器）；打印签名 audit 退出 0（verdict 为 fail/pending 也不冒充通过），不可用/未验签/error/
   超时退出 1。L2 fail
   不自动改写任务为 REOPENED（只在状态/next/verify 报 `L2 failed` 与 tokens；旧 close 的 L2 失败若被 HEAD 键的已验签
-  suite 覆盖，按 §6 以 `DONE@L2 (superseded)` 展示，不重开任务、不改台账/历史）；无 Linux 心跳，doctor 的 verifier
-  行显示 key/dir/commit/queued/results/最近结论；`init` 不自动探测 `/var/lib/ordexa-verifier`（用 `--verifier`
-  或 env）；`verify` 的 L2 失败是 advisory。
+  suite 覆盖，按 §6 以 `DONE@L2 (superseded)` 展示，不重开任务、不改台账/历史）；Linux 心跳 v1 见 §9，doctor 的
+  verifier 行显示 key/dir/commit/queued/results/最近结论/heartbeat；`init` 不自动探测 `/var/lib/ordexa-verifier`
+  （用 `--verifier` 或 env）；`verify` 的 L2 失败是 advisory。
 - 代码：`ordexa/verifier/container.py`（安装、队列服务、Docker 运行、宿主机审计、签名）、
   `ordexa/verifier/container_entry.py`（容器内入口）、`bin/ordexa-verifier-linux`（`install`/`serve`/`status`）。
   复用 `protocol.py`、`job.py`、`sign.py`、`status.py`，未改动既有验证者模块（`job.job` 的 task/suite 路径原本就不读
@@ -132,14 +133,15 @@ builder 侧只读 `<base>/results/<id>.json(+.sig)`、`allowed_signers`、`verif
   时以 `NOT_RUN` 跳过）；覆盖 task/suite/audit、失败与脱敏、各类 error、重复/并发同批请求、无网络
   （`--network none` + 容器内连接外部地址得到 `ENETUNREACH`）、`requirements.txt` 项目镜像（`six`）、
   Playwright + `/usr/bin/chromium` 浏览器 E2E（`playwright==1.66.1`）、超时清理、
-  签名 `ssh-keygen -Y verify` 与 CLI `install`/`serve --once`/`status`。
+  签名 `ssh-keygen -Y verify` 与 CLI `install`/`serve --once`/`status`；心跳单测覆盖 `--once` 最终状态、
+  `status` 心跳行/坏文件、写失败不阻断 serve、空闲刷新与 SIGINT 后的 `stopped`。
 - 已知限制：基础镜像含 `chromium` + `fonts-liberation`，但不含 Playwright 及其下载的浏览器——项目须在
   `requirements.txt` 声明 `playwright`，测试启动 `/usr/bin/chromium`（或设
   `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium`），离线容器不能下载浏览器；容器无外网、无宿主机 Docker
   daemon（依赖宿主 Docker/外网的部署测试不能作为 L2 场景测试）；单用户拥有免密 `sudo` 的沙箱不是密码学强 L2
-  （构建者可取得 root）；`serve` 假定单进程顺序运行，无跨进程锁；无 launchd 风格的守护/心跳/重启恢复
-  （崩溃遗留的 `work/<id>` 由下次同 ID 处理时清理或手工清理，不补签未完成请求）；builder 侧 `verify --audit`
-  依赖 `serve` 运行，宿主机 audit 只读验证者自己的结果。
+  （构建者可取得 root）；`serve` 假定单进程顺序运行，无跨进程锁；无 launchd 风格的守护/自动重启/崩溃恢复
+  （`serve` 只写 `<base>/heartbeat` 供检查，见 §9；崩溃遗留的 `work/<id>` 由下次同 ID 处理时清理或手工清理，
+  不补签未完成请求）；builder 侧 `verify --audit` 依赖 `serve` 运行，宿主机 audit 只读验证者自己的结果。
 
 ## 6. 历史任务级 L2 失败：superseded 展示
 
@@ -191,3 +193,28 @@ tokens`；纯函数本身行为不变），而是把 `delivery` 记为 `pending`
 `queue`/`queue_id`/`error` 为空，`error_count` 为 0，附 `empty: true`）。因此 `next`/`verify`/`DELIVERY.md`/
 `HANDOFF.md` 显示 `L2 pending` 而非 `L2 delivery failed`，`lowest_level` 保持 `L1`；`maybe_request_suite` 不对
 这种空交付请求 suite。有 live 场景令牌时行为不变。
+
+## 9. Linux 心跳（v1）
+
+`serve` 在 `<base>/heartbeat` 写一个普通 JSON 文件（0644，临时文件 + `os.replace` 原子替换，临时文件 `O_NOFOLLOW`；
+`install` 不删除已有 heartbeat；heartbeat 在 base 根目录，不参与队列/结果扫描）：
+
+```json
+{"schema":"ordexa-verifier-heartbeat@1","pid":123,"state":"idle","updated":1766440000.5,
+ "processed":2,"last_id":"0123456789abcdef0123456789abcdef"}
+```
+
+- 字段：`schema` 固定 `ordexa-verifier-heartbeat@1`；`pid` 为 `serve` 进程；`state` 为 `serving`（处理请求中）、
+  `idle`（等待/空闲）、`once_done`（`--once` 队列已空退出）、`stopped`（KeyboardInterrupt 或异常退出）；
+  `updated` 为 Unix 秒（浮点）；`processed` 为本次 `serve` 启动后已处理的请求数（每次启动从 0 计，含被丢弃的
+  重复/坏请求）；`last_id` 为本次最近处理的请求 ID 或 `null`。
+- 更新时机：启动写 `idle`（0/null）；取到请求写 `serving`，处理完计数并写 `idle`（`last_id` 更新）；空闲循环
+  每约 2 秒重写 `idle`；`--once` 队列空写 `once_done` 并保留文件；KeyboardInterrupt/异常退出写 `stopped`。
+  写心跳失败只记入 `<base>/work/serve.log`（同一错误去重），不影响 serve 主流程。
+- 可见性：`ordexa-verifier-linux status` 增加 `heartbeat: none` / `heartbeat: malformed (...)` /
+  `heartbeat: <state> <age> (pid N, processed N, last_id <id|->)` 行（只读、坏文件不崩）；builder 的
+  `info()`/`status()` 携带解析后的 `heartbeat`（`state`/`age`/`pid`/`processed`/`last_id`，坏文件为 `error`），
+  `doctor` 的 `verifier ok` 行追加 `; heartbeat ...`。年龄由读取时的本地时钟与 `updated` 计算（超时为负时记 0）；
+  只表示“最近一次心跳”，**不证明进程当前存活**，也不判断 `pid` 是否仍存在。
+- 限制（v1 不做）：无守护/自动重启/崩溃恢复（由外部 systemd/CI/cron 负责拉起）；无跨主机/远程心跳、无认证
+  （与 base 目录权限同一信任边界）；不替代已签 audit/status 判定；不做跨进程锁或并发 `serve` 仲裁。

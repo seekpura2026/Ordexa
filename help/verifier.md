@@ -8,7 +8,7 @@ verifier's folder (advisory); the verifier's signed audit statement is the check
 `ordexa init --verifier <dir>` reads `<dir>/verifier.pub`, writes
 `"verifier": {"key": "SHA256:…", "dir": "<abs dir>"}` into `.ordexa/config.json`. Without `--verifier`,
 `ORDEXA_VERIFIER_DIR` is used when its `verifier.pub` exists. `ordexa doctor` prints one `verifier` line: `none`,
-`ok` (key, dir, commit, queued/results counts, last statement) or `FAILED` (missing folder/pub or a key that
+`ok` (key, dir, commit, queued/results, last statement, heartbeat age) or `FAILED` (missing folder/pub or a key that
 differs from `verifier.pub`). Change the configured verifier only through an amendment with `"verifier": {...}` or
 `"verifier": null` (E21).
 
@@ -33,7 +33,8 @@ recorded in `superseded_fail` and the task is not reopened.
 id, signer/verifier, delivery verdict with failed/missing tokens, and each task's verdict and failed tokens. Exit
 0 means a signature-verified audit was printed (its verdict may still be fail); 1 means unavailable, unverified,
 rejected, error or timeout. Without verified signatures the audit is advisory only and never counts. The
-verifier's `serve` must run; host audit reads its own results, no container.
+verifier's `serve` must run and writes `<dir>/heartbeat` (age, not liveness); host audit reads its own results, no
+container.
 
 ## Signature checks and limits
 
