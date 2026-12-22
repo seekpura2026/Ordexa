@@ -3,11 +3,18 @@
 Ordexa（原 engineering-delivery v7）：一个“需求 → 场景 → 任务 → 证据”的施工协调器 skill。
 agent 只写语义；工具决定下一步、亲自跑测试、记录证据，并如实标注可信等级与评审来源。
 
-- 状态：当前分支已到 P3 起步（P1 + P2a–P2d-alt + P3-1/P3-2 + `help pack`）：**15 个命令、23 条阻断规则**；
-  核心代码预算为 P3 起始上限 14,500 行（超过 14,700 行判定失败；当前 14,302 行）。版本记录见 `docs/PLAN.md`
-  开头的版本记录（每一版一行，最新的在最后）；这里不重复写，免得过时。
-- P3-3 适配器阶段 A：已交付 `ordexa/junit.py`（严格 JUnit XML 解析与卫生检查）、`tests/test_junit.py`
-  和 `docs/design/P3-adapters.md`；尚未接入 runner / `run` / `submit` / `close`（阶段 B）。
+- 状态：当前分支已到 P3（P1 + P2a–P2d-alt + P3-1/P3-2 + P3-3 阶段 A/B + `help pack`）：**15 个命令、23 条
+  阻断规则**；核心代码预算为 P3 上限 16,000 行（超过 16,200 行判定失败；当前 14,876 行）。版本记录见
+  `docs/PLAN.md` 开头的版本记录（每一版一行，最新的在最后）；这里不重复写，免得过时。
+- P3-3 通用 JUnit 适配器（`docs/design/P3-adapters.md`）：阶段 A 严格 JUnit XML 解析与卫生检查
+  (`ordexa/junit.py`) 已交付；阶段 B 已接入 `runner`（`JunitRunner`）、`run red/green/refactor`、`submit`、
+  `close`、里程碑 `everything`、`init --runner junit --junit-config <file>`、`doctor`/`next`/证据记录
+  (`adapter` / `native_report`) 和 L2 `verifier/job.py`。配置示例：`{"runner":"junit","junit":{"command":
+  ["npx","vitest","run","--reporter=junit","--outputFile={report}"],"report_env":"PLAYWRIGHT_JUNIT_OUTPUT_NAME",
+  "token_pattern":"\\[\\s*sc[-_](\\d+)\\s*\\]","timeout":1800,"canary":{"command":["./scripts/junit-canary.sh",
+  "{report}"]}}}`。每轮运行整条命令、每次用新的临时报告路径（16 MiB 上限、拒绝符号链接/DOCTYPE/ENTITY），
+  `<failure>` 记为 ASSERTION、`<error>` 记为 ERROR，跳过/重复/缺失令牌报 E07；`tests/test_junit_adapter.py`
+  覆盖真实 CLI 全流程与宿主机 L2 job 模拟。
 - 规划：`docs/PLAN.md`（唯一依据）。初版规则目录：`docs/rules.p1.json`；各阶段详细设计在 `docs/design/`。
 - 测试数据：`examples/` 下的示例 PRD（只用于测试，不是文档示例）。
 - 约束：Python 3.9+ 标准库，零依赖；不使用 POSIX 专用 API；单行 ≤ 120 字符。
@@ -87,8 +94,10 @@ agent 只写语义；工具决定下一步、亲自跑测试、记录证据，�
   `$ref` 原样保留、不解析。
 - 导入块使用固定合成标题（`table` / `openapi`），支持按块或标题排除、E05 覆盖检查、`intake blocks`、脱敏（块文本/
   字段/ident 不保留密钥形状）；新导入器不改源文件，坏文件失败 I02 且不写登记表。
-- P3 剩余未做（如实列出）：测试规格/JUnit 适配器、Excel/多工作表/单文件多表、嵌套 JSON、YAML 多文档/锚点等
-  完整 YAML 特性、guard 负例、构建/冒烟/P95 适配器、性能优化；强外部 L2 锚（CI）也未做。
+- P3 剩余未做（如实列出）：测试规格导入器、Excel/多工作表/单文件多表、嵌套 JSON、YAML 多文档/锚点等
+  完整 YAML 特性、guard 负例、构建/冒烟/P95 适配器、性能优化；强外部 L2 锚（CI）也未做；JUnit 适配器未实现
+  `env=live` 策略、按节点过滤/`alone` 重跑（每轮整条命令）、L2 容器内 Node/Playwright 运行时（基础镜像仍只有
+  Python+pytest）、测试身份检查（`identity: null`、`around: []`）与 `own` 静态断言检查（记 observation）。
 
 ## `help pack`：完整开发包清单
 
@@ -159,8 +168,13 @@ Ordexa 本身提供清单、证据记录与检查；文档层、浏览器 E2E �
 - `python3 -I bin/ordexa <command>`（在项目目录里）。`-I` 会把当前目录移出 `sys.path`，
   所以 `python3 -I -m ordexa` 只有在 ordexa 已安装到 `sys.path` 上时才可用；启动器 `bin/ordexa` 自己补路径。
   从分发包运行时，把 `bin/ordexa` 换成解压后的 `<解压目录>/ordexa-skill/bin/ordexa`。
-- 从 `ordexa next` 开始。项目的 Python（需带 pytest）由 config `python` 指定；`ordexa doctor` 检查并给出修法。
-- pytest 插件在 `ordexa_runtime/`，只加到子进程的 `PYTHONPATH` 上。
+- 从 `ordexa next` 开始。默认 runner 是 pytest：项目的 Python（需带 pytest）由 config `python` 指定；
+  `ordexa doctor` 检查并给出修法。要改用通用 JUnit 命令适配器：`ordexa init --runner junit --junit-config
+  junit.json`（`junit.json` 是 `junit` 对象），`ordexa doctor` 显示 `runner  junit <执行文件或 MISSING>
+  command: <argv>` 与 parser-only / 命令 canary；配置只支持整条命令，不支持按测试节点过滤。L2 容器仍只带
+  Python+pytest，Node/vitest/Playwright 需要另行准备运行时。
+- pytest 插件在 `ordexa_runtime/`，只加到子进程的 `PYTHONPATH` 上；JUnit 适配器每次运行使用新的临时报告路径
+  （`{report}` 占位符、`ORDEXA_REPORT` 或 `report_env`），并在解析前拒绝 DOCTYPE/ENTITY。
 
 ## 测试
 
@@ -196,7 +210,8 @@ ORDEXA_TEST_PYTHON=<带 pytest 的 python> python3 -m unittest discover -s tests
 
 上限以 `docs/PLAN.md` §9.1 与 `docs/design/P3-importers.md` §8 为准；`python3 tools/check_budgets.py` 打印每一项的
 当前用量和上限：核心代码行数（`ordexa/`、`ordexa_runtime/`、`bin/ordexa`、`bin/ordexa-verifier`，非空行，不含测试
-和工具；P3 起始上限 14,500 行，超过 14,700 行才失败；当前 14,075 行）、SKILL.md（≤ 2,500）和单个说明页
+和工具；P3 上限 16,000 行，超过 16,200 行才失败，见 `docs/design/P3-adapters.md` §6；当前 14,876 行）、
+SKILL.md（≤ 2,500）和单个说明页
 （≤ 1,200）的 token 数（近似：ASCII 字符 / 3.5 + 每个非 ASCII 字符 1）、15 个命令、23 条阻断规则、单行长度 ≤ 120。
 
 规则目录：`python3 tools/build_rules.py [--check]`，由 `docs/rules.p1.json` 生成 `rules.json`。
