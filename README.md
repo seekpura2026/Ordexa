@@ -106,6 +106,12 @@ agent 只写语义；工具决定下一步、亲自跑测试、记录证据，�
   `PLAYWRIGHT_CHROMIUM_EXECUTABLE`；测试/README 不绑定某台机器的工具版本或路径；令牌 `__SC_XXXX` 与
   `@pytest.mark.sc`，如实标注层级（`test_client` 集成测试不等于真实浏览器 E2E）。
 
+- 模板与自检：可复制模板在 Skill 的 `templates/pack/`（顶层 README、docs 文档层、e2e 与 evidence 索引、
+  `VERIFY.md` 及真实浏览器测试骨架），复制后替换 `{{...}}` 占位符；交付前运行
+  `python3 tools/check_pack.py <pack-dir>`（`--json` 可选）检查结构、占位符残留与基础证据（截图非空、
+  axe serious/critical = 0、l2 JSON + `.sig` 配对、测试输出非空等）。它只做结构与基础一致性检查，
+  不验证业务内容真伪、测试是否真实运行、证据绑定或签名有效性。
+
 Ordexa 本身提供清单、证据记录与检查；文档层、浏览器 E2E 和证据产物仍由按该清单工作的 agent 生成，Skill
 没有内置自动生成这些文档/E2E/证据的流程。
 
@@ -123,12 +129,14 @@ Ordexa 本身提供清单、证据记录与检查；文档层、浏览器 E2E �
 
 - 生成：`python3 tools/package_skill.py --out <目录或 .zip 路径>`（默认 `/tmp/ordexa-skill-<version>.zip`，
   输出在仓库外；`--out` 给目录时写入 `<目录>/ordexa-skill-<version>.zip`；同名文件存在时原子替换，并打印
-  zip 路径、文件数和大小）。脚本只用标准库，打包前校验清单（必需文件存在、拒绝 tests/tools/examples/.git/
-  .pytest_cache/__pycache__/密钥/临时文件、JSON 可解析），写完后重新打开 zip 校验条目。
+  zip 路径、文件数和大小）。脚本只用标准库，打包前校验清单（必需文件存在，含模板与 `tools/check_pack.py`；
+  拒绝 tests/其他 tools/examples/.git/.pytest_cache/__pycache__/密钥/临时文件；JSON 可解析），写完后重新
+  打开 zip 校验条目。
 - 包内顶层目录 `ordexa-skill/`：`SKILL.md`、`README.md`、`bin/ordexa`、`bin/ordexa-verifier`、
   `bin/ordexa-verifier-linux`、`ordexa/**`、`ordexa_runtime/**`、`help/**`、`rules.json`、`omissions.json`、
-  `docs/**`（含 `docs/design/**` 与 `docs/PLAN.md`）。不含 `tests/`、`tools/`、`examples/`、`.git`、缓存/
-  字节码文件、密钥/私钥文件或基准私有材料。
+  `docs/**`（含 `docs/design/**` 与 `docs/PLAN.md`）、`templates/pack/**`（完整开发包模板）、
+  `tools/check_pack.py`（开发包结构自检工具）。不含 `tests/`、其他 `tools/`（仅带 `tools/check_pack.py`）、
+  `examples/`、`.git`、缓存/字节码文件、密钥/私钥文件或基准私有材料。
 - 使用：解压后从任意项目目录运行 `python3 -I <解压目录>/ordexa-skill/bin/ordexa <command>`；
   启动器自行把解压包顶层加入 `sys.path`，`rules.json`、`help/`、`ordexa_runtime/` 都从包内解析，不需要仓库或
   绝对路径。例如：
@@ -138,6 +146,8 @@ Ordexa 本身提供清单、证据记录与检查；文档层、浏览器 E2E �
   cd /path/to/project
   python3 -I /tmp/ordexa-dist/ordexa-skill/bin/ordexa init --python <带 pytest 的 python>
   python3 -I /tmp/ordexa-dist/ordexa-skill/bin/ordexa doctor
+  # 完整开发包结构与基础证据自检（模板在 /tmp/ordexa-dist/ordexa-skill/templates/pack/）
+  python3 -I /tmp/ordexa-dist/ordexa-skill/tools/check_pack.py /path/to/pack-dir
   ```
 
 - 验证者组件 `bin/ordexa-verifier` 与 `bin/ordexa-verifier-linux` 也在包内。
@@ -161,6 +171,7 @@ ORDEXA_TEST_PYTHON=<带 pytest 的 python> python3 -m unittest discover -s tests
 - 篡改语料的 P1 子集在 `tests/test_tamper.py` 和 `tests/test_tamper_v4.py`，按 `test_T04_…` 等命名；
   S1 格子测试在 `tests/test_s1.py`（`test_S1_A1_…`），路径测试在 `tests/test_paths.py`（`test_S3_Q01_…`）。
 - 打包脚本测试在 `tests/test_package_skill.py`（运行脚本到临时 zip，检查布局/排除项和解压后启动器）。
+- 完整开发包校验工具测试在 `tests/test_pack_tools.py`（有效/缺失/空文件/占位符/坏 JSON/`--json`/坏路径）。
 
 ## 预算（`python3 tools/check_budgets.py`，测试里也会跑）
 

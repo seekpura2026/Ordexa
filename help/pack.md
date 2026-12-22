@@ -58,4 +58,8 @@ the project's actual scope, but never fabricate a document, a result, a signatur
 - Test tokens use `__SC_XXXX` and `@pytest.mark.sc`. Label layers honestly: a `test_client`
   integration test is not browser E2E and does not stand in for a real-browser test.
 
+Templates for this pack live in the skill's `templates/pack/`; copy and fill `{{...}}` placeholders.
+Run `python3 tools/check_pack.py <pack-dir>` to check structure and basic evidence (not truth, runs or
+signatures).
+
 See `ordexa help delivery`, `ordexa help verifier` and `ordexa help build`.

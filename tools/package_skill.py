@@ -5,11 +5,12 @@ Usage: ``python3 tools/package_skill.py [--out <dir-or-zip>]``
 
 The archive has one top-level folder ``ordexa-skill/`` holding everything needed to run and follow
 the skill from any project: ``SKILL.md``, ``README.md``, ``bin/``, ``ordexa/``, ``ordexa_runtime/``,
-``help/``, ``rules.json``, ``omissions.json`` and ``docs/``. It never includes ``tests/``,
-``tools/``, ``examples/``, ``.git``, caches, keys or private materials. The default output is
-``/tmp/ordexa-skill-<version>.zip`` (outside the repository); an existing output file is replaced
-atomically. The collected list is checked before writing and the written archive is re-opened and
-checked after writing.
+``help/``, ``rules.json``, ``omissions.json``, ``docs/``, ``templates/pack/`` (complete-pack
+templates) and ``tools/check_pack.py`` (the complete-pack structural checker). It never includes
+``tests/``, other ``tools/``, ``examples/``, ``.git``, caches, keys or private materials. The default
+output is ``/tmp/ordexa-skill-<version>.zip`` (outside the repository); an existing output file is
+replaced atomically. The collected list is checked before writing and the written archive is
+re-opened and checked after writing.
 """
 import argparse
 import json
@@ -23,13 +24,19 @@ ROOT = Path(__file__).resolve().parent.parent
 TOP = "ordexa-skill"
 FIXED_DATE = (2026, 1, 1, 0, 0, 0)
 TOP_FILES = ("SKILL.md", "README.md", "rules.json", "omissions.json")
-TOP_DIRS = ("bin", "ordexa", "ordexa_runtime", "help", "docs")
+TOP_DIRS = ("bin", "ordexa", "ordexa_runtime", "help", "docs", "templates")
+SINGLE_FILES = ("tools/check_pack.py",)
 REQUIRED = (
     "SKILL.md", "README.md", "bin/ordexa", "bin/ordexa-verifier", "bin/ordexa-verifier-linux",
     "rules.json", "omissions.json", "help/start.md", "help/pack.md", "help/verifier.md",
     "ordexa/__init__.py", "ordexa/cli.py", "ordexa/verifier/__init__.py", "ordexa/util/paths.py",
     "ordexa_runtime/ordexa_pytest_plugin.py", "docs/PLAN.md", "docs/design/P2d-alt.md",
-    "docs/design/P3-importers.md",
+    "docs/design/P3-importers.md", "tools/check_pack.py",
+    "templates/pack/README.md", "templates/pack/VERIFY.md", "templates/pack/docs/README.md",
+    "templates/pack/docs/UI-UX规格.md", "templates/pack/docs/架构与工程合同.md",
+    "templates/pack/docs/独立审计报告.md", "templates/pack/docs/整改与复验报告.md",
+    "templates/pack/e2e/README.md", "templates/pack/e2e/test_core_journey.py",
+    "templates/pack/evidence/README.md",
 )
 FORBIDDEN_PARTS = ("tests", "tools", "examples", ".git", ".pytest_cache", "__pycache__", ".work")
 FORBIDDEN_SUFFIXES = (".pyc", ".pyo", ".pem", ".key", ".p12")
@@ -74,6 +81,11 @@ def collect(root=ROOT):
             if not path.is_file():
                 raise PackagingError("not a regular file: " + path.relative_to(root).as_posix())
             files.append(path.relative_to(root).as_posix())
+    for rel in SINGLE_FILES:
+        path = root / rel
+        if path.is_symlink() or not path.is_file():
+            raise PackagingError("missing or not a regular file: " + rel)
+        files.append(rel)
     return sorted(set(files))
 
 
@@ -85,15 +97,17 @@ def validate(files, root=ROOT):
     for rel in REQUIRED:
         if rel not in present:
             problems.append("missing required file: " + rel)
-    allowed_top = set(TOP_FILES) | set(TOP_DIRS)
+    allowed_top = set(TOP_FILES) | set(TOP_DIRS) | {"tools"}
     for rel in files:
         parts = rel.split("/")
         if rel.startswith("/") or ".." in parts or "\\" in rel:
             problems.append("unsafe path: " + rel)
         if parts[0] not in allowed_top:
             problems.append("unexpected top-level entry: " + rel)
+        if parts[0] == "tools" and rel not in SINGLE_FILES:
+            problems.append("forbidden path: " + rel + " (tools)")
         for bad in FORBIDDEN_PARTS:
-            if bad in parts:
+            if bad in parts and not (bad == "tools" and rel in SINGLE_FILES):
                 problems.append("forbidden path: " + rel + " (" + bad + ")")
         if rel.endswith(FORBIDDEN_SUFFIXES):
             problems.append("forbidden file type: " + rel)
@@ -173,7 +187,7 @@ def main(argv=None):
     print("skill package: {}".format(result["path"]))
     print("files: {} ({})".format(len(result["files"]), "replaced existing output" if result["replaced"] else "new"))
     print("size: {} bytes".format(result["size"]))
-    print("validated: required files present; tests/tools/examples/.git/caches excluded")
+    print("validated: required files present; tests/other tools/examples/.git/caches excluded")
     return 0
 
 
