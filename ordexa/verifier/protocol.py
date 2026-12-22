@@ -78,17 +78,44 @@ KEY = re.compile(r"^[0-9a-f]{64}$")
 
 
 def left_out(path):
-    """The paths the content key leaves out, and so a job's checkout too (§0). The runner config is kept:
-    ``runner`` / ``junit`` changes choose the test command and are part of the content key (P3-3)."""
-    return (path.startswith(".ordexa/") and path != ".ordexa/config.json") or path in EXCLUDED
+    """The paths the content key leaves out, and so a job's checkout too (§0)."""
+    return path.startswith(".ordexa/") or path in EXCLUDED
 
 
-def key_of(ls_tree):
+def _junit_relevant(config):
+    """The runner-relevant config for a valid junit project, or None (no/invalid/non-junit config: old key)."""
+    if isinstance(config, (str, bytes)):
+        try:
+            config = loads(config.decode("utf-8") if isinstance(config, bytes) else config)
+        except (UnicodeDecodeError, Invalid):
+            return None
+    if not isinstance(config, dict) or config.get("runner") != "junit":
+        return None
+    from ordexa import runner
+    from ordexa.errors import OrdexaError
+    try:
+        runner.validate_junit(config.get("junit"))
+    except OrdexaError:
+        return None
+    return {"runner": "junit", "junit": config.get("junit")}
+
+
+def key_of(ls_tree, config=None):
     """The content key (§0) from ``git ls-tree -r -z`` output: SHA-256 of the sorted entry rows, each followed by a
-    NUL (a path may hold a newline, never a NUL), leaving out ``.ordexa/``, HANDOFF.md and plan/DELIVERY.md."""
+    NUL (a path may hold a newline, never a NUL), leaving out ``.ordexa/``, HANDOFF.md and plan/DELIVERY.md.
+
+    For a valid ``runner: junit`` config (P3-3), the old kept rows gain one canonical hash of only
+    ``{"runner": "junit", "junit": <value>}``: runner/junit changes alter the key while path, verifier,
+    classes and other config fields do not. No config, invalid/non-junit config and ``runner: pytest`` keep the
+    exact old key.
+    """
     rows = [r for r in ls_tree.decode("utf-8", "surrogateescape").split("\0") if r]
     kept = sorted(r for r in rows if not left_out(r.split("\t", 1)[1]))
-    return hashlib.sha256("".join(r + "\0" for r in kept).encode("utf-8", "surrogateescape")).hexdigest()
+    parts = [r + "\0" for r in kept]
+    relevant = _junit_relevant(config)
+    if relevant is not None:
+        parts.append(hashlib.sha256(canonical(relevant).encode("utf-8")).hexdigest() + "\0")
+    return hashlib.sha256("".join(parts).encode("utf-8", "surrogateescape")).hexdigest()
 
 
 class Git:
@@ -111,7 +138,20 @@ class Git:
         return out.decode("utf-8", "replace").strip() if out is not None else None
 
     def key(self, root, commit):
-        return key_of(self(root, "ls-tree", "-r", "-z", "--full-tree", commit))
+        rows = self(root, "ls-tree", "-r", "-z", "--full-tree", commit)
+        config = None
+        for row in rows.decode("utf-8", "surrogateescape").split("\0"):
+            if row and row.split("\t", 1)[1] == ".ordexa/config.json":
+                meta = row.split("\t", 1)[0].split()
+                if len(meta) == 3 and meta[1] == "blob":
+                    raw = self(root, "cat-file", "blob", meta[2], check=False)
+                    if raw is not None:
+                        try:
+                            config = loads(raw.decode("utf-8"))
+                        except (UnicodeDecodeError, Invalid):
+                            config = None
+                break
+        return key_of(rows, config)
 
 
 def drop_folder():

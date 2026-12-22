@@ -61,8 +61,9 @@ state. Stage A therefore delivers:
 
 `.ordexa/config.json` keeps `"schema": "ordexa/config@1"`. Existing projects are unchanged:
 without a `"runner"` key the runner is `"pytest"`. New keys are committed project configuration
-(tool files, editable by the owner and reviewed like other config). `runner` / `junit` changes
-are part of the commit's content key for L2.
+(tool files, editable by the owner and reviewed like other config). For a `runner: junit` project,
+`runner` / `junit` changes are part of the commit's L2 content key through the runner-aware key
+(§7); pytest projects and all other `.ordexa/` files keep the old key exactly.
 
 ### 1.1 Schema
 
@@ -533,7 +534,7 @@ python3 tools/build_omissions.py --check
 **Budget (stage A)**: `ordexa/junit.py` is 227 non-blank lines; core LOC was **14,302** / 14,500
 reported cap (14,700 failure tolerance).
 
-**Budget (stage B, delivered)**: core LOC is **14,876** (`python3 tools/check_budgets.py`), +574
+**Budget (stage B, delivered)**: core LOC is **14,913** (`python3 tools/check_budgets.py`), +611
 over stage A. `tools/check_budgets.py` raises the P3 core report cap to **16,000** and the failure
 tolerance to **16,200** (same +200 tolerance as §9.1). The extra lines over the original 300–450
 estimate are the full adapter path: schema validation, safe report reader, parser/command canary,
@@ -586,15 +587,21 @@ Implemented in `ordexa-p3-junit-b`:
   commit into a probe checkout, run the commit's command through the verifier's own PATH/Python,
   require the canary, and map missing/failed commands or reports to error statements (never a
   pass). `result_files` includes `.ordexa/config.json` and scripts named by `junit.command` /
-  `junit.canary.command` (in addition to the existing pytest list). `protocol.left_out` now keeps
-  `.ordexa/config.json` in the content key and L2 checkout so runner/junit changes require a new
-  key. Signing/audit protocol shapes are unchanged.
-- **Tests**: `tests/test_junit_adapter.py` (13 tests) covers schema validation, executable
+  `junit.canary.command` (in addition to the existing pytest list). `protocol.left_out` is
+  restored to its old rule (all `.ordexa/` stays out of keys and checkouts/probes; the job passes
+  the config to the runner in memory). For a valid `runner: junit` config, `protocol.key_of` /
+  `protocol.Git.key` derives the key from the old kept rows plus a canonical hash of only
+  `{"runner": "junit", "junit": <value>}`; pytest, missing, invalid and non-junit configs keep the
+  exact old SHA-256 key. Request creation, builder dedupe and the job check all use `Git.key`.
+  Signing/audit protocol shapes are unchanged.
+- **Tests**: `tests/test_junit_adapter.py` (15 tests) covers schema validation, executable
   resolution, fresh paths/env/cwd/cleanup, missing/symlink/directory/oversize/DOCTYPE/empty/old
   reports, timeout, parser/command/missing-executable canary, status/repeat/missing-round mapping,
   duplicate/missing/skipped E07, CLI init/doctor/next, a real CLI JUnit project
   `init(runner=junit)→intake→scope→begin→red→green→config change→green→submit→review→close→close M1`,
-  and host-simulated L2 `job.job` success/unavailable-command/missing-report and config-in-key.
+  and host-simulated L2 `job.job` success/unavailable-command/missing-report; key tests cover
+  old `key_of` behavior, pytest key stability across config edits, and JUnit key tracking only
+  runner/junit fields.
 
 ### Deviations and notes
 
@@ -604,8 +611,15 @@ Implemented in `ordexa-p3-junit-b`:
 - **Multi-round `native_report`**: one invocation matches `{"format", "bytes", "sha256", "counts"}`
   exactly. With repeats, `bytes`/`sha256` cover the concatenated raw reports and `counts` are
   summed across all rounds; the raw XML is never stored.
-- **Content key**: keeping `.ordexa/config.json` in `protocol.left_out` is a deliberate P3 change
-  to the P2d content-key rule (all other `.ordexa/` paths stay left out).
+- **Content key**: `protocol.left_out` keeps its exact P2d behavior (all `.ordexa/` paths,
+  including `.ordexa/config.json`, are left out of the key and L2 checkouts/probes), so every
+  existing pytest project keeps its old SHA-256 key and signed L2 suites stay valid. Instead,
+  `protocol.key_of(ls_tree, config=None)` / `protocol.Git.key` add, only for a valid
+  `runner: junit` config, a domain-separated canonical hash of `{"runner": "junit", "junit":
+  <value>}` to the old kept rows: unrelated config fields (path, verifier, classes, python, ...)
+  do not change the key, while `junit.command`/`canary`/`timeout`/etc. and changing runner to or
+  from junit do. Invalid, missing or pytest configs return the exact old key. JUnit probes still
+  receive the config in memory; committed command scripts stay extracted from the commit.
 - **`junit.command` absent executable**: doctor prints `MISSING` and exits non-zero; `canary()`
   fails D01 rather than accepting parser-only. Runtime invocation still resolves `argv[0]` per
   checkout, so a checkout-relative script missing from a particular commit is a D02 error.

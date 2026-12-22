@@ -113,6 +113,27 @@ class ConfigTests(BaseCase):
         self.assertEqual(custom["timeout"], 2.5)
         self.assertEqual(custom["canary"]["command"], ["tool", "--canary", "{report}"])
 
+    def test_runner_aware_key_of_preserves_old_keys(self):
+        rows = [b"100644 blob " + b"1" * 40 + b"\tsrc/a.py",
+                b"100644 blob " + b"2" * 40 + b"\t.ordexa/config.json"]
+        raw = b"\0".join(rows) + b"\0"
+        old = protocol.key_of(raw)
+        self.assertEqual(protocol.key_of(raw, None), old)
+        self.assertEqual(protocol.key_of(raw, {}), old)
+        self.assertEqual(protocol.key_of(raw, {"runner": "pytest", "junit": {"command": ["x"]}}), old)
+        self.assertEqual(protocol.key_of(raw, {"runner": "junit", "junit": {"command": []}}), old)
+        self.assertEqual(protocol.key_of(raw, {"runner": "junit"}), old)
+        junit = {"runner": "junit", "junit": {"command": ["tool", "{report}"], "timeout": 10}}
+        key = protocol.key_of(raw, junit)
+        self.assertNotEqual(key, old)
+        self.assertEqual(protocol.key_of(raw, json.dumps(dict(junit, python="x", verifier={"k": "v"}))), key)
+        self.assertNotEqual(key, protocol.key_of(raw, {"runner": "junit", "junit": {
+            "command": ["tool", "{report}"], "timeout": 11}}))
+        self.assertNotEqual(key, protocol.key_of(raw, {"runner": "junit", "junit": {
+            "command": ["tool", "{report}"], "canary": {"command": ["c"]}}}))
+        changed_rows = rows + [b"100644 blob " + b"3" * 40 + b"\tsrc/b.py"]
+        self.assertNotEqual(key, protocol.key_of(b"\0".join(changed_rows) + b"\0", junit))
+
     def test_executable_resolution_and_left_out_config(self):
         exe = self.write("scripts/tool.sh", "#!/bin/sh\necho hi\n")
         os.chmod(str(exe), 0o755)
@@ -122,8 +143,10 @@ class ConfigTests(BaseCase):
         self.assertEqual(runner.resolve_executable(self.root, sys.executable), sys.executable)
         self.assertEqual(runner.resolve_executable(self.root, "no-such-exe-ordexa-xyz"), None)
         self.assertIsNotNone(runner.resolve_executable(self.root, "python3"))
-        self.assertFalse(protocol.left_out(".ordexa/config.json"))
+        self.assertTrue(protocol.left_out(".ordexa/config.json"))
         self.assertTrue(protocol.left_out(".ordexa/ledger/project/task.jsonl"))
+        self.assertTrue(protocol.left_out("HANDOFF.md"))
+        self.assertFalse(protocol.left_out("src/a.py"))
 
 
 class RunnerInvokeTests(BaseCase):
@@ -635,7 +658,7 @@ class VerifierJunitTests(ProjectCase):
         self.assertEqual(message["others"], {})
         self.assertEqual(message["problems"], [])
         self.assertEqual(message["key"], request["key"])
-        self.assertEqual(protocol.left_out(".ordexa/config.json"), False)
+        self.assertTrue(protocol.left_out(".ordexa/config.json"))
 
     def test_junit_job_unavailable_command_and_missing_report_are_errors(self):
         request, message = self.run_job(self.job_files(command=["no-such-l2-exe-ordexa-xyz", "{report}"]))
@@ -657,18 +680,47 @@ class VerifierJunitTests(ProjectCase):
                                    "exit": 0, "timed_out": False}, None)
         self.assertEqual(statement["outcome"], "error")
 
-    def test_config_is_part_of_content_key(self):
-        self.commit(self.job_files(), "first")
-        head_one = evidence.head(self.root)
-        key_one = protocol.Git(hardened=False).key(str(self.root), head_one)
+    def test_pytest_content_key_unchanged_by_config_edits(self):
+        files = {"src/a.py": "def add(a, b):\n    return a + b\n",
+                 ".ordexa/config.json": json.dumps({"schema": "ordexa/config@1", "profile": "DELIVERY",
+                                                     "python": "python3"})}
+        self.commit(files, "base")
+        git = protocol.Git(hardened=False)
+        key_one = git.key(str(self.root), evidence.head(self.root))
+        config = json.loads(files[".ordexa/config.json"])
+        config.update({"runner": "pytest", "verifier": {"key": "SHA256:x", "dir": "/tmp/v"},
+                       "classes": {"test": ["**/test_*.py"]}, "tmp": ".ordexa-tmp", "custom": {"a": 1}})
+        self.commit({".ordexa/config.json": json.dumps(config)}, "config")
+        key_two = git.key(str(self.root), evidence.head(self.root))
+        self.assertEqual(key_one, key_two)
+        config["verifier"] = None
+        self.commit({".ordexa/config.json": json.dumps(config), ".ordexa/ledger/x.jsonl": "{}\n"}, "config2")
+        self.assertEqual(key_one, git.key(str(self.root), evidence.head(self.root)))
+        self.commit({"src/a.py": "def add(a, b):\n    return a - b\n"}, "src")
+        self.assertNotEqual(key_one, git.key(str(self.root), evidence.head(self.root)))
+
+    def test_junit_content_key_tracks_only_runner_fields(self):
         files = self.job_files()
+        self.commit(files, "junit")
+        git = protocol.Git(hardened=False)
+        key_one = git.key(str(self.root), evidence.head(self.root))
         parsed = json.loads(files[".ordexa/config.json"])
+        parsed.update({"python": "python3", "verifier": {"key": "SHA256:x", "dir": "/tmp/v"},
+                       "classes": {"test": ["**/test_*.py"]}, "tmp": ".ordexa-tmp", "profile": "DEMO"})
+        self.commit({".ordexa/config.json": json.dumps(parsed)}, "unrelated config")
+        self.assertEqual(key_one, git.key(str(self.root), evidence.head(self.root)))
+        parsed["junit"]["timeout"] = 31
+        self.commit({".ordexa/config.json": json.dumps(parsed)}, "junit timeout")
+        key_timeout = git.key(str(self.root), evidence.head(self.root))
+        self.assertNotEqual(key_one, key_timeout)
         parsed["junit"]["command"].append("--different")
-        files[".ordexa/config.json"] = json.dumps(parsed)
-        self.commit(files, "config change")
-        head_two = evidence.head(self.root)
-        key_two = protocol.Git(hardened=False).key(str(self.root), head_two)
-        self.assertNotEqual(key_one, key_two)
+        self.commit({".ordexa/config.json": json.dumps(parsed)}, "junit command")
+        self.assertNotEqual(key_timeout, git.key(str(self.root), evidence.head(self.root)))
+        parsed["runner"] = "pytest"
+        self.commit({".ordexa/config.json": json.dumps(parsed)}, "runner pytest")
+        rows = git(str(self.root), "ls-tree", "-r", "-z", "--full-tree", evidence.head(self.root))
+        self.assertEqual(git.key(str(self.root), evidence.head(self.root)), protocol.key_of(rows))
+        self.assertNotEqual(key_one, protocol.key_of(rows))
 
 
 if __name__ == "__main__":

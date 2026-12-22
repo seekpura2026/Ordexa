@@ -4,7 +4,7 @@ Ordexa（原 engineering-delivery v7）：一个“需求 → 场景 → 任务 
 agent 只写语义；工具决定下一步、亲自跑测试、记录证据，并如实标注可信等级与评审来源。
 
 - 状态：当前分支已到 P3（P1 + P2a–P2d-alt + P3-1/P3-2 + P3-3 阶段 A/B + `help pack`）：**15 个命令、23 条
-  阻断规则**；核心代码预算为 P3 上限 16,000 行（超过 16,200 行判定失败；当前 14,876 行）。版本记录见
+  阻断规则**；核心代码预算为 P3 上限 16,000 行（超过 16,200 行判定失败；当前 14,913 行）。版本记录见
   `docs/PLAN.md` 开头的版本记录（每一版一行，最新的在最后）；这里不重复写，免得过时。
 - P3-3 通用 JUnit 适配器（`docs/design/P3-adapters.md`）：阶段 A 严格 JUnit XML 解析与卫生检查
   (`ordexa/junit.py`) 已交付；阶段 B 已接入 `runner`（`JunitRunner`）、`run red/green/refactor`、`submit`、
@@ -210,7 +210,7 @@ ORDEXA_TEST_PYTHON=<带 pytest 的 python> python3 -m unittest discover -s tests
 
 上限以 `docs/PLAN.md` §9.1 与 `docs/design/P3-importers.md` §8 为准；`python3 tools/check_budgets.py` 打印每一项的
 当前用量和上限：核心代码行数（`ordexa/`、`ordexa_runtime/`、`bin/ordexa`、`bin/ordexa-verifier`，非空行，不含测试
-和工具；P3 上限 16,000 行，超过 16,200 行才失败，见 `docs/design/P3-adapters.md` §6；当前 14,876 行）、
+和工具；P3 上限 16,000 行，超过 16,200 行才失败，见 `docs/design/P3-adapters.md` §6；当前 14,913 行）、
 SKILL.md（≤ 2,500）和单个说明页
 （≤ 1,200）的 token 数（近似：ASCII 字符 / 3.5 + 每个非 ASCII 字符 1）、15 个命令、23 条阻断规则、单行长度 ≤ 120。
 
