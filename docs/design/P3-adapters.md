@@ -489,7 +489,11 @@ each parsed report:
 5. **Verifier**: `verifier/job.py` selects adapter from commit config, uses its own toolchain,
    includes config/command scripts in `result_files`; `verifier/help/verifier.md` note JUnit
    command support and container runtime limits. Do not claim L2 pass for unavailable commands
-   (canary failure → error statement). Node/Playwright JS in container is a separate follow-up.
+   (canary failure → error statement). Node/Playwright JS in the container is supported by
+   P3-Node (`docs/design/P3-node.md`): Debian `nodejs`/`npm` in the base image,
+   `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium`, cached project images built from committed
+   `package.json` + `package-lock.json` with `npm ci --ignore-scripts`, and a `node_modules`
+   symlink in checkouts/probes/canary directories (limits remain documented in P3-node).
 6. **Tests** (`tests/test_junit_adapter.py`, see §5): helper Python scripts writing JUnit XML
    (pass/fail/error/skip, DOCTYPE, missing, symlink, slow/timeout, wrong path) run through
    `JunitRunner` and full CLI projects (red → green → submit → close; L1; doctor/init; canary;
