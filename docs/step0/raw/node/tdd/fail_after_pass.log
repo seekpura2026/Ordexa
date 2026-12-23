@@ -1,0 +1,9 @@
+freeze   exit 0 
+evidence run {} exit 0: result=PASS error=None runner_exit=0 validation=None blockers=None gate_status=PASS hist=ValueError: test path not git-tracked
+    junit: ['<testsuites name="vitest tests" tests="2" failures="0" errors="0" time="0.006948517">'] skipped_tags=0 failure_tags=0 words=[]
+    recorded fields mentioning tests: ['test_node', 'test_file', 'test_history_error']
+onepack verify after PASS: FAIL ['P1:ACCEPTANCE_EVIDENCE_ARTIFACTS', 'P1:ACCEPTANCE_EVIDENCE_ARTIFACTS_MISSING', 'P2:DEPLOYMENT_NA_EVIDENCE', 'P2:TASK_ACCEPTANCE_INVARIANTS_GENERIC']
+evidence run {'TMODE': 'fail'} exit 1: result=FAIL error=None runner_exit=1 validation=None blockers=None gate_status=PASS hist=None
+    junit: ['<testsuites name="vitest tests" tests="2" failures="1" errors="0" time="0.006148635">'] skipped_tags=0 failure_tags=1 words=[]
+    recorded fields mentioning tests: ['test_node', 'test_file']
+onepack verify after PASS then FAIL: FAIL ['P1:ACCEPTANCE_EVIDENCE_MISSING', 'P2:DEPLOYMENT_NA_EVIDENCE', 'P2:TASK_ACCEPTANCE_INVARIANTS_GENERIC']

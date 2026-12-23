@@ -7163,8 +7163,10 @@ def audit_v5266_probes(results):
             strict=True, context=dict(context, command="python3 tests/run_case.py"))
         # A wrapper that only receives the adapter path as an argument must not
         # pass: the executed program is the wrapper, not the adapter.
-        real_report = json.loads((aroot / record["artifacts"][0]["path"]).read_text(
-            encoding="utf-8"))
+        # Without a browser there is no report; the step then fails, not crashes.
+        real_path = aroot / record["artifacts"][0]["path"]
+        real_report = (json.loads(real_path.read_text(encoding="utf-8"))
+                       if real_path.is_file() else {})
         wrapped_rel = "evidence/fake-wrapped/axe_report"
         write(aroot / wrapped_rel, json.dumps(real_report, ensure_ascii=False))
         wrapped_command = (f"python3 tests/a11y_case.py scripts/a11y_scan.py "
@@ -7943,6 +7945,107 @@ def tdd_behavior_probes(results):
                                   f"matrix={len(matrix)} single={single_ok} "
                                   f"shared={two_ok} missing={missing_ok} plan={plan_ok} "
                                   f"codes={sorted(codes)[:6]}"})
+
+
+BROWSER_STEPS = {"compiler:e2e-two-starts", "v5266:a11y-contract", "a11y:real-engine-scan"}
+
+
+def step0_probes(results):
+    """A symlinked package root is legal; a stale bytecode cache is not evidence."""
+    import host_evidence as _he
+    import path_safety as _ps
+
+    def outcome(root, target):
+        try:
+            _ps.contained_target(root, target)
+            return "ALLOWED"
+        except Exception as exc:  # noqa: BLE001 - the detail is the evidence
+            return f"{type(exc).__name__}: {exc}"
+
+    with tempfile.TemporaryDirectory() as td:
+        base = Path(td).resolve()
+        real, link, outside = base / "real", base / "link", base / "outside"
+        write(real / "sub/keep.txt", "keep\n")
+        outside.mkdir()
+        link.symlink_to(real, target_is_directory=True)
+        (real / "escape").symlink_to(outside, target_is_directory=True)
+        (real / "inner").symlink_to(real / "sub", target_is_directory=True)
+        (real / "loop").symlink_to(real, target_is_directory=True)
+        (real / "file-link").symlink_to(outside / "f.txt")
+        allowed = {
+            "link-root-link-target": outcome(link, link / "sub/new.txt"),
+            "link-root-real-target": outcome(link, real / "sub/new.txt"),
+            "real-root-link-target": outcome(real, link / "sub/new.txt"),
+            "link-root-relative": outcome(link, Path("sub/new.txt")),
+            "link-root-missing-parent": outcome(link, link / "a/b/new.txt"),
+        }
+        refused = {}
+        for name, root in (("link", link), ("real", real)):
+            for label, target, code in (
+                    ("symlink-dir-outside", root / "escape/x.txt", "PATH_ESCAPE"),
+                    ("symlink-dir-inside", root / "inner/x.txt", "PATH_SYMLINK"),
+                    ("symlink-dir-to-root", root / "loop/x.txt", "PATH_SYMLINK"),
+                    ("symlink-file", root / "file-link", "PATH_SYMLINK"),
+                    ("dotdot", root / "../outside/x.txt", "PATH_ESCAPE"),
+                    ("dotdot-relative", Path("../outside/x.txt"), "PATH_ESCAPE"),
+                    ("absolute-outside", outside / "x.txt", "PATH_ESCAPE")):
+                got = outcome(root, target)
+                if f"ValueError: {code}: " not in got:
+                    refused[f"{name}:{label}"] = got
+        _ps.write_text(link, link / "sub/new.txt", "written\n") \
+            if allowed["link-root-link-target"] == "ALLOWED" else None
+        wrote = (real / "sub/new.txt").is_file()
+        ok = set(allowed.values()) == {"ALLOWED"} and not refused and wrote
+        results.append({"step": "step0:symlinked-package-root",
+                        "status": "PASS" if ok else "FAIL",
+                        "detail": f"allowed={allowed} not_refused={refused} wrote={wrote}"})
+
+    # CPython trusts a .pyc when the source's whole-second mtime and size match.
+    # os.utime pins both, so the collision is certain instead of a timing race.
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td).resolve()
+        stamp = 1_700_000_000
+        write(root / "test_impl.py", "from impl import f\n\n\ndef test_f():\n    assert f() == 1\n")
+
+        def source(value):
+            write(root / "impl.py", f"def f():\n    return {value}\n")
+            os.utime(root / "impl.py", (stamp, stamp))
+
+        def captured():
+            row = _he.capture(root, "T", "C", "python3 -m pytest -q test_impl.py")
+            return row["exit_code"], row["stdout_tail"][-300:]
+
+        source(0)
+        red = captured()
+        source(1)
+        green = captured()
+        # A cache left by a run outside the runner must not be served either.
+        source(0)
+        subprocess.run("python3 -c 'import impl'", shell=True, cwd=root, capture_output=True)
+        source(1)
+        foreign = captured()
+        source(0)
+        broken = captured()
+        # `python3 -I` ignores every PYTHON* variable, so it needs its own proof.
+        write(root / "isolated.py", "import sys\nsys.path.insert(0, '.')\n"
+                                    "from impl import f\nassert f() == 1\n")
+        isolated = []
+        for value in (0, 1):
+            source(value)
+            isolated.append(_he.capture(root, "T", "C", "python3 -I isolated.py")["exit_code"])
+        # A project may have committed a cache that this run does not rebuild;
+        # losing it would make the worktree dirty and the evidence unusable.
+        committed = root / "__pycache__/other.cpython-311.pyc"
+        committed.parent.mkdir(exist_ok=True)
+        committed.write_bytes(b"committed cache")
+        captured()
+        kept = committed.is_file() and committed.read_bytes() == b"committed cache"
+        ok = (red[0] == 1 and green[0] == 0 and foreign[0] == 0 and broken[0] == 1
+              and isolated == [1, 0] and kept)
+        results.append({"step": "step0:stale-bytecode-not-evidence",
+                        "status": "PASS" if ok else "FAIL",
+                        "detail": f"red={red} green={green} foreign_cache={foreign} "
+                                  f"broken_again={broken} isolated={isolated} cache_kept={kept}"})
 
 
 def main():
@@ -15315,6 +15418,17 @@ def test_{_tid}():
     vertical_slice_probes(results)
     tdd_v525_probes(results)
     audit_v519_probes(results)
+    step0_probes(results)
+
+    # macOS cannot have a browser in /usr/bin, the only place the scanners look.
+    # A skipped step still fails the run below (harness:no-skip).
+    import a11y_scan
+    if not any(Path(x).is_file() for x in a11y_scan.BROWSERS):
+        for row in results:
+            if row["step"] in BROWSER_STEPS and row["status"] == "FAIL":
+                row["status"] = "SKIP"
+                row["detail"] = (f"no browser at {', '.join(a11y_scan.BROWSERS)}; "
+                                 f"{row['detail']}")
 
     expected_path = CHECKS / "expected_steps.json"
     failed: list[dict] = []

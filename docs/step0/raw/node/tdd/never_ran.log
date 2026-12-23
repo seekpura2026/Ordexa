@@ -1,0 +1,11 @@
+-- RED: target skipped, another test fails
+red      {'TMODE': 'red-other'} exit 1: FAIL TDD_RED_JUNIT_NOT_FAILED: skipped   
+red       exit 0: RED_VERIFIED  ASSERTION expected [] to deeply equal [ { id: 1, name: 'Blue' } ] 
+freeze   exit 0 
+-- GREEN: target skipped, another test passes
+green    {'TMODE': 'skip'} exit 1: FAIL TDD_GREEN_JUNIT_NOT_PASSED: skipped   
+green     exit 0: GREEN_VERIFIED    
+-- formal evidence run, target skipped
+evidence run {'TMODE': 'skip'} exit 0: result=PASS error=None runner_exit=0 validation=None blockers=None gate_status=PASS hist=ValueError: test path not git-tracked
+    junit: ['<testsuites name="vitest tests" tests="2" failures="0" errors="0" time="0.000971966">'] skipped_tags=1 failure_tags=0 words=[]
+    recorded fields mentioning tests: ['test_node', 'test_file', 'test_history_error']

@@ -1,0 +1,3 @@
+suite red    exit 0: RED_VERIFIED  {"A-T00-1": {"failure_type": "ASSERTION", "failure_message": "expected [] to deeply equal [ { id: 1, name: 'Blue' } ]"}} 
+freeze   exit 0 
+suite green  exit 0: GREEN_VERIFIED  {"A-T00-1": "EV-f71a7dbd0b990d96"} 

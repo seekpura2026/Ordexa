@@ -1,0 +1,8 @@
+-- missing local module, imported inside the test
+red       exit 0: RED_VERIFIED  MISSING_MODULE Cannot find module '../src/t00/nope' imported from '/work/nodepkg-m__x0d2h/pkg/tests/t00.spec.ts' 
+-- missing npm package inside the test
+red       exit 1: FAIL TDD_RED_NOT_BEHAVIORAL: failure is not assertion/not-implemented/expected   
+-- TypeError inside the test
+red       exit 1: FAIL TDD_RED_NOT_BEHAVIORAL: failure is not assertion/not-implemented/expected   
+-- TypeError naming an assert function
+red       exit 1: FAIL TDD_RED_OUTPUT_NOT_ASSERTION   

@@ -30,9 +30,14 @@ def contained_target(root: Path, target: Path) -> Path:
         parent.resolve().relative_to(root)
     except ValueError as exc:
         raise ValueError(f"PATH_ESCAPE: {target}") from exc
-    current = root
-    rel = parent.relative_to(root)
-    for part in rel.parts:
+    # The root itself may be spelled through a symlink (macOS: /var is a link
+    # to /private/var). Start below the outermost ancestor that is the root, so
+    # links above it are ignored and every link inside the package is checked.
+    current = next((p for p in reversed((parent, *parent.parents))
+                    if p.resolve() == root), None)
+    if current is None:
+        raise ValueError(f"PATH_ESCAPE: {target}")
+    for part in parent.relative_to(current).parts:
         current = current / part
         if current.is_symlink():
             raise ValueError(f"PATH_SYMLINK: {current}")

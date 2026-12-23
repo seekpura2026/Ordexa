@@ -1,0 +1,1 @@
+suite red    exit 1: FAIL TDD_JUNIT_NODE_AMBIGUOUS: A-T00-1:tests/t00.spec.ts::stores a room null 

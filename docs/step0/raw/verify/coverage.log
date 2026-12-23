@@ -1,0 +1,18 @@
+{
+  "schema_version": "1.0",
+  "kind": "SPEC_COVERAGE",
+  "result": "PASS",
+  "ledger": "references/spec-coverage-current.json",
+  "spec_sha256": "1d138ccba58245ad5e5c639a40cdb5e52e9cc124f0fb79ed728a5e3c8ff01e97",
+  "route_rows": 72,
+  "groups": 60,
+  "counts": {
+    "CORE": 17,
+    "OPTIONAL": 42,
+    "N/A": 1
+  },
+  "core_full": 15,
+  "core_partial": 2,
+  "strict": true,
+  "errors": []
+}

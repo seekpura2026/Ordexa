@@ -1,0 +1,3 @@
+red       exit 1: FAIL TDD_JUNIT_NODE_AMBIGUOUS: tests/t00.spec.ts::stores a room matched 0 testcases   
+junit row: {'node': 't00/spec/ts::other test', 'name': 'other test', 'classname': 't00.spec.ts', 'file': '', 'status': 'passed', 'failure_type': '', 'message': ''} | node_matches: False
+junit row: {'node': 't00/spec/ts::stores a room', 'name': 'stores a room', 'classname': 't00.spec.ts', 'file': '', 'status': 'failed', 'failure_type': '', 'message': 't00.spec.ts:4:1 stores a room'} | node_matches: False

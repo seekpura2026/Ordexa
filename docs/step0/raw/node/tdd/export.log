@@ -1,0 +1,7 @@
+[0, 0, 0]
+clean package: exit 0 EXPORTED None files=278 build_output_in_zip=0 key_in_zip=False
+key in src/pay.ts: exit 1 REFUSED ['SECRET_CONTENT: src/pay.ts'] files=0 build_output_in_zip=0 key_in_zip=False
+key in tests/fixtures: exit 1 REFUSED ['SECRET_CONTENT: tests/fixtures/u.json'] files=0 build_output_in_zip=0 key_in_zip=False
+key only in git history: exit 0 EXPORTED None files=278 build_output_in_zip=0 key_in_zip=False
+with .next and test-results: exit 0 EXPORTED None files=280 build_output_in_zip=2 key_in_zip=False
+after pnpm install of one small package: exit 1 REFUSED ["SYMLINK_IN_PACKAGE: ['node_modules/is-number']"] files=0 build_output_in_zip=0 key_in_zip=False

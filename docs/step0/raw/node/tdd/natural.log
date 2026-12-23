@@ -1,0 +1,1 @@
+red       exit 1: FAIL TDD_SELECTOR_NOT_EXACT: command must contain 'tests/t00.spec.ts::stores a room'   

@@ -1,0 +1,30 @@
+FAIL source:intake-v6-tests
+    1, in test_full_chain_from_three_sources
+    self.assertIn(captured.get("evidence_origin"), {"FIXTURE", "SPEC_CHECK"})
+AssertionError: 'PRODUCT' not found in {'SPEC_CHECK', 'FIXTURE'}
+
+----------------------------------------------------------------------
+Ran 19 tests in 6.502s
+
+FAILED (failures=1)
+
+FAIL remediation:v6-tests
+    ound', 'R1']), ('onepack.py', ['verify']), ('export_package.py', ['--out', '/private/var/folders/68/w678hd65615_1qpd8k2nbdlc0000gn/T/v6-remediation-g7jc68mi-R1.zip', '--allow-warn'])]
+
+----------------------------------------------------------------------
+Ran 20 tests in 1.393s
+
+FAILED (failures=1)
+
+SKIP compiler:e2e-two-starts
+    no browser at /usr/bin/chromium, /usr/bin/google-chrome, /usr/bin/google-chrome-stable, /usr/bin/chromium-browser; built=True error= retained=True codes=[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 1, 1, 0, 0, 1] t00=1 t01=(0, '{\n  "result": "WRITTEN",\n  "subcommand": "task-commit",\n  "journal_event": "EVT-aa7b10637f734171a44ba9308fa4e325",\n  "run": {\n    "schema_version": "1.0",\n    "kind": "TASK_RUN",\n    "run_id": "TASK-RUN-d1ea6147479b6809",\n    "task_id": "T01",\n    "start_id": "START_00",\n    "status": "COMMITTED",\n    "plan_digest": "sha256:e0f604ebd3d232ab357f976529a574fbd868dea127f9b15dac3a790de1c4b15c",\n    "baseline": {\n      "digest": "sha256:114a4
+FAIL audit-v5262:f5-report-observations
+    concurrency_observed=['concurrency_trace every observed attempt needs a timestamp']; concurrency_nested_observed=['concurrency_trace every observed attempt needs a timestamp']
+FAIL audit-v5262:f5b-report-bypasses
+    array=True status=True worker=True scalar=True nested=False nested_status=True mixed=True
+SKIP v5266:a11y-contract
+    no browser at /usr/bin/chromium, /usr/bin/google-chrome, /usr/bin/google-chrome-stable, /usr/bin/chromium-browser; projection=True scan=2 real=['artifact file is missing: evidence/scan/axe_report'] fake=['axe_report command does not execute the package accessibility adapter; a command that only writes a native-shaped JSON is not an engine run', 'axe_report has no engine path/sha256 provenance'] wrapped=['axe_report is not a native engine result (no testEngine name/version); a self-written summary is not scan evidence', 'axe_report has no native violations list', 'axe_report has no native passes list', 'axe_report has no native incomplete list', 'axe_report has no native inapplicable list', '
+SKIP a11y:real-engine-scan
+    no browser at /usr/bin/chromium, /usr/bin/google-chrome, /usr/bin/google-chrome-stable, /usr/bin/chromium-browser; bad=False ids=[] bad_errors=[] good=False violations=0 sha=False bad_run={'evidence_exit': 1, 'record': {'evidence_id': 'EV-93a9cc94671b9a73', 'invocation_id': 'INV-693522ade0a14ee185a2a4a488e7e0f0', 'run_id': 'INV-693522ade0a14ee185a2a4a488e7e0f0', 'task_id': 'T01', 'case_id': 'A-T01-A11Y', 'result': 'FAIL', 'evidence_level': 'HOST_VERIFIED', 'host': 'onepack evidence r good_run={'evidence_exit': 1, 'record': {'evidence_id': 'EV-6f8db82a02e4afbf', 'invocation_id': 'INV-5f71a515ef9c43f59b28e13bcc563cb4', 'run_id': 'INV-5f71a515ef9c43f59b28e13bcc563cb4', 'task_id': 'T01', 'case_i
+FAIL harness:no-skip
+    required verification steps were skipped

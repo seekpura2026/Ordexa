@@ -1,0 +1,14 @@
+PASS unit_postcondition_reads: errors=["business_oracle readback status='FAILED' != expected 'STORED'"] specific=["business_oracle readback status='FAILED' != expected 'STORED'"]
+PASS unit_db_assertions: ["db_snapshot is missing declared assertion 'audit event'"]
+PASS unit_a11y_full_path: right=True alt=False remote=False route=False
+PASS unit_views_close_sync: views={'id': 'CHAIN-FIXTURE', 'status': 'COMPLETE', 'plan_digest': None} a11y={'native_runs': 1, 'legacy_summaries': 0, 'violations': {}, 'incomplete': 0, 'engines': ['axe-core@4.10.3']} zero={'native_runs': 0, 'legacy_summaries': 0, 'violations': {}, 'incomplete': 0, 'engines': []}
+PASS unit_evidence_history: rows=1 history=1
+PASS unit_close_receipt: valid=True rejected=True
+PASS unit_source_index_required: {
+  "result": "FAIL",
+  "error": "PLAN_COMPILE_FAILED",
+  "errors": [
+    "MODEL_INDEX_NOT_ALIGNED: status=MISSING",
+    "MODEL_GATE_FAILED: P1=15 codes=['MODEL_APPLICABILITY_MISSING', 'MODEL_FILE_MISSING', 'MODEL_FILE_MISSING', 'MODEL_FILE_MISSING', 'MODEL_FILE_MISSING', 'MODEL_FILE_MISSING', 'MODE
+PASS unit_export_warn_policy: warn_denied=ONEPACK_WARN_REQUIRES_ALLOW_WARN: export warn_allowed=''
+8/8 fixtures passed

@@ -1,0 +1,28 @@
+$ python3 -I checks/execution_journal.py append --root . --type TASK_BEGIN --task T1
+  exit 0: {"result": "APPENDED", "event": {"schema_version": "1.0", "e
+$ python3 -I checks/execution_journal.py append --root . --type TASK_GREEN --task T1
+  exit 0: {"result": "APPENDED", "event": {"schema_version": "1.0", "e
+$ python3 -I checks/execution_journal.py append --root . --type TASK_DONE --task T1
+  exit 0: {"result": "APPENDED", "event": {"schema_version": "1.0", "e
+$ python3 -I checks/execution_journal.py verify --root .
+  exit 0: {"result": "PASS", "errors": []}
+## line 2 changed
+$ python3 -I checks/execution_journal.py verify --root .
+  exit 1: {"result": "FAIL", "errors": ["event digest mismatch at seq 2"]}
+$ python3 -I checks/execution_journal.py append --root . --type X --task T1 2>&1 | tail -1
+  exit 0: ValueError: journal is invalid: event digest mismatch at seq 2
+## line 2 deleted
+$ python3 -I checks/execution_journal.py verify --root .
+  exit 1: {"result": "FAIL", "errors": ["non-contiguous seq 3 (expected 2)", "broken hash chain at seq 3", "state journal_seq differs from journal length"]}
+## last line cut
+$ python3 -I checks/execution_journal.py verify --root .
+  exit 1: {"result": "FAIL", "errors": ["state journal_head differs from journal head", "state journal_seq differs from journal length"]}
+## line 2 changed, all later digests recomputed, state head untouched
+$ python3 -I checks/execution_journal.py verify --root .
+  exit 1: {"result": "FAIL", "errors": ["state journal_head differs from journal head"]}
+## the same, and the head in state/RUN.json rewritten too
+$ python3 -I checks/execution_journal.py verify --root .
+  exit 0: {"result": "PASS", "errors": []}
+## the same, no state file
+$ python3 -I checks/execution_journal.py verify --root .
+  exit 0: {"result": "PASS", "errors": []}

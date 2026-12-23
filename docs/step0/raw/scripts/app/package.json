@@ -1,0 +1,5 @@
+{"name":"step0-node","private":true,"version":"0.0.0","type":"module",
+"scripts":{"dev":"next dev -p 3100","build":"next build","start":"next start -p 3100"},
+"dependencies":{"next":"15.5.9","react":"19.1.2","react-dom":"19.1.2"},
+"devDependencies":{"@playwright/test":"1.55.0","playwright":"1.55.0","vitest":"3.2.4","typescript":"5.9.3","@types/node":"22.18.0","@types/react":"19.1.12"},
+"pnpm":{"onlyBuiltDependencies":["esbuild","sharp"]}}

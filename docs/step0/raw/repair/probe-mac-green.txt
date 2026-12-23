@@ -1,0 +1,3 @@
+done step0_probes 2 steps
+FAIL v5266:a11y-contract projection=True scan=2 real=['artifact file is missing: evidence/scan/axe_report'] fake=['axe_report command does not execute the package accessibility adapter; a command that only writes a native-shaped JSON is not an engine run', 'axe_report has no engine path/sha256 provenance'] wrapped=['axe_report is not a native engine result (no testEngine name/version); a self-written summary is not scan evidence', 'axe_report has no native violations list', 'axe_report has no na
+done audit_v5266_probes 7 steps
