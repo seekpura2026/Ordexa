@@ -1,7 +1,7 @@
 """Table importers for structured sources (P3-1, docs/design/P3-importers.md).
 
-CSV (and TSV), JSON tables, basic XLSX workbooks and Gherkin .feature test specifications become ordinary source
-blocks: one block per data row or record (or Scenario), under a synthetic heading per table/worksheet/Feature.
+CSV (and TSV), JSON, XLSX/ODS, HTML table and Gherkin .feature sources become ordinary source blocks:
+one block per data row or record (or Scenario), under a synthetic heading per table/worksheet/Feature.
 A block's text is ``field: value | ...`` in the columns' order (escaped so one record stays one line), and its
 fields are kept so ``intake.texts`` and ``verify._units`` can compare and cite each cell. Nested JSON objects
 flatten to dotted field names; arrays stay compact JSON.
@@ -18,15 +18,25 @@ from ordexa import intake, secrets
 from ordexa.errors import OrdexaError
 
 FORMATS = {".md": "markdown", ".markdown": "markdown", ".csv": "csv", ".tsv": "tsv", ".json": "json",
-           ".yaml": "openapi", ".yml": "openapi", ".xlsx": "xlsx", ".feature": "testspec"}
+           ".yaml": "openapi", ".yml": "openapi", ".xlsx": "xlsx", ".ods": "ods", ".html": "html",
+           ".htm": "html", ".feature": "testspec"}
 TABLE = "table"
-SUPPORTED = ".md, .markdown, .csv, .tsv, .json, .yaml, .yml, .xlsx, .feature"
+SUPPORTED = ".md, .markdown, .csv, .tsv, .json, .yaml, .yml, .xlsx, .ods, .html, .htm, .feature"
 MAX_NESTING = 32  # nested JSON objects flattened before I02
 
 
 def _head(name):
     """A header normalised for the ID-column / row-number-header tables."""
     return "".join(name.strip().lower().replace("_", "").replace("-", "").split())
+
+
+def _col_name(index):
+    """Spreadsheet column letters (0 -> A)."""
+    out, index = "", index + 1
+    while index:
+        index, rem = divmod(index - 1, 26)
+        out = chr(65 + rem) + out
+    return out
 
 
 _ID_HEADS = {"id", "编号", "ticketno", "ticketid", "code", "编码", "key", "标识", "no", "no.", "#", "nr",
@@ -59,6 +69,12 @@ def parse(rel, text, alias, fmt=None):
     elif fmt == "xlsx":
         from ordexa import xlsx
         return xlsx.parse(rel, text, alias)
+    elif fmt == "ods":
+        from ordexa import ods
+        return ods.parse(rel, text, alias)
+    elif fmt == "html":
+        from ordexa import html_tables
+        return html_tables.parse(rel, text, alias)
     elif fmt == "testspec":
         from ordexa import gherkin
         return gherkin.parse(rel, text, alias)
@@ -124,6 +140,46 @@ def _block(fields, ident, keycol, rownum, line, end, head=None):
     if rownum:
         block["rownum"] = True
     return block
+
+
+def table_heading(prefix, name):
+    """Synthetic heading for a sheet/table: redacted escaped title/trail, hash from prefix and raw name."""
+    shown = _escape(secrets.redact(name))
+    return {"heading": intake.hash8(prefix + "\n" + name), "trail": [shown], "title": shown, "line": 1, "level": 1}
+
+
+def table_blocks(rel, kind, name, heading, rows):
+    """Validate rows [(line, {col: text})] (first row header) and build row blocks; I02 on bad grid."""
+    if not rows:
+        raise OrdexaError("I02", rel, "{} '{}' is empty; add a header row and at least one data row".format(kind, name))
+    head_line, head_cells = rows[0]
+    width = max(col for col, value in head_cells.items() if value.strip()) + 1
+    names, seen, shown = [], {}, []
+    for col in range(width):
+        cell = head_cells.get(col, "").strip(); letter = _col_name(col)
+        if not cell:
+            raise OrdexaError("I02", rel, "{} '{}' header row {} column {} has an empty header name (column {}); "
+                              "give every column a name".format(kind, name, head_line, letter, col + 1))
+        if cell in seen:
+            raise OrdexaError("I02", rel, "{} '{}' header has duplicate column name '{}' (columns {} and {}; "
+                              "columns {} and {})".format(kind, name, secrets.redact(cell), _col_name(seen[cell]),
+                                                          letter, seen[cell] + 1, col + 1))
+        seen[cell] = col; names.append(cell); shown.append(_escape(secrets.redact(cell)))
+    if len(rows) < 2:
+        raise OrdexaError("I02", rel, "{} '{}' has a header row but no data rows".format(kind, name))
+    norm = _head(names[0]); keycol = 0 if norm in _ID_HEADS else None; rownum = norm in _ROWNUM_HEADS
+    blocks = []
+    for line, cells in rows[1:]:
+        extra = [col for col, value in cells.items() if col >= width and value.strip()]
+        if extra:
+            raise OrdexaError("I02", rel, "{} '{}' row {} has a value in column {} (column {}) beyond the header "
+                              "(columns A..{}); add the column header or remove the value".format(
+                                  kind, name, line, _col_name(min(extra)), min(extra) + 1, _col_name(width - 1)))
+        raw = [secrets.redact(cells.get(col, "")) for col in range(width)]
+        fields = [[shown[i], _escape(raw[i])] for i in range(width)]
+        ident, key = (_id_value(raw[0]), 0) if keycol is not None else _leading_ident(raw[0])
+        blocks.append(_block(fields, ident, key, rownum, line, line, heading))
+    return blocks
 
 
 def _csv_blocks(rel, text, fmt):

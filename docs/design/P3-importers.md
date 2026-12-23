@@ -1,15 +1,17 @@
-# P3 detailed design: CSV / TSV, JSON table, OpenAPI 3.x, XLSX and Gherkin importers (v1)
+# P3 detailed design: CSV / TSV, JSON table, OpenAPI 3.x, XLSX, ODS, HTML tables and Gherkin importers (v1)
 
 - Base: `ordexa-p3-importers` from `aead313` (P2d-alt). P3-1 delivered CSV / TSV and JSON tables;
   P3-2 delivered the OpenAPI 3.x importer for YAML and JSON (§10); P3-importers2 delivered nested JSON
   flattening (§11) and a zero-dependency basic XLSX importer (§12); P3-final1 delivered Gherkin
   `.feature` test-spec importer (§13) and YAML anchors/aliases, merge keys, core tags and multiple
-  documents (§10.2, §10.8).
-- Delivered: `ordexa/importers.py`, `ordexa/openapi.py`, `ordexa/xlsx.py`, `ordexa/gherkin.py`,
-  `intake.py` dispatch, record/OpenAPI text readers and identity anchoring, `verify.py` units reader,
-  `help/intake.md`, `tools/check_budgets.py`, `tests/test_p3_importers.py`, `tests/test_p3_openapi.py`,
-  `tests/test_p3_xlsx.py`, `tests/test_p3_gherkin.py`, `tests/test_p3_yaml_features.py` and the copied
-  benchmark fixture `tests/fixtures/notification-openapi.yaml`.
+  documents (§10.2, §10.8). P3-tables delivered the zero-dependency ODS importer (§14) and HTML
+  multi-table importer (§15) plus the shared sheet/table header-data builder in `importers.py`.
+- Delivered: `ordexa/importers.py`, `ordexa/openapi.py`, `ordexa/xlsx.py`, `ordexa/ods.py`,
+  `ordexa/html_tables.py`, `ordexa/gherkin.py`, `intake.py` dispatch, record/OpenAPI text readers and
+  identity anchoring, `verify.py` units reader, `help/intake.md`, `tools/check_budgets.py`,
+  `tests/test_p3_importers.py`, `tests/test_p3_openapi.py`, `tests/test_p3_xlsx.py`,
+  `tests/test_p3_ods.py`, `tests/test_p3_html.py`, `tests/test_p3_gherkin.py`,
+  `tests/test_p3_yaml_features.py` and the copied benchmark fixture `tests/fixtures/notification-openapi.yaml`.
 
 ## 0. Scope
 
@@ -27,17 +29,20 @@ only registers it in `.ordexa/sources/<alias>.json`.
 | `.json` | JSON table, or OpenAPI 3.x object (§10.1) | one block per record, or per operation/schema |
 | `.yaml`, `.yml` | OpenAPI 3.x (YAML subset, §10) | one block per operation and component schema |
 | `.xlsx` | Basic XLSX workbook (ZIP/XML, stdlib only, §12) | one block per data row of each worksheet, under a per-sheet heading |
+| `.ods` | Basic ODS spreadsheet (ZIP/XML, stdlib only, §14) | one block per data row of each sheet (hidden sheets included), under a per-sheet heading |
+| `.html`, `.htm` | HTML tables (HTMLParser, stdlib only, §15) | one block per data row of each top-level table, under a caption/table heading |
 | `.feature` | Gherkin test specification (§13) | one block per Scenario / Scenario Outline under a per-Feature heading |
 
-Any other extension (including no extension, `.xls` and `.xlsm`) fails with I02:
-`unsupported source format '<ext>'; supported: .md, .markdown, .csv, .tsv, .json, .yaml, .yml, .xlsx, .feature`.
+Any other extension (including no extension, `.xls`, `.xlsm`) fails with I02:
+`unsupported source format '<ext>'; supported: .md, .markdown, .csv, .tsv, .json, .yaml, .yml, .xlsx, .ods, .html, .htm, .feature`.
 UTF-8 decoding is checked in `intake.register` as before; a non-UTF-8 file fails I02
 `source is not UTF-8 text`. Markdown parsing, anchoring, IDs and errors are untouched; only
 extension dispatch is new.
 
 Out of scope (OpenAPI / YAML was delivered by P3-2 in §10 and extended in §10.8; nested JSON and
-basic XLSX by §11/§12; Gherkin by §13): legacy binary `.xls`/macro `.xlsm`, styles/dates/formula
-evaluation, multiple tables in one CSV/JSON file, streaming parsers and non-table JSON.
+basic XLSX by §11/§12; Gherkin by §13; ODS and HTML tables by §14/§15): legacy binary `.xls` (BIFF)
+and macro `.xlsm` (legacy `.xls` is the next task), styles/dates/formula evaluation, streaming
+parsers and non-table JSON; multiple tables remain unsupported in one CSV/JSON file.
 
 ## 1. Input rules
 
@@ -216,6 +221,8 @@ Markdown source-ID semantics rather than a new record-only reconciler.
 | Empty nested object key | I02 naming record, line and field |
 | `.xlsx` bad ZIP/XML/DOCTYPE/encryption/path traversal/limits | I02 with an actionable reason; registry untouched (§12.4) |
 | `.xlsx` empty workbook/sheet, empty/duplicate header, header-only, extra column | I02 naming sheet/column/row (§12.4) |
+| `.ods` bad ZIP/XML/DOCTYPE/encryption/path traversal/limits, empty/duplicate sheet, empty/duplicate header, header-only, extra column, bad repeats | I02 naming sheet/row/column and actionable reason (§14.4) |
+| `.html`/`.htm` no/empty/nested table, empty/duplicate header, header-only, extra column, invalid/huge span, size/limits | I02 naming table/line/column/span (§15.3) |
 | Bad file modifying an existing alias | Old `.ordexa/sources/<alias>.json` is left byte-for-byte unchanged |
 
 The registry write happens only after parsing, redaction and anchoring succeed; all errors are
@@ -242,8 +249,13 @@ raised before `paths.write_text`.
 
 - **XLSX is basic** (§12): no styles, date conversion, formula evaluation or shared-formula expansion;
   cached cell values only, numbers stay raw text, external links are ignored, and `.xls`/`.xlsm` are
-  unsupported. No multiple tables per CSV/JSON file, no delimiter sniffing, no CSV comment lines;
-  blank CSV lines are skipped, whitespace-only lines are data.
+  unsupported. **ODS is basic** (§14): hidden sheets are included, repeated rows/cells and covered
+  cells keep grid positions, typed values and formula caches stay raw text, no styles/date conversion/
+  formula evaluation; `.ods` is read as bytes and limited like XLSX. **HTML tables are basic** (§15):
+  all top-level tables are imported, captions name headings, entities decode, `colspan`/`rowspan`
+  expand to empty spanned cells, nested tables fail I02, no CSS/layout engine. No multiple tables per
+  CSV/JSON file, no delimiter sniffing, no CSV comment lines; blank CSV lines are skipped,
+  whitespace-only lines are data.
 - **Gherkin is a minimal English-keyword subset** (§13): one block per Scenario/Outline, no
   execution/expansion of Outline placeholders or Examples rows, Background steps are not copied into
   scenario blocks, free-form Feature/Rule descriptions are ignored, and only English keywords are
@@ -268,8 +280,8 @@ raised before `paths.write_text`.
 - **Display escaping** means block text shows `\\`, `\|`, `\n`, `\r`, `\t`, `\xNN` rather
   than raw control characters; unescape against the documented mapping. Redaction can make
   two different secret-shaped headers/values render identically.
-- **Heading is fixed `table`**; there is no per-file/per-table title or sub-headings generated
-  from the filename or JSON wrapper key. Identical duplicate rows inherit the Markdown copy
+- **CSV/TSV/JSON heading is fixed `table`**; there is no per-file title or sub-headings generated
+  from the filename or JSON wrapper key (XLSX/ODS/HTML use per-sheet/per-table headings, §12/§14/§15). Identical duplicate rows inherit the Markdown copy
   suffix behavior (any change under the heading renames all copies).
 - **CSV line numbers are physical** (start/end); JSON line numbers come from the positional
   decoder and are accurate for top-level array/wrapper records; errors use decoder line/column.
@@ -284,8 +296,12 @@ raised before `paths.write_text`.
   strict positional JSON scanner with nested-object flattening; basic XLSX and Gherkin dispatch;
   display escaping/redaction; field/keyword sanitization.
 - `ordexa/xlsx.py`: standard-library ZIP/XML XLSX reader (limits, worksheets, shared strings, cell
-  types, per-sheet headings); `ordexa/util/paths.py` binary read; `intake.register` and
-  `source_drift` hash XLSX bytes instead of UTF-8 text.
+  types, per-sheet headings); its validated ZIP/XML helpers accept a format label reused by ODS;
+  `ordexa/util/paths.py` binary read; `intake.register` and `source_drift` hash XLSX/ODS bytes
+  instead of UTF-8 text.
+- `ordexa/ods.py`: standard-library ZIP/XML ODS reader (§14); `ordexa/html_tables.py`: standard-library
+  HTMLParser multi-table reader (§15); `importers.table_heading`/`table_blocks` share sheet/table
+  heading, header validation, field/identity building and I02 messages.
 - `ordexa/gherkin.py`: Gherkin line parser (tags, Feature/Rule/Background/Scenario/Outline/Examples,
   steps, docstrings, tables), Feature headings, fields/text/ident blocks (§13).
 - `ordexa/intake.py`: format dispatch in `register`; shared `assign_ids` factored out of
@@ -316,10 +332,13 @@ without raising it. Measured after P3-importers2: **15,459** core non-blank line
 `ordexa/xlsx.py` 320, `ordexa/importers.py` +46, `ordexa/intake.py` +9, `ordexa/util/paths.py` +5),
 within the P3 cap of 16,000 (fails above 16,200). Measured after P3-final1: **15,940** core
 non-blank lines (+481: `ordexa/gherkin.py` 233, `ordexa/openapi.py` +229, `ordexa/verify.py` +11,
-`ordexa/importers.py` +8), still ≤ 15,950 (the P3-final1 target, without raising the 16,000 cap). The tolerance behavior and failure message format
-are unchanged; the docstring in `tools/check_budgets.py` names this design. The stale `tests/test_p2a1b.py` cap
-check was updated to read `LIMITS` dynamically because it still asserted the older P2
-11,000/11,200 pair.
+`ordexa/importers.py` +8), still ≤ 15,950 (the P3-final1 target, without raising the 16,000 cap).
+Later P3 tasks reached 16,028 at the 16,500 cap (fails above 16,700; `docs/design/P3-adapters.md` §6/§8).
+Measured after P3-tables: core non-blank lines **16,300** (+272: `ordexa/ods.py` 100,
+`ordexa/html_tables.py` 120, `ordexa/importers.py` +50, `ordexa/xlsx.py` +2), within 16,500 and at the
+16,300 target; the cap is unchanged. The tolerance behavior and failure message format are unchanged;
+the docstring in `tools/check_budgets.py` names this design. The stale `tests/test_p2a1b.py` cap check was
+updated to read `LIMITS` dynamically because it still asserted the older P2 11,000/11,200 pair.
 
 ## 9. Verification commands (P3-1 / P3-2)
 
@@ -718,3 +737,168 @@ Anchors/aliases, merge keys, core tags and multiple documents are supported (§1
   anchoring, redaction, bad-input I02 lines, detect/SUPPORTED), plus CLI smoke (intake add →
   blocks listing → verify/E05 → exclusion/scope → edit by ident → bad file leaves registry
   byte-for-byte unchanged).
+
+## 14. P3-tables: basic ODS importer (stdlib only)
+
+### 14.1 Detection and inputs
+
+- Extension `.ods` (case-insensitive) selects importer `"ods"`; `SUPPORTED` adds `.ods`.
+  `.xls` (legacy BIFF binary, next task), `.xlsm` and other extensions remain I02 unsupported
+  format. `.md/.markdown/.csv/.tsv/.json/.yaml/.yml/.xlsx/.html/.htm/.feature` behavior is unchanged.
+- The file is read as bytes (never modified); the registry `sha256` is the SHA-256 of the bytes and
+  `source_drift` hashes bytes for `.ods` so unchanged spreadsheets do not report E14. `parse`
+  requires bytes; a non-bytes input fails I02. Errors are I02 and leave an existing alias's registry
+  file byte-for-byte unchanged.
+- Only `zipfile` and `xml.etree.ElementTree` are used. ODS reuses the XLSX validated archive/XML
+  helpers with an `"ODS"` label: file ≤32 MiB, ≤512 ZIP entries, single entry declared/actual
+  ≤16 MiB, total uncompressed ≤64 MiB, encrypted entries (`flag_bits` bit 0), path traversal or
+  absolute entry paths and XML DOCTYPE/ENTITY declarations are rejected before parsing.
+
+### 14.2 Spreadsheet and cell parsing
+
+- `content.xml` is required (missing → I02) and must be valid XML with an `office:spreadsheet`
+  element (otherwise I02). Its direct `table:table` children are processed in document order; a
+  workbook with no tables fails I02. `table:name` is required, non-empty and unique (raw name;
+  duplicates/empty names I02). Hidden sheets (`table:display="false"`) are included, not skipped.
+- Rows are `table:table-row` children of the table or of `table:table-header-rows`,
+  `table:table-row-group` / `table:table-rows` wrappers, in document order.
+  `table:number-rows-repeated` defaults to 1 and must be an integer in 1..1,048,576 (else I02).
+  A virtual 1-based row cursor includes skipped rows: rows whose cells are all empty/whitespace
+  are ignored, and a huge repeated empty row (for example LibreOffice's trailing
+  `number-rows-repeated="1048576"`) advances the cursor without materializing blocks. Repeated
+  non-empty rows expand into consecutive rows with their virtual row numbers; a non-empty row
+  beyond 1,048,576, more than 100,000 expanded rows, or more than 500,000 cells fails I02.
+- Cells are `table:table-cell` and `table:covered-table-cell`; `table:number-columns-repeated`
+  defaults to 1 and must be 1..1,048,576. A covered cell is empty but consumes its repeated
+  columns. A repeated non-empty cell stores its value in each consecutive column (any non-empty
+  column beyond 16,384 fails I02); repeated empty cells advance the column cursor without storage.
+  Sparse missing cells and covered cells render as empty strings.
+- Cell values follow `office:value-type` (no formula evaluation or styles):
+  - `string`: `office:string-value` when present (covers cached formula strings), otherwise all
+    `text:p`/`text:h` descendants of the cell joined by newline. Rich-text spans contribute their
+    text (`itertext`); `office:annotation` and nested table text are ignored. A multi-paragraph
+    cell therefore stores newlines (display-escaped as `\n`).
+  - `float`, `percentage`, `currency`: `office:value` (or legacy `office:float-value`) raw text.
+  - `boolean`: `office:boolean-value` `true`/`1` → `true`, `false`/`0` → `false` (else raw).
+  - `date`, `time`: `office:date-value` / `office:time-value` raw text.
+  - Other/missing types use `office:string-value` if present else paragraph text. Empty cells are
+    `""`; no number/date normalization or formatting is applied.
+- The first non-empty row of each sheet is the header: names are trimmed, and every column from
+  `A` to the rightmost non-empty header cell must have a non-empty unique trimmed name (otherwise
+  I02 naming sheet, row, column letter/number and duplicate columns). A non-blank data cell beyond
+  the header width fails I02 naming sheet, row and column; missing cells are empty. A sheet with
+  no non-empty rows or only a header fails I02.
+
+### 14.3 Blocks and identity
+
+- Each sheet becomes one synthetic heading (level 1, line 1): title/trail are the redacted escaped
+  sheet name, hash is `intake.hash8("ods\n" + raw sheet name)`, so moving/renaming the file or
+  reordering sheets keeps row IDs and identical rows on different sheets get distinct IDs.
+- Each data row becomes a `kind:"row"` block via the shared `importers.table_blocks` builder:
+  `fields` `[[header, escaped value], …]`, text `field: value | ...`, `line`/`end` equal to the
+  virtual sheet row number, and the CSV/XLSX identity rules (first header `_ID_HEADS` →
+  `keycol: 0` + first-value ID; `_ROWNUM_HEADS` → `rownum: true`; otherwise `_leading_ident` reads
+  an exact first-cell source ID or leading `R4：…` label).
+- Sheet names, headers, values and `ident` are redacted with `secrets.redact` and display-escaped
+  with `importers._escape`; no secret-shaped match is stored. `fields` powers `intake.texts`,
+  `verify._units`, E05 coverage and block/heading exclusions like CSV/XLSX rows.
+
+### 14.4 Errors, security and limits (all I02; registry untouched)
+
+| Limit / case | Behaviour |
+|---|---|
+| Input file size / ZIP entry / total / entries | >32 MiB / >16 MiB / >64 MiB / >512 → I02 actionable limit message |
+| Encrypted entry, traversal/absolute path, DOCTYPE/ENTITY | Rejected by the shared ZIP/XML guard |
+| Bad ZIP, missing `content.xml`, malformed XML, no `office:spreadsheet`, no tables | I02 naming the missing/invalid part |
+| Sheet name empty or duplicate | I02 naming the sheet |
+| Empty sheet, whitespace-only sheet, header-only sheet | I02 (`sheet '…' is empty` / `has a header row but no data rows`) |
+| Empty/duplicate header cell, extra non-blank column beyond header | I02 naming sheet, row, column letter/number |
+| Row/column repetition invalid, non-positive or >1,048,576 | I02 naming sheet, row and repetition kind |
+| Non-empty column beyond 16,384 | I02 out of range |
+| Expanded non-empty row beyond 1,048,576, >100,000 expanded rows, or >500,000 cells | I02 naming sheet/row and limits |
+| Source file | Never modified; parsing failures write no registry file (existing alias unchanged) |
+
+### 14.5 Limitations and tests
+
+- No style, date/number-format conversion, formula evaluation, external reference or spreadsheet
+  layout semantics; values stay raw text. Hidden sheets are imported. Very large empty trailing
+  repetitions are skipped efficiently; non-empty expansion is capped by the documented limits.
+  Single ODS file may hold many sheets; legacy `.xls` is the next task.
+- `tests/test_p3_ods.py`: stdlib ODS ZIP fixture builder; multi-sheet types (strings, rich text,
+  multi-paragraph, float/percentage/currency, boolean, date/time, formula caches, empty/sparse),
+  hidden sheets, repeated rows/columns, covered cells, whitespace, identity/rownum/leading IDs,
+  redaction/escaping, header/value errors, bad ZIP/missing content/DOCTYPE/traversal/encryption/
+  size/entry/repeat/cell limits, detect/SUPPORTED, plus real CLI flow (register/hash, blocks, E05,
+  edit-by-ID anchoring, move stability, source drift, bad files leave registry untouched, secrets).
+
+## 15. P3-tables: HTML multi-table importer (stdlib only)
+
+### 15.1 Detection and inputs
+
+- Extensions `.html` and `.htm` (case-insensitive) select importer `"html"`; `SUPPORTED` adds
+  `.html, .htm`. The file is read as UTF-8 text by `intake.register` (non-UTF-8 → I02 `source is
+  not UTF-8 text`); `parse` requires text and rejects UTF-8 bytes over 8 MiB. Files are never
+  modified; all errors are I02 and leave existing alias registries byte-for-byte unchanged.
+- Parsing uses `html.parser.HTMLParser` (`convert_charrefs=True`, case-insensitive tags/attributes,
+  tolerant of unclosed tags). The document may contain multiple top-level `<table>` elements in
+  document order. Content inside `script`, `style`, `template` and `noscript` is ignored (including
+  tables inside them). A `<table>` nested inside another table fails I02 naming the line.
+  Comments and text outside tables/cells are ignored.
+
+### 15.2 Table rows, spans, headings and blocks
+
+- Rows are `<tr>` elements anywhere inside a table (`thead`, `tbody`, `tfoot` or direct children);
+  `<th>` and `<td>` are both cells. A first non-empty `<caption>` child provides the table title
+  and is never a cell. Entities (`&amp;`, numeric/hex references, `&nbsp;` etc.) decode
+  automatically. Within a cell, descendant text is concatenated (tags ignored); ASCII whitespace
+  runs collapse to one space and outer whitespace is trimmed; `<br>` becomes a newline. Unclosed
+  cells/rows/tables are closed at the next `td`/`th`/`tr`, `</table>`, or EOF.
+- `colspan` and `rowspan` default to 1 and must be integers in 1..1000 (invalid/zero/huge → I02
+  naming line and attribute). The grid fills the origin cell with its text and all other spanned
+  positions with empty strings; `rowspan` reserves positions in later rows so following cells skip
+  them. Grid limits: 100,000 rows, 16,384 columns and 500,000 cell placements (exceed → I02).
+  Missing trailing cells are empty strings.
+- Rows whose cells are all empty/whitespace are ignored (before the header and between data rows).
+  The first non-empty row is the header: names are trimmed; every column up to the rightmost
+  non-empty header cell must have a non-empty unique trimmed name (else I02 naming table/line/
+  column letter/number/duplicate). A data row with a non-blank cell beyond the header width fails
+  I02 naming table, source line and column. `line`/`end` are the `<tr>` start source line from
+  `HTMLParser.getpos()`.
+- Titles and headings: with one table and no caption the title is `table`; with multiple tables,
+  captionless tables use `table 1`, `table 2`, … (1-based document table order); a caption is used
+  as-is. Duplicate raw titles get ` (2)`, ` (3)`, … appended until unique. Each table's synthetic
+  heading is level 1, line 1, redacted/escaped title/trail, hash `intake.hash8("html\n" + title)`;
+  moving or renaming the file keeps IDs when tables keep captions/order, and all tables are
+  assigned IDs together.
+- Data rows become `kind:"row"` blocks via the shared `importers.table_blocks`: same `fields`,
+  text escaping, redaction, first-column ID/`_ROWNUM_HEADS`/`_leading_ident`, E05 coverage and
+  heading/block exclusion rules as CSV/XLSX/ODS. Markup in cells is not interpreted.
+
+### 15.3 Errors (all I02 with actionable message; registry untouched)
+
+| Case | Behaviour |
+|---|---|
+| Input not text / >8 MiB UTF-8 | I02 `must be read as UTF-8 text` / `HTML file is too large` |
+| No table in document | I02 `HTML source has no <table> elements ...` |
+| Empty table / only whitespace rows | I02 `HTML table '…' is empty ...` |
+| Header row but no data rows | I02 `has a header row but no data rows` |
+| Empty header cell / duplicate header name | I02 naming table, source line, column letter/number(s) |
+| Non-blank cell beyond header width | I02 naming table, source line and column |
+| Nested `<table>` inside a table | I02 naming line (`nested table ... not supported; flatten it`) |
+| Invalid/zero/>1000 `colspan`/`rowspan` | I02 naming line, attribute and allowed range |
+| Span/grid exceeds rows, columns or cell limit | I02 naming table/row and limits |
+| Source file | Never modified; parsing failures write no registry file (existing alias unchanged) |
+
+### 15.4 Limitations and tests
+
+- No CSS/layout engine, row/column visual widths, header-cell merging or rowspan hierarchy: header
+  colspan slots beyond the rightmost non-empty header are empty/ignored, while data under them
+  counts as an extra column (I02). Nested tables are rejected rather than flattened. Whitespace
+  is collapsed (except `<br>` newlines and non-breaking spaces) and cells lose inline markup;
+  scripts/styles/templates/noscript are ignored. One page may contain many tables; source line
+  numbers refer to `<tr>` starts; large files are read whole.
+- `tests/test_p3_html.py`: single/multi-table parsing, captions/duplicate titles/captionless table
+  names, thead/tbody/th/td, entities, ignored script/style/template/noscript, colspan/rowspan and
+  missing cells, whitespace/`<br>`, unclosed tags, header/value/nested/span/limit errors, >8 MiB,
+  detect/SUPPORTED, redaction/escaping, and real CLI flow (register/blocks/E05, edit-by-ID anchor,
+  move stability, drift, bad/non-UTF-8 files leave registry untouched, secret redaction).
