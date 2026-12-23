@@ -1,12 +1,14 @@
 """OpenAPI 3.x importer for YAML and JSON sources (P3-2, docs/design/P3-importers.md).
 
 A standard-library YAML subset parser covers the OpenAPI block style (mappings, sequences, plain and quoted
-scalars, single-line flow collections, |/> block scalars, comments, one --- document start). Anchors/aliases,
-tags, directives and multiple documents are rejected with I02. Each operation (path x method) and each named
-component schema becomes one block with fields and the rendering helpers of P3-1; operations anchor by operationId
-(or METHOD path) and schemas by name (intake._anchor identity matching).
+scalars, single-line flow collections, |/> block scalars, comments, anchors/aliases, merge keys <<, core tags and
+multiple --- documents). Explicit keys (?), - - nested sequences, directives, inline --- {...} and multi-line
+plain/quoted/flow scalars stay unsupported (I02). Each operation (path x method) and each named component schema
+becomes one block with fields and the rendering helpers of P3-1; operations anchor by operationId (or METHOD path)
+and schemas by name (intake._anchor identity matching).
 """
 import bisect
+import copy
 import json
 import math
 import re
@@ -142,8 +144,6 @@ def _plain_scalar(token, no, fail):
         return True
     if token in ("false", "False", "FALSE"):
         return False
-    if token.startswith(("&", "*", "!")):
-        fail(no, "anchors (&), aliases (*) and tags (!) are not supported; remove '{}'".format(token[:20]), True)
     if _INT.match(token):
         try:
             return int(token)
@@ -158,27 +158,70 @@ def _plain_scalar(token, no, fail):
 
 
 class _Flow:
-    """A single-line flow collection parser ([...] or {...}, nested)."""
+    """A single-line flow collection parser ([...] or {...}, nested), with anchors, aliases, tags and merge."""
 
-    def __init__(self, text, no, fail):
-        self.s, self.no, self.fail, self.i = text, no, fail, 0
+    def __init__(self, text, no, owner):
+        self.s, self.no, self.owner, self.fail, self.i = text, no, owner, owner.fail, 0
 
     def ws(self):
         while self.i < len(self.s) and self.s[self.i] in " \t":
             self.i += 1
 
+    def finish(self, value, anchor, tag):
+        if tag:
+            value = self.owner._apply_tag(tag, value, self.no)
+        if anchor is not None:
+            value = self.owner._register_anchor(anchor, self.no, value)
+        return value
+
+    def prefix(self):
+        anchor = tag = None
+        while True:
+            self.ws()
+            if self.i >= len(self.s) or self.s[self.i] not in "&!":
+                return anchor, tag
+            mark, self.i = self.s[self.i], self.i + 1
+            start = self.i
+            while self.i < len(self.s) and self.s[self.i] not in " \t,[]{}":
+                self.i += 1
+            name = self.s[start:self.i]
+            if not name:
+                self.fail(self.no, "empty anchor or tag name in flow collection")
+            if mark == "&":
+                if anchor is not None:
+                    self.fail(self.no, "repeated anchor on one value in flow collection")
+                anchor = name
+            else:
+                if tag is not None:
+                    self.fail(self.no, "repeated tag on one value in flow collection")
+                tag = "!" + name
+                self.owner._check_tag(tag, self.no)
+
     def value(self):
         self.ws()
         if self.i >= len(self.s):
             self.fail(self.no, "expected a value in flow collection")
+        anchor, tag = self.prefix()
+        self.ws()
+        if self.i >= len(self.s):
+            self.fail(self.no, "expected a value in flow collection")
         char = self.s[self.i]
+        if char == "*":
+            self.i += 1
+            start = self.i
+            while self.i < len(self.s) and self.s[self.i] not in " \t,[]{}":
+                self.i += 1
+            name = self.s[start:self.i]
+            if not name:
+                self.fail(self.no, "empty alias name in flow collection")
+            return self.finish(self.owner._resolve_alias(name, self.no), anchor, tag)
         if char == "[":
             self.i += 1
             node = NodeList(self.no)
             self.ws()
             if self.i < len(self.s) and self.s[self.i] == "]":
                 self.i += 1
-                return node
+                return self.finish(node, anchor, tag)
             while True:
                 node.append(self.value())
                 self.ws()
@@ -189,18 +232,21 @@ class _Flow:
                     self.ws()
                     if self.i < len(self.s) and self.s[self.i] == "]":
                         self.fail(self.no, "trailing comma in flow sequence")
+                    if self.i >= len(self.s):
+                        self.fail(self.no, "unclosed flow sequence '['; keep flow collections on one line")
                     continue
                 if self.s[self.i] == "]":
                     self.i += 1
-                    return node
+                    return self.finish(node, anchor, tag)
                 self.fail(self.no, "expected ',' or ']' in flow sequence")
         if char == "{":
             self.i += 1
-            node = NodeMap(self.no)
+            node, merges = NodeMap(self.no), []
             self.ws()
             if self.i < len(self.s) and self.s[self.i] == "}":
                 self.i += 1
-                return node
+                self.owner._apply_merges(node, merges)
+                return self.finish(node, anchor, tag)
             while True:
                 self.ws()
                 key = self.key()
@@ -209,10 +255,15 @@ class _Flow:
                     self.fail(self.no, "expected ':' after flow mapping key")
                 self.i += 1
                 value = self.value()
-                if key in node:
-                    self.fail(self.no, "duplicate key '{}' in flow mapping".format(secrets.redact(key)))
-                node[key] = value
-                node.key_lines[key] = self.no
+                if key == "<<":
+                    if merges:
+                        self.fail(self.no, "duplicate merge key '<<' in flow mapping")
+                    merges.append((self.no, value))
+                else:
+                    if key in node:
+                        self.fail(self.no, "duplicate key '{}' in flow mapping".format(secrets.redact(key)))
+                    node[key] = value
+                    node.key_lines[key] = self.no
                 self.ws()
                 if self.i >= len(self.s):
                     self.fail(self.no, "unclosed flow mapping '{'; keep flow collections on one line")
@@ -221,23 +272,26 @@ class _Flow:
                     self.ws()
                     if self.i < len(self.s) and self.s[self.i] == "}":
                         self.fail(self.no, "trailing comma in flow mapping")
+                    if self.i >= len(self.s):
+                        self.fail(self.no, "unclosed flow mapping '{'; keep flow collections on one line")
                     continue
                 if self.s[self.i] == "}":
                     self.i += 1
-                    return node
+                    self.owner._apply_merges(node, merges)
+                    return self.finish(node, anchor, tag)
                 self.fail(self.no, "expected ',' or '}' in flow mapping")
         if char in "'\"":
             value, self.i = _read_quoted(self.s, self.i, self.no, self.fail)
-            return value
+            return self.finish(value, anchor, tag)
         if char in "&*!":
-            self.fail(self.no, "anchors (&), aliases (*) and tags (!) are not supported", True)
+            self.fail(self.no, "malformed anchor, alias or tag in flow collection")
         start = self.i
         while self.i < len(self.s) and self.s[self.i] not in ",[]{}":
             self.i += 1
         token = self.s[start:self.i].strip()
         if not token:
             self.fail(self.no, "expected a value in flow collection")
-        return _plain_scalar(token, self.no, self.fail)
+        return self.finish(_plain_scalar(token, self.no, self.fail), anchor, tag)
 
     def key(self):
         self.ws()
@@ -248,7 +302,7 @@ class _Flow:
             key, self.i = _read_quoted(self.s, self.i, self.no, self.fail)
             return key
         if char in "&*!":
-            self.fail(self.no, "anchors (&), aliases (*) and tags (!) are not supported", True)
+            self.fail(self.no, "anchors, aliases and tags on flow mapping keys are not supported", True)
         start = self.i
         while self.i < len(self.s) and self.s[self.i] not in ":,[]{}":
             self.i += 1
@@ -258,21 +312,24 @@ class _Flow:
         return key
 
 
-def _flow(text, no, fail):
-    parser = _Flow(text, no, fail)
+def _flow(text, no, owner):
+    parser = _Flow(text, no, owner)
     value = parser.value()
     parser.ws()
     if parser.i != len(parser.s):
-        fail(no, "unexpected text after flow collection: '{}'".format(parser.s[parser.i:parser.i + 20]))
+        parser.fail(no, "unexpected text after flow collection: '{}'".format(parser.s[parser.i:parser.i + 20]))
     return value
 
 
 class _Yaml:
     """Recursive-descent parser for the documented YAML subset; line numbers are physical 1-based."""
 
+    TAGS = ("!!str", "!!int", "!!float", "!!bool", "!!null", "!!map", "!!seq")
+
     def __init__(self, text):
         self.raws = text.splitlines()
         self.n = len(self.raws)
+        self.anchors = {}
 
     def fail(self, no, message, unsupported=False):
         raise _YamlFail(no, message, unsupported)
@@ -318,6 +375,131 @@ class _Yaml:
             return i, no, ind, text, None
         return self.n, None, None, None, None
 
+    def _check_tag(self, tag, no):
+        if tag not in self.TAGS:
+            self.fail(no, "unknown YAML tag '{}'; supported tags: {}".format(tag[:24], ", ".join(self.TAGS)), True)
+
+    def _register_anchor(self, name, no, value):
+        if name in self.anchors:
+            self.fail(no, "duplicate anchor '&{}' (first at line {})".format(name, self.anchors[name][1]))
+        self.anchors[name] = (value, no)
+        return value
+
+    def _resolve_alias(self, name, no):
+        if name not in self.anchors:
+            self.fail(no, "unknown alias '*{}'; define it with '&{}' before use in the same document".format(
+                name, name))
+        return copy.deepcopy(self.anchors[name][0])
+
+    def _apply_tag(self, tag, value, no):
+        if tag == "!!str":
+            if isinstance(value, (dict, list)):
+                self.fail(no, "tag !!str expects a scalar, found {}".format(_kind(value)))
+            if value is None:
+                return "null"
+            if value is True:
+                return "true"
+            if value is False:
+                return "false"
+            return value if isinstance(value, str) else str(value)
+        if tag == "!!int":
+            if isinstance(value, bool) or isinstance(value, (dict, list)):
+                self.fail(no, "tag !!int expects an integer, found {}".format(_kind(value)))
+            if isinstance(value, int):
+                return value
+            if isinstance(value, str) and _INT.match(value):
+                try:
+                    return int(value)
+                except ValueError:
+                    pass
+            self.fail(no, "tag !!int expects an integer, found {}".format(_kind(value)))
+        if tag == "!!float":
+            if isinstance(value, bool) or isinstance(value, (dict, list)):
+                self.fail(no, "tag !!float expects a number, found {}".format(_kind(value)))
+            if isinstance(value, (int, float)):
+                out = float(value)
+            elif isinstance(value, str) and (_INT.match(value) or _FLOAT.match(value)):
+                out = float(value)
+            else:
+                self.fail(no, "tag !!float expects a number, found {}".format(_kind(value)))
+            if not math.isfinite(out):
+                self.fail(no, "tag !!float value is not finite")
+            return out
+        if tag == "!!bool":
+            if isinstance(value, bool):
+                return value
+            if isinstance(value, str) and value in ("true", "True", "TRUE"):
+                return True
+            if isinstance(value, str) and value in ("false", "False", "FALSE"):
+                return False
+            self.fail(no, "tag !!bool expects true or false, found {}".format(_kind(value)))
+        if tag == "!!null":
+            if value is None:
+                return None
+            if isinstance(value, str) and value in ("", "~", "null", "Null", "NULL"):
+                return None
+            self.fail(no, "tag !!null expects null or ~, found {}".format(_kind(value)))
+        if tag == "!!map":
+            if isinstance(value, dict):
+                return value
+            self.fail(no, "tag !!map expects a mapping, found {}".format(_kind(value)))
+        if tag == "!!seq":
+            if isinstance(value, list):
+                return value
+            self.fail(no, "tag !!seq expects a sequence, found {}".format(_kind(value)))
+        return value
+
+    def _prefix(self, text, no):
+        anchor = tag = None
+        text = text.strip()
+        while text and text[0] in "&!":
+            match = re.match(r"([&!])([^\s,\[\]{}]+)(?:[ \t]+(.*))?$", text)
+            if not match:
+                self.fail(no, "malformed anchor or tag prefix in '{}'".format(text[:20]))
+            mark, name, rest = match.group(1), match.group(2), match.group(3) or ""
+            if mark == "&":
+                if anchor is not None:
+                    self.fail(no, "repeated anchor on one value")
+                anchor = name
+            else:
+                if tag is not None:
+                    self.fail(no, "repeated tag on one value")
+                tag = "!" + name
+                self._check_tag(tag, no)
+            text = rest.strip()
+        return anchor, tag, text
+
+    def _finish(self, value, anchor, tag, no):
+        if tag:
+            value = self._apply_tag(tag, value, no)
+        if anchor is not None:
+            value = self._register_anchor(anchor, no, value)
+        return value
+
+    def _apply_merges(self, node, merges):
+        if not merges:
+            return node
+        added = set()
+        for line, value in merges:
+            if isinstance(value, dict):
+                sources = [value]
+            elif isinstance(value, list):
+                sources = value
+            else:
+                self.fail(line, "merge key '<<' expects a mapping or a sequence of mappings, found {}".format(
+                    _kind(value)))
+            for src in sources:
+                if not isinstance(src, dict):
+                    self.fail(line, "merge key '<<' sequence items must be mappings, found {}".format(_kind(src)))
+                key_lines = getattr(src, "key_lines", {})
+                for key, item in src.items():
+                    if key in node or key in added:
+                        continue
+                    added.add(key)
+                    node[key] = copy.deepcopy(item)
+                    node.key_lines[key] = key_lines.get(key, line)
+        return node
+
     def _split_mapping(self, text, no):
         if not text or text[0] in "[{|>":
             return None
@@ -329,9 +511,6 @@ class _Yaml:
             if j < len(text) and text[j] == ":" and (j + 1 == len(text) or text[j + 1] in " \t"):
                 return key, text[j + 1:].strip()
             return None
-        if text[0] in "&*!":
-            self.fail(no, "anchors (&), aliases (*) and tags (!) are not supported; found '{}'".format(text[:20]),
-                      True)
         for k, char in enumerate(text):
             if char == ":" and (k + 1 == len(text) or text[k + 1] in " \t"):
                 key = text[:k].strip()
@@ -340,10 +519,11 @@ class _Yaml:
                 return key, text[k + 1:].strip()
         return None
 
-    def _inline_value(self, rest, no, parent_indent, next_idx):
-        if rest.startswith(("&", "*", "!")):
-            self.fail(no, "anchors (&), aliases (*) and tags (!) are not supported; remove '{}'".format(
-                rest[:20]), True)
+    def _inline_tail(self, rest, no, parent_indent, next_idx):
+        if rest.startswith("*"):
+            if not re.match(r"^\*[^\s,\[\]{}]+$", rest):
+                self.fail(no, "invalid alias; write '*name' with nothing after it")
+            return self._resolve_alias(rest[1:], no), no, next_idx
         if rest[0] in "'\"":
             value, pos = _read_quoted(rest, 0, no, self.fail)
             tail = rest[pos:].strip()
@@ -351,7 +531,7 @@ class _Yaml:
                 self.fail(no, "unexpected text after quoted string: '{}'".format(tail[:20]))
             return value, no, next_idx
         if rest[0] in "[{":
-            return _flow(rest, no, self.fail), no, next_idx
+            return _flow(rest, no, self), no, next_idx
         if rest[0] in "|>":
             return self._block_scalar(rest, no, parent_indent, next_idx)
         if rest.startswith("? "):
@@ -359,6 +539,45 @@ class _Yaml:
         if ": " in rest:
             self.fail(no, "unquoted value contains ': '; quote the value or use a |/> block scalar")
         return _plain_scalar(rest, no, self.fail), no, next_idx
+
+    def _inline_value(self, rest, no, parent_indent, next_idx):
+        anchor, tag, rest = self._prefix(rest, no)
+        if rest == "":
+            value, end_line, idx = None, no, next_idx
+        else:
+            value, end_line, idx = self._inline_tail(rest, no, parent_indent, next_idx)
+        return self._finish(value, anchor, tag, no), end_line, idx
+
+    def _map_value(self, rest, no, indent, next_idx):
+        anchor, tag, rest = self._prefix(rest, no)
+        if rest == "":
+            j2, _no2, ind2, text2, mark2 = self._at(next_idx)
+            if j2 != self.n and not mark2 and ind2 > indent:
+                value, end_line, after = self._parse_node(j2, ind2)
+            elif j2 != self.n and not mark2 and ind2 == indent and (
+                    text2 == "-" or text2.startswith("- ")):
+                value, after = self._parse_seq(j2, indent)
+                end_line = value.end
+            else:
+                value, end_line, after = None, no, next_idx
+        else:
+            value, end_line, after = self._inline_tail(rest, no, indent, next_idx)
+        return self._finish(value, anchor, tag, no), end_line, after
+
+    def _entry(self, node, key, rest, no, indent, next_idx, merges):
+        if key == "<<":
+            if merges:
+                self.fail(no, "duplicate merge key '<<' (first at line {})".format(merges[0][0]))
+            value, end_line, after = self._map_value(rest, no, indent, next_idx)
+            merges.append((no, value))
+            return after, end_line
+        if key in node:
+            self.fail(no, "duplicate key '{}' (first at line {})".format(
+                secrets.redact(key), node.key_lines[key]))
+        node.key_lines[key] = no
+        value, end_line, after = self._map_value(rest, no, indent, next_idx)
+        node[key] = value
+        return after, end_line
 
     def _block_scalar(self, header, no, parent_indent, next_idx):
         match = _BLOCK_HEAD.match(header)
@@ -430,13 +649,15 @@ class _Yaml:
             i += 1
         return "".join(out)
 
-    def _parse_map_entries(self, node, indent, i):
+    def _parse_map_entries(self, node, indent, i, merges=None):
+        if merges is None:
+            merges = []
         while True:
             j, no, ind, text, mark = self._at(i)
             if j == self.n or mark:
-                return node, j
+                break
             if ind < indent:
-                return node, j
+                break
             if ind > indent:
                 self.fail(no, "unexpected indentation (a mapping here continues at column {})".format(indent + 1))
             if text == "-" or text.startswith("- "):
@@ -447,26 +668,10 @@ class _Yaml:
             if split is None:
                 self.fail(no, "expected 'key: value' in mapping, found '{}'".format(text[:30]))
             key, rest = split
-            if key == "<<":
-                self.fail(no, "YAML merge keys ('<<') are not supported", True)
-            if key in node:
-                self.fail(no, "duplicate key '{}' (first at line {})".format(
-                    secrets.redact(key), node.key_lines[key]))
-            node.key_lines[key] = no
-            if rest == "":
-                j2, _no2, ind2, text2, mark2 = self._at(j + 1)
-                if j2 != self.n and not mark2 and ind2 > indent:
-                    value, end_line, i = self._parse_node(j2, ind2)
-                elif j2 != self.n and not mark2 and ind2 == indent and (
-                        text2 == "-" or text2.startswith("- ")):
-                    value, i = self._parse_seq(j2, indent)
-                    end_line = value.end
-                else:
-                    value, end_line, i = None, no, j + 1
-            else:
-                value, end_line, i = self._inline_value(rest, no, indent, j + 1)
-            node[key] = value
+            i, end_line = self._entry(node, key, rest, no, indent, j + 1, merges)
             node.end = max(node.end, end_line)
+        self._apply_merges(node, merges)
+        return node, j
 
     def _parse_seq(self, i, indent):
         j, no, ind, text, mark = self._at(i)
@@ -500,34 +705,29 @@ class _Yaml:
                 if rest == "-" or rest.startswith("- "):
                     self.fail(no, "nested sequence on the same line ('- -') is not supported; indent it on the "
                               "next line", True)
-                if rest[0] in "|>":
-                    value, end_line, i = self._block_scalar(rest, no, indent, j + 1)
+                anchor, tag, rest2 = self._prefix(rest, no)
+                if rest2 == "":
+                    j2, _no2, ind2, _text2, mark2 = self._at(j + 1)
+                    if j2 != self.n and not mark2 and ind2 > indent:
+                        value, end_line, i = self._parse_node(j2, ind2)
+                    else:
+                        value, end_line, i = None, no, j + 1
+                    value = self._finish(value, anchor, tag, no)
+                elif rest2[0] in "|>":
+                    value, end_line, i = self._block_scalar(rest2, no, indent, j + 1)
+                    value = self._finish(value, anchor, tag, no)
                 else:
-                    split = None if rest[0] in "[{" else self._split_mapping(rest, no)
+                    split = None if rest2[0] in "[{" else self._split_mapping(rest2, no)
                     if split is None:
-                        value, end_line, i = self._inline_value(rest, no, indent, j + 1)
+                        value, end_line, i = self._inline_tail(rest2, no, indent, j + 1)
+                        value = self._finish(value, anchor, tag, no)
                     else:
                         key, rest_val = split
-                        if key == "<<":
-                            self.fail(no, "YAML merge keys ('<<') are not supported", True)
-                        mnode = NodeMap(no)
-                        mnode.key_lines[key] = no
-                        if rest_val == "":
-                            j2, _no2, ind2, text2, mark2 = self._at(j + 1)
-                            if j2 != self.n and not mark2 and ind2 > key_indent:
-                                mval, mend, after = self._parse_node(j2, ind2)
-                            elif j2 != self.n and not mark2 and ind2 == key_indent and (
-                                    text2 == "-" or text2.startswith("- ")):
-                                mval, after = self._parse_seq(j2, key_indent)
-                                mend = mval.end
-                            else:
-                                mval, mend, after = None, no, j + 1
-                        else:
-                            mval, mend, after = self._inline_value(rest_val, no, key_indent, j + 1)
-                        mnode[key] = mval
+                        mnode, merges = NodeMap(no), []
+                        after, mend = self._entry(mnode, key, rest_val, no, key_indent, j + 1, merges)
                         mnode.end = max(mnode.end, mend)
-                        mnode, i = self._parse_map_entries(mnode, key_indent, after)
-                        value, end_line = mnode, mnode.end
+                        mnode, i = self._parse_map_entries(mnode, key_indent, after, merges)
+                        value, end_line = self._finish(mnode, anchor, tag, no), mnode.end
             node.append(value)
             node.end = max(node.end, end_line)
 
@@ -548,64 +748,97 @@ class _Yaml:
             return node, node.end, after
         return self._inline_value(text, no, indent, j + 1)
 
-    def load(self):
-        j, no, ind, text, mark = self._at(0)
-        if j == self.n:
-            return None
-        if mark == "---":
-            j, no, ind, text, mark = self._at(j + 1)
+    def documents(self):
+        docs, i = [], 0
+        while True:
+            j, no, ind, text, mark = self._at(i)
             if j == self.n:
-                return None
-        if mark:
-            if mark == "...":
-                self.fail(no, "unexpected document end marker '...' without a document")
-            if mark == "---":
-                self.fail(no, "multiple YAML documents ('---') are not supported", True)
+                return docs
             if mark == "inline":
                 self.fail(no, "put content after '---' on the next line; inline documents are not supported", True)
             if mark == "extra":
                 self.fail(no, "content after '...' is not supported", True)
-        if text.startswith("%"):
-            self.fail(no, "YAML directives ('%...') are not supported", True)
-        if ind != 0:
-            self.fail(no, "top-level content must start at column 1")
-        if text == "-" or text.startswith("- "):
-            root, after = self._parse_seq(j, 0)
-        elif text[0] in "[{":
-            root, after = _flow(text, no, self.fail), j + 1
-        elif self._split_mapping(text, no) is not None:
-            root = NodeMap(no)
-            root, after = self._parse_map_entries(root, 0, j)
-        else:
-            root, _end, after = self._inline_value(text, no, 0, j + 1)
-        j3, no3, _ind3, _text3, mark3 = self._at(after)
-        if j3 != self.n:
+            if mark == "...":
+                self.fail(no, "unexpected document end marker '...' without a document")
+            doc_line = no
+            if mark == "---":
+                j2, no2, ind2, text2, mark2 = self._at(j + 1)
+                if j2 == self.n:
+                    self.fail(no, "empty YAML document after '---'")
+                if mark2 in ("---", "..."):
+                    self.fail(no2, "empty YAML document before line {} marker".format(no2))
+                if mark2 == "inline":
+                    self.fail(no2, "put content after '---' on the next line; inline documents are not supported",
+                              True)
+                if mark2 == "extra":
+                    self.fail(no2, "content after '...' is not supported", True)
+                j, no, ind, text, mark = j2, no2, ind2, text2, mark2
+            if text.startswith("%"):
+                self.fail(no, "YAML directives ('%...') are not supported", True)
+            if ind != 0:
+                self.fail(no, "top-level content must start at column 1")
+            self.anchors = {}
+            if text == "-" or text.startswith("- "):
+                root, after = self._parse_seq(j, 0)
+            elif text[0] in "[{":
+                root, after = _flow(text, no, self), j + 1
+            elif self._split_mapping(text, no) is not None:
+                root = NodeMap(no)
+                root, after = self._parse_map_entries(root, 0, j)
+            else:
+                root, _end, after = self._inline_value(text, no, 0, j + 1)
+            docs.append((root, doc_line))
+            j3, no3, _ind3, _text3, mark3 = self._at(after)
+            if j3 == self.n:
+                return docs
+            if mark3 == "inline":
+                self.fail(no3, "put content after '---' on the next line; inline documents are not supported", True)
+            if mark3 == "extra":
+                self.fail(no3, "content after '...' is not supported", True)
             if mark3 == "---":
-                self.fail(no3, "multiple YAML documents ('---') are not supported", True)
+                i = j3
+                continue
             if mark3 == "...":
                 j4, no4, _ind4, _text4, mark4 = self._at(j3 + 1)
-                if j4 != self.n:
-                    self.fail(no4, "content after the document end marker '...' is not supported", True if mark4
-                              else False)
-            elif mark3 == "inline":
-                self.fail(no3, "put content after '---' on the next line; inline documents are not supported", True)
-            else:
-                self.fail(no3, "unexpected content after the document root")
-        return root
+                if j4 == self.n:
+                    return docs
+                if mark4 == "---":
+                    i = j4
+                    continue
+                if mark4 == "inline":
+                    self.fail(no4, "put content after '---' on the next line; inline documents are not supported",
+                              True)
+                if mark4 == "extra":
+                    self.fail(no4, "content after '...' is not supported", True)
+                self.fail(no4, "content after the document end marker '...' is not supported; start a new document "
+                          "with '---'")
+            self.fail(no3, "unexpected content after the document root")
 
 
-def yaml_load(rel, text):
-    """Parse the supported YAML subset; raises OrdexaError I02 with a physical line number."""
+def _yaml_docs(rel, text):
     body = text[1:] if text.startswith("\ufeff") else text
     try:
-        return _Yaml(body).load()
+        return _Yaml(body).documents()
     except _YamlFail as exc:
         if exc.unsupported:
             raise OrdexaError("I02", rel, "unsupported YAML feature at line {}: {}; supported: mappings, sequences, "
-                              "scalars, single-line flow [...]/{{...}}, |/> block scalars, one --- start, # comments"
-                              .format(exc.line, exc.message))
-        raise OrdexaError("I02", rel, "invalid YAML at line {}: {}; check indentation, quotes, colons and block "
-                          "scalar headers".format(exc.line, exc.message))
+                              "scalars, single-line flow [...]/{{...}}, |/> block scalars, anchors &aliases, merge <<, "
+                              "core tags, multiple --- documents, # comments".format(exc.line, exc.message))
+        raise OrdexaError("I02", rel, "invalid YAML at line {}: {}; check indentation, quotes, colons, anchors, "
+                          "aliases, tags and block scalar headers".format(exc.line, exc.message))
+
+
+def yaml_load_all(rel, text):
+    """Parse every YAML document (anchors reset per document); raises OrdexaError I02 with a physical line."""
+    return [value for value, _line in _yaml_docs(rel, text)]
+
+
+def yaml_load(rel, text):
+    """Parse one YAML document; multiple documents raise I02 (use yaml_load_all / openapi.parse)."""
+    docs = _yaml_docs(rel, text)
+    if len(docs) > 1:
+        raise OrdexaError("I02", rel, "multiple YAML documents: use yaml_load_all to read them all")
+    return docs[0][0] if docs else None
 
 
 class _JsonFail(Exception):
@@ -1108,7 +1341,25 @@ def parse(rel, text, alias, fmt="yaml"):
             except OrdexaError:
                 root = None
         if root is None:
-            root = yaml_load(rel, body)
+            docs = _yaml_docs(rel, body)
+            if len(docs) <= 1:
+                root = docs[0][0] if docs else None
+            else:
+                root = NodeMap(docs[0][1])
+                root.end = docs[0][1]
+                for index, (doc, line) in enumerate(docs, 1):
+                    if not isinstance(doc, dict):
+                        raise OrdexaError("I02", rel, "invalid OpenAPI document: YAML document {} (line {}) must be a "
+                                          "mapping, found {}".format(index, line, _kind(doc)))
+                    for key, value in doc.items():
+                        if key in root:
+                            raise OrdexaError("I02", rel, "invalid OpenAPI document: duplicate top-level key '{}' "
+                                              "in YAML document {} (line {}); first at line {}".format(
+                                                  secrets.redact(str(key)), index, doc.key_lines.get(key, line),
+                                                  root.key_lines.get(key, line)))
+                        root[key] = value
+                        root.key_lines[key] = doc.key_lines.get(key, line)
+                        root.end = max(root.end, getattr(doc, "end", line))
     blocks = _blocks(rel, root)
     heading = {"heading": intake.hash8(OPENAPI), "trail": [OPENAPI], "title": OPENAPI, "line": 1, "level": 1}
     return [heading], intake.assign_ids(alias, blocks)
