@@ -172,6 +172,16 @@
       "negative_example": "本任务的改动让已完成任务的场景测试失败",
       "positive_example": "所有已完成场景和本任务场景重跑全部通过",
       "fix": "属于本任务的令牌：run red 或 run green；属于已完成任务的：扩大本任务的写范围、在本任务里修（跨任务修复，要评审）；像是环境变化：先 ordexa doctor"
+    },
+    {
+      "id": "O12",
+      "level": "observe",
+      "phase": "P3",
+      "title": "权限措辞的需求没有负例场景（guard negative 建议）",
+      "check": "生效需求带有场景，陈述命中权限/角色/访问控制/拒绝等措辞，但它的所有生效场景都没有 negative: true 时提示补负例；没有场景、已暂缓或已撤回的需求，以及已有负例场景的需求不提示；每个需求只报一条",
+      "negative_example": "需求写“仅管理员可删除记录”，已有场景只测管理员成功删除，没有 negative: true 的拒绝场景",
+      "positive_example": "同一需求带一个 negative: true 的场景验证非管理员被拒绝",
+      "fix": "为该需求补一个 negative: true 的场景，覆盖无权限/越权被拒绝的路径（guard negative）"
     }
   ]
 }

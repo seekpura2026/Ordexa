@@ -3,9 +3,9 @@
 Ordexa（原 engineering-delivery v7）：一个“需求 → 场景 → 任务 → 证据”的施工协调器 skill。
 agent 只写语义；工具决定下一步、亲自跑测试、记录证据，并如实标注可信等级与评审来源。
 
-- 状态：当前分支已到 P3（P1 + P2a–P2d-alt + P3-1/P3-2 + 嵌套 JSON/XLSX 导入 + P3-3 阶段 A/B + P3-live + P3-Node +
-  `help pack`）：**15 个命令、23 条阻断规则**；核心代码预算为 P3 上限 16,000 行（超过 16,200 行判定失败；当前
-  15,459 行）。版本记录见
+- 状态：当前分支已到 P3（P1 + P2a–P2d-alt + P3-1/P3-2 + 嵌套 JSON/XLSX/Gherkin/YAML 特性 + P3-3 阶段 A/B +
+  P3-live + P3-Node + `help pack`）：**15 个命令、23 条阻断规则**；核心代码预算为 P3 上限 16,000 行（超过
+  16,200 行判定失败；当前 15,940 行）。版本记录见
   `docs/PLAN.md` 开头的版本记录（每一版一行，最新的在最后）；这里不重复写，免得过时。
 - P3-live `env=live` 策略 v1（`docs/design/P3-live.md`）：每个执行阶段只跑 1 次（`repeat`、高风险默认 3
   与失败放大都不生效；RED/GREEN/L1 内环仍各跑一次），`DELIVERY.md` 写明每个 live 场景最近一次通过的
@@ -55,7 +55,7 @@ agent 只写语义；工具决定下一步、亲自跑测试、记录证据，�
   （理由必填、不可撤销）和场景退役；WAITING 只看没 DONE 的依赖；陈述与原文的对照标记（节选 / 另引 / 改写）。
 - 运行时检测：钩子和 autouse fixture、被替换的写范围函数（导入后绑定快照）、测试身份（解包后的代码、闭包、
   参数和标记）、文件摘要按 AST；所有运行都在提交的干净检出里做（直接写原始 blob）。
-- 23 条阻断规则（E01–E23），观察项 O01、O03–O11；每个代码都有 `ordexa help <code>`。
+- 23 条阻断规则（E01–E23），观察项 O01、O03–O12；每个代码都有 `ordexa help <code>`。
 - 里程碑（P2c-1）：任务的 `milestone`（默认 M1）；成员全部 DONE 以后 `close <M>` 在干净检出里重跑全部收集到的测试
   （E22），记录在 `refs/ordexa/milestones/`，再由 `review milestone` 评审；`verify` 和 `next` 给出交付状态。
 - 交付（P2c-2）：`ordexa handoff` 写 `plan/DELIVERY.md` 和 `HANDOFF.md`；`handoff --export <目录>` 导出 git bundle
@@ -110,8 +110,15 @@ agent 只写语义；工具决定下一步、亲自跑测试、记录证据，�
   每条记录一个块（嵌套对象按源顺序展开为点分字段名，数组保留为紧凑 JSON 字符串，空对象/数组为 `{}`/`[]`；
   点分字段冲突、超过 32 层嵌套、重复键、非有限数等报 I02）；`.yaml`/`.yml` 以及顶层为 OpenAPI 的 `.json`
   按 OpenAPI 3.x 解析，每个 operation（身份取唯一 `operationId`，否则 `METHOD path`）和 `components.schemas`
-  下每个 schema（身份取名字）各一个块，支持 `ident` 重锚定；YAML 子集解析用标准库，拒绝锚点/别名/标签/多文档，
-  `$ref` 原样保留、不解析。
+  下每个 schema（身份取名字）各一个块，支持 `ident` 重锚定；YAML 子集解析用标准库：
+  支持锚点/别名（深拷贝、重复锚点/未知别名 I02）、合并键 `<<`（显式键优先、多别名先出现优先、非 mapping I02）、
+  核心标签 `!!str`/`!!int`/`!!float`/`!!bool`/`!!null`/`!!map`/`!!seq`（类型不合法 I02、未知标签 I02）与多文档
+  （`yaml_load_all`；OpenAPI 多文档顶层 key 按顺序合并，重复顶层 key I02 指明文档/行，空文档/非 mapping I02，
+  锚点不跨文档），仍拒绝 `?` 显式键、`- -` 行内嵌套、`%` 指令、inline `--- {...}` 和多行标量；`$ref` 原样保留。
+  `.feature` 由 Gherkin 导入器解析（`docs/design/P3-importers.md` §13）：英文 `Feature`/`Rule`/`Background`/
+  `Scenario`/`Example`/`Scenario Outline`/`Scenario Template`/`Examples`/`Scenarios`、步骤、标签、docstring、表格；
+  每个 Scenario/Scenario Outline 一个可引用 `paragraph` 块（原文保留、字段含 title/tags/rule/steps、场景名或标签
+  开头的 ID 作 `ident`），每个 Feature 一个合成 heading；坏输入 I02 带行号且不写登记表；脱敏/E05/排除一致。
 - `.xlsx` 使用零依赖标准库（`zipfile` + `xml.etree.ElementTree`）基础导入：每个工作表按顺序成为一个独立表
   （标题/表头为工作表名），首条非空行为表头，后续每行一个 `kind:"row"` 块；支持共享字符串/富文本、内联字符串、
   公式缓存字符串、数字（原样文本，不做样式/日期转换或公式求值）、布尔、错误、空单元格、稀疏列和缺失单元格；
@@ -119,9 +126,12 @@ agent 只写语义；工具决定下一步、亲自跑测试、记录证据，�
   拒绝加密、路径穿越、绝对路径、XML DOCTYPE/ENTITY 与外部工作表；`.xls`/`.xlsm` 不支持，坏文件 I02 且不写登记表。
 - 导入块使用合成标题（`table` / `openapi` / XLSX 工作表名），支持按块或标题排除、E05 覆盖检查、`intake blocks`、
   脱敏（块文本/字段/ident 不保留密钥形状）；新导入器不改源文件，坏文件失败 I02 且不写登记表。
-- 测试规格的 Markdown/CSV/TSV/JSON 写法直接由现有导入器支持（无单独的测试规格格式/专用导入器）；
-  P3 剩余未做（如实列出）：专用测试规格格式、非 XLSX 单文件多表、YAML 多文档/锚点等
-  完整 YAML 特性、guard 负例、构建/冒烟/P95 适配器、性能优化；强外部 L2 锚（CI）也未做；JUnit 适配器未实现
+- 测试规格可用 `.feature`（Gherkin，见上）或 Markdown/CSV/TSV/JSON；
+  观察项 O12（非阻断，`docs/design/P3-final.md`）：活动需求陈述命中权限/角色/访问控制/拒绝措辞、已有场景但不是
+  任何场景标 `negative: true` 时，提示“建议为权限/拒绝路径补负例场景（guard negative）”；无场景、暂缓/撤回需求或
+  已有负例场景不提示，每个需求只报一条；不改变阻断规则数。仍是保守提示，没有角色 × 操作表。
+  P3 剩余未做（如实列出）：非 XLSX 单文件多表、构建/冒烟/P95 适配器、性能优化；强外部 L2 锚（CI）也未做；
+  JUnit 适配器未实现
   按节点过滤/`alone` 重跑（每轮整条命令）、测试身份检查（`identity: null`、`around: []`）与 `own` 静态断言
   检查（记 observation）。L2 容器 Node/Playwright 运行时已由 P3-Node 实现（基础镜像含 `nodejs npm`、项目
   lock 安装与 `node_modules` 暴露），但仅支持根目录 `node_modules`、`package-lock.json`、无 lifecycle scripts

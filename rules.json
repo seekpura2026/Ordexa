@@ -411,6 +411,28 @@
    }
   },
   {
+   "id": "O12",
+   "level": "observe",
+   "phase": "P3",
+   "status": "active",
+   "title": "Permission wording without a guard negative scenario",
+   "check": "An active requirement whose statement mentions permissions, roles, access control or denial, has at least one active scenario and no scenario with negative: true. Deferred, withdrawn, unplanned and already-negative requirements are not reported; one finding per requirement.",
+   "fix": "Add a negative: true scenario covering the denied/unauthorized path (guard negative).",
+   "help": "Conservative hint only: permission/role/authoriz*/forbidden/denied/access control/role and 权限/角色/仅…可/不可/禁止/拒绝/访问控制/越权/仅限/管理员 wording; the tool has no role x action table.",
+   "negative_example": "需求写“仅管理员可删除记录”，已有场景只测管理员成功删除，没有 negative: true 的拒绝场景",
+   "positive_example": "同一需求带一个 negative: true 的场景验证非管理员被拒绝",
+   "tests": [
+    "test_O12_guard_negative_observation"
+   ],
+   "zh": {
+    "title": "权限措辞的需求没有负例场景（guard negative 建议）",
+    "check": "生效需求带有场景，陈述命中权限/角色/访问控制/拒绝等措辞，但它的所有生效场景都没有 negative: true 时提示补负例；没有场景、已暂缓或已撤回的需求，以及已有负例场景的需求不提示；每个需求只报一条",
+    "negative_example": "需求写“仅管理员可删除记录”，已有场景只测管理员成功删除，没有 negative: true 的拒绝场景",
+    "positive_example": "同一需求带一个 negative: true 的场景验证非管理员被拒绝",
+    "fix": "为该需求补一个 negative: true 的场景，覆盖无权限/越权被拒绝的路径（guard negative）"
+   }
+  },
+  {
    "id": "E17",
    "level": "block",
    "phase": "P2",
