@@ -1,11 +1,12 @@
-# P3 detailed design: CSV / TSV, JSON table and OpenAPI 3.x importers (v1)
+# P3 detailed design: CSV / TSV, JSON table, OpenAPI 3.x and XLSX importers (v1)
 
 - Base: `ordexa-p3-importers` from `aead313` (P2d-alt). P3-1 delivered CSV / TSV and JSON tables;
-  P3-2 delivered the OpenAPI 3.x importer for YAML and JSON (§10).
-- Delivered: `ordexa/importers.py`, `ordexa/openapi.py`, `intake.py` dispatch, record/OpenAPI text
-  readers and identity anchoring, `verify.py` units reader, `help/intake.md`, `tools/check_budgets.py`,
-  `tests/test_p3_importers.py`, `tests/test_p3_openapi.py` and the copied benchmark fixture
-  `tests/fixtures/notification-openapi.yaml`.
+  P3-2 delivered the OpenAPI 3.x importer for YAML and JSON (§10); P3-importers2 delivered nested JSON
+  flattening (§11) and a zero-dependency basic XLSX importer (§12).
+- Delivered: `ordexa/importers.py`, `ordexa/openapi.py`, `ordexa/xlsx.py`, `intake.py` dispatch, record/
+  OpenAPI text readers and identity anchoring, `verify.py` units reader, `help/intake.md`,
+  `tools/check_budgets.py`, `tests/test_p3_importers.py`, `tests/test_p3_openapi.py`,
+  `tests/test_p3_xlsx.py` and the copied benchmark fixture `tests/fixtures/notification-openapi.yaml`.
 
 ## 0. Scope
 
@@ -22,15 +23,18 @@ only registers it in `.ordexa/sources/<alias>.json`.
 | `.tsv` | TSV table (tab delimiter, RFC 4180 quoting) | one block per data row |
 | `.json` | JSON table, or OpenAPI 3.x object (§10.1) | one block per record, or per operation/schema |
 | `.yaml`, `.yml` | OpenAPI 3.x (YAML subset, §10) | one block per operation and component schema |
+| `.xlsx` | Basic XLSX workbook (ZIP/XML, stdlib only, §12) | one block per data row of each worksheet, under a per-sheet heading |
 
-Any other extension (including no extension) fails with I02:
-`unsupported source format '<ext>'; supported: .md, .markdown, .csv, .tsv, .json, .yaml, .yml`.
+Any other extension (including no extension, `.xls` and `.xlsm`) fails with I02:
+`unsupported source format '<ext>'; supported: .md, .markdown, .csv, .tsv, .json, .yaml, .yml, .xlsx`.
 UTF-8 decoding is checked in `intake.register` as before; a non-UTF-8 file fails I02
 `source is not UTF-8 text`. Markdown parsing, anchoring, IDs and errors are untouched; only
 extension dispatch is new.
 
-Out of scope for P3-1 (OpenAPI / YAML was delivered by P3-2 in §10): test specifications, Excel /
-multi-sheet workbooks, multiple tables in one file, streaming parsers, and non-table JSON.
+Out of scope (OpenAPI / YAML was delivered by P3-2 in §10; nested JSON and basic XLSX by §11/§12):
+a dedicated test-specification format (Markdown/CSV/TSV/JSON test specifications are covered by the
+existing importers), legacy binary `.xls`/macro `.xlsm`, styles/dates/formula evaluation, multiple
+tables in one CSV/JSON file, streaming parsers and non-table JSON.
 
 ## 1. Input rules
 
@@ -75,9 +79,11 @@ multi-sheet workbooks, multiple tables in one file, streaming parsers, and non-t
      `unsupported JSON top level ... found keys: ...`.
   3. Any other top-level value is I02 `JSON table must be an array of objects ...; found ...`.
   4. Trailing data after the value is I02 `invalid JSON at line ..., column ...: Extra data`.
-- Records must be non-empty objects; keys must be non-empty strings. Every value must be a
-  scalar: string, number, `true`, `false`, `null`. Arrays and nested objects fail I02 naming
-  the record, line, field and nested type (`an array` / `an object`).
+- Records must be non-empty objects; keys must be non-empty strings. Nested objects flatten to
+  dotted field names in source key order (`{"user": {"name": "A", "age": 3}}` → `user.name`,
+  `user.age`); arrays are not split into rows/columns but render as compact JSON, empty objects and
+  arrays remain leaves `{}`/`[]`, and collisions (`{"a.b": 1, "a": {"b": 2}}`) or nesting deeper
+  than 32 objects fail I02 naming record, line and field (§11). Scalars follow the rules below.
 - Columns are the union of keys in **first-appearance order across records**. A record renders
   only its own present keys, in that column order; a missing key is omitted, not filled with an
   empty cell. An empty string renders as `field:`; `null` renders as the literal `null`.
@@ -106,9 +112,11 @@ Each row/record becomes one block with the existing Markdown block shape plus re
 }
 ```
 
-- **Synthetic heading**: every imported file has one heading `table` (trail `["table"]`,
-  title `table`, line 1), hash `intake.hash8("table")`. Its text is fixed, so moving or renaming
-  the file (`intake add new.csv --as old`) keeps all row IDs, and a heading exclusion
+- **Synthetic heading**: every CSV/TSV/JSON imported file has one heading `table` (trail `["table"]`,
+  title `table`, line 1), hash `intake.hash8("table")`. An XLSX workbook has one heading per
+  worksheet (title/trail = the redacted escaped sheet name, hash `intake.hash8("xlsx\n" + sheet name)`),
+  so every sheet is an independent table (§12). Its text is fixed, so moving or renaming the file
+  (`intake add new.csv --as old`) keeps all row IDs, and a heading exclusion
   (`{"kind":"exclusion","heading":"sla#<hash>","reason":"..."}`) covers the whole table. The
   heading hash is not derived from the filename to preserve that property.
 - **Text**: `field: value` pairs joined by ` | `, in column order, for every field of the row
@@ -200,7 +208,11 @@ Markdown source-ID semantics rather than a new record-only reconciler.
 | Two wrapper array-of-objects fields | I02 `ambiguous JSON wrapper: fields ...` |
 | Wrapper list has non-object element | I02 `JSON field 'items' is not an array of objects: ...` |
 | Record not object / empty object / empty key | I02 naming record number, line and type/field |
-| Nested array/object value | I02 naming record, line, field and nested type; scalar values only |
+| Dotted-field collision after flattening | I02 naming record, line and conflicting field |
+| Nested object deeper than 32 levels | I02 naming record, line and field |
+| Empty nested object key | I02 naming record, line and field |
+| `.xlsx` bad ZIP/XML/DOCTYPE/encryption/path traversal/limits | I02 with an actionable reason; registry untouched (§12.4) |
+| `.xlsx` empty workbook/sheet, empty/duplicate header, header-only, extra column | I02 naming sheet/column/row (§12.4) |
 | Bad file modifying an existing alias | Old `.ordexa/sources/<alias>.json` is left byte-for-byte unchanged |
 
 The registry write happens only after parsing, redaction and anchoring succeed; all errors are
@@ -225,14 +237,19 @@ raised before `paths.write_text`.
 
 ## 6. Limitations (documented in `help/intake.md`)
 
-- **No Excel / multi-sheet**, no multiple tables per CSV/JSON file, no delimiter sniffing, no
-  CSV comment lines; blank CSV lines are skipped, whitespace-only lines are data.
-- **No test-specification importer yet** (P3 follow-up). P3-2 OpenAPI and YAML limits are in §10.6;
-  `.yaml`/`.yml` is never a table source, and anchors/aliases/tags/multiple documents fail I02.
-- **JSON nested values are rejected**, not flattened; JSON wrapper metadata keys are ignored
-  (not rows); a wrapper needs exactly one array-of-objects field. JSON object key order is
-  first appearance across records; reordering keys changes column order and therefore row text
-  (and row IDs) when the newly first-seen order differs.
+- **XLSX is basic** (§12): no styles, date conversion, formula evaluation or shared-formula expansion;
+  cached cell values only, numbers stay raw text, external links are ignored, and `.xls`/`.xlsm` are
+  unsupported. No multiple tables per CSV/JSON file, no delimiter sniffing, no CSV comment lines;
+  blank CSV lines are skipped, whitespace-only lines are data.
+- **No dedicated test-specification format**: test specifications written as Markdown, CSV, TSV or
+  JSON are covered by the existing importers; other formats are not. P3-2 OpenAPI and YAML limits
+  are in §10.6; `.yaml`/`.yml` is never a table source, and anchors/aliases/tags/multiple documents
+  fail I02.
+- **JSON nested objects flatten to dotted names** (§11); arrays stay compact JSON strings, dotted
+  collisions and >32 nesting fail I02, and a nested key containing `.` is ambiguous. JSON wrapper
+  metadata keys are ignored (not rows); a wrapper needs exactly one array-of-objects field. JSON
+  object key order is first appearance across records; reordering keys changes column order and
+  therefore row text (and row IDs) when the newly first-seen order differs.
 - **Header edits edit rows**: field names are part of every row's text, so renaming/adding a
   column changes row text and makes citations stale; JSON missing keys are omitted rather
   than rendered as empty cells.
@@ -258,7 +275,11 @@ raised before `paths.write_text`.
 ## 7. Implementation and tests
 
 - `ordexa/importers.py`: `detect(rel)`, `parse(rel, text, alias, fmt=None)`; CSV/TSV reader;
-  strict positional JSON scanner; display escaping/redaction; field/keyword sanitization.
+  strict positional JSON scanner with nested-object flattening; basic XLSX dispatch; display
+  escaping/redaction; field/keyword sanitization.
+- `ordexa/xlsx.py`: standard-library ZIP/XML XLSX reader (limits, worksheets, shared strings, cell
+  types, per-sheet headings); `ordexa/util/paths.py` binary read; `intake.register` and
+  `source_drift` hash XLSX bytes instead of UTF-8 text.
 - `ordexa/intake.py`: format dispatch in `register`; shared `assign_ids` factored out of
   `parse`; `cell`, `_rnorm`, `_record_texts` record reader in `texts`; `ident_prefix` makes
   the existing rule-2 prefix logic safe for numeric IDs; `self-cli` command surface unchanged.
@@ -282,15 +303,17 @@ Measured after P3-1: core non-blank lines **12,439** (from 12,039 at the base co
 `ordexa/importers.py` 363, `ordexa/intake.py` +35, `ordexa/verify.py` +2) — within the
 14,500 cap with 2,061 lines left for the rest of P3. Measured after P3-2: core non-blank lines
 **13,483** (+1,044: `ordexa/openapi.py` 1,016, `ordexa/intake.py` +21, `ordexa/importers.py` +7,
-`ordexa/verify.py` unchanged) — still within the 14,500 cap with 1,017 lines left; the 14,500 /
-14,700 caps were not raised. The tolerance behavior and failure message format are unchanged;
-the docstring in `tools/check_budgets.py` names this design. The stale `tests/test_p2a1b.py` cap
+`ordexa/verify.py` unchanged) — then the P3 tasks (adapters, live, node) reached the 16,000 cap
+without raising it. Measured after P3-importers2: **15,459** core non-blank lines (+380:
+`ordexa/xlsx.py` 320, `ordexa/importers.py` +46, `ordexa/intake.py` +9, `ordexa/util/paths.py` +5),
+within the P3 cap of 16,000 (fails above 16,200). The tolerance behavior and failure message format
+are unchanged; the docstring in `tools/check_budgets.py` names this design. The stale `tests/test_p2a1b.py` cap
 check was updated to read `LIMITS` dynamically because it still asserted the older P2
 11,000/11,200 pair.
 
 ## 9. Verification commands (P3-1 / P3-2)
 
-- `ORDEXA_TEST_PYTHON=/tmp/ordexa-venv82/bin/python /tmp/ordexa-venv82/bin/python -m pytest -q tests/test_p3_importers.py tests/test_p3_openapi.py`
+- `ORDEXA_TEST_PYTHON=/tmp/ordexa-venv82/bin/python /tmp/ordexa-venv82/bin/python -m pytest -q tests/test_p3_importers.py tests/test_p3_openapi.py tests/test_p3_xlsx.py`
 - Existing intake/Markdown regression set: `tests/test_p1b1.py`, `tests/test_p2b2.py`,
   `tests/test_p2b2b.py`, `tests/test_p2b2c.py`, `tests/test_p2b2_flows.py`, `tests/test_flow.py`
   (plus the budget test in `tests/test_p2a1b.py`).
@@ -470,7 +493,7 @@ are not supported; large files are read whole.
 | `info`/`servers`/`components` other than schemas | Not blocks in v1; effective security/servers appear in operations; `$ref` not resolved |
 | Empty operation (`get:`, `get: {}`) | Valid operation block with `method`/`path` only (and any fields present) |
 | YAML/JSON line numbers | YAML physical lines; JSON positional reader lines (start/end for nested operation/schema objects) |
-| Out of scope | Test specifications, Excel/workbooks, streaming/large-file optimization, external `$ref` resolution |
+| Out of scope | Dedicated test-spec formats (Markdown/CSV/TSV/JSON test specs use the existing importers), streaming/large-file optimization, external `$ref` resolution |
 
 ### 10.7 Implementation and tests
 
@@ -487,3 +510,87 @@ are not supported; large files are read whole.
   JSON OpenAPI re-registration and table dispatch, heading exclusion, Markdown/CSV regression,
   bad files never writing registry). `tests/test_p3_importers.py` updated only for the new
   `.yaml` support expectations (detect and bad-file case).
+
+## 11. P3-importers2: nested JSON flattening
+
+- Each JSON table record is flattened before columns are computed. A nested object recurses in
+  source key order and prefixes keys with `.` (`{"user": {"name": "A", "age": 3}}` →
+  `user.name` = `A`, `user.age` = `3`). Column order remains first appearance of flattened field
+  names across records; a record renders its own present flattened fields in that order.
+- Arrays are never split into rows or columns: they become one field whose raw display text is
+  compact JSON (`json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)`),
+  e.g. `["x","y"]` or `[{"a":1}]`. Empty objects and arrays are leaves displayed as `{}` and `[]`.
+  `null`/booleans/numbers keep the existing scalar rules (`null`, `true`/`false`, `json.dumps`).
+- All flattened field names and values go through `secrets.redact` then `_escape`; `secrets.find`
+  finds nothing in block fields/text or the registry. Non-finite numbers anywhere (including inside
+  arrays), non-string/unpaired surrogates and duplicate raw object keys anywhere still fail I02.
+- A flattened name collision in one record (`{"a.b": 1, "a": {"b": 2}}`, either key order) fails
+  I02 naming the record number, line and field. Empty keys at any depth fail I02. Nesting deeper
+  than 32 nested non-empty objects (per field path) fails I02 naming record, line and field.
+- Row identity is unchanged: the first flattened column can be an ID/row-number header, an exact
+  first-value source ID or a leading `R4：...` label; `fields`/`verify._units`/`intake.texts` and
+  E05 work on the flattened names (`user.name: A`). Keys containing literal dots are allowed but
+  share the dotted namespace.
+
+## 12. P3-importers2: basic XLSX importer (stdlib only)
+
+### 12.1 Detection and inputs
+
+- Extension `.xlsx` (case-insensitive) selects importer `"xlsx"`; `SUPPORTED` adds `.xlsx`.
+  `.xls` (legacy binary), `.xlsm` (macros) and other extensions remain I02 unsupported format.
+  `.md/.markdown/.csv/.tsv/.json/.yaml/.yml` behavior is unchanged.
+- The file is read as bytes (never modified); the registry `sha256` is the SHA-256 of the bytes and
+  `source_drift` hashes bytes for `.xlsx` so unchanged workbooks do not report E14. Parsing uses only
+  `zipfile` and `xml.etree.ElementTree`.
+
+### 12.2 Workbook and cell parsing
+
+- `xl/workbook.xml` + `xl/_rels/workbook.xml.rels` give worksheets in workbook sheet order. Each
+  worksheet part's rows are read in document order; Excel row numbers (`r`) are used for `line`/`end`
+  (1-based, inferred sequentially when absent).
+- `xl/sharedStrings.xml` supplies `t="s"` strings; rich runs (`<r><t>…</t></r>`) are concatenated and
+  phonetic `<rPh>` runs are ignored. Cell types: `t="s"` shared string, `t="inlineStr"` inline string
+  (`<is>`, including rich runs), `t="str"` cached formula string, `t="b"` boolean (`1`/`0` →
+  `true`/`false`), `t="e"` error text (`#DIV/0!` etc. kept), numbers (no `t`, `t="n"`, `t="d"` and
+  unknown) keep raw `<v>` text with no date, number-format or style conversion; formulas are not
+  evaluated (cached `<v>` only); empty cells and cells without a cached `<v>` are `""`.
+- Cell references (`A1`, `B3`) map column letters to positions (A=0 … XFD=16383) so sparse rows keep
+  their columns; cells without a reference follow the previous column. Missing cells in a row are
+  empty strings. Rows whose cells are all empty/whitespace-only are ignored (before the header and
+  between data rows).
+- The first non-empty row of each sheet is the header: names are trimmed; every column from `A` to
+  the last header cell must have a non-empty unique trimmed name (otherwise I02 names the sheet,
+  row, column letter/number and duplicate columns). Data cells are not trimmed. A non-blank cell
+  beyond the header width fails I02 naming the sheet, row and column; a header with no data rows
+  fails I02. An empty sheet or a workbook with no worksheets fails I02.
+
+### 12.3 Blocks and identity
+
+- Each worksheet becomes one independent synthetic heading (level 1, line 1): title/trail are the
+  redacted escaped sheet name; heading hash is `intake.hash8("xlsx\n" + sheet name)`, so moving or
+  renaming the file keeps IDs, sheet order is deterministic, and identical rows on different sheets
+  get distinct IDs. `assign_ids` handles all sheets' blocks together.
+- Each data row becomes a block `kind:"row"` with `fields` `[[header, escaped value], …]`, text
+  `field: value | ...`, accurate Excel row `line`/`end`, and the existing CSV identity rules:
+  first header in `_ID_HEADS` → `keycol: 0` and ID from the first value; row-number headers set
+  `rownum: true`; otherwise `_leading_ident` reads a first-cell source ID or leading `R4：…` label.
+- Headers, sheet names, values and `ident` are redacted with `secrets.redact` and display-escaped
+  with `_escape`; no secret-shaped match is stored. `fields` powers `intake.texts`, `verify._units`,
+  E05 coverage and heading/block exclusions like CSV/JSON rows.
+
+### 12.4 Errors, security and limits
+
+| Limit / case | Behaviour |
+|---|---|
+| Input file size | ≤ 32 MiB; larger fails I02 |
+| Single ZIP entry | ≤ 16 MiB (declared and actual bytes read); larger fails I02 |
+| Total uncompressed | ≤ 64 MiB; larger fails I02 |
+| ZIP entries | ≤ 512; more fail I02 |
+| Encrypted ZIP entry | `flag_bits` bit 0 set → I02 |
+| Path traversal / absolute entry | `../` segment or leading `/`/`\`/drive letter in any entry name → I02 |
+| Relationship target traversal | `..` segment or escape outside package → I02; missing part → I02 |
+| DOCTYPE / ENTITY in any XML part read | Rejected by byte scan before `ElementTree` parsing → I02 |
+| Bad ZIP / malformed XML / missing workbook or rels | I02 `not a valid XLSX workbook ...` / actionable part message |
+| Empty workbook, empty sheet, header-only sheet, bad header, extra column | I02 naming sheet/row/column |
+| External link parts / unrelated parts | Ignored (not read); external worksheet relationship is I02 |
+| Source file | Never modified; any failure writes no registry file (existing alias untouched) |

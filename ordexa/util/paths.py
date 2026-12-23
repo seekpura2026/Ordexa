@@ -82,6 +82,13 @@ def read_text(root, target):
         return handle.read()
 
 
+def read_bytes(root, target):
+    """Read a binary file inside the project."""
+    path = contained(root, target)
+    with open(str(path), "rb") as handle:
+        return handle.read()
+
+
 def write_text(root, target, text):
     """Atomically write a UTF-8 file inside the project (temp file + replace)."""
     path = contained(root, target)
