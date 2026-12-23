@@ -440,6 +440,16 @@ def observations(ctx):
                                  "the owner's words as a decision on {}".format(req["id"], " and ".join(
                                      f for f in ("priority", "risk") if req.get(f + "_source") == "owner"), req["id"]),
                                  "observe"))
+    guard = re.compile(r"权限|角色|仅(?!需)[^。；;\n]{0,20}(?<!即)(?:可|能)|不可|禁止|拒绝|访问控制|越权|仅限|管理员|授权|鉴权|"
+                       r"\b(?:authoriz\w*|permission\w*|forbidden|den(?:y|ies|ied)|unauthori[sz]ed|"
+                       r"access[\s_-]+control|roles?)\b", re.I)
+    for req in ledger.of("requirement"):
+        if req.get("deferred"):
+            continue
+        own = [sc for sc in ledger.of("scenario") if sc.get("requirement") == req["id"]]
+        if own and not any(sc.get("negative") for sc in own) and guard.search(req.get("statement", "")):
+            found.append(Finding("O12", req["_loc"], "{}: access control wording without a negative scenario: "
+                                 "建议为权限/拒绝路径补负例场景（guard negative）".format(req["id"]), "observe"))
     for item in ledger.of("exclusion"):
         target = item.get("heading") or item.get("block")
         found.append(Finding("O03", item["_loc"], "{} excludes {}: {}".format(item["id"], target, item["reason"]),

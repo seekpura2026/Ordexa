@@ -29,6 +29,7 @@ TESTS = {
     "E15": ["test_E15_negative", "test_E15_positive", "test_T11_open_closed_without_decision"],
     "E16": ["test_E16_high_risk_close_needs_approving_review", "test_D05_full_loop_two_tasks"],
     "E23": ["test_E23_close_reruns_done_scenarios", "test_D05_full_loop_two_tasks"],
+    "O12": ["test_O12_guard_negative_observation"],
 }
 
 EXTRA_TESTS = {
@@ -136,6 +137,13 @@ EN = {
             "fresh session review it and record its words with the printed command.",
             "Triggers: high risk, test change, counterexample, mandatory observations, downgrade, flaky, cross-task "
             "fix, non-self rejection, runs off HEAD's history. Self reviews never count."),
+    "O12": ("Permission wording without a guard negative scenario",
+            "An active requirement whose statement mentions permissions, roles, access control or denial, has at "
+            "least one active scenario and no scenario with negative: true. Deferred, withdrawn, unplanned and "
+            "already-negative requirements are not reported; one finding per requirement.",
+            "Add a negative: true scenario covering the denied/unauthorized path (guard negative).",
+            "Conservative hint only: permission/role/authoriz*/forbidden/denied/access control/role and "
+            "权限/角色/仅…可/不可/禁止/拒绝/访问控制/越权/仅限/管理员 wording; the tool has no role x action table."),
 }
 P2 = {  # block rules added in P2b-1 (PLAN v4.19, Appendix E); id: (title, check, fix, help, tests)
     "E17": ("Accepted tests changed without a test revision",

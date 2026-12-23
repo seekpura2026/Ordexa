@@ -28,11 +28,12 @@ E23 regression at close, E22 the milestone rerun (`close <M>`), E20 the export. 
 ## Observations (not blocking)
 
 O01 requirement counts by priority; O03 every exclusion with its reason; O04 BLOCKED, REOPENED and STALE tasks and
-why; O05 requirements citing changed blocks (re-anchored, moved, deleted or heading renamed); O06 tasks WAITING on a blocked dependency; O08
-rewritten statements; O10 a common omission possibly missing with no disposition, or a lapsed one,
-plus lines for `na` counts, `covered_by` without a source, `na` on a question the sources now
-mention, and entries whose question left the list (`ordexa help omissions`); O11 a priority or risk set by the owner (`priority_source` or `risk_source`
-owner) with no scope decision `on` that requirement. The last lines summarise "N blocked, M waiting on blocked".
+why; O05 requirements citing changed blocks (re-anchored, moved, deleted, renamed); O06 tasks WAITING on a blocked
+dependency; O08 rewritten statements; O10 common omissions without a disposition or lapsed, `na` counts,
+`covered_by` without a source, `na` on a mentioned question, and listed questions that left (`ordexa help
+omissions`); O11 a priority or risk set by the owner (`priority_source` or `risk_source` owner) with no scope
+decision `on` that requirement; O12 permission/role wording with scenarios but no `negative: true` scenario.
+Last: "N blocked, M waiting on blocked".
 O09 (in `verify`, `next` and the review package): mandatory observations of a BUILDING task, each
 with a key for `review task --dispose <key>=<disposition>`:
 `hook:<hook>@<origin>` (project file, outside file, or code without a file such as `<string>`; the

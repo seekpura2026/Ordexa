@@ -1,12 +1,15 @@
-# P3 detailed design: CSV / TSV, JSON table, OpenAPI 3.x and XLSX importers (v1)
+# P3 detailed design: CSV / TSV, JSON table, OpenAPI 3.x, XLSX and Gherkin importers (v1)
 
 - Base: `ordexa-p3-importers` from `aead313` (P2d-alt). P3-1 delivered CSV / TSV and JSON tables;
   P3-2 delivered the OpenAPI 3.x importer for YAML and JSON (§10); P3-importers2 delivered nested JSON
-  flattening (§11) and a zero-dependency basic XLSX importer (§12).
-- Delivered: `ordexa/importers.py`, `ordexa/openapi.py`, `ordexa/xlsx.py`, `intake.py` dispatch, record/
-  OpenAPI text readers and identity anchoring, `verify.py` units reader, `help/intake.md`,
-  `tools/check_budgets.py`, `tests/test_p3_importers.py`, `tests/test_p3_openapi.py`,
-  `tests/test_p3_xlsx.py` and the copied benchmark fixture `tests/fixtures/notification-openapi.yaml`.
+  flattening (§11) and a zero-dependency basic XLSX importer (§12); P3-final1 delivered Gherkin
+  `.feature` test-spec importer (§13) and YAML anchors/aliases, merge keys, core tags and multiple
+  documents (§10.2, §10.8).
+- Delivered: `ordexa/importers.py`, `ordexa/openapi.py`, `ordexa/xlsx.py`, `ordexa/gherkin.py`,
+  `intake.py` dispatch, record/OpenAPI text readers and identity anchoring, `verify.py` units reader,
+  `help/intake.md`, `tools/check_budgets.py`, `tests/test_p3_importers.py`, `tests/test_p3_openapi.py`,
+  `tests/test_p3_xlsx.py`, `tests/test_p3_gherkin.py`, `tests/test_p3_yaml_features.py` and the copied
+  benchmark fixture `tests/fixtures/notification-openapi.yaml`.
 
 ## 0. Scope
 
@@ -24,17 +27,17 @@ only registers it in `.ordexa/sources/<alias>.json`.
 | `.json` | JSON table, or OpenAPI 3.x object (§10.1) | one block per record, or per operation/schema |
 | `.yaml`, `.yml` | OpenAPI 3.x (YAML subset, §10) | one block per operation and component schema |
 | `.xlsx` | Basic XLSX workbook (ZIP/XML, stdlib only, §12) | one block per data row of each worksheet, under a per-sheet heading |
+| `.feature` | Gherkin test specification (§13) | one block per Scenario / Scenario Outline under a per-Feature heading |
 
 Any other extension (including no extension, `.xls` and `.xlsm`) fails with I02:
-`unsupported source format '<ext>'; supported: .md, .markdown, .csv, .tsv, .json, .yaml, .yml, .xlsx`.
+`unsupported source format '<ext>'; supported: .md, .markdown, .csv, .tsv, .json, .yaml, .yml, .xlsx, .feature`.
 UTF-8 decoding is checked in `intake.register` as before; a non-UTF-8 file fails I02
 `source is not UTF-8 text`. Markdown parsing, anchoring, IDs and errors are untouched; only
 extension dispatch is new.
 
-Out of scope (OpenAPI / YAML was delivered by P3-2 in §10; nested JSON and basic XLSX by §11/§12):
-a dedicated test-specification format (Markdown/CSV/TSV/JSON test specifications are covered by the
-existing importers), legacy binary `.xls`/macro `.xlsm`, styles/dates/formula evaluation, multiple
-tables in one CSV/JSON file, streaming parsers and non-table JSON.
+Out of scope (OpenAPI / YAML was delivered by P3-2 in §10 and extended in §10.8; nested JSON and
+basic XLSX by §11/§12; Gherkin by §13): legacy binary `.xls`/macro `.xlsm`, styles/dates/formula
+evaluation, multiple tables in one CSV/JSON file, streaming parsers and non-table JSON.
 
 ## 1. Input rules
 
@@ -241,10 +244,13 @@ raised before `paths.write_text`.
   cached cell values only, numbers stay raw text, external links are ignored, and `.xls`/`.xlsm` are
   unsupported. No multiple tables per CSV/JSON file, no delimiter sniffing, no CSV comment lines;
   blank CSV lines are skipped, whitespace-only lines are data.
-- **No dedicated test-specification format**: test specifications written as Markdown, CSV, TSV or
-  JSON are covered by the existing importers; other formats are not. P3-2 OpenAPI and YAML limits
-  are in §10.6; `.yaml`/`.yml` is never a table source, and anchors/aliases/tags/multiple documents
-  fail I02.
+- **Gherkin is a minimal English-keyword subset** (§13): one block per Scenario/Outline, no
+  execution/expansion of Outline placeholders or Examples rows, Background steps are not copied into
+  scenario blocks, free-form Feature/Rule descriptions are ignored, and only English keywords are
+  recognized. Test specifications may still use Markdown, CSV, TSV or JSON. P3-2 OpenAPI and YAML
+  limits are in §10.6/§10.8; `.yaml`/`.yml` is never a table source; anchors/aliases, merge keys,
+  core tags and multiple documents are supported; explicit keys, `- -`, directives, inline `---`
+  and multi-line scalars still fail I02.
 - **JSON nested objects flatten to dotted names** (§11); arrays stay compact JSON strings, dotted
   collisions and >32 nesting fail I02, and a nested key containing `.` is ambiguous. JSON wrapper
   metadata keys are ignored (not rows); a wrapper needs exactly one array-of-objects field. JSON
@@ -275,11 +281,13 @@ raised before `paths.write_text`.
 ## 7. Implementation and tests
 
 - `ordexa/importers.py`: `detect(rel)`, `parse(rel, text, alias, fmt=None)`; CSV/TSV reader;
-  strict positional JSON scanner with nested-object flattening; basic XLSX dispatch; display
-  escaping/redaction; field/keyword sanitization.
+  strict positional JSON scanner with nested-object flattening; basic XLSX and Gherkin dispatch;
+  display escaping/redaction; field/keyword sanitization.
 - `ordexa/xlsx.py`: standard-library ZIP/XML XLSX reader (limits, worksheets, shared strings, cell
   types, per-sheet headings); `ordexa/util/paths.py` binary read; `intake.register` and
   `source_drift` hash XLSX bytes instead of UTF-8 text.
+- `ordexa/gherkin.py`: Gherkin line parser (tags, Feature/Rule/Background/Scenario/Outline/Examples,
+  steps, docstrings, tables), Feature headings, fields/text/ident blocks (§13).
 - `ordexa/intake.py`: format dispatch in `register`; shared `assign_ids` factored out of
   `parse`; `cell`, `_rnorm`, `_record_texts` record reader in `texts`; `ident_prefix` makes
   the existing rule-2 prefix logic safe for numeric IDs; `self-cli` command surface unchanged.
@@ -306,7 +314,9 @@ Measured after P3-1: core non-blank lines **12,439** (from 12,039 at the base co
 `ordexa/verify.py` unchanged) — then the P3 tasks (adapters, live, node) reached the 16,000 cap
 without raising it. Measured after P3-importers2: **15,459** core non-blank lines (+380:
 `ordexa/xlsx.py` 320, `ordexa/importers.py` +46, `ordexa/intake.py` +9, `ordexa/util/paths.py` +5),
-within the P3 cap of 16,000 (fails above 16,200). The tolerance behavior and failure message format
+within the P3 cap of 16,000 (fails above 16,200). Measured after P3-final1: **15,940** core
+non-blank lines (+481: `ordexa/gherkin.py` 233, `ordexa/openapi.py` +229, `ordexa/verify.py` +11,
+`ordexa/importers.py` +8), still ≤ 15,950 (the P3-final1 target, without raising the 16,000 cap). The tolerance behavior and failure message format
 are unchanged; the docstring in `tools/check_budgets.py` names this design. The stale `tests/test_p2a1b.py` cap
 check was updated to read `LIMITS` dynamically because it still asserted the older P2
 11,000/11,200 pair.
@@ -314,6 +324,8 @@ check was updated to read `LIMITS` dynamically because it still asserted the old
 ## 9. Verification commands (P3-1 / P3-2)
 
 - `ORDEXA_TEST_PYTHON=/tmp/ordexa-venv82/bin/python /tmp/ordexa-venv82/bin/python -m pytest -q tests/test_p3_importers.py tests/test_p3_openapi.py tests/test_p3_xlsx.py`
+- P3-final1: `tests/test_p3_gherkin.py`, `tests/test_p3_yaml_features.py`,
+  `tests/test_guards_observation.py` (O12).
 - Existing intake/Markdown regression set: `tests/test_p1b1.py`, `tests/test_p2b2.py`,
   `tests/test_p2b2b.py`, `tests/test_p2b2c.py`, `tests/test_p2b2_flows.py`, `tests/test_flow.py`
   (plus the budget test in `tests/test_p2a1b.py`).
@@ -360,13 +372,23 @@ Supported syntax (block-oriented YAML, enough for OpenAPI 3.0/3.1):
   and floats (finite only); other forms stay strings (`yes`/`no` included);
 - single-line flow collections `[...]` and `{...}`, including nested flow collections and flow
   mappings with quoted keys (multi-line flow is rejected with an I02 naming the line);
+- anchors `&name` and aliases `*name` on scalar/mapping/sequence values, block and flow collections
+  (`key: &a value`, `key: &a` + indented block, `- &a ...`, `[...]`/`{...}`); `*name` deep-copies,
+  duplicate anchors and unknown aliases fail I02 with line numbers; anchors scope to one document;
+- merge keys `<<: *alias`, `<<: [*a, *b]` and mappings/mapping sequences (block or flow): explicit
+  keys win, earlier aliases in the sequence win over later ones, duplicate explicit keys still fail
+  I02, non-mapping merge values fail I02; merge expansion is a deep copy;
+- core tags `!!str`/`!!int`/`!!float`/`!!bool`/`!!null`/`!!map`/`!!seq` with basic conversion and
+  type validation (invalid type I02); unknown tags fail I02 as unsupported;
 - comments `#` outside quotes (only at line start or after whitespace; `#` inside quoted strings
   and `a#b` stay in the scalar);
 - block scalars `|`, `>` with `-`/`+` chomping and optional explicit indent digit; literal style
   keeps line breaks, folded style folds adjacent normal lines with a space, blank lines become
   newlines and more-indented lines keep their breaks; chomping matches clip/strip/keep;
-- one optional `---` document start (standalone line), optional trailing `...`, blank lines and
-  trailing comments.
+- one optional `---` document start, repeated `---` document separators and optional `...`
+  document end per document; `yaml_load_all` returns the list of documents and `yaml_load` returns
+  one document (multiple documents fail I02 there); empty/comment-only input yields `[]`; an empty
+  document (between markers or after a trailing `---`) fails I02; blank lines and trailing comments.
 
 Explicitly unsupported and reported as I02 `unsupported YAML feature at line N: ...` (or
 `invalid YAML at line N: ...` with a physical line number and actionable text):
@@ -376,15 +398,18 @@ Explicitly unsupported and reported as I02 `unsupported YAML feature at line N: 
 | Duplicate key (any map, flow map too) | I02 `duplicate key 'k' (first at line M)` / flow wording |
 | Indentation error / tab in indentation | I02 `unexpected indentation ...` / `tab character in indentation; use spaces` |
 | Unclosed single/double quote, unclosed flow collection | I02 with line; quotes and flow must be on one line |
-| Anchors `&name`, aliases `*name`, tags `!!type`, merge keys `<<` | I02 unsupported feature; remove them or expand the values |
-| YAML directives (`%YAML`), explicit `?` keys, `- -` same-line nested sequence | I02 unsupported feature |
-| Multiple documents (`---` twice or after content), content after `...`, inline `--- {...}` | I02 unsupported multiple documents / content after marker |
+| Unknown anchor alias, duplicate anchor (same document), invalid alias syntax | I02 naming alias/anchor and lines (`unknown alias`, `duplicate anchor ... first at line M`) |
+| Unknown tag (`!!foo`, `!custom`) or wrong tag target type | I02 unsupported unknown tag / actionable tag type error |
+| Merge key `<<` with scalar/list item that is not a mapping, duplicate `<<` in one mapping | I02 naming merge key/line; non-mapping value error |
+| Empty document (`---` followed by `---`/`...`/EOF), content after `...` without `---` | I02 empty YAML document / content after the document end marker |
+| YAML directives (`%YAML`), explicit `?` keys, `- -` same-line nested sequence, inline `--- {...}` | I02 unsupported feature (`inline documents are not supported` for `--- {...}`) |
 | Unquoted plain scalar containing `: ` or an invalid block scalar header | I02 actionable; quote the value or use `|`/`>` |
 | Block scalar line indented less than its header/content | I02 with line |
 
-Limitations: multi-line plain/quoted scalars, multi-line flow collections, complex keys, YAML
-1.1 boolean forms (`yes`/`no`/`on`/`off` stay strings), anchors/aliases/tags and multiple documents
-are not supported; large files are read whole.
+Limitations: multi-line plain/quoted scalars, multi-line flow collections, complex/explicit keys
+(`?`), `- -` same-line nested sequences, directives, inline `--- {...}`, YAML 1.1 boolean forms
+(`yes`/`no`/`on`/`off` stay strings) and unknown tags are not supported; large files are read whole.
+Anchors/aliases, merge keys, core tags and multiple documents are supported (§10.8).
 
 ### 10.3 Minimal OpenAPI validation
 
@@ -493,7 +518,8 @@ are not supported; large files are read whole.
 | `info`/`servers`/`components` other than schemas | Not blocks in v1; effective security/servers appear in operations; `$ref` not resolved |
 | Empty operation (`get:`, `get: {}`) | Valid operation block with `method`/`path` only (and any fields present) |
 | YAML/JSON line numbers | YAML physical lines; JSON positional reader lines (start/end for nested operation/schema objects) |
-| Out of scope | Dedicated test-spec formats (Markdown/CSV/TSV/JSON test specs use the existing importers), streaming/large-file optimization, external `$ref` resolution |
+| Multiple YAML documents | `yaml_load_all` returns all; `openapi.parse` requires every document to be a mapping, merges top-level keys in order, and fails I02 on duplicate top-level keys (naming both documents/lines), non-mapping documents, or empty documents; anchors reset per document |
+| Out of scope | Non-Gherkin test-spec formats beyond Markdown/CSV/TSV/JSON, streaming/large-file optimization, external `$ref` resolution |
 
 ### 10.7 Implementation and tests
 
@@ -509,7 +535,41 @@ are not supported; large files are read whole.
   add/bad-update tests, real CLI flows (YAML reference end-to-end with coverage/scope/O08 marks,
   JSON OpenAPI re-registration and table dispatch, heading exclusion, Markdown/CSV regression,
   bad files never writing registry). `tests/test_p3_importers.py` updated only for the new
-  `.yaml` support expectations (detect and bad-file case).
+  `.yaml` support expectations (detect and bad-file case). `tests/test_p3_yaml_features.py` covers
+  anchors/aliases (deep copy, errors), merge single/list/flow/order/explicit override, core tags
+  and type errors, multi-document loading/merge/errors, per-document anchor scope, retained
+  unsupported features and OpenAPI integration.
+
+### 10.8 P3-final1: YAML anchors, merge keys, core tags and multiple documents
+
+- **Anchors/aliases**: `&name` prefixes any value (plain/quoted/block scalar, block mapping or
+  sequence, compact/flow values); `&name` alone before an indented block anchors that block;
+  `*name` resolves to a deep copy (mutating one alias copy never changes the anchor or another
+  copy). Anchors and aliases work in block and flow collections. Duplicate anchor names in one
+  document fail I02 naming both lines; unknown aliases fail I02 naming the line; anchors reset per
+  document so an alias never crosses a `---` boundary. Anchor/tag prefixes may combine in either
+  order (`&a !!str v` or `!!str &a v`).
+- **Merge keys**: `<<: *alias`, `<<: [*a, *b]`, `<<: {inline: map}` and block mapping sequences all
+  expand into the containing mapping. Explicit keys (before or after `<<`) always win over merged
+  keys. In a sequence of mappings, earlier aliases take precedence over later ones (YAML merge
+  semantics). Merged values are deep-copied. A `<<` value that is not a mapping or mapping sequence
+  fails I02 naming the line; duplicate `<<` in one mapping fails I02; duplicate explicit keys in the
+  final mapping still fail I02 as before. Flow mappings support `<<` too.
+- **Core tags**: `!!str` (scalar to string: null→`null`, bool→`true`/`false`, number→decimal text),
+  `!!int` (integer values or quoted integer strings), `!!float` (finite int/float/quoted numeric),
+  `!!bool` (`true`/`false` case variants or quoted), `!!null` (`~`/`null` variants or quoted),
+  `!!map` (mapping only) and `!!seq` (sequence only). Wrong target types fail I02 with the tag and
+  found kind; unknown tags (`!!foo`, `!custom`) remain unsupported I02.
+- **Multiple documents**: `yaml_load_all(rel, text)` returns the ordered list of document values
+  (`[]` for empty/comment-only input); `yaml_load` keeps single-document behavior and fails I02 if
+  more than one document is present. Document markers `---`/`...`; a `---` with no content after it
+  (immediately followed by another marker or EOF) is an empty document and fails I02 with the line.
+  `openapi.parse` with multiple YAML documents requires every document to be a mapping, merges
+  top-level keys in document order, and fails I02 on duplicate top-level keys (naming the document
+  and both lines), non-mapping documents (naming document and line), and empty documents. Single
+  documents keep the existing behavior; JSON paths (`json_is_openapi`, JSON OpenAPI) are unchanged.
+- **Still unsupported (I02)**: explicit `?` keys, `- -` same-line nested sequences, `%` directives,
+  inline `--- {...}`, multi-line plain/quoted/flow scalars, unknown tags.
 
 ## 11. P3-importers2: nested JSON flattening
 
@@ -594,3 +654,67 @@ are not supported; large files are read whole.
 | Empty workbook, empty sheet, header-only sheet, bad header, extra column | I02 naming sheet/row/column |
 | External link parts / unrelated parts | Ignored (not read); external worksheet relationship is I02 |
 | Source file | Never modified; any failure writes no registry file (existing alias untouched) |
+
+
+## 13. P3-final1: Gherkin `.feature` test-spec importer
+
+### 13.1 Detection and inputs
+
+- Extension `.feature` (case-insensitive) selects importer `"testspec"`; `SUPPORTED` adds `.feature`.
+  `intake.register` reads UTF-8 text (BOM ignored); a bad file fails I02 before any registry write,
+  and an existing alias's registry file stays byte-for-byte unchanged. The source file is never
+  modified. Other extensions remain I02 unsupported format.
+- Minimal but real English-keyword Gherkin is parsed: `Feature:`, optional `Rule:`, `Background:`,
+  `Scenario:`/`Example:`, `Scenario Outline:`/`Scenario Template:`, `Examples:`/`Scenarios:`, step
+  keywords `Given`/`When`/`Then`/`And`/`But`/`*`, tag lines `@tag ...` (multiple tags/lines),
+  docstrings delimited by `"""` or triple backticks, step argument tables `| ... |`. Blank lines and
+  `#` comment lines are ignored (outside docstrings); free-form Feature/Rule description lines are
+  ignored. Physical 1-based line numbers are preserved.
+
+### 13.2 Blocks, headings and identity
+
+- Each Feature with at least one Scenario contributes one synthetic heading: title/trail are the
+  redacted Feature title, heading hash is `intake.hash8("testspec\n" + title)`, so moving/renaming
+  the file under the same alias keeps all IDs (no path or line in the hash). Features with no
+  Scenario are ignored; a document with no Scenario at all fails I02.
+- Each Scenario / Scenario Outline becomes one block in document order under its Feature heading:
+  `kind: "paragraph"`, `text` is the redacted original source slice from the tag line (if any)
+  through the last content line of the scenario (steps, docstring, tables, Examples and its table),
+  `line`/`end` are the physical start/end lines. `fields` are `[[title, ...], [tags, ...],
+  [rule, ...], [steps, ...]]` (present items only), display-escaped with `_escape` after
+  `secrets.redact`. `verify._units` cites field cells; `intake.texts` works; E05/coverage and
+  exclusions treat the block like any imported block.
+- A leading source ID in the Scenario name (e.g. `R4：…`, `R1 User…`, `SC-0001`) or a tag
+  (`@R1`, `@T-9`) becomes `ident` with `ident_kind: "scenario"`, so `intake._anchor`/`_identity`
+  anchors an edited scenario by ID (`how: "id <ident>"`) even when its steps change; moving or
+  renaming the file under the same alias keeps exact IDs. Redaction applies to block text, fields,
+  heading title and ident; no secret-shaped match is stored in the registry.
+- Background steps are accepted and ignored (they are not copied into scenario blocks). Scenario
+  Outline requires exactly one Examples block with a header row and at least one data row; Example
+  rows must have the same column count as the header. Outline placeholders (`<x>`) are preserved
+  as text, not expanded.
+
+### 13.3 Errors (all I02 with physical line; registry untouched)
+
+| Case | Behaviour |
+|---|---|
+| Empty file/whitespace | I02 `Gherkin source is empty; add a Feature with at least one Scenario` |
+| No Feature / no Scenario in the document | I02 `no Feature found ...` / `no Scenario found ...` (line 1) |
+| Step before Scenario (or before Feature), Scenario/Rule/Background before Feature | I02 naming the line and the ordering rule |
+| Unclosed docstring / docstring or table not after a step / table before Scenario | I02 naming the opening or offending line |
+| Scenario Outline without Examples, duplicate Examples, Examples outside an Outline | I02 naming the line/outline |
+| Examples table missing header/data row or ragged row width | I02 naming the line and expected/actual column count |
+| Malformed table row (`|` missing at either end), unexpected line in Scenario/Background | I02 naming the line |
+| Dangling or misplaced tag line | I02 naming the tag line |
+
+### 13.4 Limitations
+
+- English keywords only; Outline placeholder expansion/Examples row generation is not performed;
+  Background steps are not merged into scenario blocks; free-form descriptions are ignored.
+- A feature may contain multiple Features; duplicate Feature titles get a numeric title suffix so
+  headings/IDs stay distinct. Tables in steps are preserved in `text` only (not validated for
+  column consistency); only Examples tables are validated.
+- Tests: `tests/test_p3_gherkin.py` (pure parsing, tags/docstring/table/outline, ident and
+  anchoring, redaction, bad-input I02 lines, detect/SUPPORTED), plus CLI smoke (intake add →
+  blocks listing → verify/E05 → exclusion/scope → edit by ident → bad file leaves registry
+  byte-for-byte unchanged).
