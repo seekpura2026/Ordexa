@@ -366,7 +366,7 @@ def heading_step(ctx, current, broken):
 
 def next_action(ctx):
     """Exactly one next action as printable lines, plus a detail naming a stale or hand-made DELIVERABLE claim in
-    any state (P2c-2b item 6; step 16.2 already says it)."""
+    any state (P2c-2b item 6; step 16.2 already says it) and the configured verifier's L2 summary."""
     from ordexa import deliver
     from ordexa.errors import OrdexaError
     lines = _next_action(ctx)
@@ -376,6 +376,15 @@ def next_action(ctx):
         except OrdexaError:
             notes = []
         lines[2:2] = ["       " + note for note in notes]
+    from ordexa.verifier import builder
+    if builder.active(ctx):
+        try:
+            extra = builder.next_lines(ctx)
+        except Exception as exc:  # a broken folder/config never crashes next; report it as an unavailable line
+            extra = ["L2 unavailable: {}: {}".format(type(exc).__name__, str(exc)[:200])]
+        if extra:
+            at = next((i for i, line in enumerate(lines) if line.startswith("Write:")), len(lines))
+            lines[at:at] = ["       " + line for line in extra]
     return lines
 
 
@@ -398,6 +407,11 @@ def _next_action(ctx):
     batch = "{} (one JSON object per line)".format(BATCH)
     add = "ordexa add --from " + BATCH
     amend = "ordexa amend propose --from {}, then ordexa amend apply".format(BATCH)
+    verified = verify.run(ctx.ledger, ctx.sources, ("E18",))
+    if verified:
+        first = verified[0]
+        return action(current, "E18: " + first.message, "nothing", "git restore --source=HEAD -- .ordexa/ledger",
+                      "E18", ["Undo the edit with git, then ordexa next."])
     drift = intake.source_drift(ctx.root, ctx.sources)
     if drift:
         source = next(s for s in ctx.sources if s["path"] == drift[0][0])
@@ -427,6 +441,15 @@ def _next_action(ctx):
         return action(current, "E21: the profile in config is {}, not {} as the amendments set.".format(
             ctx.config.get("profile"), want), "{} with only {}".format(BATCH, json.dumps({
                 "kind": "amendment", "reason": "<why>", "profile": want}, separators=(",", ":"))), amend, "amend")
+    vwrong = build.verifier_drift(ctx)
+    if vwrong:
+        expected, source = build.verifier_expected(ctx)
+        line = json.dumps({"kind": "amendment", "reason": "<why>", "verifier": expected}, ensure_ascii=False,
+                          separators=(",", ":"))
+        return action(current, "E21: the verifier in config is {}, not {} as {}.".format(
+            json.dumps(ctx.config.get("verifier"), ensure_ascii=False, separators=(",", ":")),
+            json.dumps(expected, ensure_ascii=False, separators=(",", ":")), source),
+            "{} with only {}".format(BATCH, line), amend, "amend")
     if current == "INTAKE" and not ctx.sources:
         return action(current, "Register the requirements source (PRD).", "nothing",
                        "ordexa intake add <path> --kind prd", "intake")

@@ -17,7 +17,10 @@ ZH = {"title": "交付说明", "note": "由 `ordexa handoff` 生成；手改会�
       "cols": "| 需求 | 优先级 | 场景 | 令牌 | 任务 | 层 / 环境 | 等级 | 证明 | 全量重跑 |", "none": "无",
       "retired": "已退役的场景", "envs": "任务收尾和全量重跑的环境不同",
       "nfr": "工具分不出哪些需求是非功能性的：请负责人逐条看需求。", "passed": "通过", "not_run": "未在全量重跑中",
-      "demo": "DEMO：不做交付声明"}
+      "demo": "DEMO：不做交付声明",
+      "live_last": "活环境场景最近一次通过：{} {} — `{}`（{}）",
+      "live_none": "活环境场景最近一次通过：{} {} — 无（未在收尾或里程碑重跑中通过）",
+      "live_close": "{} 收尾", "live_rerun": "{} 重跑"}
 EN = {"title": "Delivery", "note": "Written by `ordexa handoff`; `ordexa next` finds and rewrites hand edits.",
       "status": "Status", "level": "Lowest level L1 (self-verified, not independently rerun): no L2 verifier",
       "demo_level": "Level L0 (DEMO: coverage is observed only)", "rerun": "Full rerun", "reviews": "Milestone reviews",
@@ -28,7 +31,10 @@ EN = {"title": "Delivery", "note": "Written by `ordexa handoff`; `ordexa next` f
       "cols": "| Requirement | Priority | Scenario | Token | Task | Layer / env | Level | Proof | Full rerun |",
       "none": "none", "retired": "retired scenario", "envs": "a task close ran in another environment than the rerun",
       "nfr": "The tool cannot tell non-functional requirements apart: the owner reads each requirement.",
-      "passed": "passed", "not_run": "not in the full rerun", "demo": "DEMO: no delivery claim"}
+      "passed": "passed", "not_run": "not in the full rerun", "demo": "DEMO: no delivery claim",
+      "live_last": "Live scenario last passed: {} {} — `{}` ({})",
+      "live_none": "Live scenario last passed: {} {} — none (not passed in a task close or milestone rerun)",
+      "live_close": "{} close", "live_rerun": "{} rerun"}
 
 
 def demo(ctx):
@@ -44,19 +50,46 @@ def _cell(text):
     return " ".join(str(text or "-").split()).replace("|", "/")
 
 
+def _passed_records(ctx, hists):
+    """Task close and milestone rerun records on history: the source of each live scenario's last pass (off-history
+    records are ignored like progress; a record itself need not be ok if the token passed)."""
+    return [r for _ident, hist in sorted(hists.items()) for r in hist.on if r.get("phase") == "close"] + [
+        r for rs in (getattr(ctx, "milestones", None) or {}).values() for r in rs
+        if r.get("phase") == "milestone" and r.get("_on", True)]
+
+
+def _last_passed(records, token):
+    """The newest record where token passed every run (outcome passed and passed == runs), by time then seq; the
+    record's own ok is not required (another token may have failed); None without one."""
+    best = None
+    for record in records:
+        result = (record.get("results") or {}).get(token) or {}
+        if result.get("outcome") != "passed" or not result.get("runs") or result.get(
+                "passed") != result.get("runs"):
+            continue
+        key = (record.get("time") or 0, record.get("seq") or 0)
+        if best is None or key >= best[0]:
+            best = (key, record)
+    return best[1] if best else None
+
+
 def delivery(ctx, hists):
     w, ledger = ZH if ctx.config.get("lang", "zh") == "zh" else EN, ctx.ledger
+    from ordexa.verifier import builder
+    l2 = builder.status(ctx, hists) if builder.active(ctx) else None
     rerun, where = milestone.deliverable(ctx, hists)
     results = (rerun or {}).get("results") or {}
     env = milestone.environment((rerun or {}).get("env"))
+    level_line = builder.summary_line(l2, "zh" if ctx.config.get("lang", "zh") == "zh" else "en") if l2 else (
+        w["demo_level"] if demo(ctx) else w["level"])
     out = ["# " + w["title"], "", w["note"], "", "## " + w["status"], "", "- " + status(ctx, hists),
-           "- " + (w["demo_level"] if demo(ctx) else w["level"])]
+           "- " + level_line]
     if rerun:
         out.append("- {}: {} {} ({}, {} tests)".format(w["rerun"], where, rerun["commit"][:12], env, len(results)))
     out.append("- {}: {}".format(w["reviews"], "; ".join("{} {} {} ({})".format(r["id"], r["milestone"], r[
         "verdict"], r.get("by")) for r in ledger.of("review") if r.get("scope") == "milestone") or w["none"]))
     owner = {s: t for t in ledger.of("task") for s in t.get("scenarios", [])}
-    rows, partial = [], []
+    rows, partial, live = [], [], []
     for req in sorted(ledger.of("requirement"), key=lambda r: ("MUST", "SHOULD", "COULD").index(r["priority"])):
         for sc in [s for s in ledger.of("scenario") if s.get("requirement") == req["id"] and s["id"] in owner]:
             task = owner[sc["id"]]
@@ -64,16 +97,33 @@ def delivery(ctx, hists):
             kind = milestone.proofs(hist).get(sc.get("token"), ("-",))[0] if hist else "-"
             flags = milestone.signals(hist, sc.get("token")) if hist and hist.state == "DONE" else []
             ran = (results.get(sc.get("token")) or {}).get("outcome")
+            level = (hist.last("close", ok=True) or {}).get("level") or "L1" if hist and hist.state == "DONE" else \
+                hist.state if hist else "-"
+            if l2 and hist and hist.state == "DONE":
+                level = builder.doc_level_cell(l2, task["id"], level)
             rows.append("| {} | {} | {} | {} | {} | {} / {} | {} | {} | {} |".format(
                 req["id"], req["priority"], _cell(sc.get("title")), sc.get("token"), task["id"], sc.get("layer") or "-",
-                sc.get("env"),
-                (hist.last("close", ok=True) or {}).get("level") or "L1" if hist and hist.state == "DONE" else
-                hist.state if hist else "-",
+                sc.get("env"), level,
                 _cell("; ".join([kind] + flags)), w["passed"] if ran == "passed" else w["not_run"]))
-            if sc.get("env") != "live":
+            if sc.get("env") == "live":
+                live.append(sc)
+            else:
                 partial.append("- {} {} ({}, {})".format(sc.get("token"), _cell(sc.get("title")), sc.get("env"),
                                                           task["id"]))
     out += ["", "## " + w["s1"], "", w["cols"], "|---|---|---|---|---|---|---|---|---|"] + rows
+    if live:
+        records = _passed_records(ctx, hists)
+        notes = []
+        for sc in live:
+            passed_at = _last_passed(records, sc.get("token"))
+            if passed_at:
+                source = w["live_close"].format(passed_at.get("task")) if passed_at.get("phase") == "close" else \
+                    w["live_rerun"].format(passed_at.get("task"))
+                notes.append("- " + w["live_last"].format(sc["id"], _cell(sc.get("title")),
+                                                           passed_at["commit"][:12], source))
+            else:
+                notes.append("- " + w["live_none"].format(sc["id"], _cell(sc.get("title"))))
+        out += [""] + notes
     out += ["", "## " + w["s2"], ""] + (partial or ["- " + w["none"]])
     later = ["- {} {} “{}”: {}".format(r["id"], r["priority"], _cell(r.get("statement")), _cell(r.get(
         "deferred"))) for r in ledger.of("requirement") if r.get("deferred")] + [
@@ -118,14 +168,18 @@ def outside_scopes(ctx, hists):
 
 def handoff(ctx, hists):
     from ordexa import coord
+    from ordexa.verifier import builder
+    l2 = builder.status(ctx, hists) if builder.active(ctx) else None
     tasks = ctx.ledger.of("task")
     out = [FIRST, "", "# Handoff", "", "## State", "",
            "- Profile {}, ordexa series {}, python {}".format(ctx.config.get("profile"), (ctx.config.get(
                "ordexa") or {}).get("series"), ctx.config.get("python")),
            "- Status: " + status(ctx, hists),
-           "- Tasks: {} ({} DONE)".format(len(tasks), sum(1 for t in tasks if hists[t["id"]].state == "DONE")), "",
-           "## Tasks", "", "| Task | Outcome | State | Milestone | Risk | Own review | Write scope | Tests |",
-           "|---|---|---|---|---|---|---|---|"]
+           "- Tasks: {} ({} DONE)".format(len(tasks), sum(1 for t in tasks if hists[t["id"]].state == "DONE"))]
+    if l2:
+        out += ["", "## L2", ""] + ["- " + line for line in builder.doc_lines(l2, "en")]
+    out += ["", "## Tasks", "", "| Task | Outcome | State | Milestone | Risk | Own review | Write scope | Tests |",
+            "|---|---|---|---|---|---|---|---|"]
     for task in tasks:
         hist = hists[task["id"]]
         close = hist.last("close", ok=True) or {}
@@ -250,7 +304,8 @@ def fetch_step(ctx, gap, remember=False):
 def false_claims(ctx, hists=None):
     """A document that says DELIVERABLE while the status does not (P2c-2b item 6), in any state."""
     claims = [rel for rel in (DELIVERY, HANDOFF) if paths.contained(ctx.root, rel).is_file() and any(
-        "DELIVERABLE:" in line for line in paths.read_text(ctx.root, rel).splitlines()[:12])]
+        "DELIVERABLE:" in line or "DELIVERABLE at L1" in line or "DELIVERABLE at L2" in line
+        for line in paths.read_text(ctx.root, rel).splitlines()[:12])]
     if not claims or not evidence.is_repo(ctx.root):
         return []
     from ordexa import history

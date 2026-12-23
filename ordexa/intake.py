@@ -206,6 +206,11 @@ def parse(text, alias):
     headings, blocks = _Splitter(text.splitlines()).run()
     if headings and headings[0]["level"] == 1 and sum(1 for h in headings if h["level"] == 1) == 1:
         headings, blocks = _Splitter(text.splitlines(), skip_title=True).run()
+    return headings, assign_ids(alias, blocks)
+
+
+def assign_ids(alias, blocks):
+    """Give parsed blocks their IDs and resolve parent links (Markdown and imported table rows alike)."""
     bases, chains = [], []
     for block in blocks:
         up = block.get("parent")
@@ -223,7 +228,7 @@ def parse(text, alias):
             block["heading"]])
     for block in [b for b in blocks if b.get("parent") is not None]:
         block["parent"] = blocks[block["parent"]]["id"]
-    return headings, blocks
+    return blocks
 
 
 def is_copy(ident):
@@ -320,9 +325,45 @@ def norm(text, kind):
     return re.sub(r"\s+", "", text)
 
 
+def cell(name, value):
+    """One field of an imported table row as shown in its block text (P3 importers)."""
+    return "{}: {}".format(name, value) if value != "" else "{}:".format(name)
+
+
+def _rnorm(text):
+    """Comparison text of an imported row: NFKC and no whitespace; values are literal, not Markdown markup."""
+    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text))
+
+
+def _record_texts(block):
+    """(pass-1, pass-2, hashed, keyword, ID) of an imported table row: its key column is left out of the compared
+    and hashed text like a table row's ID cell, and a keyword-valued cell is left out of the hash."""
+    fields, key = block.get("fields") or [], block.get("keycol")
+    rest, bare, keyword = [], [], ""
+    for index, (name, value) in enumerate(fields):
+        if index == key:
+            continue
+        shown = cell(name, value)
+        rest.append(shown)
+        found = _cell_keyword(value)
+        if not found:
+            bare.append(shown)
+        elif not keyword:
+            keyword = found
+    return _rnorm(block["text"]), _rnorm("|".join(rest)), _rnorm("|".join(bare)), keyword, block.get("ident")
+
+
+def _openapi_texts(block):
+    """Comparison text of an OpenAPI block: the whole block text; its stable identity is the ident."""
+    text = _rnorm(block["text"])
+    return text, text, text, "", block.get("ident")
+
+
 def texts(block):
     """(pass-1 text, pass-2 text, hashed text, keyword, ID) of a block (§2.3): pass 2 drops the span (and the
     row-number cell), the hashed text also the keyword."""
+    if block.get("fields") is not None:
+        return _openapi_texts(block) if block.get("ident_kind") else _record_texts(block)
     kind, text = block["kind"], block["text"] if block["kind"] == "code" else unstrike(block["text"])
     if kind == "row":
         kw, ident, rest, bare = _row(text, block.get("rownum"))
@@ -334,6 +375,11 @@ def texts(block):
         alone = KW_ONLY.match(text) if kind != "code" else None
         kw, ident, rest = (alone.group("kw"), None, text[alone.end():]) if alone else ("", None, text)
     return norm(text, kind), norm(kw + " " + rest if kw else rest, kind), norm(rest, kind), kw, ident
+
+
+def ident_prefix(ident):
+    """The letter prefix of a source ID; empty for a numeric ID."""
+    return re.match(r"[A-Z]*", ident or "").group(0)
 
 
 FLOOR = 0.6  # rule 3: no suggestion below this similarity, on the text without its label (see the P2b-2b report)
@@ -483,10 +529,29 @@ def _rule1(gone, appeared, t, carried, equiv, keyword, copies=frozenset()):
                 carried[g["id"]] = pick["id"]
                 was, now = t[g["id"]][4], t[pick["id"]][4]
                 if npass == 1 and was and now and was != now:
-                    renumbered.add(re.match(r"[A-Z]+", was).group(0))
+                    renumbered.add(ident_prefix(was))
                 if npass == 2:
                     keyword.add(g["id"])
     return renumbered
+
+
+def _identity(old_blocks, blocks, t, carried):
+    """Carry gone OpenAPI blocks to the one new block with the same (ident_kind, ident), unique in both versions."""
+    def keys(items):
+        found = {}
+        for block in items:
+            kind, ident = block.get("ident_kind"), t[block["id"]][4]
+            if kind and ident:
+                found.setdefault((kind, ident), []).append(block["id"])
+        return found
+
+    old_keys, new_keys, matched = keys(old_blocks), keys(blocks), set()
+    for key, old_ids in old_keys.items():
+        new_ids = new_keys.get(key, [])
+        if len(old_ids) == 1 and len(new_ids) == 1 and old_ids[0] not in carried and new_ids[0] not in carried.values():
+            carried[old_ids[0]] = new_ids[0]
+            matched.add(old_ids[0])
+    return matched
 
 
 def _rule2(old_blocks, blocks, gone, appeared, t, carried, renumbered):
@@ -512,12 +577,12 @@ def _rule2(old_blocks, blocks, gone, appeared, t, carried, renumbered):
                   and was.get(t[x["id"]][4], t[x["id"]][0]) != t[x["id"]][0]]  # only a reused ID (P2b-2d item 4)
         best = _closest(g, others, t)[0] if n else 0
         if best >= FLOOR and best > _closest(g, [n], t)[0]:
-            renumbered.add(re.match(r"[A-Z]+", t[g["id"]][4]).group(0))
+            renumbered.add(ident_prefix(t[g["id"]][4]))
     off = {}
     for g in [g for g in gone if g["id"] not in carried and t[g["id"]][4]]:
         ident = t[g["id"]][4]
-        prefix = re.match(r"[A-Z]+", ident).group(0)
-        ids = lambda found: {i for i in found if i and re.match(r"[A-Z]+", i).group(0) == prefix}  # noqa: E731
+        prefix = ident_prefix(ident)
+        ids = lambda found: {i for i in found if i and ident_prefix(i) == prefix}  # noqa: E731
         lost, added = sorted(ids(old_n) - ids(new_n)), sorted(ids(new_n) - ids(old_n))
         note = "renumbered" if prefix in renumbered else "; ".join(x for x in (
             "deleted " + ", ".join(lost) if lost else "", "added " + ", ".join(added) if added else "") if x)
@@ -558,6 +623,7 @@ def _anchor(old, headings, blocks, sha):
     carried, flip, keyword, replaced = {}, _flip(old["headings"], headings), set(), {}
     copies = _copies(old["blocks"], t) | _copies(blocks, t)
     _align(old["blocks"], blocks, t, carried, {}, replaced, copies)
+    identity = _identity(old["blocks"], blocks, t, carried)
     renumbered = _rule1(gone, appeared, t, carried, {}, keyword, copies)
     evidence, kept = dict(carried), {h["heading"] for h in headings}
     for head in [h for h in old["headings"] if h["heading"] not in kept]:  # copies are evidence of a rename too
@@ -571,7 +637,7 @@ def _anchor(old, headings, blocks, sha):
     renames = _renames(old["headings"], headings, evidence, old["blocks"], news, flip)
     _align(old["blocks"], blocks, t, carried, renames, replaced, copies)  # copies under a renamed heading
     renumbered |= _rule1(gone, appeared, t, carried, renames, keyword, copies)
-    exact = set(carried) - keyword
+    exact = set(carried) - keyword - identity
     off = _rule2(old["blocks"], blocks, gone, appeared, t, carried, renumbered)
     renames = _renames(old["headings"], headings, carried, old["blocks"], news, flip)
     ends = set(carried.values()) | {c.get("successor") for c in old.get("changed", [])}
@@ -625,6 +691,8 @@ def register(root, target, kind, alias=None):
     rel = paths.display(root, target)
     if not paths.contained(root, rel).is_file():
         raise OrdexaError("I02", rel, "source file not found")
+    from ordexa import importers
+    fmt = importers.detect(rel)
     try:
         text = paths.read_text(root, rel)
     except UnicodeDecodeError:
@@ -639,7 +707,10 @@ def register(root, target, kind, alias=None):
     if old and old["path"] != rel and paths.contained(root, old["path"]).exists():
         raise OrdexaError("I02", rel, "alias '{}' is already used by {}; pass --as".format(alias, old["path"]))
     from ordexa import secrets  # the registry never holds a secret-shaped match (P2c-2b item 2)
-    headings, blocks = parse(secrets.redact(text), alias)  # a moved file (its recorded path gone) re-registers (§3.9)
+    if fmt == "markdown":
+        headings, blocks = parse(secrets.redact(text), alias)  # moved file re-registers (§3.9)
+    else:
+        headings, blocks = importers.parse(rel, text, alias, fmt)
     ids, sha = {block["id"] for block in blocks}, hashlib.sha256(text.encode("utf-8")).hexdigest()
     fresh, renamed = _anchor(old, headings, blocks, sha) if old else ([], [])
     kept = {b["id"]: b for b in (old or {}).get("blocks", [])}

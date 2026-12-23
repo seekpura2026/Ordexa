@@ -8,7 +8,7 @@ since the last review and the stamp; they do not affect the confirmation.
 """
 from ordexa import coord, intake, omissions, verify
 from ordexa.errors import Finding, OrdexaError
-from ordexa.ledger import ALL, as_list, corrected, effective_repeat
+from ordexa.ledger import ALL, as_list, corrected, effective_repeat, scenario_runs
 from ordexa.project import canonical, sha
 from ordexa.util import paths
 from ordexa.words import words
@@ -313,14 +313,18 @@ def topo_order(ledger):
 
 
 def scenario_row(ledger, sid, w):
-    """One scenario's table row, shared by cards and review packages: the effective repeat with its source (S1)."""
+    """One scenario's table row, shared by cards and review packages: the runs per stage with their source (S1);
+    an env=live scenario shows 1 (P3-live v1: never repeated or amplified)."""
     sc = ledger.get("scenario", sid, withdrawn=True) or {}
     marked = {f: "{}{}".format(sc.get(f), w["default_mark"] if f in sc.get("defaulted", []) else "")
               for f in ("layer", "env")}
     req = ledger.get("requirement", sc.get("requirement"), withdrawn=True) or {}
-    marked["repeat"] = "{}{}".format(effective_repeat(sc, req), w["repeat_risk"] if req.get("risk") == "high" and (
-        effective_repeat(sc, req) > (sc.get("repeat") or 1) or "repeat" in sc.get("defaulted", [])) else w[
-            "default_mark"] if "repeat" in sc.get("defaulted", []) else w["repeat_set"])  # as runs use it (S1)
+    if sc.get("env") == "live":
+        marked["repeat"] = "{}{}".format(scenario_runs(sc, req), w["repeat_live"])
+    else:
+        marked["repeat"] = "{}{}".format(effective_repeat(sc, req), w["repeat_risk"] if req.get("risk") == "high" and (
+            effective_repeat(sc, req) > (sc.get("repeat") or 1) or "repeat" in sc.get("defaulted", [])) else w[
+                "default_mark"] if "repeat" in sc.get("defaulted", []) else w["repeat_set"])  # as runs use it (S1)
     return "| {} | {} | {} | {} | {} | {} | {} | {} |".format(
         sid, sc.get("token"), sc.get("requirement"), _cell(sc.get("title", "")) + (
             w["retired"] if sc.get("withdrawn") else ""),

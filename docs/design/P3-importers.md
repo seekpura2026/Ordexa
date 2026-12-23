@@ -1,0 +1,489 @@
+# P3 detailed design: CSV / TSV, JSON table and OpenAPI 3.x importers (v1)
+
+- Base: `ordexa-p3-importers` from `aead313` (P2d-alt). P3-1 delivered CSV / TSV and JSON tables;
+  P3-2 delivered the OpenAPI 3.x importer for YAML and JSON (§10).
+- Delivered: `ordexa/importers.py`, `ordexa/openapi.py`, `intake.py` dispatch, record/OpenAPI text
+  readers and identity anchoring, `verify.py` units reader, `help/intake.md`, `tools/check_budgets.py`,
+  `tests/test_p3_importers.py`, `tests/test_p3_openapi.py` and the copied benchmark fixture
+  `tests/fixtures/notification-openapi.yaml`.
+
+## 0. Scope
+
+One source file is one table; every data row or record is one citable block, like a Markdown
+table row. The file on disk is never modified; `intake add <path> --kind prd|spec [--as alias]`
+only registers it in `.ordexa/sources/<alias>.json`.
+
+**Supported extensions** (case-insensitive, selected by extension; `.json` also by top-level shape, §10.1):
+
+| Extension | Importer | Result |
+|---|---|---|
+| `.md`, `.markdown` | Markdown splitter (unchanged) | paragraphs, list items, table rows, code blocks |
+| `.csv` | CSV table | one block per data row |
+| `.tsv` | TSV table (tab delimiter, RFC 4180 quoting) | one block per data row |
+| `.json` | JSON table, or OpenAPI 3.x object (§10.1) | one block per record, or per operation/schema |
+| `.yaml`, `.yml` | OpenAPI 3.x (YAML subset, §10) | one block per operation and component schema |
+
+Any other extension (including no extension) fails with I02:
+`unsupported source format '<ext>'; supported: .md, .markdown, .csv, .tsv, .json, .yaml, .yml`.
+UTF-8 decoding is checked in `intake.register` as before; a non-UTF-8 file fails I02
+`source is not UTF-8 text`. Markdown parsing, anchoring, IDs and errors are untouched; only
+extension dispatch is new.
+
+Out of scope for P3-1 (OpenAPI / YAML was delivered by P3-2 in §10): test specifications, Excel /
+multi-sheet workbooks, multiple tables in one file, streaming parsers, and non-table JSON.
+
+## 1. Input rules
+
+### 1.1 CSV / TSV (RFC 4180)
+
+- A leading UTF-8 BOM is ignored. CRLF and LF line endings are accepted.
+- The first record is the header, stripped of surrounding whitespace. Names must be non-empty
+  and unique after stripping; otherwise I02 names the column or the duplicate and both column
+  numbers.
+- At least one data row is required. An empty/whitespace-only file, an empty header row, or a
+  header with no data rows is I02 with an actionable message.
+- Quoting follows RFC 4180 via the standard library `csv.reader(..., strict=True)`:
+  commas/delimiters, `""` escaped quotes, quoted fields containing delimiters and embedded line
+  breaks. Malformed quoting is I02 with the physical line number. A backslash is an ordinary
+  character, not an escape.
+- Every non-blank row must have exactly as many fields as the header; otherwise I02 reports the
+  row's starting line and both counts. Blank physical lines (`[]`) are skipped and are not data.
+  Whitespace-only lines with the header's field count are data rows.
+- Data cells keep their text (leading/trailing spaces are not stripped). Line numbers are
+  physical: `line` is the row's first line and `end` its last line (`csv.reader.line_num`
+  tracks consumed physical lines, including embedded newlines and skipped blank lines).
+- Header names are escaped/redacted once for display; values likewise. Duplicate detection is on
+  the unredacted stripped names.
+
+### 1.2 JSON tables
+
+- A leading BOM is ignored; otherwise input must be strict JSON (no comments, no trailing
+  commas). `NaN`, `Infinity`, `-Infinity` and non-finite floats (`1e999`) are rejected. Duplicate
+  object keys anywhere are rejected (`object_pairs_hook`); Python's last-key-wins silent drop
+  never happens. Strings with unpaired UTF-16 surrogates are rejected (they cannot be written
+  as UTF-8 in the registry).
+- Top-level shape, in order:
+  1. **Array of objects**: every element must be a JSON object; an empty array is I02
+     `JSON table has no records`; non-object elements name the record number, line and type.
+  2. **Wrapper object**: a top-level object is accepted when exactly one of its fields holds a
+     **non-empty** list whose elements are all objects. That field is the table; other top-level
+     keys (including empty arrays such as `warnings: []` and non-object arrays) are metadata and
+     are ignored (documented, not rows). Two or more non-empty object arrays give
+     `ambiguous JSON wrapper ...`. If no non-empty object array exists: one non-object list
+     gives a field/line/element-type error; one empty list gives `JSON field '...' has no
+     records`; several empty lists give an ambiguous-wrapper error; otherwise
+     `unsupported JSON top level ... found keys: ...`.
+  3. Any other top-level value is I02 `JSON table must be an array of objects ...; found ...`.
+  4. Trailing data after the value is I02 `invalid JSON at line ..., column ...: Extra data`.
+- Records must be non-empty objects; keys must be non-empty strings. Every value must be a
+  scalar: string, number, `true`, `false`, `null`. Arrays and nested objects fail I02 naming
+  the record, line, field and nested type (`an array` / `an object`).
+- Columns are the union of keys in **first-appearance order across records**. A record renders
+  only its own present keys, in that column order; a missing key is omitted, not filled with an
+  empty cell. An empty string renders as `field:`; `null` renders as the literal `null`.
+- JSON scalar display: strings as-is; numbers via `json.dumps(..., allow_nan=False)` (`3`,
+  `1.5`); booleans `true`/`false`; `null` as `null`.
+- Line numbers: a positional scanner built on `json.JSONDecoder.raw_decode` records each
+  top-level array element's start/end offset (and wrapper array elements); `line`/`end` are the
+  physical line span of that record, including multiline records. JSON syntax errors use the
+  decoder's line/column.
+
+## 2. Block model
+
+Each row/record becomes one block with the existing Markdown block shape plus record metadata:
+
+```json
+{
+  "kind": "row",
+  "heading": "<hash8('table')>",
+  "trail": ["table"],
+  "title": "table",
+  "line": 2, "end": 3,
+  "text": "编号: SLA-01 | 分类: 打印机 | 响应时限: 4小时",
+  "fields": [["编号", "SLA-01"], ["分类", "打印机"], ["响应时限", "4小时"]],
+  "keycol": 0,
+  "ident": "SLA-01"
+}
+```
+
+- **Synthetic heading**: every imported file has one heading `table` (trail `["table"]`,
+  title `table`, line 1), hash `intake.hash8("table")`. Its text is fixed, so moving or renaming
+  the file (`intake add new.csv --as old`) keeps all row IDs, and a heading exclusion
+  (`{"kind":"exclusion","heading":"sla#<hash>","reason":"..."}`) covers the whole table. The
+  heading hash is not derived from the filename to preserve that property.
+- **Text**: `field: value` pairs joined by ` | `, in column order, for every field of the row
+  (CSV: every column, including empty cells as `field:`). No value is truncated or abbreviated.
+  Display escaping keeps one record on one line and makes the separator unambiguous:
+  `\` → `\\`, `|` → `\|`, newline → `\n`, CR → `\r`, tab → `\t`, other control chars →
+  `\xNN`. The raw source remains the authority; unescaping is exact for these escapes.
+- **Redaction**: `secrets.redact` is applied to every header/key and scalar value before
+  escaping; block text, fields and `ident` never hold a secret-shaped match (P2c-2b rule). A
+  redacted value can collapse column labels; duplicates are checked before redaction.
+- **`fields`** is stored so `intake.texts` and `verify._units` do not have to re-parse escaped
+  text. `verify._units` splits a record into its cells `field: value`, so a requirement
+  statement can cite a whole cell (`响应时限: 4小时`) and receives the normal D-02 marks when it
+  quotes only part of a cell or spans cells.
+- **`keycol`** is the index (within that record's `fields`) of the designated key/ID column, if
+  any. **`ident`** is its source ID (or a content-leading source ID). **`rownum`** is set true
+  when the first header matches the existing row-number header set (for compatibility with the
+  Markdown `rownum` metadata); record comparison itself uses `keycol`/`fields`.
+- **Block ID** is unchanged: `<alias>#<heading hash>@<content hash>` (8 hex each), computed by
+  the shared `intake.assign_ids`. Identical duplicate rows under the table heading get the
+  existing `-<i>of<n>.<section>` suffix, with the same caveat that any change under the heading
+  renames all copies. `intake add` prints the same summary text; `intake blocks` shows
+  `[alias#<hash>] table (line 1)` then each row as `alias:path:line  preview` (multiline rows
+  keep their accurate start line in this listing; `SCOPE.md`/review packages show `line-end`).
+
+## 3. Re-registration, stable IDs and anchoring
+
+Unchanged rows have identical text → identical content hash → same block ID; `since` is carried
+from the old block. Changed/added rows get new IDs; removed rows move to `changed`. The summary
+reports `new`, `changed` (`anchored`, `moved`, `without anchor`) exactly as for Markdown, and
+the registry's `changed` records carry `successor`, `how`, `closest`/`ratio`, `at` as usual.
+
+Records reuse `intake._anchor` through a record reader in `intake.texts`:
+
+- `pass1` = NFKC, whitespace-stripped full block text (includes key column and keyword field).
+- `pass2` = the same over the cells after removing the `keycol` cell (the ID/key column is
+  left out of the compared text, like a Markdown row's ID cell).
+- `hashed` = `pass2` with cells whose whole value is a keyword (`MUST`, `SHOULD`, `COULD`,
+  `WONT`, `OPEN`, `NON_GOAL`, ... via the existing `_cell_keyword`) removed. A keyword-only
+  change keeps the design-source hash and reads as a priority/edited-by-ID change.
+- The comparison does not interpret Markdown markup in record values: `*`, `_`, `~~` and links
+  in CSV/JSON cells are literal characters (only NFKC and whitespace folding apply).
+
+**Source-ID column selection** (predictable, first column only):
+
+1. Normalise the first header: lower case, remove spaces, `_` and `-`. If it is one of
+   `id`, `编号`, `ticket_no`/`ticketno`, `ticketid`, `code`, `编码`, `key`, `标识`, `no`/`no.`,
+   `#`, `nr`/`nr.`, `nº`, `№`, `n°`, `序号`, `行号`, `序`, `sn`, `s/n`, `row`, `sl.no.`, that
+   column is the key column (`keycol`). Its cell, trimmed, is the source ID (`ident`) when
+   non-empty, at most 64 chars, and contains no whitespace, `|`, `:` or `：`. Numeric values
+   (`1`, `2`, ...) are accepted as IDs; their renumbering prefix is empty.
+2. Without such a header, a first cell that is exactly an existing source-ID token
+   (`CELL_ID`, not a look-alike such as `P0`/`Q3`/`V2`/`H5`) becomes the ID and that first
+   field is used as `keycol` (same as a Markdown table row).
+3. Otherwise, a first field whose value starts with the existing item label reader's source ID
+   (`R4：...`, `MUST R4：...`, `[R4] ...`, etc., via `intake.item_id`) becomes the ID; the
+   content field is not excluded from comparison.
+4. Otherwise the row has no ID; it anchors only by identical text.
+
+Rule 2 from P2b-2 then anchors an edited row with the same unique ID (`how: "id <ID>"`). The
+existing prefix/neighbour rule still applies: if rows of the same letter prefix gain or lose
+IDs in the same registration, rule 2 is off unless the row's neighbours map one-to-one (then
+the change reads `edited or deleted (in this save the IDs of <prefix> were ...)` rather than a
+silent pairing). Duplicate IDs in either version are not anchored by rule 2; they fall to
+rule 3 suggestions. Numeric IDs share the empty prefix, so a save that adds/deletes numeric
+rows also falls back to the neighbour check. These limits are intentional reuse of the
+Markdown source-ID semantics rather than a new record-only reconciler.
+
+## 4. Errors and edge cases (all I02; nothing is written on failure)
+
+| Case | Behaviour |
+|---|---|
+| Unsupported extension / no extension | I02 `unsupported source format ...; supported: .md, .markdown, .csv, .tsv, .json` |
+| Non-UTF-8 file | I02 `source is not UTF-8 text` (existing register check) |
+| Empty / whitespace CSV or TSV | I02 `... source is empty; add a header row and at least one data row` |
+| Header only (no data rows) | I02 `... source has a header row but no data rows` |
+| Empty header row | I02 `... header row is empty (line 1)` |
+| Empty header cell | I02 `... column N has an empty header name; give every column a name` |
+| Duplicate header name | I02 `... header has duplicate column name 'x' (columns a and b)` |
+| Row field count differs | I02 `... row at line N has k field(s); the header has m; quote fields ...` |
+| Malformed quote/unclosed quote | I02 `... is malformed at line N: ...; check quotes ...` |
+| Empty JSON file/whitespace | I02 `JSON source is empty; add an array of objects` |
+| Invalid JSON / trailing data | I02 `invalid JSON at line L, column C: ...` |
+| Duplicate JSON key (any depth) | I02 `invalid JSON: duplicate object key 'k'` |
+| NaN/Infinity/non-finite number | I02 `invalid JSON: ...` / `... is not a finite number` |
+| Unpaired surrogate | I02 `... contains an unpaired Unicode surrogate` |
+| Empty array / empty wrapper array | I02 `JSON table has no records` / `JSON field 'items' has no records` |
+| Top-level not array/object or no wrapper array | I02 `JSON table must be ...` / `unsupported JSON top level ...` |
+| Two wrapper array-of-objects fields | I02 `ambiguous JSON wrapper: fields ...` |
+| Wrapper list has non-object element | I02 `JSON field 'items' is not an array of objects: ...` |
+| Record not object / empty object / empty key | I02 naming record number, line and type/field |
+| Nested array/object value | I02 naming record, line, field and nested type; scalar values only |
+| Bad file modifying an existing alias | Old `.ordexa/sources/<alias>.json` is left byte-for-byte unchanged |
+
+The registry write happens only after parsing, redaction and anchoring succeed; all errors are
+raised before `paths.write_text`.
+
+## 5. Coverage, exclusions and downstream compatibility
+
+- Every row is a normal current block with an ID; `verify.coverage` / E05 treat imported rows
+  exactly like any block. Each row must be cited by a requirement, reference, OPEN or conflict
+  (`"blocks"`) or excluded:
+  - `{"kind":"exclusion","block":"<row block ID>","reason":"..."}` excludes one row;
+  - `{"kind":"exclusion","heading":"<alias>#<table heading hash>","reason":"..."}` excludes
+    the whole table (heading ID shown by `ordexa intake blocks`).
+- `intake blocks --uncovered` lists rows neither cited nor excluded; `SCOPE.md` counts rows in
+  the existing coverage line and lists exclusions with the synthetic heading title `table`.
+- `verify.marks` sees `fields` cells via `verify._units`; `plan.py`/review packages print the
+  full block text and `line`/`end`; `omissions.py` scans the row text; `intake.preview` (used by
+  `intake blocks`/messages) keeps its existing 100-char display limit while the stored block
+  text and fields are complete.
+- E14 source drift uses the file's sha256 as before; editing a source file without re-running
+  `intake add` still makes views stale.
+
+## 6. Limitations (documented in `help/intake.md`)
+
+- **No Excel / multi-sheet**, no multiple tables per CSV/JSON file, no delimiter sniffing, no
+  CSV comment lines; blank CSV lines are skipped, whitespace-only lines are data.
+- **No test-specification importer yet** (P3 follow-up). P3-2 OpenAPI and YAML limits are in §10.6;
+  `.yaml`/`.yml` is never a table source, and anchors/aliases/tags/multiple documents fail I02.
+- **JSON nested values are rejected**, not flattened; JSON wrapper metadata keys are ignored
+  (not rows); a wrapper needs exactly one array-of-objects field. JSON object key order is
+  first appearance across records; reordering keys changes column order and therefore row text
+  (and row IDs) when the newly first-seen order differs.
+- **Header edits edit rows**: field names are part of every row's text, so renaming/adding a
+  column changes row text and makes citations stale; JSON missing keys are omitted rather
+  than rendered as empty cells.
+- **ID column is the first column only**; headers are matched by the fixed normalized list
+  above (not arbitrary `*_id` suffixes). Empty/whitespace/colon/pipe values and values >64
+  chars are not IDs. Duplicate IDs do not anchor by rule 2. Content-leading IDs are read only
+  from the first field. Numeric IDs use the empty prefix; adding/deleting rows with numeric or
+  same-prefix IDs triggers the existing neighbour rule; switching a row's ID alone changes its
+  block ID and reads as an exact/edited change according to the existing text rules.
+- **Display escaping** means block text shows `\\`, `\|`, `\n`, `\r`, `\t`, `\xNN` rather
+  than raw control characters; unescape against the documented mapping. Redaction can make
+  two different secret-shaped headers/values render identically.
+- **Heading is fixed `table`**; there is no per-file/per-table title or sub-headings generated
+  from the filename or JSON wrapper key. Identical duplicate rows inherit the Markdown copy
+  suffix behavior (any change under the heading renames all copies).
+- **CSV line numbers are physical** (start/end); JSON line numbers come from the positional
+  decoder and are accurate for top-level array/wrapper records; errors use decoder line/column.
+  JSON numbers are displayed canonically (`1e+20`, `1.5`, `3`); no type conversion or value
+  normalization beyond JSON decoding/escaping is promised. Large files are read whole.
+- Markdown behavior is unchanged, including its existing limits and `.md`/`.markdown` only
+  extension choice; existing registered Markdown files remain unchanged.
+
+## 7. Implementation and tests
+
+- `ordexa/importers.py`: `detect(rel)`, `parse(rel, text, alias, fmt=None)`; CSV/TSV reader;
+  strict positional JSON scanner; display escaping/redaction; field/keyword sanitization.
+- `ordexa/intake.py`: format dispatch in `register`; shared `assign_ids` factored out of
+  `parse`; `cell`, `_rnorm`, `_record_texts` record reader in `texts`; `ident_prefix` makes
+  the existing rule-2 prefix logic safe for numeric IDs; `self-cli` command surface unchanged.
+- `ordexa/verify.py`: `_units` returns record cells from `fields`; the numeric-ID ids-changed
+  message falls back to the full ID when there is no letter prefix.
+- `tests/test_p3_importers.py`: pure CSV/TSV/JSON parsing, escaping/redaction, error paths,
+  ID/anchor units (CSV, JSON, numeric `No.`, content-leading IDs), real CLI flows (intake →
+  blocks → ledger → verify/E05 coverage → scope/plan; CSV re-registration edit/add/delete;
+  Markdown regression; bad files leave registry untouched; registry redaction).
+
+## 8. Budget (P3 start)
+
+`tools/check_budgets.py` now uses the P3 start cumulative cap:
+
+| Limit | Before (P2) | Now (P3 start) | Basis |
+|---|---|---|---|
+| `report_loc` (reported above) | 13,000 | **14,500** | 200-line tolerance per PLAN §9.1 unchanged |
+| `core_loc` (fails above) | 13,200 | **14,700** | `report_loc + 200` |
+
+Measured after P3-1: core non-blank lines **12,439** (from 12,039 at the base commit; +400:
+`ordexa/importers.py` 363, `ordexa/intake.py` +35, `ordexa/verify.py` +2) — within the
+14,500 cap with 2,061 lines left for the rest of P3. Measured after P3-2: core non-blank lines
+**13,483** (+1,044: `ordexa/openapi.py` 1,016, `ordexa/intake.py` +21, `ordexa/importers.py` +7,
+`ordexa/verify.py` unchanged) — still within the 14,500 cap with 1,017 lines left; the 14,500 /
+14,700 caps were not raised. The tolerance behavior and failure message format are unchanged;
+the docstring in `tools/check_budgets.py` names this design. The stale `tests/test_p2a1b.py` cap
+check was updated to read `LIMITS` dynamically because it still asserted the older P2
+11,000/11,200 pair.
+
+## 9. Verification commands (P3-1 / P3-2)
+
+- `ORDEXA_TEST_PYTHON=/tmp/ordexa-venv82/bin/python /tmp/ordexa-venv82/bin/python -m pytest -q tests/test_p3_importers.py tests/test_p3_openapi.py`
+- Existing intake/Markdown regression set: `tests/test_p1b1.py`, `tests/test_p2b2.py`,
+  `tests/test_p2b2b.py`, `tests/test_p2b2c.py`, `tests/test_p2b2_flows.py`, `tests/test_flow.py`
+  (plus the budget test in `tests/test_p2a1b.py`).
+- `python3 tools/check_budgets.py`, `python3 tools/build_rules.py --check`,
+  `python3 tools/build_omissions.py --check`.
+
+## 10. P3-2: OpenAPI 3.x importer (YAML / JSON)
+
+### 10.1 Format detection and dispatch
+
+- `.yaml` / `.yml` always use the OpenAPI 3.x importer (case-insensitive extension). A YAML subset
+  document whose top level is not an OpenAPI 3.x mapping fails I02 with an actionable message
+  (missing `openapi`, `info` or `paths`, invalid version, etc.); a `.yaml`/`.yml` file is never a
+  table. A YAML file whose content is a JSON document (`{...}` or `[...]`) is accepted too: the
+  positional JSON reader is tried first when the first non-space character is `{` or `[`, and the
+  YAML subset parser handles the rest.
+- `.json` keeps the P3-1 JSON table importer unless the strictly decoded top-level value is an
+  object that has an `openapi` key, or has both `paths` and `info` keys. That is the deterministic
+  detection rule:
+  - top-level array -> JSON table (even if elements contain `openapi`);
+  - top-level wrapper object (e.g. `{"items": [...]}`) without `openapi` and without both
+    `paths` and `info` -> JSON table;
+  - top-level object with `openapi` (even if malformed as OpenAPI) -> OpenAPI importer, so the
+    error is the precise OpenAPI validation message;
+  - top-level object with `paths` and `info` but no `openapi` -> OpenAPI importer -> I02 missing
+    top-level `openapi`;
+  - invalid JSON (syntax, duplicate key, NaN, trailing data) still reports the existing JSON table
+    parser's `invalid JSON ...` I02 because it cannot be classified.
+- No third-party library is used (no PyYAML): the YAML subset parser, positional JSON reader and
+  OpenAPI model are standard library only.
+- The source file is never modified; only `.ordexa/sources/<alias>.json` is written after parsing,
+  redaction and anchoring succeed. Existing unsupported extensions report
+  `unsupported source format ...; supported: .md, .markdown, .csv, .tsv, .json, .yaml, .yml`.
+
+### 10.2 YAML subset parser
+
+Supported syntax (block-oriented YAML, enough for OpenAPI 3.0/3.1):
+
+- block mappings and nested mappings (`key: value`, `key:` + indented block, indentless sequences);
+- block sequences (`- scalar`, `- key: value` compact mappings, nested sequences on following
+  deeper-indented lines, scalar lists);
+- plain scalars, single-quoted scalars (`''` escape), double-quoted scalars (`\n`, `\t`, `\"`,
+  `\\`, `\uXXXX`, `\xNN`, etc.); YAML 1.2 booleans `true`/`false`, `null`/`~`, decimal integers
+  and floats (finite only); other forms stay strings (`yes`/`no` included);
+- single-line flow collections `[...]` and `{...}`, including nested flow collections and flow
+  mappings with quoted keys (multi-line flow is rejected with an I02 naming the line);
+- comments `#` outside quotes (only at line start or after whitespace; `#` inside quoted strings
+  and `a#b` stay in the scalar);
+- block scalars `|`, `>` with `-`/`+` chomping and optional explicit indent digit; literal style
+  keeps line breaks, folded style folds adjacent normal lines with a space, blank lines become
+  newlines and more-indented lines keep their breaks; chomping matches clip/strip/keep;
+- one optional `---` document start (standalone line), optional trailing `...`, blank lines and
+  trailing comments.
+
+Explicitly unsupported and reported as I02 `unsupported YAML feature at line N: ...` (or
+`invalid YAML at line N: ...` with a physical line number and actionable text):
+
+| Feature / error | Behaviour |
+|---|---|
+| Duplicate key (any map, flow map too) | I02 `duplicate key 'k' (first at line M)` / flow wording |
+| Indentation error / tab in indentation | I02 `unexpected indentation ...` / `tab character in indentation; use spaces` |
+| Unclosed single/double quote, unclosed flow collection | I02 with line; quotes and flow must be on one line |
+| Anchors `&name`, aliases `*name`, tags `!!type`, merge keys `<<` | I02 unsupported feature; remove them or expand the values |
+| YAML directives (`%YAML`), explicit `?` keys, `- -` same-line nested sequence | I02 unsupported feature |
+| Multiple documents (`---` twice or after content), content after `...`, inline `--- {...}` | I02 unsupported multiple documents / content after marker |
+| Unquoted plain scalar containing `: ` or an invalid block scalar header | I02 actionable; quote the value or use `|`/`>` |
+| Block scalar line indented less than its header/content | I02 with line |
+
+Limitations: multi-line plain/quoted scalars, multi-line flow collections, complex keys, YAML
+1.1 boolean forms (`yes`/`no`/`on`/`off` stay strings), anchors/aliases/tags and multiple documents
+are not supported; large files are read whole.
+
+### 10.3 Minimal OpenAPI validation
+
+- Top level must be a mapping with:
+  - `openapi`: a string matching `3.<n>` or `3.<n>.<n>` (OpenAPI 3.x). Missing, non-string or other
+    versions (e.g. `2.0`, `4.0`) fail I02 with the expected form.
+  - `info`: a mapping (presence only; title/version are not enforced beyond that).
+  - `paths`: a mapping (path keys must be strings starting with `/`; `x-` extension keys are
+    ignored). Path item must be a mapping; keys may be HTTP methods `get`, `put`, `post`, `delete`,
+    `options`, `head`, `patch`, `trace` plus `$ref`, `summary`, `description`, `servers`,
+    `parameters` and `x-*` extensions. Any other key (including uppercase `GET` or `connect`) is
+    I02 naming the path, key, line and allowed methods.
+- An operation value may be empty (`get:` / `get: {}` / `null` in JSON) or a mapping; other values
+  are I02. `operationId`, when present, must be a string; duplicated operationIds are allowed and
+  do not fail validation (they lose their identity role, §10.5). `parameters` and `responses` are
+  validated as lists/mappings when present; parameter items and response values may be `$ref`
+  mappings and are rendered as strings.
+- `components` is optional; when present it must be a mapping; `components.schemas` must be a
+  mapping of schema names to schema mappings (non-mapping schema values fail I02). Other
+  component sections (`parameters`, `responses`, `securitySchemes`, etc.) are not turned into
+  blocks in v1.
+- `$ref` is preserved as text wherever it appears (`schema`, `requestBody`, parameter/response,
+  schema properties, items, etc.); internal/external `$ref` values are not resolved. A path item
+  with only `$ref` contributes no operation; if no operation exists under `paths` (empty `paths`,
+  only `$ref` paths, only non-method keys), I02 `no operations found under 'paths' ...` is raised.
+- Empty document / non-OpenAPI YAML (`a: 1`) fails I02 with missing `openapi` (or empty-document)
+  guidance.
+
+### 10.4 Block model
+
+- One fixed synthetic heading per file: `heading` hash of `openapi`, `trail`/`title` `openapi`,
+  line 1. Moving/renaming the file with `intake add new --as old` keeps IDs. Heading exclusion
+  covers all blocks of the document.
+- One block per **operation** (path x method), kind `operation`; one block per named schema under
+  `components.schemas`, kind `schema`, in document order after the operations. `info`, `servers`
+  (top-level) and `securitySchemes` are not separate blocks; effective `security` and `servers`
+  are included in each operation block (operation value over path-item/document value), and
+  `info`/other non-operation content is deliberately not duplicated into blocks.
+- Every block has the existing shape plus `fields` in the P3-1 record style (one field per logical
+  item), `text = " | ".join(cell(name, value))`, `ident` (stable identity, §10.5),
+  `ident_kind` (`operation` or `schema`), and accurate physical `line`/`end` from the YAML parser
+  or positional JSON reader. Values are display-escaped with the P3-1 escaping (`\\`, `\|`, `\n`,
+  `\r`, `\t`, control `\xNN`) and `secrets.redact` is applied to labels, values, ident and paths
+  before escaping; no secret-shaped match is stored. No value is truncated.
+- Operation fields include, when present: `method` (uppercase), `path`, `operationId`, `summary`,
+  `description`, `tags`, `deprecated`, effective `security`, effective `servers`, path-level
+  `pathRef`/`pathSummary`/`pathDescription`, one `parameter` field per merged parameter (path-item
+  plus operation parameters, operation wins by `name`+`in`) with name/in/required/schema (type,
+  format, constraints) and description, `requestBody` (required, media type, schema/$ref,
+  description and other fields), one `response <code>` field per response with description,
+  headers, content media type/schema/$ref and other fields, `callbacks`, `externalDocs`, and any
+  remaining/extension operation fields. JSON/YAML structures render as readable `{key: value}`
+  and `[a, b]` text.
+- Schema fields include `name` then each schema keyword in source order; `properties` is expanded
+  to one `property <name>` field per property (type/format/enum/items/description/constraints),
+  `required`/`enum` lists render all items, `items`/`additionalProperties`/`not`/`allOf`/`oneOf`/
+  `anyOf`/`example` and constraints are rendered complete, and a `$ref` schema displays its `$ref`.
+- `verify._units` already returns `fields` cells (`label: value`) for imported blocks, so a
+  requirement statement quoting a whole field matches as-is and a partial field statement gets
+  the existing `节选` (excerpt) observation rather than `改写`; no `verify.py` change was needed
+  (covered in `tests/test_p3_openapi.py`).
+- `intake blocks` lists the synthetic heading `[alias#hash] openapi (line 1)` and each operation/
+  schema with `path:line` and a 100-char preview (stored text and fields are complete); `SCOPE.md`,
+  review packages and `plan.py` use `line`/`end` ranges; E05 coverage, exclusions by block or
+  heading and `omissions.py` treat these blocks like any other block.
+
+### 10.5 Stable identity and re-registration
+
+- **Operation identity**: `operationId` when it is a non-empty string unique among the document's
+  operations; otherwise `METHOD path` (uppercase method + space + path, e.g. `GET /pets/{id}`).
+  If an operationId is duplicated, each duplicate falls back to its `METHOD path`; the
+  `operationId` field still displays in both blocks.
+- **Schema identity**: the schema name under `components.schemas` (names are unique map keys).
+- Each block stores `ident` (the identity, redacted) and `ident_kind` (`operation`/`schema`).
+  `intake.texts` returns the normalized full block text for pass-1/2/hashed and the ident for
+  rule-2 messages (`_openapi_texts`).
+- On re-registration, `intake._anchor` calls `_identity` before rules 1-2: a gone block is carried
+  to the single new block with the same `(ident_kind, ident)` when that key occurs exactly once in
+  each version. That carries changed summaries/descriptions/parameters/responses/schema bodies
+  and reports `how: "id <ident>"`, `successor: <new block ID>`, `at: <sha256>` exactly like an
+  ID-anchored Markdown/CSV edit. Unchanged text keeps the same content hash/ID and `since`;
+  added/removed operations/schemas are reported as `new`/`changed` with `anchored`/`lost` counts
+  in the normal `intake add` summary. Identity matching does not use the letter-prefix rule, so
+  deleting one operation/schema never blocks anchoring another.
+- **Limits**: changing an operation's identity (adding/removing/altering a unique `operationId`,
+  or changing `METHOD path` when there is no unique operationId) or renaming a schema changes
+  the identity, so the old block becomes `deleted` and the new one is added (closest suggestion
+  still applies); renaming a schema without changing its name's key is impossible by definition.
+  Editor changes to the same identity anchor reliably; duplicate operationIds fall back to
+  METHOD path. Restored deleted text is not re-anchored (existing P2 rule).
+
+### 10.6 Errors, limits and edge cases
+
+| Case | Behaviour |
+|---|---|
+| `.yaml`/`.yml` non-OpenAPI YAML (`a: 1`) | I02 missing top-level `openapi` (or `info`/`paths`) |
+| Unsupported YAML feature / malformed YAML | I02 `unsupported YAML feature at line N ...` / `invalid YAML at line N ...` |
+| `openapi` missing / not 3.x / non-string | I02 naming expected `3.x` form |
+| Empty `paths` or no operations | I02 `no operations found under 'paths'; add at least one path with an HTTP method (...)` |
+| Invalid path key or method, non-mapping path item/operation | I02 naming path, method/key, line and allowed methods |
+| Non-mapping `components`/`schemas`/schema, non-string `operationId`, bad `parameters`/`responses` shapes | I02 actionable OpenAPI message |
+| Invalid JSON in `.json` OpenAPI/table or duplicate JSON key | I02 `invalid JSON ...` (existing JSON rules; no partial write) |
+| OpenAPI `.json` top-level with `openapi`/`paths`+`info` | OpenAPI importer; top-level array/wrapper remains JSON table |
+| Bad file replacing an existing alias | Registry file left byte-for-byte unchanged |
+| Secrets in source | Redacted before block fields/text/ident; registry never holds secret matches |
+| `info`/`servers`/`components` other than schemas | Not blocks in v1; effective security/servers appear in operations; `$ref` not resolved |
+| Empty operation (`get:`, `get: {}`) | Valid operation block with `method`/`path` only (and any fields present) |
+| YAML/JSON line numbers | YAML physical lines; JSON positional reader lines (start/end for nested operation/schema objects) |
+| Out of scope | Test specifications, Excel/workbooks, streaming/large-file optimization, external `$ref` resolution |
+
+### 10.7 Implementation and tests
+
+- `ordexa/openapi.py`: standard-library YAML subset parser (`yaml_load`), positional JSON reader
+  (`json_is_openapi`, `_json_load`), OpenAPI validation/rendering (`_blocks`, `_operation_fields`,
+  `_schema_fields`), field escaping/redaction and block construction.
+- `ordexa/importers.py`: `.yaml`/`.yml` -> `openapi`; `.json` detection dispatch to OpenAPI when
+  `json_is_openapi` is true, otherwise unchanged P3-1 JSON table; supported extension message.
+- `ordexa/intake.py`: `_openapi_texts`, `_identity` identity carry in `_anchor`.
+- `tests/test_p3_openapi.py`: YAML subset success/error cases with line numbers, copied reference
+  fixture `tests/fixtures/notification-openapi.yaml` block model/lines/fields/redaction/units,
+  custom OpenAPI features, validation/JSON detection errors, registration identity/edit/delete/
+  add/bad-update tests, real CLI flows (YAML reference end-to-end with coverage/scope/O08 marks,
+  JSON OpenAPI re-registration and table dispatch, heading exclusion, Markdown/CSV regression,
+  bad files never writing registry). `tests/test_p3_importers.py` updated only for the new
+  `.yaml` support expectations (detect and bad-file case).

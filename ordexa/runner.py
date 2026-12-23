@@ -1,15 +1,21 @@
-"""pytest runner (D-05): the tool builds every command, reads the plugin's JSON report,
-classifies failures, checks the inventory against the task's scenario tokens, runs repeats
-in fresh processes, and proves with a canary that the runner can report a failure.
+"""Test runners (D-05, P3-3): the pytest adapter builds every command, reads the plugin's JSON report and
+classifies failures; the generic JUnit adapter runs one configured argv per round and reads a fresh JUnit XML
+report (docs/design/P3-adapters.md). Both check inventory and tokens, run repeats in fresh processes and prove
+with a canary that the runner can report a failure.
 """
+import hashlib
 import json
+import math
 import os
+import posixpath
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 from pathlib import Path
 
+from ordexa import junit, secrets
 from ordexa.errors import Finding, OrdexaError
 from ordexa.classes import TEST_SIDE, in_scope
 from ordexa.statics import static_tests
@@ -21,6 +27,13 @@ SKIP_MARKS = {"skip", "skipif", "xfail"}
 
 
 DROPPED_ENV = ("PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTHONPATH")
+DROPPED_ENV_JUNIT = ("PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTHONPATH", "NODE_OPTIONS", "NODE_PATH",
+                     "ORDEXA_REPORT")
+RESERVED_REPORT_ENV = {"PATH", "HOME", "TMPDIR", "PYTHONPATH", "NODE_OPTIONS", "NODE_PATH", "LD_PRELOAD",
+                       "LD_LIBRARY_PATH", "ORDEXA_REPORT"}
+JUNIT_KEYS = {"command", "report_env", "token_pattern", "timeout", "canary"}
+REPORT_ENV = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+MAX_BYTES = junit.DEFAULT_MAX_BYTES
 INI_ORDER = (("pytest.ini", None), (".pytest.ini", None), ("pyproject.toml", "[tool.pytest.ini_options]"),
              ("tox.ini", "[pytest]"), ("setup.cfg", "[tool:pytest]"))
 
@@ -31,6 +44,139 @@ def interpreter(root, config):
     if ("/" in python or "\\" in python) and not os.path.isabs(python):
         python = str(Path(root) / python)
     return python
+
+
+def adapter(config):
+    """The configured test adapter: ``pytest`` (default) or ``junit`` (docs/design/P3-adapters.md §1)."""
+    value = config.get("runner", "pytest") if isinstance(config, dict) else "pytest"
+    if value not in ("pytest", "junit"):
+        raise OrdexaError("I02", ".ordexa/config.json", "runner must be \"pytest\" or \"junit\", not {!r}".format(
+            value), hint=["ordexa doctor"])
+    return value
+
+
+def _bad_junit(message):
+    raise OrdexaError("I02", ".ordexa/config.json", message, hint=["ordexa doctor"])
+
+
+def _junit_argv(value, key):
+    if not isinstance(value, list) or not value or not all(isinstance(x, str) and x.strip() for x in value):
+        _bad_junit("{} must be a non-empty list of non-empty strings".format(key))
+    if any("\x00" in x for x in value):
+        _bad_junit("{} must not contain NUL characters".format(key))
+    return list(value)
+
+
+def validate_junit(value, where="junit"):
+    """Validate one ``junit`` config object (§1.1); return it unchanged, raising I02 on schema errors."""
+    if not isinstance(value, dict):
+        _bad_junit("{} must be an object with a command list".format(where))
+    extra = sorted(set(value) - JUNIT_KEYS)
+    if extra:
+        _bad_junit("unknown {} key(s): {} (allowed: {})".format(where, ", ".join(extra), ", ".join(
+            sorted(JUNIT_KEYS))))
+    if "command" not in value:
+        _bad_junit("{}.command is required".format(where))
+    _junit_argv(value["command"], where + ".command")
+    if value.get("report_env") is not None:
+        name = value["report_env"]
+        if not isinstance(name, str) or not REPORT_ENV.match(name):
+            _bad_junit("{}.report_env must match ^[A-Za-z_][A-Za-z0-9_]*$".format(where))
+        if name in RESERVED_REPORT_ENV:
+            _bad_junit("{}.report_env may not be the reserved name {}".format(where, name))
+    if value.get("token_pattern") is not None:
+        pattern = value["token_pattern"]
+        if isinstance(pattern, str):
+            try:
+                re.compile(pattern)
+            except re.error as exc:
+                _bad_junit("{}.token_pattern is not a valid regular expression: {}".format(where, exc))
+        elif not isinstance(pattern, re.Pattern):
+            _bad_junit("{}.token_pattern must be a regular expression string".format(where))
+    if "timeout" in value:
+        timeout = value["timeout"]
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) \
+                or timeout <= 0:
+            _bad_junit("{}.timeout must be a positive number".format(where))
+    canary = value.get("canary")
+    if canary is not None:
+        if not isinstance(canary, dict) or set(canary) != {"command"}:
+            _bad_junit("{}.canary must be an object with only \"command\"".format(where))
+        _junit_argv(canary["command"], where + ".canary.command")
+    return value
+
+
+def junit_config(config):
+    """The validated, normalized junit config (§1.1); raises I02 when ``config`` is not a valid junit project."""
+    if not isinstance(config, dict) or adapter(config) != "junit":
+        _bad_junit("runner is not junit")
+    value = config.get("junit")
+    if value is None:
+        _bad_junit("runner is junit but the junit config object is missing")
+    validate_junit(value)
+    pattern = value.get("token_pattern")
+    if isinstance(pattern, re.Pattern):
+        token_re, source = pattern, pattern.pattern
+    elif isinstance(pattern, str):
+        token_re, source = re.compile(pattern), pattern
+    else:
+        token_re, source = None, junit.DEFAULT_TOKEN_RE
+    canary = value.get("canary") or {}
+    return {"command": list(value["command"]), "report_env": value.get("report_env"), "token_re": token_re,
+            "pattern": source, "timeout": value.get("timeout", 1800),
+            "canary": {"command": list(canary["command"])} if canary.get("command") else None}
+
+
+def node_modules_dir(root):
+    """The dependency directory to expose as ``node_modules``: $ORDEXA_NODE_MODULES when it is a directory (the L2
+    project image sets ``/app/node_modules``), else ``<root>/node_modules`` when that is one; None otherwise."""
+    for candidate in (os.environ.get("ORDEXA_NODE_MODULES"), os.path.join(str(root), "node_modules")):
+        if candidate and os.path.isdir(candidate):
+            return os.path.realpath(candidate)
+    return None
+
+
+def link_node_modules(root, target):
+    """Symlink ``target/node_modules`` to ``node_modules_dir(root)`` when the target has none; return the link path
+    or None (source missing, target present or symlink failure: the command then fails naturally, not hidden)."""
+    dest = os.path.join(str(target), "node_modules")
+    if os.path.lexists(dest):
+        return None
+    source = node_modules_dir(root)
+    if source is None:
+        return None
+    try:
+        os.symlink(source, dest)
+    except OSError:
+        return None
+    return dest
+
+
+def resolve_executable(root, name):
+    """argv[0] resolved to an absolute executable: a path in ``root`` (with a separator) or on PATH; else None.
+    A relative ``node_modules/...`` path may resolve through the checkout's symlink into the dependency directory
+    ($ORDEXA_NODE_MODULES or ``root/node_modules``); ``..`` escapes are refused and pnpm/npm bin symlinks are
+    accepted only when their real target lies in the checkout or that dependency directory."""
+    if not isinstance(name, str) or not name:
+        return None
+    if ("/" in name or "\\" in name) and not os.path.isabs(name):
+        base = os.path.realpath(str(root))
+        rel = posixpath.normpath(name.replace("\\", "/"))
+        if rel == ".." or rel.startswith("../"):
+            return None
+        deps = node_modules_dir(root)
+        candidates = []
+        if deps and (rel == "node_modules" or rel.startswith("node_modules/")):
+            candidates.append(os.path.join(deps, *rel.split("/")[1:]))
+        candidates.append(os.path.join(base, name))
+        allowed = [base] + ([deps] if deps else [])
+        for candidate in candidates:
+            path = os.path.realpath(candidate)
+            if any(path.startswith(area + os.sep) for area in allowed) and os.path.isfile(path) and os.access(
+                    path, os.X_OK):
+                return path
+        return None
+    return shutil.which(name)
 
 
 def temp_root(root, config):
@@ -62,10 +208,13 @@ class Runner:
     the Ordexa plugin. Import paths for the project belong in pytest's ``pythonpath`` ini option.
     """
 
+    adapter = "pytest"
+
     def __init__(self, root, config):
         self.python = interpreter(root, config)
         self.tmp = temp_root(root, config)
         self.dropped = sorted(name for name in DROPPED_ENV if name in os.environ)
+        self.label = self.python
 
     def pytest(self, run_root, args):
         """Run pytest in ``run_root``; return (report, argv)."""
@@ -130,6 +279,343 @@ class Runner:
                         sorted((k, v.get("outcome")) for k, v in report["results"].items()) or "no result")}
         finally:
             shutil.rmtree(folder, ignore_errors=True)
+
+
+def create(root, config):
+    """The runner for ``config``: ``Runner`` for pytest, ``JunitRunner`` for junit."""
+    return JunitRunner(root, config) if adapter(config) == "junit" else Runner(root, config)
+
+
+def label(root, config):
+    """A short runner label for messages (the pytest interpreter, or the junit executable)."""
+    if adapter(config) == "junit":
+        cfg = junit_config(config)
+        return resolve_executable(root, cfg["command"][0]) or cfg["command"][0]
+    return interpreter(root, config)
+
+
+def _case_label(case):
+    return "{}::{}".format(case["classname"], case["name"]) if case.get("classname") else case["name"]
+
+
+class JunitRunner:
+    """Runs one configured JUnit command per round in an isolated checkout copy (docs/design/P3-adapters.md §1.2).
+
+    No shell is used; every invocation gets a fresh temp report path, the child environment drops the runner
+    variables, and the report must be a regular non-symlink file within the parser's byte limit.
+    """
+
+    adapter = "junit"
+
+    def __init__(self, root, config):
+        self.root = str(root)
+        self.cfg = junit_config(config)
+        self.command = self.cfg["command"]
+        self.report_env = self.cfg["report_env"]
+        self.token_re = self.cfg["token_re"]
+        self.pattern = self.cfg["pattern"]
+        self.timeout = self.cfg["timeout"]
+        self.canary_command = (self.cfg["canary"] or {}).get("command")
+        self.tmp = temp_root(root, config)
+        names = list(DROPPED_ENV_JUNIT) + ([self.report_env] if self.report_env else [])
+        self.dropped = sorted({name for name in names if name in os.environ})
+
+    @property
+    def executable(self):
+        return resolve_executable(self.root, self.command[0])
+
+    @property
+    def label(self):
+        return self.executable or self.command[0]
+
+    def fingerprint(self):
+        """Environment fingerprint (§3.4): command template, token pattern, report env and resolved executable."""
+        return {"runner": "junit", "command": list(self.command), "token_pattern": self.pattern,
+                "report_env": self.report_env, "executable": self.executable}
+
+    @staticmethod
+    def _tail(done):
+        text = done.stderr or done.stdout or ""
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        return secrets.redact(lines[-1] if lines else "")[:300]
+
+    def _report_error(self, reason, done):
+        tail = self._tail(done)
+        message = "{} (exit {})".format(secrets.redact(reason)[:400], done.returncode)
+        if tail:
+            message += ": " + tail
+        return OrdexaError("D02", self.label, message, hint=["ordexa doctor"])
+
+    def _read_report(self, path):
+        try:
+            before = os.lstat(path)
+        except FileNotFoundError:
+            raise ValueError("junit command wrote no report")
+        except OSError as exc:
+            raise ValueError("junit report cannot be read: {}".format(exc))
+        if stat.S_ISLNK(before.st_mode):
+            raise ValueError("junit report is a symlink")
+        if not stat.S_ISREG(before.st_mode):
+            raise ValueError("junit report is not a regular file")
+        if before.st_size > MAX_BYTES:
+            raise ValueError("junit report is over the {} byte limit".format(MAX_BYTES))
+        try:
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        except OSError as exc:
+            raise ValueError("junit report cannot be opened: {}".format(exc))
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError("junit report is not a regular file")
+            if info.st_size > MAX_BYTES:
+                raise ValueError("junit report is over the {} byte limit".format(MAX_BYTES))
+            chunks, size = [], 0
+            while True:
+                chunk = os.read(fd, 1 << 16)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > MAX_BYTES:
+                    raise ValueError("junit report is over the {} byte limit".format(MAX_BYTES))
+                chunks.append(chunk)
+            return b"".join(chunks)
+        finally:
+            os.close(fd)
+
+    def invoke(self, run_root):
+        """Run the configured command in ``run_root``; return ``(report, argv, raw, returncode)``."""
+        return self._invoke(run_root, str(run_root), str(run_root))
+
+    def _invoke(self, run_root, cwd, exe_root, command=None):
+        link_node_modules(self.root, cwd)
+        scratch = tempfile.mkdtemp(prefix="ordexa-run-", dir=self.tmp)
+        report_path = os.path.join(scratch, "report.xml")
+        try:
+            template = [part.replace("{report}", report_path) for part in (command or self.command)]
+            exe = resolve_executable(exe_root, template[0])
+            if exe is None:
+                raise OrdexaError("D02", self.label, "junit command executable not found: {}".format(
+                    template[0]), hint=["ordexa doctor"])
+            argv = [exe] + template[1:]
+            drop = set(DROPPED_ENV_JUNIT) | ({self.report_env} if self.report_env else set())
+            env = {key: value for key, value in os.environ.items() if key not in drop}
+            env.update({"ORDEXA_REPORT": report_path, "PYTHONDONTWRITEBYTECODE": "1"})
+            if self.report_env:
+                env[self.report_env] = report_path
+            try:
+                done = subprocess.run(argv, cwd=str(cwd), env=env, capture_output=True, text=True,
+                                      timeout=self.timeout)
+            except subprocess.TimeoutExpired:
+                raise OrdexaError("D02", self.label, "junit command timed out after {}s".format(self.timeout),
+                                  hint=["ordexa doctor"])
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise OrdexaError("D02", self.label, "cannot run junit command: {}".format(exc),
+                                  hint=["ordexa doctor"])
+            try:
+                raw = self._read_report(report_path)
+            except ValueError as exc:
+                raise self._report_error(str(exc), done)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        try:
+            report = junit.parse_report(raw, token_re=self.token_re)
+        except junit.JunitError as exc:
+            raise self._report_error("junit report rejected: {}".format(exc), done)
+        return report, argv, raw, done.returncode
+
+    def _parser_canary(self):
+        xml = ('<testsuite name="ordexa-canary">'
+               '<testcase classname="canary" name="pass [SC-9001]"/>'
+               '<testcase classname="canary" name="fail [SC-9002]"><failure message="expected" '
+               'type="AssertionError"/></testcase>'
+               '<testcase classname="canary" name="error [SC-9003]"><error message="environment" '
+               'type="RuntimeError"/></testcase>'
+               '<testcase classname="canary" name="skip [SC-9004]"><skipped message="skip"/></testcase>'
+               '</testsuite>')
+        try:
+            report = junit.parse_report(xml, token_re=self.token_re)
+            statuses = [case["status"] for case in report["cases"]]
+            counts = report["counts"]
+            if statuses != ["passed", "failed", "error", "skipped"] or (
+                    counts["total"], counts["passed"], counts["failed"], counts["error"],
+                    counts["skipped"]) != (4, 1, 1, 1, 1):
+                return "parser self-test gave unexpected statuses or counts"
+        except ValueError as exc:
+            return "parser self-test failed: {}".format(exc)
+        try:
+            junit.parse_report("<!DOCTYPE testsuite>" + xml, token_re=self.token_re)
+            return "parser self-test accepted a DOCTYPE report"
+        except junit.JunitError as exc:
+            if "DOCTYPE" not in str(exc):
+                return "parser self-test failed: {}".format(exc)
+        return None
+
+    def _canary_command(self):
+        """Relative file arguments under the project root become absolute (canary cwd is an empty temp folder)."""
+        base, out = os.path.realpath(self.root), []
+        for part in self.canary_command:
+            if part and not part.startswith("-") and "{report}" not in part and not os.path.isabs(part):
+                candidate = os.path.realpath(os.path.join(base, part))
+                if candidate.startswith(base + os.sep) and os.path.isfile(candidate):
+                    part = candidate
+            out.append(part)
+        return out
+
+    def canary(self):
+        """Parser self-test and, when configured, a command canary: D01 when either cannot report a failure."""
+        env = self.fingerprint()
+        if not self.executable:
+            return {"runner": "junit", "ok": False, "detail": "command executable not found: {}".format(
+                self.command[0]), "env": env}
+        problem = self._parser_canary()
+        if problem:
+            return {"runner": "junit", "ok": False, "detail": problem, "env": env}
+        if not self.canary_command:
+            return {"runner": "junit", "ok": True, "detail": "parser-only canary: passed", "env": env}
+        folder = tempfile.mkdtemp(prefix="ordexa-junit-canary-", dir=self.tmp)
+        try:
+            report, _argv, _raw, _code = self._invoke(folder, folder, self.root, self._canary_command())
+        except OrdexaError as exc:
+            return {"runner": "junit", "ok": False, "detail": exc.findings[0].message, "env": env}
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        counts = report["counts"]
+        if counts["failed"] + counts["error"] >= 1:
+            return {"runner": "junit", "ok": True, "detail": "parser and command canary reported failure",
+                    "env": env}
+        return {"runner": "junit", "ok": False,
+                "detail": "the canary command reported no failed or error case ({})".format(counts), "env": env}
+
+    @staticmethod
+    def _pairs(report):
+        seen, pairs = {}, []
+        for case in report["cases"]:
+            base = "junit::" + (case["classname"] + "::" if case["classname"] else "") + case["name"]
+            number = seen.get(base, 0) + 1
+            seen[base] = number
+            pairs.append((case, base if number == 1 else "{}#{}".format(base, number)))
+        return pairs
+
+    @staticmethod
+    def _detail(case, nodeid, missing=None):
+        if case is None:
+            message = missing or "token missing from JUnit report"
+            return {"outcome": "error", "ran": False, "xfail": False, "type": None, "message": message,
+                    "first": message, "where": nodeid}
+        status = case["status"]
+        if status == "passed":
+            return {"outcome": "passed", "ran": True, "xfail": False}
+        if status == "skipped":
+            return {"outcome": "skipped", "ran": False, "xfail": False}
+        message = case.get("message")
+        if message is None and case.get("text"):
+            lines = [line for line in str(case["text"]).splitlines() if line.strip()]
+            message = lines[0] if lines else None
+        message = _rel(message or "")[:200]
+        kind = case.get("type")
+        first = "{}: {}".format(kind, message) if kind and message else (kind or message)
+        return {"outcome": status, "ran": True, "xfail": False, "type": kind, "message": message,
+                "first": first, "where": case.get("classname") or nodeid}
+
+    def execute_junit(self, run_root, tokens, repeats, known, everything=False, choose=None):
+        """Run the whole command for every round and map the reports (§3.1-3.2)."""
+        expected = set(tokens)
+        rounds_count = max([1] + [int(value) for value in (repeats or {}).values()])
+        invocations, argvs, raws = [], [], []
+        for _ in range(rounds_count):
+            report, argv, raw, _code = self.invoke(run_root)
+            invocations.append(report)
+            argvs.append(argv)
+            raws.append(raw)
+        first = invocations[0]
+        pairs0 = self._pairs(first)
+        items = [{"nodeid": nodeid, "nodeids": [nodeid],
+                  "tokens": {case["token"]} if case["token"] else set(),
+                  "skip": case["status"] == "skipped", "error": None, "identity": None, "around": []}
+                 for case, nodeid in pairs0]
+        report_meta = {"deselected": [], "selection": ""}
+        by_token, found, unknown = inventory(items, expected, known, report_meta)
+        listed = {}
+        if everything:
+            if choose is not None:
+                by_token, listed = choose(items, by_token)
+            else:
+                for item in items:
+                    if not item["tokens"] and not item["error"]:
+                        by_token[item["nodeid"]] = item
+        found = list(found)
+        report_pairs = [self._pairs(rep) for rep in invocations]
+        node_of = [{id(case): nodeid for case, nodeid in pairs} for pairs in report_pairs]
+        seen = set()
+        for token in expected:
+            if token not in first["by_token"] and token not in first.get("duplicates", {}):
+                seen.add((token, "missing"))
+        for token in first.get("duplicates", {}):
+            seen.add((token, "duplicate"))
+        for token in first.get("skipped_tokens", []):
+            if token in expected:
+                seen.add((token, "skipped"))
+        for index, rep in enumerate(invocations):
+            if not junit.validate(rep, expected):
+                continue
+            nodes = node_of[index]
+            for token, cases in sorted(rep.get("duplicates", {}).items()):
+                if (token, "duplicate") in seen:
+                    continue
+                seen.add((token, "duplicate"))
+                names = [nodes.get(id(case), _case_label(case)) for case in cases]
+                found.append(Finding("E07", token, "token {} is on {} tests: {}".format(
+                    token, len(cases), ", ".join(names))))
+            for token in rep.get("skipped_tokens", []):
+                if (token, "skipped") in seen:
+                    continue
+                seen.add((token, "skipped"))
+                if token in expected and token in by_token:
+                    continue
+                case = rep["by_token"][token]
+                found.append(Finding("E07", nodes.get(id(case), _case_label(case)),
+                                     "scenario test is marked skip or xfail"))
+            for token in sorted(expected):
+                if token in rep["by_token"] or token in rep.get("duplicates", {}):
+                    continue
+                if (token, "missing") in seen or token in by_token:
+                    seen.add((token, "missing"))
+                    continue
+                seen.add((token, "missing"))
+                found.append(Finding("E07", token, "no test carries token {}".format(token)))
+        rounds, details = {}, {}
+        for key, item in sorted(by_token.items()):
+            if key in expected:
+                repeat = max(1, int((repeats or {}).get(key, 1)))
+                rlist, dlist = [], []
+                for index in range(repeat):
+                    rep = invocations[min(index, len(invocations) - 1)]
+                    case = rep["by_token"].get(key)
+                    if case is None:
+                        why = ("token appears on multiple testcases in this round"
+                               if key in rep.get("duplicates", {}) else "token missing from JUnit report")
+                        detail = self._detail(None, item["nodeid"], why)
+                    else:
+                        detail = self._detail(case, item["nodeid"])
+                    rlist.append({name: detail[name] for name in ("outcome", "ran", "xfail")})
+                    dlist.append(detail)
+                rounds[key], details[key] = rlist, dlist
+            else:
+                case = next((case for case, nodeid in pairs0 if nodeid == key), None)
+                detail = self._detail(case, key)
+                rounds[key] = [{name: detail[name] for name in ("outcome", "ran", "xfail")}]
+                details[key] = [detail]
+        counts = {}
+        for rep in invocations:
+            for name, value in rep["counts"].items():
+                counts[name] = counts.get(name, 0) + value
+        raw = b"".join(raws)
+        native = {"format": "junit", "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()[:16],
+                  "counts": counts}
+        return {"items": items, "report": report_meta, "by_token": by_token, "findings": found,
+                "unknown": unknown, "listed": listed, "rounds": rounds, "details": details,
+                "results": _summarize_junit(by_token, details), "argvs": argvs,
+                "meta": {"env": None, "modules": {}, "hooks": set(), "real": []}, "native_report": native}
 
 
 def ended(report_path, code):
@@ -427,8 +913,9 @@ def _merge(results):
     return failed or {"outcome": "passed", "xfail": False, "exc": None, "ran": all(r.get("ran") for r in results)}
 
 
-def execute(run, root, by_token, repeats, ordered=False):
-    """Run the selected tests; tokens with ``repeat`` n run n times, each round in a fresh process.
+def execute(run, root, by_token, repeats, ordered=False, single=()):
+    """Run the selected tests; tokens with ``repeat`` n run n times, each round in a fresh process. In an ordered
+    run a first-round failure runs twice more alone unless it is in ``single`` (env=live tokens: P3-live v1).
 
     Returns (token -> list of result dicts, one per round; argvs; meta with the environment, the imported modules
     by name and the result-changing code found). Tests with collection errors are not run.
@@ -449,7 +936,8 @@ def execute(run, root, by_token, repeats, ordered=False):
         if chosen:
             one_round(chosen)
         if ordered and number == 1:  # each full-order failure runs twice more in its own process (P2c-1c item 4)
-            alone = [t for t in order if rounds[t] and rounds[t][0] and rounds[t][0].get("outcome") == "failed"]
+            alone = [t for t in order if t not in single and rounds[t] and rounds[t][0] and rounds[t][0].get(
+                "outcome") == "failed"]
     for token in alone:
         for _again in range(2):
             one_round([token])
@@ -491,8 +979,45 @@ def outcome_findings(by_token, rounds):
     return found
 
 
-def summarize(by_token, rounds, scope, frame_class=None):
+def _summarize_junit(by_token, details):
+    """Per-token results of the JUnit adapter (§3.1): outcome, class, runs, passed and failure details."""
+    results = {}
+    for key, item in sorted(by_token.items()):
+        if item.get("error"):
+            error = item["error"]
+            results[key] = {"outcome": "error", "class": error.get("class", "ERROR"), "runs": 0, "passed": 0,
+                            "message": error.get("first", ""), "type": None, "where": error.get("path"),
+                            "first": error.get("first", "")}
+            continue
+        found = list(details.get(key) or [])
+        runs = len(found)
+        passed = sum(1 for d in found if d.get("outcome") == "passed" and not d.get("xfail"))
+        failed = next((d for d in found if d.get("outcome") == "failed"), None)
+        errored = next((d for d in found if d.get("outcome") == "error"), None)
+        skipped = next((d for d in found if d.get("outcome") == "skipped"), None)
+        if failed is not None:
+            outcome, cls, pick = "failed", "ASSERTION", failed
+        elif errored is not None:
+            outcome, cls, pick = "error", "ERROR", errored
+        elif skipped is not None:
+            outcome, cls, pick = "skipped", None, skipped
+        elif runs and passed == runs:
+            outcome, cls, pick = "passed", None, None
+        else:
+            outcome, cls, pick = "failed", None, None
+        entry = {"outcome": outcome, "class": cls, "runs": runs, "passed": passed, "type": None,
+                 "message": None}
+        if pick is not None:
+            entry.update(type=pick.get("type"), message=pick.get("message") or "", where=pick.get("where"),
+                         first=pick.get("first") or "")
+        results[key] = entry
+    return results
+
+
+def summarize(by_token, rounds, scope, frame_class=None, details=None):
     """Per-token results for the run record: outcome, class, rounds and passes."""
+    if details is not None:
+        return _summarize_junit(by_token, details)
     results = {}
     for token, item in sorted(by_token.items()):
         if item["error"]:

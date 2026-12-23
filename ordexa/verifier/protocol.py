@@ -1,5 +1,6 @@
 """The L2 protocol (design §3): names and caps, the limited JSON parser, git as the verifier calls it, the content
 key, and ``request`` (§3.1). Standard library only; the request side uses the caller's own git."""
+import errno
 import hashlib
 import json
 import os
@@ -81,12 +82,40 @@ def left_out(path):
     return path.startswith(".ordexa/") or path in EXCLUDED
 
 
-def key_of(ls_tree):
+def _junit_relevant(config):
+    """The runner-relevant config for a valid junit project, or None (no/invalid/non-junit config: old key)."""
+    if isinstance(config, (str, bytes)):
+        try:
+            config = loads(config.decode("utf-8") if isinstance(config, bytes) else config)
+        except (UnicodeDecodeError, Invalid):
+            return None
+    if not isinstance(config, dict) or config.get("runner") != "junit":
+        return None
+    from ordexa import runner
+    from ordexa.errors import OrdexaError
+    try:
+        runner.validate_junit(config.get("junit"))
+    except OrdexaError:
+        return None
+    return {"runner": "junit", "junit": config.get("junit")}
+
+
+def key_of(ls_tree, config=None):
     """The content key (§0) from ``git ls-tree -r -z`` output: SHA-256 of the sorted entry rows, each followed by a
-    NUL (a path may hold a newline, never a NUL), leaving out ``.ordexa/``, HANDOFF.md and plan/DELIVERY.md."""
+    NUL (a path may hold a newline, never a NUL), leaving out ``.ordexa/``, HANDOFF.md and plan/DELIVERY.md.
+
+    For a valid ``runner: junit`` config (P3-3), the old kept rows gain one canonical hash of only
+    ``{"runner": "junit", "junit": <value>}``: runner/junit changes alter the key while path, verifier,
+    classes and other config fields do not. No config, invalid/non-junit config and ``runner: pytest`` keep the
+    exact old key.
+    """
     rows = [r for r in ls_tree.decode("utf-8", "surrogateescape").split("\0") if r]
     kept = sorted(r for r in rows if not left_out(r.split("\t", 1)[1]))
-    return hashlib.sha256("".join(r + "\0" for r in kept).encode("utf-8", "surrogateescape")).hexdigest()
+    parts = [r + "\0" for r in kept]
+    relevant = _junit_relevant(config)
+    if relevant is not None:
+        parts.append(hashlib.sha256(canonical(relevant).encode("utf-8")).hexdigest() + "\0")
+    return hashlib.sha256("".join(parts).encode("utf-8", "surrogateescape")).hexdigest()
 
 
 class Git:
@@ -109,7 +138,20 @@ class Git:
         return out.decode("utf-8", "replace").strip() if out is not None else None
 
     def key(self, root, commit):
-        return key_of(self(root, "ls-tree", "-r", "-z", "--full-tree", commit))
+        rows = self(root, "ls-tree", "-r", "-z", "--full-tree", commit)
+        config = None
+        for row in rows.decode("utf-8", "surrogateescape").split("\0"):
+            if row and row.split("\t", 1)[1] == ".ordexa/config.json":
+                meta = row.split("\t", 1)[0].split()
+                if len(meta) == 3 and meta[1] == "blob":
+                    raw = self(root, "cat-file", "blob", meta[2], check=False)
+                    if raw is not None:
+                        try:
+                            config = loads(raw.decode("utf-8"))
+                        except (UnicodeDecodeError, Invalid):
+                            config = None
+                break
+        return key_of(rows, config)
 
 
 def drop_folder():
@@ -123,8 +165,10 @@ def put(folder, name, data):
     try:
         fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
     except OSError as exc:  # an OSError still, so callers handle it as any write failure
-        raise type(exc)(exc.errno, "cannot create {} ({}): a file or link of that name may already be there; "
-                        "nothing was written through it".format(part, exc.strerror))
+        message = "cannot create {} ({})".format(part, exc.strerror)
+        if exc.errno == errno.EEXIST:
+            message += ": a file or link of that name may already be there; nothing was written through it"
+        raise type(exc)(exc.errno, message)
     with os.fdopen(fd, "wb") as handle:
         handle.write(data)
     os.rename(part, os.path.join(folder, name))

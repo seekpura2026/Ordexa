@@ -10,7 +10,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from ordexa import VERSION, build, coord, doctor, evidence, help as helppages, intake, plan, review, verify
+from ordexa import VERSION, build, coord, doctor, evidence, help as helppages, intake, plan, review, runner, verify
 from ordexa.errors import OrdexaError
 from ordexa.classes import DEFAULT_CLASSES
 from ordexa.ledger import apply_batch, as_list, one_line
@@ -45,6 +45,9 @@ def build_parser():
                                        "on an existing project, sets config python")
     init.add_argument("--tmp", help="folder for Ordexa's temp files (default: the system temp folder); "
                                     "relative paths are taken from the project root")
+    init.add_argument("--verifier", help="L2 verifier folder (default $ORDEXA_VERIFIER_DIR if it has verifier.pub)")
+    init.add_argument("--runner", choices=("pytest", "junit"), help="test adapter (default pytest)")
+    init.add_argument("--junit-config", help="a JSON file with the junit config object (runner junit)")
     take = sub.add_parser("intake", help="register sources and list their blocks")
     take_sub = take.add_subparsers(dest="action", parser_class=Parser)
     take_add = take_sub.add_parser("add")
@@ -86,6 +89,9 @@ def build_parser():
     ver = sub.add_parser("verify", help="blocking rules and observations")
     ver.add_argument("--quick", action="store_true")
     ver.add_argument("--all", action="store_true", help="print every finding")
+    ver.add_argument("--audit", action="store_true", help="request or print the verifier's signed audit for HEAD")
+    ver.add_argument("--audit-timeout", type=float, default=600.0, metavar="SECONDS",
+                     help="--audit: wait at most this many seconds (default 600)")
     hlp = sub.add_parser("help", help="explain a rule code or a topic")
     hlp.add_argument("name", nargs="?")
     sub.add_parser("doctor", help="check Python, git, version and project lock").add_argument(
@@ -149,6 +155,27 @@ def load_classes(cwd, path):
     return dict(DEFAULT_CLASSES, **data)
 
 
+def _junit_command_ok(value):
+    return isinstance(value, dict) and isinstance(value.get("command"), list) and bool(value["command"]) and all(
+        isinstance(x, str) and x.strip() for x in value["command"])
+
+
+def load_junit_config(cwd, path, require_command=False):
+    """The junit object from a JSON file in the project, validated (I02 on schema errors, I03 without a command)."""
+    rel = paths.display(cwd, Path(os.getcwd()) / path)
+    if not paths.contained(cwd, rel).is_file():
+        raise OrdexaError("I03", rel, "no such junit config file; write the junit object as JSON first")
+    try:
+        data = json.loads(paths.read_text(cwd, rel))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        raise OrdexaError("I02", rel, "junit config file is not valid JSON: {}".format(exc))
+    if require_command and not _junit_command_ok(data):
+        raise OrdexaError("I03", "--runner", "runner junit needs a junit config with a non-empty command list: "
+                          "ordexa init --runner junit --junit-config <file>", hint=["ordexa doctor"])
+    runner.validate_junit(data)
+    return data
+
+
 def cmd_init(args, cwd):
     existing = paths.find_root(cwd) == Path(os.path.abspath(cwd))
     if existing:
@@ -157,14 +184,38 @@ def cmd_init(args, cwd):
     else:
         config = {"schema": "ordexa/config@1", "profile": "DELIVERY", "ordexa": compat_range(),
                   "modules": [args.module], "lang": args.lang, "python": "python3", "classes": DEFAULT_CLASSES}
-    for key, value in (("python", args.python), ("tmp", args.tmp),
+    for key, value in (("python", args.python), ("tmp", args.tmp), ("runner", args.runner),
                        ("classes", args.classes and load_classes(cwd, args.classes))):
         if value:
             config[key] = value
             if existing:
                 print("Set config classes (tasks begun from now on use them; commit .ordexa/config.json, then plan)."
                       if key == "classes" else "Set config {} to {} (commit .ordexa/config.json).".format(key, value))
+    if args.junit_config:
+        require = args.runner == "junit" or (args.runner is None and config.get("runner") == "junit")
+        config["junit"] = load_junit_config(cwd, args.junit_config, require)
+        if existing:
+            print("Set config junit (commit .ordexa/config.json).")
+    if config.get("runner") == "junit" and (args.runner == "junit" or args.junit_config):
+        if not _junit_command_ok(config.get("junit")):
+            raise OrdexaError("I03", "--runner", "runner junit needs a junit config with a non-empty command list: "
+                              "ordexa init --runner junit --junit-config <file>", hint=["ordexa doctor"])
+        runner.junit_config(config)
+    verifier_dir = getattr(args, "verifier", None)
+    env_dir = os.environ.get("ORDEXA_VERIFIER_DIR")
+    if not verifier_dir and env_dir and os.path.isfile(os.path.join(env_dir, "verifier.pub")):
+        verifier_dir = env_dir
+    verifier_value = None
+    if verifier_dir:
+        from ordexa.verifier import builder
+        try:
+            verifier_value = builder.value_from_dir(verifier_dir)
+        except ValueError as exc:
+            raise OrdexaError("I03", "--verifier", str(exc))
+        config["verifier"] = verifier_value
     save_config(cwd, config)
+    if verifier_value:
+        print("Set config verifier to {} ({}).".format(verifier_value["key"], verifier_value["dir"]))
     if not existing:
         print("Initialized .ordexa/ (profile DELIVERY, ordexa {}).".format(config["ordexa"]["series"]))
     ignore = paths.contained(cwd, ".gitignore")
@@ -395,6 +446,9 @@ def cmd_build(args, ctx):
             else:
                 print("{} DONE@{}; regression of all DONE scenarios passed.".format(args.task, build.LEVEL[record.get(
                     "level") or "L1"]))  # DEMO closes at L0 (P2c-2b item 1)
+            if record.get("l2_request"):
+                from ordexa.verifier import builder
+                print(builder.request_line(record["l2_request"]))
     return 0
 
 
@@ -417,6 +471,10 @@ def cmd_amend(args, ctx):
 def cmd_handoff(args, ctx):
     """``handoff``: write both delivery documents in any state (P2c-2 §2.4); ``--export`` (§2.5)."""
     from ordexa import deliver, export, history
+    verified = verify.run(ctx.ledger, ctx.sources, ("E18",))
+    if verified:
+        print_findings(verified, sys.stdout)
+        return 1
     if args.no_history and not args.export:
         raise OrdexaError("I03", "--no-history", "--no-history goes with --export <folder>",
                           hint=["ordexa handoff --export <folder> --no-history"])
@@ -426,15 +484,26 @@ def cmd_handoff(args, ctx):
         print("Status: no git repository yet: commit the project first (ordexa help start).")
         return 0
     hists = history.all_histories(ctx)
+    from ordexa.verifier import builder
+    request = builder.maybe_request_suite(ctx, hists)
+    if request and request.get("requested"):
+        print(builder.request_line(request))
     print("Wrote " + ", ".join(deliver.write(ctx, hists)) + ".")
     print("\n".join(["Status: " + deliver.status(ctx, hists)] + deliver.unpushed(ctx.root)))
     return 0
 
 
 def cmd_verify(args, ctx):
+    if args.audit:
+        from ordexa.verifier import builder
+        if not args.audit_timeout >= 0:
+            raise OrdexaError("I03", "--audit-timeout", "--audit-timeout must be a non-negative number of seconds")
+        result = builder.audit(ctx, timeout=args.audit_timeout)
+        print("\n".join(result["lines"]))
+        return 0 if result.get("ok") else 1
     from ordexa import deliver
-    codes = ("E01", "E02", "E03", "E04", "E06", "E15") if args.quick else \
-        verify.gating(ctx.config, ("E01", "E02", "E03", "E04", "E05", "E06", "E15"))
+    codes = ("E01", "E02", "E03", "E04", "E06", "E15", "E18") if args.quick else \
+        verify.gating(ctx.config, ("E01", "E02", "E03", "E04", "E05", "E06", "E15", "E18"))
     ctx.ledger.done = build.done_tasks(ctx)
     found = verify.run(ctx.ledger, ctx.sources, codes)
     if not args.quick:
@@ -444,7 +513,7 @@ def cmd_verify(args, ctx):
         hists = build.all_histories(ctx)
         found += [Finding("E19", t, "{} is DONE but its basis changed outside an amendment ({}): {}".format(
             t, ", ".join(keys), build.amend_line())) for t, keys in sorted(build.drifted(
-                ctx, hists).items())] + [f for f in [build.profile_drift(ctx)] if f]
+                ctx, hists).items())] + build.config_drift(ctx)
         if hists and all(h.state == "DONE" for h in hists.values()):  # E19(b) at delivery (P2c-1 §1.5, D3)
             found += [Finding("E19", a["id"], "{} is not covered by a full rerun: ordexa close <milestone> reruns "
                               "every collected test".format(a["id"])) for a in milestone.uncovered(ctx)]
@@ -458,6 +527,9 @@ def cmd_verify(args, ctx):
         print("Tasks: {}.".format(coord.summary(ctx.ledger, ctx.ledger.done or ())))
         if evidence.is_repo(ctx.root):
             print("Delivery: " + milestone.delivery(ctx, hists))
+            from ordexa.verifier import builder
+            for line in builder.verify_lines(ctx, hists):
+                print(line)
             for note in deliver.false_claims(ctx, hists):
                 print("Observation: " + note)  # P2c-2b item 6
     print("{} blocking finding(s).".format(len(found)))
@@ -486,8 +558,7 @@ def dispatch(args, cwd):
         lines = coord.next_action(ctx)
         if paths.find_root(ctx.root) and not build.canary_ok(ctx):
             lines.insert(0, "WARNING D01: no passing runner canary recorded for {} on this machine; run ordexa "
-                            "doctor (planning works, begin needs it)".format(build.runner.interpreter(ctx.root,
-                                                                                                    ctx.config)))
+                            "doctor (planning works, begin needs it)".format(runner.label(ctx.root, ctx.config)))
         print("\n".join(lines))
         return 0
     writes = args.command in ("review", "begin", "run", "submit", "close", "amend", "handoff") or \

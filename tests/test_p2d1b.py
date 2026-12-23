@@ -38,7 +38,8 @@ class Item2Checkout(unittest.TestCase):
     def test_extract_leave_out_and_l1_unchanged(self):
         repo = Path(tempfile.mkdtemp(prefix="ordexa-x-"))
         self.addCleanup(shutil.rmtree, str(repo), True)
-        for rel in (".ordexa/t/test_x.py", "HANDOFF.md", "plan/DELIVERY.md", "plan/other.md", "src/a.py"):
+        for rel in (".ordexa/t/test_x.py", ".ordexa/config.json", "HANDOFF.md", "plan/DELIVERY.md", "plan/other.md",
+                    "src/a.py"):
             (repo / rel).parent.mkdir(parents=True, exist_ok=True)
             (repo / rel).write_text("x\n", "utf-8")
         git(repo, "init", "-q")
@@ -52,8 +53,9 @@ class Item2Checkout(unittest.TestCase):
             self.addCleanup(shutil.rmtree, str(folder), True)
         evidence.extract(repo, head, l1)
         evidence.extract(repo, head, l2, protocol.left_out)
-        self.assertEqual(files(str(l1)), [".ordexa/t/test_x.py", "HANDOFF.md", "plan/DELIVERY.md", "plan/other.md",
-                                          "src/a.py"], "L1 keeps extracting everything")
+        self.assertEqual(files(str(l1)), [".ordexa/config.json", ".ordexa/t/test_x.py", "HANDOFF.md",
+                                          "plan/DELIVERY.md", "plan/other.md", "src/a.py"],
+                         "L1 keeps extracting everything")
         self.assertEqual(files(str(l2)), ["plan/other.md", "src/a.py"])
 
 

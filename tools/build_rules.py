@@ -161,13 +161,22 @@ P2 = {  # block rules added in P2b-1 (PLAN v4.19, Appendix E); id: (title, check
             "Each failure's step: ordexa next (it routes each one by the file it comes from).",
             "The milestone record lives under refs/ordexa/milestones/<M>/; ordexa next names the path (ordexa help "
             "milestone).", ["test_E22_members_not_DONE_then_the_member_step"]),
-    "E21": ("Profile changed without an amendment",
-            "The profile in .ordexa/config.json is the one the newest amendment set (DELIVERY when none did).",
+    "E21": ("Profile or verifier changed without an amendment",
+            "The profile and the L2 verifier in .ordexa/config.json are the ones the newest amendment set (profile "
+            "default DELIVERY; verifier default: the config as first added in git history; in a shallow or grafted "
+            "repository an amendment is required).",
             "Write ordexa.batch.jsonl with only {\"kind\":\"amendment\",\"reason\":\"<why>\","
-            "\"profile\":\"DELIVERY\"}, then ordexa amend propose --from ordexa.batch.jsonl and ordexa amend apply "
-            "(apply writes the config).",
+            "\"profile\":\"DELIVERY\"} or \"verifier\":{\"key\":\"SHA256:…\"} (null removes it), then ordexa amend "
+            "propose --from ordexa.batch.jsonl and ordexa amend apply (apply writes the config).",
             "Refused by begin, run, submit and close; add, plan, review and amend still work.",
-            ["test_E21_profile_edited_by_hand"]),
+            ["test_E21_profile_edited_by_hand", "test_E21_verifier_edited_by_hand"]),
+    "E18": ("A review or confirmation records verified: true",
+            "The tool never writes verified: true. A review or scope confirmation whose verified field is true "
+            "blocks next, verify, close and handoff.",
+            "Undo the edit that set verified: true with git (git restore the ledger file), then ordexa next; do not "
+            "edit the JSON by hand.",
+            "Reviews are recorded, not verified (ordexa help verify).",
+            ["test_E18_verified_true_blocks"]),
     "E20": ("The export would carry a secret or a symlink leaving the repository",
             "ordexa handoff --export writes outside the project, and no exported file holds a high-confidence "
             "secret (a PEM private key, an AWS, GitHub, Slack, Google or Stripe live key; values with EXAMPLE never "

@@ -20,6 +20,9 @@ def report(cwd, canary=True):
     root = paths.find_root(cwd)
     if root is None:
         lines.append("project none here (run ordexa init)")
+        from ordexa.verifier import builder
+        line, _vok = builder.doctor_line(None, {})
+        lines.append(line)
         return lines, ok
     config = load_config(root)
     lock = config.get("ordexa") if isinstance(config.get("ordexa"), dict) else {}
@@ -52,18 +55,34 @@ def report(cwd, canary=True):
         ok = False
         do, then, _details = deliver.fetch_step(ctx, gap)
         lines.append("runs    FAILED: {} Then: {}".format(do, ", then ".join(then)))
-    run = runner.Runner(root, config)
-    lines.append("tmp     {} ({}; canary, run reports, L1 extracts; ordexa init --tmp <dir>)".format(run.tmp, (
-        "config tmp" if config.get("tmp") and run.tmp == os.path.realpath(os.path.join(str(root), config["tmp"]))
-        else "the system temp folder")))
-    if canary:
-        result = run.canary()
-        evidence.write_canary(root, result)
-        ok = ok and result["ok"]
-        lines.append("runner  {} pytest {}".format(run.python, result.get("pytest") or "?"))
-        lines.append("canary  " + ("ok: " if result["ok"] else "D01 FAILED: ") + result["detail"])
-        if not runner.has_pytest(run.python):
-            lines += fix_lines(root, run.python)
+    from ordexa.errors import OrdexaError
+    try:
+        run = runner.create(root, config)
+    except OrdexaError as error:
+        ok, run = False, None
+        first = error.findings[0]
+        lines.append("runner  FAILED: {} {} - {}".format(first.code, first.location, first.message))
+    if run is not None:
+        lines.append("tmp     {} ({}; canary, run reports, L1 extracts; ordexa init --tmp <dir>)".format(run.tmp, (
+            "config tmp" if config.get("tmp") and run.tmp == os.path.realpath(os.path.join(str(root), config["tmp"]))
+            else "the system temp folder")))
+        if canary:
+            result = run.canary()
+            evidence.write_canary(root, result)
+            ok = ok and result["ok"]
+            if run.adapter == "junit":
+                lines.append("runner  junit {} command: {}".format(run.executable or "MISSING",
+                                                                   " ".join(run.command)))
+                lines.append("canary  " + ("ok: " if result["ok"] else "D01 FAILED: ") + result["detail"])
+            else:
+                lines.append("runner  {} pytest {}".format(run.python, result.get("pytest") or "?"))
+                lines.append("canary  " + ("ok: " if result["ok"] else "D01 FAILED: ") + result["detail"])
+                if not runner.has_pytest(run.python):
+                    lines += fix_lines(root, run.python)
+    from ordexa.verifier import builder
+    vline, vok = builder.doctor_line(root, config)
+    lines.append(vline)
+    ok = ok and vok
     return lines, ok
 
 

@@ -454,12 +454,26 @@
    "level": "block",
    "phase": "P2",
    "status": "active",
-   "title": "Profile changed without an amendment",
-   "check": "The profile in .ordexa/config.json is the one the newest amendment set (DELIVERY when none did).",
-   "fix": "Write ordexa.batch.jsonl with only {\"kind\":\"amendment\",\"reason\":\"<why>\",\"profile\":\"DELIVERY\"}, then ordexa amend propose --from ordexa.batch.jsonl and ordexa amend apply (apply writes the config).",
+   "title": "Profile or verifier changed without an amendment",
+   "check": "The profile and the L2 verifier in .ordexa/config.json are the ones the newest amendment set (profile default DELIVERY; verifier default: the config as first added in git history; in a shallow or grafted repository an amendment is required).",
+   "fix": "Write ordexa.batch.jsonl with only {\"kind\":\"amendment\",\"reason\":\"<why>\",\"profile\":\"DELIVERY\"} or \"verifier\":{\"key\":\"SHA256:…\"} (null removes it), then ordexa amend propose --from ordexa.batch.jsonl and ordexa amend apply (apply writes the config).",
    "help": "Refused by begin, run, submit and close; add, plan, review and amend still work.",
    "tests": [
-    "test_E21_profile_edited_by_hand"
+    "test_E21_profile_edited_by_hand",
+    "test_E21_verifier_edited_by_hand"
+   ]
+  },
+  {
+   "id": "E18",
+   "level": "block",
+   "phase": "P2",
+   "status": "active",
+   "title": "A review or confirmation records verified: true",
+   "check": "The tool never writes verified: true. A review or scope confirmation whose verified field is true blocks next, verify, close and handoff.",
+   "fix": "Undo the edit that set verified: true with git (git restore the ledger file), then ordexa next; do not edit the JSON by hand.",
+   "help": "Reviews are recorded, not verified (ordexa help verify).",
+   "tests": [
+    "test_E18_verified_true_blocks"
    ]
   },
   {

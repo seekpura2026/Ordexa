@@ -40,7 +40,8 @@ def _chain(statements, facts, key, mine, failed):
 
 
 def task_verdict(name, live, statements, facts, key, queued=()):
-    """One task's verdict at D (``live``: {its live token at D: the runs D requires, max(3, repeat at D)})."""
+    """One task's verdict at D (``live``: {its live token at D: the runs D requires, 1 for an env=live
+    scenario else max(3, repeat at D)})."""
     chosen = counting(statements, facts, key)
     own = [s for s in chosen if s["kind"] == "task" and s.get("name") == name]
     suites = [s for s in chosen if s["kind"] == "suite"]

@@ -65,7 +65,8 @@ SPEC = {
     "omission": {"check": ("str", True, None), "covered_by": ("refs:requirement|reference", False, []),
                  "open": ("ref:open", False, None), "na": ("str", False, None)},  # D-16: history for E01
     "amendment": {"reason": ("str", True, None), "tasks": ("map:task", False, {}), "reopen": ("refs:task", False, []),
-                  "tests": ("strs", False, []), "profile": ("enum:DELIVERY,DEMO", False, None)},  # P2b-1: amend only
+                  "tests": ("strs", False, []), "profile": ("enum:DELIVERY,DEMO", False, None),
+                  "verifier": ("verifier", False, None)},  # P2b-1: amend only
     "exclusion": {"heading": ("heading", False, None), "block": ("block", False, None),
                   "reason": ("str", True, None)},
 }
@@ -93,6 +94,21 @@ def corrected(ledger):
 def effective_repeat(scenario, requirement):
     """A scenario's repeat as runs use it: the given one, at least 3 for a high-risk requirement (D-05)."""
     return max(scenario.get("repeat") or 1, 3 if (requirement or {}).get("risk") == "high" else 1)
+
+
+def scenario_runs(scenario, requirement, failed=False):
+    """Runs one scenario token gets in a task's own stages (P3-live v1): 1 for an env=live scenario, never
+    repeated or amplified even after a failure; otherwise the effective repeat, tripled (at least 3) after a
+    token that failed in an L1 or close run (D-05, T51)."""
+    if scenario.get("env") == "live":
+        return 1
+    repeat = effective_repeat(scenario, requirement)
+    return max(3, 3 * repeat) if failed else repeat
+
+
+def l2_runs(scenario, requirement):
+    """Runs the L2 verifier asks of one scenario token: 1 for env=live (P3-live v1), else max(3, its repeat)."""
+    return 1 if scenario.get("env") == "live" else max(3, effective_repeat(scenario, requirement))
 
 
 def holds(ledger):
@@ -392,6 +408,14 @@ def _check_value(kind, field, value, location):
     if ftype == "map:task" and (not isinstance(value, dict) or not all(
             isinstance(k, str) and isinstance(v, str) and v.strip() for k, v in value.items())):
         bad("an object of task ID -> reason")
+    if ftype == "verifier":
+        if value is None:
+            return None
+        if not isinstance(value, dict) or set(value) - {"key", "dir"} or not isinstance(value.get("key"), str) or \
+                not re.match(r"^SHA256:[A-Za-z0-9+/=]{8,}$", value["key"]) or (
+                "dir" in value and (not isinstance(value["dir"], str) or not value["dir"].strip())):
+            bad("null or an object with key (SHA256:…) and optional dir")
+        return value
     if ftype == "int" and (not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= 100):
         bad("an integer from 1 to 100")
     if ftype.startswith("enum:") and value not in ftype[5:].split(","):

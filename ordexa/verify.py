@@ -179,7 +179,7 @@ def stale_citations(ledger, sources):
                 if end.startswith("gone:"):
                     ident = intake.texts(last)[4] or ""
                     why = "edited or deleted (in this save the IDs of {} were {})".format(re.sub(
-                        r"[^A-Z].*", "", ident), last.get("ids") or "changed") if last.get(
+                        r"[^A-Z].*", "", ident) or ident, last.get("ids") or "changed") if last.get(
                             "how") == "ids-changed" else "deleted"
                     near = index.get(last.get("closest"))
                     hint = "; closest: {} ({}) “{}”".format(_where(near[0]) if near else "", last.get("ratio"), _one(
@@ -306,6 +306,13 @@ def check_e15(ledger, _sources):
             if item.get("status") == "closed" and item["id"] not in closers]
 
 
+def check_e18(ledger, _sources):
+    """E18: the tool never writes verified: true; a review or confirmation carrying it blocks."""
+    return [location_finding("E18", review, "{} records verified: true; the tool never writes verified: true; undo the "
+                            "edit that set it with git, do not edit the JSON by hand".format(review.get("id")))
+            for review in ledger.of("review") if review.get("verified") is True]
+
+
 PUNCT = str.maketrans({"。": ".", "、": ",", "“": '"', "”": '"', "‘": "'", "’": "'", "《": "<", "》": ">",
                        "–": "-", "—": "-", "‐": "-", "−": "-"})
 
@@ -350,6 +357,8 @@ def _rewritten(statement, text):
 def _units(block):
     """The units of a block (D-02): table cells, or sentences of a paragraph or list item; leading labels such as
     "MUST R1：" or "OPEN Q1：" are taken off first."""
+    if block.get("fields") is not None:
+        return [intake.cell(name, value) for name, value in block["fields"]]
     parts = block["text"].strip().strip("|").split("|") if block.get("kind") == "row" else SENTENCE.split(block["text"])
     units = []
     for part in (p.strip() for p in parts):
@@ -398,7 +407,7 @@ def marks(ledger, sources):
 
 
 CHECKS = {"E01": check_e01, "E02": check_e02, "E03": check_e03, "E04": check_e04,
-          "E05": check_e05, "E06": check_e06, "E15": check_e15}
+          "E05": check_e05, "E06": check_e06, "E15": check_e15, "E18": check_e18}
 
 
 def gating(config, codes):
