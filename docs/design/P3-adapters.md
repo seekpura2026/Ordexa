@@ -5,6 +5,8 @@
 - Stage B (this branch, `ordexa-p3-junit-b`) wires the adapter through `runner`, `build`,
   `init`/`doctor`/`next`, evidence records and the L2 job as specified in §4, with tests in
   `tests/test_junit_adapter.py`. See §7 for what was implemented, deviations and limits.
+- P3-final3 (branch `ordexa-p3-final3`) adds optional `junit.filter` node filtering and ordered
+  `alone` reruns (§8), with tests in `tests/test_junit_filter.py`.
 
 ## 0. Goal and staging
 
@@ -72,6 +74,7 @@ without a `"runner"` key the runner is `"pytest"`. New keys are committed projec
   "runner": "junit",
   "junit": {
     "command": ["npx", "vitest", "run", "--reporter=junit", "--outputFile={report}"],
+    "filter": ["--testNamePattern", "{pattern}"],
     "report_env": "PLAYWRIGHT_JUNIT_OUTPUT_NAME",
     "token_pattern": "\\[\\s*sc[-_](\\d+)\\s*\\]",
     "timeout": 1800,
@@ -85,6 +88,7 @@ without a `"runner"` key the runner is `"pytest"`. New keys are committed projec
 | `runner` | no | `"pytest"` (default) or `"junit"` | any other value is a config error (I02/I03 at load/doctor) |
 | `junit` | when `runner == "junit"` | object | unknown keys are config errors |
 | `junit.command` | yes | non-empty array of non-empty strings | argv list, **no shell**, `argv[0]` is executed via PATH or a path inside the checkout; `{report}` in any element is replaced by the fresh report path |
+| `junit.filter` | no | non-empty array of non-empty strings with at least one `{pattern}` substring | appended after `command` on filtered rounds and alone reruns (§8); `{pattern}` inside an element is replaced by the `|`-joined `re.escape(testcase name)` of the selected tokens from the first full report (never split: a multi-name pattern stays one argv element); NUL rejected; absent means the old whole-command behavior; changes the environment fingerprint and content key |
 | `junit.report_env` | no | env var name | `^[A-Za-z_][A-Za-z0-9_]*$`; reserved names (`PATH`, `HOME`, `TMPDIR`, `PYTHONPATH`, `NODE_OPTIONS`, `NODE_PATH`, `LD_PRELOAD`, `LD_LIBRARY_PATH`, `ORDEXA_REPORT`) rejected; setting it also exports the fresh report path under this name |
 | `junit.token_pattern` | no | regex string (or compiled pattern in Python API) | default `\[\s*sc[-_](\d+)\s*\]` with `re.IGNORECASE`; must compile; group 1 if it has a capture group else group 0; token is `.strip()`, `-`→`_`, uppercased |
 | `junit.timeout` | no | positive number, default `1800` seconds | bool/zero/negative/non-number rejected |
@@ -393,7 +397,7 @@ each parsed report:
 | import origin (`foreign_modules`, `uncommitted`) | empty; E11 import checks do not apply | E11 remains for pytest; L2 container/clean checkout still isolates code. |
 | collection errors, `deselected`, config error, `ended` crash | not available; a missing/malformed report is a runner error; `<error>` is an `error` result | E07 for missing cases; `<error>` fails GREEN/submit/close; no “deselected” message (report only has what ran). |
 | traceback frames (`origin`, `at`, `own` runtime, exception `module`, `import_home`) | only `<failure>`/`<error>` type/message/text | Failure messages are less precise; hints are message-only; classification is limited to `ASSERTION`/`ERROR`. |
-| selecting individual tests / alone reruns | command always runs its configured scope; repeats = full-command rounds; no `alone` rerun for a failed full-order test | Higher cost for repeats; flaky-test isolation differs from pytest. |
+| selecting individual tests / alone reruns | command always runs its configured scope; repeats = full-command rounds; no `alone` rerun for a failed full-order test | With `junit.filter` (§8), repeat rounds r≥2 and ordered `alone` reruns run only selected testcase names; without `filter` the whole command still runs every round and no `alone` rerun happens. |
 | untracked tests in normal runs | command may run them anyway; their results are ignored unless `everything=True` | Their failures do not block a task; milestone `everything` includes them. |
 
 ### 3.4 Run / flow impact
@@ -406,10 +410,10 @@ each parsed report:
   D02-style `OrdexaError` (like pytest writing no report) and writes no Run.
 - **submit / L1**: `execute` runs the command for the requested tokens in fresh checkouts; L1
   compares `results` outcome/passed/runs and `env` fingerprint exactly as today. `fingerprint()`
-  for JUnit returns `{"runner": "junit", "command": [...], "token_pattern": <pattern source>,
-  "report_env": <name or None>, "executable": <resolved path or None>}` (no Python/pytest
-  fields); the existing `submit` environment check compares dicts, so a changed command or
-  executable path requires a green rerun. `plugins` is `None`.
+  for JUnit returns `{"runner": "junit", "command": [...], "filter": <list or None>,
+  "token_pattern": <pattern source>, "report_env": <name or None>, "executable": <resolved path
+  or None>}` (no Python/pytest fields); the existing `submit` environment check compares dicts,
+  so a changed command, filter or executable path requires a green rerun. `plugins` is `None`.
 - **close / milestone**: `exercise` with `tokens` (close) uses the JUnit path; `everything=True`
   (milestone) additionally records untracked cases in `results`/`rounds` keyed by synthetic
   nodeid so `_everything`/E22 sees full-suite outcomes. `failing`, `missing`, review triggers
@@ -551,6 +555,11 @@ estimate are the full adapter path: schema validation, safe report reader, parse
 whole-command round mapping/validation (including multi-round native reports), build/doctor/CLI
 branching, and the L2 probe/result-file guard. Actual usage stays well below the 16,000 cap.
 
+**Budget (P3-final3, delivered)**: core LOC is **16,028** (`python3 tools/check_budgets.py`), +65
+over 15,963 after P3-final2. `tools/check_budgets.py` raises the P3 core report cap to **16,500**
+and the failure tolerance to **16,700** (same +200 tolerance) for the optional filter schema,
+filtered round/alone execution, fingerprint/filter-file wiring and docs; see §8.
+
 **Open questions / `env=live` semantics (small note, P3 pre-work requirement)**:
 
 - **Resolved by P3-live v1** (`docs/design/P3-live.md`, branch `ordexa-p3-live`): an active
@@ -655,8 +664,10 @@ Implemented in `ordexa-p3-junit-b`:
   and canary directories. Limits (unchanged): Playwright browsers are not downloaded, pnpm/yarn
   locks are unsupported, only a single root `node_modules` is exposed, and package lifecycle
   scripts never run. `verifier/install.py` self-test remains pytest-based.
-- **Whole-command cost / selection**: no `filter_template`, no node-id filtering, no `alone`
-  reruns; every repeat reruns the whole configured command.
+- **Whole-command cost / selection**: without `junit.filter` there is no node-id filtering and
+  no `alone` rerun; every repeat reruns the whole configured command. P3-final3 adds the optional
+  `junit.filter` template (§8): configured projects run later repeat rounds and ordered `alone`
+  reruns only for selected testcase names, while the first round stays a full unfiltered run.
 - **Degraded pytest capabilities under JUnit**: `identity: null`, `around: []`, `own: null`
   (`missing-test-function:<token>` observation), no hooks/import-origin/AST checks, no
   collect-only/deselected/config-error/ended-process reporting, `<failure>` maps only to
@@ -665,3 +676,56 @@ Implemented in `ordexa-p3-junit-b`:
 - **Report trust**: the tested code/user can still forge a report written to the fresh path; L0/L1
   are self-verified and L2's container is the isolation boundary. Report read hygiene (fresh path,
   no symlink, regular file, 16 MiB cap, DOCTYPE/ENTITY rejection before XML parsing) is enforced.
+
+
+## 8. P3-final3: optional `junit.filter` and ordered `alone` reruns
+
+- **Config**: `junit.filter` is an optional non-empty argv list of non-empty strings, no NUL, and
+  must contain at least one `{pattern}` substring (rejected with I02 naming
+  `.ordexa/config.json` and `junit.filter`). `junit_config` returns the normalized list or `None`;
+  `JunitRunner.fingerprint()` includes `"filter": list or None`, so changing the filter changes
+  the environment fingerprint and requires a green rerun. `verifier/job.py:junit_files` also scans
+  filter argv elements for committed script paths (`.ordexa/config.json` is already included);
+  `protocol.key_of` already hashes the whole `junit` object, so the filter is part of the L2
+  content key. `doctor`/canary need no special output; `filter` absent keeps every prior behavior
+  byte-for-byte.
+- **Filter invocation**: a filtered call appends `filter` to `command` as one template; each
+  filter element replaces every literal `{pattern}` with `|`-joined `re.escape(name)` values taken
+  from the first full report's `by_token` cases for the selected tokens. Replacement happens inside
+  the element (no splitting), so a pattern covering several testcase names stays a single argv
+  element. `{report}` substitution and clean env/cwd/timeout/report hygiene are unchanged.
+- **Rounds**: round 1 always runs the unfiltered `command` (inventory, E07, untracked and first
+  results come from it). With `rounds_count = max(1, max(repeats.values()))`, for each
+  r = 2..rounds_count the selected tokens are expected tokens with a unique first-round case and
+  `repeats[token] >= r`; if none are selected the invocation is skipped. Selected tokens are read
+  only from that round's filtered report: other tokens' absence/duplicates/skips produce no E07;
+  a selected token missing from the report is recorded as an error/missing detail for that round
+  (existing later-round semantics: no duplicate E07, `outcome_findings` reports no execution);
+  duplicates/skips of selected tokens keep the existing E07/detail mapping. Each token gets exactly
+  `repeat` results (first round + its later filtered rounds), in round order. Without `filter`,
+  all rounds still run the whole command and repeat results are taken from the first `repeat`
+  invocations as before.
+- **Alone**: only when `filter` is configured and `execute_junit(..., ordered=True)` is passed
+  (`build.exercise` passes `ordered=everything` for milestone/close reruns). Each expected token
+  whose first-round status was `failed` and that is not in `single` (`build.exercise` passes the
+  active `env=live` token set as `single`) is run twice more with a filter pattern containing only
+  its escaped testcase name. Those two results are appended to the token's results/details, so
+  `runs`/`passed` reflect the total; a missing/skipped/duplicate case in a solo report records the
+  matching error/skipped detail. First-round `error`/`skipped` tokens, passed tokens, untracked
+  milestone items, live (`single`) tokens and projects without `filter` are never run alone.
+- **Aggregates**: `argvs` lists every actual invocation argv in call order (first full round,
+  filtered rounds, alone reruns); `native_report` keeps `{format, bytes, sha256, counts}` with
+  bytes/sha256 over the concatenated raw XML of all actual invocations and counts summed over all
+  of them; `rounds`/`details`/`results` stay aligned per token.
+- **Tests**: `tests/test_junit_filter.py` (13 tests, no network) covers filter schema/I02,
+  fingerprint changes, escaped multi-name single-arg patterns, repeated filtered rounds with exact
+  argv/native summary, missing/skipped/duplicate filtered-round semantics, empty selection skip,
+  ordered alone and its missing/skipped solo details, the `ordered`/`filter`/`single` gating and
+  no-filter regression, plus L2 `junit_files` filter scanning. Existing `tests/test_junit.py` and
+  `tests/test_junit_adapter.py` stay green; CI's unit list includes the new file.
+- **Limits**: the filter only works with a project test runner that accepts a name regex and
+  prints JUnit XML for the matching cases; names are matched by the runner's own semantics (the
+  adapter only escapes and joins them). Without a filter, repeats remain whole-command and no
+  alone isolation exists. Alone reruns only trigger from first-round `failed` tokens (ordered), not
+  from later filtered rounds. `identity`, `around`, `own` and other pytest-only observations remain
+  unavailable exactly as in §3.3.
