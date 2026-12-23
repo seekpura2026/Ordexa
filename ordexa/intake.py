@@ -693,7 +693,7 @@ def register(root, target, kind, alias=None):
         raise OrdexaError("I02", rel, "source file not found")
     from ordexa import importers
     fmt = importers.detect(rel)
-    if fmt in ("xlsx", "ods"):
+    if fmt in ("xlsx", "xls", "ods"):
         raw = paths.read_bytes(root, rel)
     else:
         try:
@@ -712,12 +712,12 @@ def register(root, target, kind, alias=None):
     from ordexa import secrets  # the registry never holds a secret-shaped match (P2c-2b item 2)
     if fmt == "markdown":
         headings, blocks = parse(secrets.redact(text), alias)  # moved file re-registers (§3.9)
-    elif fmt in ("xlsx", "ods"):
+    elif fmt in ("xlsx", "xls", "ods"):
         headings, blocks = importers.parse(rel, raw, alias, fmt)
     else:
         headings, blocks = importers.parse(rel, text, alias, fmt)
     ids = {block["id"] for block in blocks}
-    sha = hashlib.sha256(raw if fmt in ("xlsx", "ods") else text.encode("utf-8")).hexdigest()
+    sha = hashlib.sha256(raw if fmt in ("xlsx", "xls", "ods") else text.encode("utf-8")).hexdigest()
     fresh, renamed = _anchor(old, headings, blocks, sha) if old else ([], [])
     kept = {b["id"]: b for b in (old or {}).get("blocks", [])}
     for block in blocks:
@@ -747,7 +747,7 @@ def source_drift(root, sources):
     drift = []
     for source in sources:
         try:
-            if source["path"].lower().endswith((".xlsx", ".ods")):
+            if source["path"].lower().endswith((".xlsx", ".xls", ".ods")):
                 data = paths.read_bytes(root, source["path"])
             else:
                 data = paths.read_text(root, source["path"]).encode("utf-8")

@@ -251,8 +251,10 @@ class JsonParser(unittest.TestCase):
         self.assertEqual(importers.detect("a.yaml"), "openapi")
         self.assertEqual(importers.detect("a.yml"), "openapi")
         self.assertEqual(importers.detect("a.xlsx"), "xlsx")
+        self.assertEqual(importers.detect("a.xls"), "xls")
         self.assertIn(".xlsx", importers.SUPPORTED)
-        for path in ("a.xls", "a.xlsm", "a.txt", "README"):
+        self.assertIn(".xls", importers.SUPPORTED)
+        for path in ("a.xlsm", "a.txt", "README"):
             with self.assertRaises(OrdexaError) as cm:
                 importers.detect(path)
             finding = cm.exception.findings[0]

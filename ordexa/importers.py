@@ -18,10 +18,10 @@ from ordexa import intake, secrets
 from ordexa.errors import OrdexaError
 
 FORMATS = {".md": "markdown", ".markdown": "markdown", ".csv": "csv", ".tsv": "tsv", ".json": "json",
-           ".yaml": "openapi", ".yml": "openapi", ".xlsx": "xlsx", ".ods": "ods", ".html": "html",
-           ".htm": "html", ".feature": "testspec"}
+           ".yaml": "openapi", ".yml": "openapi", ".xlsx": "xlsx", ".xls": "xls", ".ods": "ods",
+           ".html": "html", ".htm": "html", ".feature": "testspec"}
 TABLE = "table"
-SUPPORTED = ".md, .markdown, .csv, .tsv, .json, .yaml, .yml, .xlsx, .ods, .html, .htm, .feature"
+SUPPORTED = ".md, .markdown, .csv, .tsv, .json, .yaml, .yml, .xlsx, .xls, .ods, .html, .htm, .feature"
 MAX_NESTING = 32  # nested JSON objects flattened before I02
 
 
@@ -69,6 +69,9 @@ def parse(rel, text, alias, fmt=None):
     elif fmt == "xlsx":
         from ordexa import xlsx
         return xlsx.parse(rel, text, alias)
+    elif fmt == "xls":
+        from ordexa import xls
+        return xls.parse(rel, text, alias)
     elif fmt == "ods":
         from ordexa import ods
         return ods.parse(rel, text, alias)

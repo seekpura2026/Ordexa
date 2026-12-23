@@ -278,9 +278,10 @@ class OdsParser(unittest.TestCase):
         self.assertEqual(importers.detect("a.ODS"), "ods")
         self.assertEqual(importers.detect("a.html"), "html")
         self.assertEqual(importers.detect("a.HTM"), "html")
-        for ext in (".ods", ".html", ".htm"):
+        self.assertEqual(importers.detect("a.xls"), "xls")
+        for ext in (".ods", ".html", ".htm", ".xls"):
             self.assertIn(ext, importers.SUPPORTED)
-        for name in ("a.xls", "a.xlsm", "a.txt", "README"):
+        for name in ("a.xlsm", "a.txt", "README"):
             with self.assertRaises(OrdexaError) as cm:
                 importers.detect(name)
             finding = cm.exception.findings[0]
