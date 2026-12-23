@@ -175,9 +175,9 @@ class HtmlParserTests(unittest.TestCase):
         self.assertEqual(importers.detect("a.html"), "html")
         self.assertEqual(importers.detect("a.HTM"), "html")
         self.assertEqual(importers.detect("a.ODS"), "ods")
-        for ext in (".html", ".htm", ".ods"):
+        for ext in (".html", ".htm", ".ods", ".xls"):
             self.assertIn(ext, importers.SUPPORTED)
-        for name in ("a.xls", "a.xlsm", "a.txt", "README"):
+        for name in ("a.xlsm", "a.txt", "README"):
             with self.assertRaises(OrdexaError) as cm:
                 importers.detect(name)
             self.assertEqual(cm.exception.findings[0].code, "I02")

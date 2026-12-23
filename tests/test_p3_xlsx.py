@@ -328,8 +328,10 @@ class XlsxParser(unittest.TestCase):
     def test_detect_supported_and_unsupported(self):
         self.assertEqual(importers.detect("a.xlsx"), "xlsx")
         self.assertEqual(importers.detect("a.XLSX"), "xlsx")
+        self.assertEqual(importers.detect("a.xls"), "xls")
         self.assertIn(".xlsx", importers.SUPPORTED)
-        for name in ("a.xls", "a.xlsm", "a.txt", "README"):
+        self.assertIn(".xls", importers.SUPPORTED)
+        for name in ("a.xlsm", "a.txt", "README"):
             with self.assertRaises(OrdexaError) as cm:
                 importers.detect(name)
             self.assertEqual(cm.exception.findings[0].code, "I02")
