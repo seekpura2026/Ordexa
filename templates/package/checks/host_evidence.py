@@ -312,6 +312,47 @@ def missing_module(record: dict) -> str:
     return ""
 
 
+def set_aside_bytecode(root: Path) -> dict[str, bytes]:
+    """Remove the project's cached .pyc files and return them for restoring.
+
+    CPython reuses a .pyc when the source's whole-second mtime and size match,
+    so a RED -> GREEN rewrite within one second can execute the old code. The
+    fresh PYTHONPYCACHEPREFIX in ``capture`` covers caches kept elsewhere (Apple's
+    Python uses ~/Library/Caches); ``python3 -I`` ignores it and reads the
+    project's own caches, which is what this covers. The caller puts the files
+    back, because a project may have committed them and a
+    missing one would make the worktree dirty. Installed dependencies are not
+    rewritten between phases and keep their cache.
+    """
+    saved: dict[str, bytes] = {}
+    for folder, dirs, files in os.walk(root):
+        if "pyvenv.cfg" in files:
+            dirs[:] = []
+            continue
+        dirs[:] = [d for d in dirs if d not in {".git", "node_modules", "site-packages"}]
+        if os.path.basename(folder) != "__pycache__":
+            continue
+        for name in files:
+            path = os.path.join(folder, name)
+            if name.endswith(".pyc") and not os.path.islink(path):
+                try:
+                    data = Path(path).read_bytes()
+                    os.unlink(path)
+                except OSError:
+                    continue
+                saved[path] = data
+    return saved
+
+
+def restore_bytecode(saved: dict[str, bytes]) -> None:
+    for path, data in saved.items():
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            Path(path).write_bytes(data)
+        except OSError:
+            pass
+
+
 def capture(root: Path, task_id: str, case_id: str, command: str,
             artifacts: list[str] | None = None, expected: str = "",
             candidate: str = "", timeout: int = 600, raw: bool = False) -> dict:
@@ -323,9 +364,12 @@ def capture(root: Path, task_id: str, case_id: str, command: str,
     artifact_state = artifact_before(root, artifacts)
     t0 = time.monotonic()
     timed_out = False
+    bytecode = set_aside_bytecode(root)
+    pycache = tempfile.mkdtemp(prefix="evidence-pycache-")
     try:
         proc = subprocess.run(command, shell=True, cwd=root, capture_output=True,
-                              text=True, timeout=max(1, int(timeout)))
+                              text=True, timeout=max(1, int(timeout)),
+                              env=dict(os.environ, PYTHONPYCACHEPREFIX=pycache))
         exit_code = proc.returncode
         stdout = proc.stdout or ""
         stderr = proc.stderr or ""
@@ -339,6 +383,9 @@ def capture(root: Path, task_id: str, case_id: str, command: str,
         exit_code = 125
         stdout = ""
         stderr = f"{type(exc).__name__}: {exc}"
+    finally:
+        restore_bytecode(bytecode)
+        shutil.rmtree(pycache, ignore_errors=True)
     finished = now()
     duration_ms = int((time.monotonic() - t0) * 1000)
     arts = artifact_rows(root, artifacts, artifact_state)

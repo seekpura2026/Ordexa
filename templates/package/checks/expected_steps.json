@@ -533,6 +533,8 @@
     "tdd:real-refactor-candidate-update",
     "v6-multi-source:api-must-kept",
     "v6-domain:build-review-deep-audit",
-    "v6-commerce:verify-start-export"
+    "v6-commerce:verify-start-export",
+    "step0:symlinked-package-root",
+    "step0:stale-bytecode-not-evidence"
   ]
 }
