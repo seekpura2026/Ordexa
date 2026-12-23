@@ -49,28 +49,30 @@ def _child(element, name):
 class _Archive:
     """Validated ZIP view: entry limits, encryption and unsafe paths are refused before any part is read."""
 
-    def __init__(self, rel, archive):
-        self.rel, self.archive, self.infos, self.read = rel, archive, {}, 0
+    def __init__(self, rel, archive, label="XLSX"):
+        self.rel, self.archive, self.infos, self.read, self.label = rel, archive, {}, 0, label
         entries = archive.infolist()
         if not entries:
-            _fail(rel, "XLSX workbook ZIP archive is empty")
+            _fail(rel, "{} workbook ZIP archive is empty".format(self.label))
         if len(entries) > MAX_ENTRIES:
-            _fail(rel, "XLSX workbook ZIP has {} entries; the limit is {}".format(len(entries), MAX_ENTRIES))
+            _fail(rel, "{} workbook ZIP has {} entries; the limit is {}".format(
+                self.label, len(entries), MAX_ENTRIES))
         total = 0
         for info in entries:
             name = info.filename
             parts = name.replace("\\", "/").split("/")
             if name.startswith(("/", "\\")) or (len(name) > 1 and name[1] == ":") or ".." in parts:
-                _fail(rel, "XLSX ZIP entry '{}' is not allowed (path traversal or absolute path)".format(
-                    secrets.redact(name)))
+                _fail(rel, "{} ZIP entry '{}' is not allowed (path traversal or absolute path)".format(
+                    self.label, secrets.redact(name)))
             if info.flag_bits & 0x1:
-                _fail(rel, "XLSX encrypted ZIP entries are not supported (entry '{}')".format(secrets.redact(name)))
+                _fail(rel, "{} encrypted ZIP entries are not supported (entry '{}')".format(
+                    self.label, secrets.redact(name)))
             if info.file_size > MAX_ENTRY:
-                _fail(rel, "XLSX ZIP entry '{}' is too large ({} bytes; limit {} MiB)".format(
-                    secrets.redact(name), info.file_size, MAX_ENTRY >> 20))
+                _fail(rel, "{} ZIP entry '{}' is too large ({} bytes; limit {} MiB)".format(
+                    self.label, secrets.redact(name), info.file_size, MAX_ENTRY >> 20))
             total += info.file_size
             if total > MAX_TOTAL:
-                _fail(rel, "XLSX uncompressed size exceeds the limit of {} MiB".format(MAX_TOTAL >> 20))
+                _fail(rel, "{} uncompressed size exceeds the limit of {} MiB".format(self.label, MAX_TOTAL >> 20))
             self.infos[name] = info
 
     def get(self, name):
@@ -83,26 +85,26 @@ class _Archive:
         except OrdexaError:
             raise
         except Exception as exc:
-            _fail(self.rel, "cannot read XLSX ZIP entry '{}': {}".format(secrets.redact(name), exc))
+            _fail(self.rel, "cannot read {} ZIP entry '{}': {}".format(self.label, secrets.redact(name), exc))
         if len(data) > MAX_ENTRY:
-            _fail(self.rel, "XLSX ZIP entry '{}' is too large (limit {} MiB)".format(
-                secrets.redact(name), MAX_ENTRY >> 20))
+            _fail(self.rel, "{} ZIP entry '{}' is too large (limit {} MiB)".format(
+                self.label, secrets.redact(name), MAX_ENTRY >> 20))
         self.read += len(data)
         if self.read > MAX_TOTAL:
-            _fail(self.rel, "XLSX uncompressed size exceeds the limit of {} MiB".format(MAX_TOTAL >> 20))
+            _fail(self.rel, "{} uncompressed size exceeds the limit of {} MiB".format(self.label, MAX_TOTAL >> 20))
         return data
 
 
-def _xml(rel, name, data):
+def _xml(rel, name, data, label="XLSX"):
     low = data.lower()
     text = data.decode("utf-16", "ignore").lower() if data[:2] in (b"\xff\xfe", b"\xfe\xff") else ""
     if b"<!doctype" in low or b"<!entity" in low or "<!doctype" in text or "<!entity" in text:
-        _fail(rel, "XLSX part '{}' contains a DOCTYPE/ENTITY declaration; DTDs and entities are not allowed".format(
-            name))
+        _fail(rel, "{} part '{}' contains a DOCTYPE/ENTITY declaration; DTDs and entities are not allowed".format(
+            label, name))
     try:
         return ET.fromstring(data)
     except Exception as exc:
-        _fail(rel, "XLSX part '{}' is not valid XML: {}".format(name, exc))
+        _fail(rel, "{} part '{}' is not valid XML: {}".format(label, name, exc))
 
 
 def _rich(element):

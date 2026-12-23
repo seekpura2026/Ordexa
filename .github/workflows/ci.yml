@@ -37,6 +37,8 @@ jobs:
             tests/test_p3_importers.py \
             tests/test_p3_openapi.py \
             tests/test_p3_xlsx.py \
+            tests/test_p3_ods.py \
+            tests/test_p3_html.py \
             tests/test_p3_gherkin.py \
             tests/test_p3_yaml_features.py \
             tests/test_guards_observation.py \
