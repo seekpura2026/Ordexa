@@ -6,7 +6,8 @@ Usage: ``python3 tools/package_skill.py [--out <dir-or-zip>]``
 The archive has one top-level folder ``ordexa-skill/`` holding everything needed to run and follow
 the skill from any project: ``SKILL.md``, ``README.md``, ``bin/``, ``ordexa/``, ``ordexa_runtime/``,
 ``help/``, ``rules.json``, ``omissions.json``, ``docs/``, ``templates/pack/`` (complete-pack
-templates) and ``tools/check_pack.py`` (the complete-pack structural checker). It never includes
+templates), ``templates/adapters/`` (build/smoke/p95 JUnit adapter check template) and
+``tools/check_pack.py`` (the complete-pack structural checker). It never includes
 ``tests/``, other ``tools/``, ``examples/``, ``.git``, caches, keys or private materials. The default
 output is ``/tmp/ordexa-skill-<version>.zip`` (outside the repository); an existing output file is
 replaced atomically. The collected list is checked before writing and the written archive is
@@ -37,6 +38,7 @@ REQUIRED = (
     "templates/pack/docs/独立审计报告.md", "templates/pack/docs/整改与复验报告.md",
     "templates/pack/e2e/README.md", "templates/pack/e2e/test_core_journey.py",
     "templates/pack/evidence/README.md",
+    "templates/adapters/README.md", "templates/adapters/junit_check.py",
 )
 FORBIDDEN_PARTS = ("tests", "tools", "examples", ".git", ".pytest_cache", "__pycache__", ".work")
 FORBIDDEN_SUFFIXES = (".pyc", ".pyo", ".pem", ".key", ".p12")

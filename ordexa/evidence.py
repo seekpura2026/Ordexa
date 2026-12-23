@@ -125,13 +125,37 @@ def pin(root, task, commit):
 
 
 def read_runs(root, prefix=RUNS):
-    """Map task ID (or milestone name, with ``MILESTONES``) -> list of run records in sequence order."""
+    """Map task ID (or milestone name, with ``MILESTONES``) -> list of run records in sequence order.
+
+    One ``for-each-ref`` and one ``cat-file --batch`` read every blob (no per-record git process); an empty
+    prefix returns ``{}`` without calling cat-file."""
     out = text(root, ["for-each-ref", "--format=%(refname) %(objectname)", prefix]) or ""
-    runs = {}
-    for line in sorted(out.splitlines()):
+    refs = sorted(out.splitlines())
+    if not refs:
+        return {}
+    payload = "".join(line.split(" ", 1)[1] + "\n" for line in refs).encode("ascii")
+    data = git(root, ["cat-file", "--batch"], payload)
+    if not data:
+        raise OrdexaError("S01", "git cat-file", "git cat-file --batch returned no output")
+    runs, at = {}, 0
+    for line in refs:
         name, obj = line.split(" ", 1)
         task = name[len(prefix):].split("/")[0]
-        record = json.loads(git(root, ["cat-file", "blob", obj]).decode("utf-8"))
+        end = data.find(b"\n", at)
+        raw_header = data[at:end] if end >= 0 else data[at:at + 80]
+        header = raw_header.split()
+        if (end < 0 or len(header) != 3 or header[0] != obj.encode("ascii") or header[1] != b"blob"
+                or not header[2].isdigit()):
+            raise OrdexaError("S01", "git cat-file", "unexpected cat-file --batch header: {!r}".format(
+                raw_header[:80].decode("utf-8", "replace")))
+        size = int(header[2])
+        content, at = data[end + 1:end + 1 + size], end + 2 + size
+        if len(content) != size or at > len(data) or data[end + 1 + size:at] != b"\n":
+            raise OrdexaError("S01", "git cat-file", "truncated cat-file --batch output for " + obj)
+        try:
+            record = json.loads(content.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise OrdexaError("S01", "git cat-file", "bad run record {}: {}".format(name, exc))
         record["_ref"] = name
         runs.setdefault(task, []).append(record)
     return runs

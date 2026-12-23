@@ -4,8 +4,8 @@ Ordexa（原 engineering-delivery v7）：一个“需求 → 场景 → 任务 
 agent 只写语义；工具决定下一步、亲自跑测试、记录证据，并如实标注可信等级与评审来源。
 
 - 状态：当前分支已到 P3（P1 + P2a–P2d-alt + P3-1/P3-2 + 嵌套 JSON/XLSX/Gherkin/YAML 特性 + P3-3 阶段 A/B +
-  P3-live + P3-Node + `help pack`）：**15 个命令、23 条阻断规则**；核心代码预算为 P3 上限 16,000 行（超过
-  16,200 行判定失败；当前 15,940 行）。版本记录见
+  P3-live + P3-Node + `help pack` + P3-final2 适配器模板/`read_runs` 批量读取）：**15 个命令、23 条阻断规则**；
+  核心代码预算为 P3 上限 16,000 行（超过 16,200 行判定失败；当前 15,963 行）。版本记录见
   `docs/PLAN.md` 开头的版本记录（每一版一行，最新的在最后）；这里不重复写，免得过时。
 - P3-live `env=live` 策略 v1（`docs/design/P3-live.md`）：每个执行阶段只跑 1 次（`repeat`、高风险默认 3
   与失败放大都不生效；RED/GREEN/L1 内环仍各跑一次），`DELIVERY.md` 写明每个 live 场景最近一次通过的
@@ -31,6 +31,10 @@ agent 只写语义；工具决定下一步、亲自跑测试、记录证据，�
   `resolve_executable` 按真实路径解析 `./node_modules/.bin/...`（npm/pnpm 软链）。限制：仅支持根目录单
   `node_modules`、仅 `package-lock.json`（不支持 pnpm/yarn lock）、不跑 package scripts、不下载 Playwright 浏览器。
   `tests/test_node_runtime.py` 覆盖单元行为，`tests/test_l2_container.py::DockerTests` 有真实 Node L2 端到端用例。
+- P3-final2（`docs/design/P3-final2.md`）：构建/冒烟/P95 适配器模板在 `templates/adapters/junit_check.py`
+  （仅标准库、Python 3.9+，复制进项目并提交后在 `junit.command` 调用，模板不计核心行数；说明与三个配置示例
+  见 `templates/adapters/README.md`）；`evidence.read_runs` 改为一次 `for-each-ref` + 一次 `cat-file --batch`
+  （200 条记录 git 调用 201 → 2；空 refs 只调 `for-each-ref`），返回结构、`_ref`、`prefix` 与错误行为不变。
 - 规划：`docs/PLAN.md`（唯一依据）。初版规则目录：`docs/rules.p1.json`；各阶段详细设计在 `docs/design/`。
 - 测试数据：`examples/` 下的示例 PRD（只用于测试，不是文档示例）。
 - 约束：Python 3.9+ 标准库，零依赖；不使用 POSIX 专用 API；单行 ≤ 120 字符。
@@ -130,13 +134,36 @@ agent 只写语义；工具决定下一步、亲自跑测试、记录证据，�
   观察项 O12（非阻断，`docs/design/P3-final.md`）：活动需求陈述命中权限/角色/访问控制/拒绝措辞、已有场景但不是
   任何场景标 `negative: true` 时，提示“建议为权限/拒绝路径补负例场景（guard negative）”；无场景、暂缓/撤回需求或
   已有负例场景不提示，每个需求只报一条；不改变阻断规则数。仍是保守提示，没有角色 × 操作表。
-  P3 剩余未做（如实列出）：非 XLSX 单文件多表、构建/冒烟/P95 适配器、性能优化；强外部 L2 锚（CI）也未做；
-  JUnit 适配器未实现
-  按节点过滤/`alone` 重跑（每轮整条命令）、测试身份检查（`identity: null`、`around: []`）与 `own` 静态断言
-  检查（记 observation）。L2 容器 Node/Playwright 运行时已由 P3-Node 实现（基础镜像含 `nodejs npm`、项目
-  lock 安装与 `node_modules` 暴露），但仅支持根目录 `node_modules`、`package-lock.json`、无 lifecycle scripts
-  且不下载 Playwright 浏览器。`env=live` 策略已由 P3-live v1 实现（`docs/design/P3-live.md`），JUnit 整条命令
-  仍会在其他令牌需要多轮时多次调用命令。
+  P3 剩余未做（如实列出）：非 XLSX 单文件多表；强外部 L2 锚（CI）也未做。构建/冒烟/P95 适配器已由 P3-final2
+  模板（`templates/adapters/junit_check.py`，`docs/design/P3-final2.md`）补齐，性能优化已由 `evidence.read_runs`
+  批量读取（`git cat-file --batch`）完成。JUnit 适配器未实现按节点过滤/`alone` 重跑（每轮整条命令）、测试
+  身份检查（`identity: null`、`around: []`）与 `own` 静态断言检查（记 observation）。L2 容器 Node/Playwright
+  运行时已由 P3-Node 实现（基础镜像含 `nodejs npm`、项目锁安装与 `node_modules` 暴露），但仅支持根目录
+  `node_modules`、`package-lock.json`、无 lifecycle scripts 且不下载 Playwright 浏览器。`env=live` 策略已由
+  P3-live v1 实现（`docs/design/P3-live.md`），JUnit 整条命令仍会在其他令牌需要多轮时多次调用命令。
+
+## P3-final2：适配器模板与 `read_runs` 批量读取
+
+- 构建/冒烟/P95 适配器模板：`templates/adapters/junit_check.py`（仅标准库、Python 3.9+、无 shell）与
+  `templates/adapters/README.md`。复制进项目并提交（如 `scripts/ordexa_junit_check.py`），用
+  `ordexa init --runner junit --junit-config <file>` 配置 `junit.command` 调用：
+  `python3 junit_check.py <build|smoke|p95> --token SC_0001 [--token ...] [--report <path>] [选项] [-- <命令...>]`。
+  `build` 跑构建命令（`--timeout` 默认 1800；退出 0 通过，非 0/超时失败）；`smoke` 对 `--url`（可重复）
+  发 GET（`--expect-status` 默认 200，支持 `2xx`/`3xx` 等；使用 urllib 默认重定向策略，匹配最终状态；
+  单请求 `--timeout` 默认 10）；`p95` 顺序运行命令 `--samples` 次（默认 10，`--timeout` 单次默认 300）测墙钟
+  毫秒，按最近秩 `ceil(0.95*N)-1` 求 P95 并与必填 `--max-ms` 比较。每个 token 生成
+  `<testcase classname="check" name="<kind> [SC_0001]">`，全部 token 同结果；失败用
+  `<failure type="AssertionError">`（超时也是 failure，不是 error）；命令输出只保留末尾约 500 字符并先做
+  密钥样式脱敏；`--report` 缺省读 `ORDEXA_REPORT`。退出码 0 通过、1 检查失败（写报告）、2 坏参数/报告写失败
+  （不写报告，JUnitRunner 报 D02）。局限：模板不自动安装依赖/启动服务/重试；L2 容器无网络，外部 smoke URL
+  不可达；p95 只测提交命令在纯净检出里的耗时；外层 `junit.timeout` 需覆盖内层超时与多 URL/多采样总时长；
+  详见 `templates/adapters/README.md` 与 `docs/design/P3-final2.md`。
+- 性能：`evidence.read_runs` 由每条记录一次 `git cat-file blob`（N+1 次 git 进程）改为一次
+  `git for-each-ref` + 一次 `git cat-file --batch`（任意非空前缀固定 2 次；200 条记录 201 → 2 次；空 refs
+  只调用 `for-each-ref` 并返回 `{}`）。按 `<oid> <type> <size>\n<content>\n` 精确按字节数读取，支持内容含
+  换行/Unicode；按 ref 排序、task 分组、`_ref`、`prefix`/`MILESTONES` 语义与 `write_run` 的 seq 行为不变；
+  坏输出（missing/截断/坏 JSON/空输出）抛 `S01` 可行动错误。测试 `tests/test_perf_read_runs.py` 用 200 条
+  `refs/ordexa/runs/...` 记录断言语义一致与 git 调用计数。
 
 ## `help pack`：完整开发包清单
 
@@ -185,8 +212,9 @@ Ordexa 本身提供清单、证据记录与检查；文档层、浏览器 E2E �
 - 包内顶层目录 `ordexa-skill/`：`SKILL.md`、`README.md`、`bin/ordexa`、`bin/ordexa-verifier`、
   `bin/ordexa-verifier-linux`、`ordexa/**`、`ordexa_runtime/**`、`help/**`、`rules.json`、`omissions.json`、
   `docs/**`（含 `docs/design/**` 与 `docs/PLAN.md`）、`templates/pack/**`（完整开发包模板）、
-  `tools/check_pack.py`（开发包结构自检工具）。不含 `tests/`、其他 `tools/`（仅带 `tools/check_pack.py`）、
-  `examples/`、`.git`、缓存/字节码文件、密钥/私钥文件或基准私有材料。
+  `templates/adapters/**`（构建/冒烟/P95 JUnit 检查模板与说明）、`tools/check_pack.py`（开发包结构自检
+  工具）。不含 `tests/`、其他 `tools/`（仅带 `tools/check_pack.py`）、`examples/`、`.git`、缓存/字节码文件、
+  密钥/私钥文件或基准私有材料。
 - 使用：解压后从任意项目目录运行 `python3 -I <解压目录>/ordexa-skill/bin/ordexa <command>`；
   启动器自行把解压包顶层加入 `sys.path`，`rules.json`、`help/`、`ordexa_runtime/` 都从包内解析，不需要仓库或
   绝对路径。例如：
@@ -227,7 +255,12 @@ ORDEXA_TEST_PYTHON=<带 pytest 的 python> python3 -m unittest discover -s tests
 - 不设 `ORDEXA_TEST_PYTHON` 时，施工类测试（build、tamper、S1、路径、E09）带说明跳过。
 - 篡改语料的 P1 子集在 `tests/test_tamper.py` 和 `tests/test_tamper_v4.py`，按 `test_T04_…` 等命名；
   S1 格子测试在 `tests/test_s1.py`（`test_S1_A1_…`），路径测试在 `tests/test_paths.py`（`test_S3_Q01_…`）。
-- 打包脚本测试在 `tests/test_package_skill.py`（运行脚本到临时 zip，检查布局/排除项和解压后启动器）。
+- 打包脚本测试在 `tests/test_package_skill.py`（运行脚本到临时 zip，检查布局/排除项和解压后启动器；必需
+  文件含 `templates/adapters/junit_check.py` 与 `templates/adapters/README.md`）。
+- 适配器模板测试在 `tests/test_adapter_templates.py`（build/smoke/p95 CLI、本地 HTTP 服务、退出码、
+  `ordexa.junit.parse_report` 解析与 token/outcome、脱敏/截断、`--report`/`ORDEXA_REPORT`）。
+- `read_runs` 批量读取测试在 `tests/test_perf_read_runs.py`（200 条记录语义、git 调用 ≤2、prefix/里程碑、
+  空仓库、坏输出错误与 `write_run` 序号）。
 - 完整开发包校验工具测试在 `tests/test_pack_tools.py`（有效/缺失/空文件/占位符/坏 JSON/`--json`/坏路径）。
 
 ## CI（GitHub Actions）
@@ -237,7 +270,9 @@ ORDEXA_TEST_PYTHON=<带 pytest 的 python> python3 -m unittest discover -s tests
 
 - `unit` job（ubuntu-latest，Python 3.12，`pytest==8.4.2`，`timeout-minutes: 15`）：设置
   `ORDEXA_TEST_PYTHON=python`，运行 `tests/test_p3_importers.py`、`tests/test_p3_openapi.py`、
-  `tests/test_p3_xlsx.py`、`tests/test_pack_tools.py`、`tests/test_package_skill.py`、`tests/test_junit.py`、
+  `tests/test_p3_xlsx.py`、`tests/test_p3_gherkin.py`、`tests/test_p3_yaml_features.py`、
+  `tests/test_guards_observation.py`、`tests/test_adapter_templates.py`、`tests/test_perf_read_runs.py`、
+  `tests/test_pack_tools.py`、`tests/test_package_skill.py`、`tests/test_junit.py`、
   `tests/test_junit_adapter.py`、`tests/test_node_runtime.py`、`tests/test_live_policy.py`、
   `tests/test_l2_builder.py` 与
   `tests/test_l2_container.py -k "not DockerTests"`（Unit 子集）。不需要 Docker、私有服务或额外网络
@@ -252,8 +287,8 @@ ORDEXA_TEST_PYTHON=<带 pytest 的 python> python3 -m unittest discover -s tests
 ## 预算（`python3 tools/check_budgets.py`，测试里也会跑）
 
 上限以 `docs/PLAN.md` §9.1 与 `docs/design/P3-importers.md` §8 为准；`python3 tools/check_budgets.py` 打印每一项的
-当前用量和上限：核心代码行数（`ordexa/`、`ordexa_runtime/`、`bin/ordexa`、`bin/ordexa-verifier`，非空行，不含测试
-和工具；P3 上限 16,000 行，超过 16,200 行才失败，见 `docs/design/P3-adapters.md` §6；当前 15,459 行）、
+当前用量和上限：核心代码行数（`ordexa/`、`ordexa_runtime/`、`bin/ordexa`、`bin/ordexa-verifier`，非空行，不含测试、
+工具与 `templates/`；P3 上限 16,000 行，超过 16,200 行才失败，见 `docs/design/P3-adapters.md` §6；当前 15,963 行）、
 SKILL.md（≤ 2,500）和单个说明页
 （≤ 1,200）的 token 数（近似：ASCII 字符 / 3.5 + 每个非 ASCII 字符 1）、15 个命令、23 条阻断规则、单行长度 ≤ 120。
 

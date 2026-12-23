@@ -40,6 +40,8 @@ jobs:
             tests/test_p3_gherkin.py \
             tests/test_p3_yaml_features.py \
             tests/test_guards_observation.py \
+            tests/test_adapter_templates.py \
+            tests/test_perf_read_runs.py \
             tests/test_pack_tools.py \
             tests/test_package_skill.py \
             tests/test_junit.py \
