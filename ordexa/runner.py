@@ -31,7 +31,7 @@ DROPPED_ENV_JUNIT = ("PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTHONPATH", "NODE_OPT
                      "ORDEXA_REPORT")
 RESERVED_REPORT_ENV = {"PATH", "HOME", "TMPDIR", "PYTHONPATH", "NODE_OPTIONS", "NODE_PATH", "LD_PRELOAD",
                        "LD_LIBRARY_PATH", "ORDEXA_REPORT"}
-JUNIT_KEYS = {"command", "report_env", "token_pattern", "timeout", "canary"}
+JUNIT_KEYS = {"command", "filter", "report_env", "token_pattern", "timeout", "canary"}
 REPORT_ENV = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 MAX_BYTES = junit.DEFAULT_MAX_BYTES
 INI_ORDER = (("pytest.ini", None), (".pytest.ini", None), ("pyproject.toml", "[tool.pytest.ini_options]"),
@@ -78,6 +78,10 @@ def validate_junit(value, where="junit"):
     if "command" not in value:
         _bad_junit("{}.command is required".format(where))
     _junit_argv(value["command"], where + ".command")
+    if value.get("filter") is not None:
+        argv = _junit_argv(value["filter"], where + ".filter")
+        if not any("{pattern}" in part for part in argv):
+            _bad_junit("{}.filter must contain at least one {{pattern}} placeholder".format(where))
     if value.get("report_env") is not None:
         name = value["report_env"]
         if not isinstance(name, str) or not REPORT_ENV.match(name):
@@ -122,7 +126,9 @@ def junit_config(config):
     else:
         token_re, source = None, junit.DEFAULT_TOKEN_RE
     canary = value.get("canary") or {}
-    return {"command": list(value["command"]), "report_env": value.get("report_env"), "token_re": token_re,
+    filt = value.get("filter")
+    return {"command": list(value["command"]), "filter": list(filt) if filt is not None else None,
+            "report_env": value.get("report_env"), "token_re": token_re,
             "pattern": source, "timeout": value.get("timeout", 1800),
             "canary": {"command": list(canary["command"])} if canary.get("command") else None}
 
@@ -311,6 +317,7 @@ class JunitRunner:
         self.root = str(root)
         self.cfg = junit_config(config)
         self.command = self.cfg["command"]
+        self.filter = self.cfg["filter"]
         self.report_env = self.cfg["report_env"]
         self.token_re = self.cfg["token_re"]
         self.pattern = self.cfg["pattern"]
@@ -329,8 +336,9 @@ class JunitRunner:
         return self.executable or self.command[0]
 
     def fingerprint(self):
-        """Environment fingerprint (§3.4): command template, token pattern, report env and resolved executable."""
-        return {"runner": "junit", "command": list(self.command), "token_pattern": self.pattern,
+        """Environment fingerprint (§3.4): command template, filter, token pattern, report env, executable."""
+        return {"runner": "junit", "command": list(self.command),
+                "filter": list(self.filter) if self.filter is not None else None, "token_pattern": self.pattern,
                 "report_env": self.report_env, "executable": self.executable}
 
     @staticmethod
@@ -385,6 +393,12 @@ class JunitRunner:
     def invoke(self, run_root):
         """Run the configured command in ``run_root``; return ``(report, argv, raw, returncode)``."""
         return self._invoke(run_root, str(run_root), str(run_root))
+
+    def invoke_filtered(self, run_root, names):
+        """Run ``command + filter`` with ``{pattern}`` replaced by the OR-joined escaped testcase names (§8)."""
+        pattern = "|".join(re.escape(name) for name in names)
+        template = list(self.command) + [part.replace("{pattern}", pattern) for part in (self.filter or [])]
+        return self._invoke(run_root, str(run_root), str(run_root), template)
 
     def _invoke(self, run_root, cwd, exe_root, command=None):
         link_node_modules(self.root, cwd)
@@ -517,16 +531,42 @@ class JunitRunner:
         return {"outcome": status, "ran": True, "xfail": False, "type": kind, "message": message,
                 "first": first, "where": case.get("classname") or nodeid}
 
-    def execute_junit(self, run_root, tokens, repeats, known, everything=False, choose=None):
-        """Run the whole command for every round and map the reports (§3.1-3.2)."""
+    def execute_junit(self, run_root, tokens, repeats, known, everything=False, choose=None, ordered=False,
+                      single=()):
+        """Run the first round unfiltered, then map reports (§3.1-3.2). With ``junit.filter`` configured, later
+        rounds run only their selected testcases and, when ``ordered``, first-round failures rerun alone twice
+        (docs/design/P3-adapters.md §8)."""
         expected = set(tokens)
         rounds_count = max([1] + [int(value) for value in (repeats or {}).values()])
-        invocations, argvs, raws = [], [], []
-        for _ in range(rounds_count):
-            report, argv, raw, _code = self.invoke(run_root)
-            invocations.append(report)
-            argvs.append(argv)
-            raws.append(raw)
+
+        def repeat_of(token):
+            return max(1, int((repeats or {}).get(token, 1)))
+
+        invocations, argvs, raws, selected, filtered_reports = [], [], [], [], {}
+        report, argv, raw, _code = self.invoke(run_root)
+        invocations.append(report)
+        argvs.append(argv)
+        raws.append(raw)
+        selected.append(None)
+        if self.filter:
+            for number in range(2, rounds_count + 1):
+                chosen = [t for t in sorted(expected) if t in report["by_token"] and repeat_of(t) >= number]
+                if not chosen:
+                    continue
+                rep, argv, raw, _code = self.invoke_filtered(
+                    run_root, [report["by_token"][t]["name"] for t in chosen])
+                invocations.append(rep)
+                argvs.append(argv)
+                raws.append(raw)
+                selected.append(set(chosen))
+                filtered_reports[number] = rep
+        else:
+            for _ in range(rounds_count - 1):
+                rep, argv, raw, _code = self.invoke(run_root)
+                invocations.append(rep)
+                argvs.append(argv)
+                raws.append(raw)
+                selected.append(None)
         first = invocations[0]
         pairs0 = self._pairs(first)
         items = [{"nodeid": nodeid, "nodeids": [nodeid],
@@ -556,10 +596,14 @@ class JunitRunner:
             if token in expected:
                 seen.add((token, "skipped"))
         for index, rep in enumerate(invocations):
-            if not junit.validate(rep, expected):
+            allowed = expected if selected[index] is None else selected[index]
+            if not junit.validate(rep, allowed):
                 continue
+            scoped = selected[index]
             nodes = node_of[index]
             for token, cases in sorted(rep.get("duplicates", {}).items()):
+                if scoped is not None and token not in scoped:
+                    continue
                 if (token, "duplicate") in seen:
                     continue
                 seen.add((token, "duplicate"))
@@ -567,6 +611,8 @@ class JunitRunner:
                 found.append(Finding("E07", token, "token {} is on {} tests: {}".format(
                     token, len(cases), ", ".join(names))))
             for token in rep.get("skipped_tokens", []):
+                if scoped is not None and token not in scoped:
+                    continue
                 if (token, "skipped") in seen:
                     continue
                 seen.add((token, "skipped"))
@@ -575,7 +621,7 @@ class JunitRunner:
                 case = rep["by_token"][token]
                 found.append(Finding("E07", nodes.get(id(case), _case_label(case)),
                                      "scenario test is marked skip or xfail"))
-            for token in sorted(expected):
+            for token in sorted(allowed):
                 if token in rep["by_token"] or token in rep.get("duplicates", {}):
                     continue
                 if (token, "missing") in seen or token in by_token:
@@ -583,20 +629,26 @@ class JunitRunner:
                     continue
                 seen.add((token, "missing"))
                 found.append(Finding("E07", token, "no test carries token {}".format(token)))
+
+        def detail_for(rep, key, item):
+            case = rep["by_token"].get(key)
+            if case is None:
+                why = ("token appears on multiple testcases in this round"
+                       if key in rep.get("duplicates", {}) else "token missing from JUnit report")
+                return self._detail(None, item["nodeid"], why)
+            return self._detail(case, item["nodeid"])
+
         rounds, details = {}, {}
         for key, item in sorted(by_token.items()):
             if key in expected:
-                repeat = max(1, int((repeats or {}).get(key, 1)))
+                repeat = repeat_of(key)
+                if self.filter:
+                    reps = [first] + [filtered_reports[number] for number in range(2, repeat + 1)]
+                else:
+                    reps = [invocations[min(index, len(invocations) - 1)] for index in range(repeat)]
                 rlist, dlist = [], []
-                for index in range(repeat):
-                    rep = invocations[min(index, len(invocations) - 1)]
-                    case = rep["by_token"].get(key)
-                    if case is None:
-                        why = ("token appears on multiple testcases in this round"
-                               if key in rep.get("duplicates", {}) else "token missing from JUnit report")
-                        detail = self._detail(None, item["nodeid"], why)
-                    else:
-                        detail = self._detail(case, item["nodeid"])
+                for rep in reps:
+                    detail = detail_for(rep, key, item)
                     rlist.append({name: detail[name] for name in ("outcome", "ran", "xfail")})
                     dlist.append(detail)
                 rounds[key], details[key] = rlist, dlist
@@ -605,8 +657,23 @@ class JunitRunner:
                 detail = self._detail(case, key)
                 rounds[key] = [{name: detail[name] for name in ("outcome", "ran", "xfail")}]
                 details[key] = [detail]
+        alone_reports = []
+        if self.filter and ordered:
+            live = set(single or ())
+            alone = [key for key in sorted(expected) if key in by_token and key in first["by_token"]
+                     and key not in live and first["by_token"][key]["status"] == "failed"]
+            for key in alone:
+                name = first["by_token"][key]["name"]
+                for _again in range(2):
+                    rep, argv, raw, _code = self.invoke_filtered(run_root, [name])
+                    alone_reports.append(rep)
+                    argvs.append(argv)
+                    raws.append(raw)
+                    detail = detail_for(rep, key, by_token[key])
+                    rounds[key].append({name: detail[name] for name in ("outcome", "ran", "xfail")})
+                    details[key].append(detail)
         counts = {}
-        for rep in invocations:
+        for rep in invocations + alone_reports:
             for name, value in rep["counts"].items():
                 counts[name] = counts.get(name, 0) + value
         raw = b"".join(raws)

@@ -265,6 +265,8 @@ def junit_files(tree, config):
         canary = junit.get("canary")
         if isinstance(canary, dict) and isinstance(canary.get("command"), list):
             commands.append(canary["command"])
+        if isinstance(junit.get("filter"), list):
+            commands.append(junit["filter"])
     for argv in commands:
         for part in argv:
             if not isinstance(part, str):

@@ -4,8 +4,9 @@ Ordexa（原 engineering-delivery v7）：一个“需求 → 场景 → 任务 
 agent 只写语义；工具决定下一步、亲自跑测试、记录证据，并如实标注可信等级与评审来源。
 
 - 状态：当前分支已到 P3（P1 + P2a–P2d-alt + P3-1/P3-2 + 嵌套 JSON/XLSX/Gherkin/YAML 特性 + P3-3 阶段 A/B +
-  P3-live + P3-Node + `help pack` + P3-final2 适配器模板/`read_runs` 批量读取）：**15 个命令、23 条阻断规则**；
-  核心代码预算为 P3 上限 16,000 行（超过 16,200 行判定失败；当前 15,963 行）。版本记录见
+  P3-live + P3-Node + `help pack` + P3-final2 适配器模板/`read_runs` 批量读取 + P3-final3 JUnit 过滤/alone
+  与文档收口）：**15 个命令、23 条阻断规则**；核心代码预算为 P3 上限 16,500 行（超过 16,700 行判定失败；
+  当前 16,028 行）。版本记录见
   `docs/PLAN.md` 开头的版本记录（每一版一行，最新的在最后）；这里不重复写，免得过时。
 - P3-live `env=live` 策略 v1（`docs/design/P3-live.md`）：每个执行阶段只跑 1 次（`repeat`、高风险默认 3
   与失败放大都不生效；RED/GREEN/L1 内环仍各跑一次），`DELIVERY.md` 写明每个 live 场景最近一次通过的
@@ -35,6 +36,8 @@ agent 只写语义；工具决定下一步、亲自跑测试、记录证据，�
   （仅标准库、Python 3.9+，复制进项目并提交后在 `junit.command` 调用，模板不计核心行数；说明与三个配置示例
   见 `templates/adapters/README.md`）；`evidence.read_runs` 改为一次 `for-each-ref` + 一次 `cat-file --batch`
   （200 条记录 git 调用 201 → 2；空 refs 只调 `for-each-ref`），返回结构、`_ref`、`prefix` 与错误行为不变。
+- P3-final3（`docs/design/P3-final3.md`）：JUnit `junit.filter` + `ordered` alone 重跑（核心 +65 行，15,963 →
+  16,028；P3 上限上调至 16,500/16,700，见 `docs/design/P3-adapters.md` §8）；README 剩余项如实收口。
 - 规划：`docs/PLAN.md`（唯一依据）。初版规则目录：`docs/rules.p1.json`；各阶段详细设计在 `docs/design/`。
 - 测试数据：`examples/` 下的示例 PRD（只用于测试，不是文档示例）。
 - 约束：Python 3.9+ 标准库，零依赖；不使用 POSIX 专用 API；单行 ≤ 120 字符。
@@ -134,13 +137,24 @@ agent 只写语义；工具决定下一步、亲自跑测试、记录证据，�
   观察项 O12（非阻断，`docs/design/P3-final.md`）：活动需求陈述命中权限/角色/访问控制/拒绝措辞、已有场景但不是
   任何场景标 `negative: true` 时，提示“建议为权限/拒绝路径补负例场景（guard negative）”；无场景、暂缓/撤回需求或
   已有负例场景不提示，每个需求只报一条；不改变阻断规则数。仍是保守提示，没有角色 × 操作表。
-  P3 剩余未做（如实列出）：非 XLSX 单文件多表；强外部 L2 锚（CI）也未做。构建/冒烟/P95 适配器已由 P3-final2
-  模板（`templates/adapters/junit_check.py`，`docs/design/P3-final2.md`）补齐，性能优化已由 `evidence.read_runs`
-  批量读取（`git cat-file --batch`）完成。JUnit 适配器未实现按节点过滤/`alone` 重跑（每轮整条命令）、测试
-  身份检查（`identity: null`、`around: []`）与 `own` 静态断言检查（记 observation）。L2 容器 Node/Playwright
-  运行时已由 P3-Node 实现（基础镜像含 `nodejs npm`、项目锁安装与 `node_modules` 暴露），但仅支持根目录
-  `node_modules`、`package-lock.json`、无 lifecycle scripts 且不下载 Playwright 浏览器。`env=live` 策略已由
-  P3-live v1 实现（`docs/design/P3-live.md`），JUnit 整条命令仍会在其他令牌需要多轮时多次调用命令。
+  P3 剩余未做（如实收口）：
+  - 非 XLSX 单文件多表：Markdown 多表、XLSX 多工作表、JSON 多记录**已支持**；旧 `.xls`、ODS、HTML 等
+    格式的导入未支持（`docs/design/P3-importers.md`）。
+  - 强外部 L2 锚（独立 CI 适配器/发布证明）属 P5，未做；当前 GitHub Actions 已真实通过 `unit` 与手动
+    `verifier-docker` 端到端测试（见 `docs/PLAN.md` 与下文 CI）。
+  - JUnit 适配器：`junit.filter` 可选节点过滤 + `ordered` alone 重跑已由 P3-final3 实现；设计限制仍如实保留——
+    通用 JUnit 无法可靠源码定位，测试身份检查不可用（`identity: null`、`around: []`），`own` 静态断言检查
+    记 observation（`missing-test-function:<token>`），无 hooks/导入来源/AST 检查，`<failure>` 仅记
+    ASSERTION、`<error>` 仅记 ERROR；无 `filter` 时每轮运行整条命令且不做 alone；`filter` 依赖项目测试
+    runner 自身的过滤参数（如 `vitest -t`、`playwright -g`、`pytest -k` 或自定义脚本）。
+  - 构建/冒烟/P95 适配器已由 P3-final2 模板（`templates/adapters/junit_check.py`，
+    `docs/design/P3-final2.md`）补齐，性能优化已由 `evidence.read_runs` 批量读取（`git cat-file --batch`）完成。
+  - L2 容器 Node/Playwright 运行时已由 P3-Node 实现（基础镜像含 `nodejs npm`、项目锁安装与 `node_modules`
+    暴露），但仅支持根目录 `node_modules`、`package-lock.json`、无 lifecycle scripts 且不下载 Playwright
+    浏览器。
+  - `env=live` 策略已由 P3-live v1 实现（`docs/design/P3-live.md`）；配置 `filter` 时 live 不进入 alone，
+    后续过滤轮只包含需重试的选中 token（live `repeats=1` 只随首轮完整命令运行一次）；未配置 `filter` 时
+    JUnit 整条命令仍会在其他令牌需要多轮时多次调用命令。
 
 ## P3-final2：适配器模板与 `read_runs` 批量读取
 
@@ -238,7 +252,8 @@ Ordexa 本身提供清单、证据记录与检查；文档层、浏览器 E2E �
 - 从 `ordexa next` 开始。默认 runner 是 pytest：项目的 Python（需带 pytest）由 config `python` 指定；
   `ordexa doctor` 检查并给出修法。要改用通用 JUnit 命令适配器：`ordexa init --runner junit --junit-config
   junit.json`（`junit.json` 是 `junit` 对象），`ordexa doctor` 显示 `runner  junit <执行文件或 MISSING>
-  command: <argv>` 与 parser-only / 命令 canary；配置只支持整条命令，不支持按测试节点过滤。L2 容器的
+  command: <argv>` 与 parser-only / 命令 canary；可选 `junit.filter` 模板（至少含一个 `{pattern}`）用于多轮
+  与 alone 时只运行选中的 testcase，无 filter 时每轮运行整条命令。L2 容器的
   Python+pytest 之外还带 Debian `nodejs npm`；Node 项目提交 `package.json`+`package-lock.json` 即由项目镜像
   安装并在运行期暴露 `node_modules`（`ORDEXA_NODE_MODULES`）；Playwright 浏览器不下载，使用系统 Chromium
   （`PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium`）。
@@ -261,6 +276,9 @@ ORDEXA_TEST_PYTHON=<带 pytest 的 python> python3 -m unittest discover -s tests
   `ordexa.junit.parse_report` 解析与 token/outcome、脱敏/截断、`--report`/`ORDEXA_REPORT`）。
 - `read_runs` 批量读取测试在 `tests/test_perf_read_runs.py`（200 条记录语义、git 调用 ≤2、prefix/里程碑、
   空仓库、坏输出错误与 `write_run` 序号）。
+- JUnit 过滤/alone 测试在 `tests/test_junit_filter.py`（filter schema/I02、指纹变化、`{pattern}` 转义与单参数、
+  后续过滤轮、argvs/native_report 汇总、过滤轮缺失/跳过/重复、空选中跳过、ordered alone、single/live 排除、
+  无 filter 回归与 L2 `junit_files` 扫描）。
 - 完整开发包校验工具测试在 `tests/test_pack_tools.py`（有效/缺失/空文件/占位符/坏 JSON/`--json`/坏路径）。
 
 ## CI（GitHub Actions）
@@ -273,7 +291,7 @@ ORDEXA_TEST_PYTHON=<带 pytest 的 python> python3 -m unittest discover -s tests
   `tests/test_p3_xlsx.py`、`tests/test_p3_gherkin.py`、`tests/test_p3_yaml_features.py`、
   `tests/test_guards_observation.py`、`tests/test_adapter_templates.py`、`tests/test_perf_read_runs.py`、
   `tests/test_pack_tools.py`、`tests/test_package_skill.py`、`tests/test_junit.py`、
-  `tests/test_junit_adapter.py`、`tests/test_node_runtime.py`、`tests/test_live_policy.py`、
+  `tests/test_junit_adapter.py`、`tests/test_junit_filter.py`、`tests/test_node_runtime.py`、`tests/test_live_policy.py`、
   `tests/test_l2_builder.py` 与
   `tests/test_l2_container.py -k "not DockerTests"`（Unit 子集）。不需要 Docker、私有服务或额外网络
   （除安装 pytest），也不依赖固定的本机 venv 路径。
@@ -281,14 +299,15 @@ ORDEXA_TEST_PYTHON=<带 pytest 的 python> python3 -m unittest discover -s tests
   `ORDEXA_TEST_PYTHON=python`、`ORDEXA_DOCKER=docker`，运行 `tests/test_l2_container.py` 全量（含 DockerTests：
   构建 `python:3.12-slim` 基础镜像/安装 Chromium、容器内重跑与签名等）。它会拉镜像、装包并运行真实容器，
   较慢且依赖 runner 的 Docker 与网络；在真实 GitHub runner 上验证前不要改成自动触发。
-- 限制：该 workflow 加入时尚未在真实 GitHub runner 上实际运行过；本地已用同一 `unit` pytest 命令验证通过
-  （178 passed，10 deselected，约 128 秒，本地 Python 3.14 + pytest 8.4.2），真实 runner 的 Python 3.12 行为待 push 后首次运行确认。
+- 状态：该 workflow 已在 GitHub Actions 上真实通过 `unit`（Python 3.12）与手动触发的 `verifier-docker`
+  端到端测试；`verifier-docker` 仍仅在手动 `workflow_dispatch` 时运行，不改为自动触发。
 
 ## 预算（`python3 tools/check_budgets.py`，测试里也会跑）
 
 上限以 `docs/PLAN.md` §9.1 与 `docs/design/P3-importers.md` §8 为准；`python3 tools/check_budgets.py` 打印每一项的
 当前用量和上限：核心代码行数（`ordexa/`、`ordexa_runtime/`、`bin/ordexa`、`bin/ordexa-verifier`，非空行，不含测试、
-工具与 `templates/`；P3 上限 16,000 行，超过 16,200 行才失败，见 `docs/design/P3-adapters.md` §6；当前 15,963 行）、
+工具与 `templates/`；P3 上限 16,500 行，超过 16,700 行才失败，见 `docs/design/P3-adapters.md` §6/§8；
+当前 16,028 行）、
 SKILL.md（≤ 2,500）和单个说明页
 （≤ 1,200）的 token 数（近似：ASCII 字符 / 3.5 + 每个非 ASCII 字符 1）、15 个命令、23 条阻断规则、单行长度 ≤ 120。
 
