@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://engineering-delivery.local/schemas/intake-review.schema.json",
+  "title": "intake-review",
+  "type": "object",
+  "required": [
+    "review_id",
+    "round_id",
+    "source_id",
+    "reviewer",
+    "review_mode",
+    "verdict",
+    "content_digest",
+    "findings"
+  ],
+  "properties": {
+    "review_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "round_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "reviewer": {
+      "type": "string",
+      "minLength": 1
+    },
+    "review_mode": {
+      "enum": [
+        "HUMAN",
+        "INDEPENDENT_AGENT"
+      ]
+    },
+    "verdict": {
+      "enum": [
+        "PASS",
+        "PASS_WITH_LIMITATIONS",
+        "REJECT"
+      ]
+    },
+    "content_digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/finding"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "finding": {
+      "type": "object",
+      "required": [
+        "finding_id",
+        "severity",
+        "code",
+        "owner",
+        "status"
+      ],
+      "properties": {
+        "finding_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "severity": {
+          "enum": [
+            "P0",
+            "P1",
+            "P2",
+            "P3",
+            "INFO"
+          ]
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "owner": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "OPEN",
+            "CLOSED",
+            "WAIVED"
+          ]
+        },
+        "fix_ref": {
+          "type": "string"
+        },
+        "recheck_ref": {
+          "type": "string"
+        },
+        "reviewer_context": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

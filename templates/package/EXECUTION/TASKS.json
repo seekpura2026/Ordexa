@@ -1,0 +1,153 @@
+{
+  "tasks": [
+    {
+      "task_id": "T-S1-001",
+      "start_id": "S1",
+      "title": "<task title>",
+      "observable_outcome": "<one observable result>",
+      "capsule_path": "EXECUTION/TASKS/T-S1-001.md",
+      "source_path": "docs/prd/PRD.md",
+      "source_sha256": "sha256:<source>",
+      "capsule_sha256": "sha256:<capsule>",
+      "plan_digest": "sha256:<plan>",
+      "test_paths": [
+        "tests/<area>/T-S1-001.spec.ts"
+      ],
+      "product_status": "NOT_STARTED",
+      "execution_stage": "CODE|STAGING|PRODUCTION",
+      "acceptance_ids": [
+        "A-T-S1-001-1"
+      ],
+      "test_ownership": {
+        "role": "TASK_OWNED|CONSUMER_WAIT_FOR_OWNER|CANONICAL_WRITER",
+        "canonical_owner_start": null,
+        "owner_evidence_ref": null,
+        "consumer_tasks": [],
+        "consumer_evidence_refs": [],
+        "deferred_readback_owner_start": null,
+        "write_paths_intersection_check": "NONE"
+      },
+      "review_requirements": {
+        "review_mode": "TWO_HOST_SUBAGENT_CONTEXTS",
+        "fallback_modes": [
+          "INDEPENDENT_CONTEXT_REVIEWS",
+          "AUTHORIZED_OTHER_PRINCIPAL"
+        ],
+        "minimum_reviewers": 2,
+        "required_roles": [
+          "product",
+          "engineering"
+        ],
+        "required_axes": [
+          "SPEC_REVIEW",
+          "QUALITY_REVIEW"
+        ],
+        "fresh_specialist_required": false,
+        "start_review_independent": true,
+        "signature_required": false,
+        "host_receipt_kind": "HOST_RETURNED_RECEIPT"
+      },
+      "shape_ref": "SHAPE-<project>-001",
+      "capability_plan_ref": "CAP-T-S1-001-001",
+      "impact_profile": {
+        "ui_surfaces": [],
+        "interactive_ui_change": false,
+        "visual_change": false,
+        "critical_user_journey": false,
+        "checkout_or_complex_form": false
+      },
+      "quality_selection": [
+        {
+          "technique": "<E2E_BEHAVIOR|API_CONTRACT|...>",
+          "decision": "REQUIRED|CONDITIONAL|N/A",
+          "reason": "<fact>",
+          "trigger": "<CONDITIONAL trigger>",
+          "case_ids": []
+        }
+      ],
+      "ux_journey_ids": [],
+      "ux_decision_ids": [],
+      "form_friction_contract": null,
+      "focused_e2e": {
+        "mode": "REQUIRED|N/A|DEFERRED",
+        "first_run_due": "TASK|START_CLOSE|STAGING|RC|PRODUCTION",
+        "reason": null,
+        "evidence": null,
+        "deferred_reason": null,
+        "approved_by": null,
+        "expires_at": null
+      },
+      "checks": [
+        {
+          "case_id": "<A-...>",
+          "technique": "<E2E_BEHAVIOR|A11Y_AUTOMATED|...>",
+          "required": true
+        }
+      ],
+      "workstream_ids": [
+        "WS-T-S1-001-1"
+      ],
+      "design_baseline_id": null,
+      "na_register_refs": [],
+      "status": "PLANNED",
+      "depends_on": [],
+      "roles": {
+        "builder": "backend",
+        "reviewer_a": "product",
+        "reviewer_b": "engineering"
+      },
+      "source_refs": [
+        "<REQ-...>"
+      ],
+      "write_scopes": [
+        "src/**",
+        "tests/**"
+      ],
+      "acceptance": {
+        "suite_ids": [
+          "<unit>",
+          "<surface-specific: api_contract|db_migration|browser|a11y|cli_contract|device_matrix|ai_eval|data_quality|...>"
+        ],
+        "commands": [
+          "<exact command>"
+        ],
+        "oracles": [
+          "<observable postcondition>"
+        ],
+        "required_evidence": [
+          "<junit|trace|screenshot|db_assertion|stdout_exit|device_log|eval_report|reconciliation_report>"
+        ]
+      },
+      "fail_closed": [
+        "no_negative_case",
+        "stale_source_sha",
+        "stale_plan_digest",
+        "reviewer_same_context",
+        "missing_genuine_host_receipt",
+        "write_scope_intersects_protected_path",
+        "write_scope_intersects_shared_test",
+        "execution_stage_environment_mismatch"
+      ],
+      "evidence_refs": [],
+      "candidate_tree": null,
+      "commit_sha": null,
+      "verdicts": {},
+      "done_adjudication": null,
+      "history": []
+    }
+  ],
+  "_rules": [
+    "No capsule_path, acceptance.commands, oracles, or required_evidence -> cannot be ADMITTED.",
+    "write_scopes must not intersect POLICY.protected_paths or shared/cross-START test targets.",
+    "builder and reviewers must use different execution contexts; same-context self-roleplay is invalid.",
+    "Default is two host-native subagent calls; fallback to independent context reviews or authorized other principal is allowed. Cross-vendor/model is not required.",
+    "suite_ids/required_evidence are shape-driven; do not default to Web/API/DB for every task.",
+    "N/A items must be registered in NA_REGISTER with a factual reason and non-builder approval.",
+    "source_path points at the upstream PRD/plan; source_sha256 hashes that source. capsule_sha256 is computed after the final capsule write; never put a capsule's own hash inside the capsule.",
+    "plan changes require PLAN_MIGRATION.json with stable IDs and affected evidence; no silent rewrite.",
+    "only the canonical owner may write a shared/cross-START test; consumers prove POSITIVE/NEGATIVE/RECOVERY locally.",
+    "missing genuine host-returned receipt allows coding/testing but Task/START close = HOLD; signatures only for high-risk/production.",
+    "A Task may span multiple files/agents via WORKSTREAMS; workstream write scopes must stay inside the parent Task and never create a second plan/ledger/commit.",
+    "READY+ requires impact_profile, quality_selection, focused_e2e, and checks; critical journeys must first-run at TASK/START_CLOSE unless a complete deferral is approved."
+  ]
+}

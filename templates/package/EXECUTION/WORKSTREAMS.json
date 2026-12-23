@@ -1,0 +1,39 @@
+{
+  "schema_version": "1.0",
+  "workstreams": [
+    {
+      "workstream_id": "WS-T-S1-001-1",
+      "parent_task_id": "T-S1-001",
+      "kind": "RECON|IMPLEMENTATION|TEST|REVIEW|INTEGRATION",
+      "objective": "<one returnable result>",
+      "owner_role": "<frontend|backend|data|ai|test|security|release|...>",
+      "owner_context_ref": null,
+      "depends_on": [],
+      "write_scope": [],
+      "read_scope": [],
+      "file_claims": [],
+      "base_tree": null,
+      "isolation_ref": null,
+      "isolation_dimensions": [],
+      "capability_plan_ref": null,
+      "acceptance_ids": [
+        "A-T-S1-001-1"
+      ],
+      "expected_artifact": "<path or observable result>",
+      "status": "PLANNED|READY|RUNNING|RETURNED|INTEGRATED|REJECTED|BLOCKED",
+      "returned_evidence_refs": [],
+      "integration_owner": null
+    }
+  ],
+  "_rules": [
+    "A workstream is not a second Task: parent_task_id remains one observable result, one final candidate, one commit.",
+    "Parallel writes require all seven isolation dimensions (file_or_worktree/git_index/db_namespace/test_resources/service_ports/sessions_or_leases/logs), not just a free-text ref.",
+    "Write scopes of sibling workstreams must be disjoint; any overlap requires a single writer or a proven host lock/lease.",
+    "Parallel writes require all seven isolation dimensions and file claims; otherwise use SINGLE_WRITER_FALLBACK.",
+    "A workstream may call dynamic Skills/tools only through its capability_plan_ref; install/read is not adoption.",
+    "Subagents may not write STATE/AUTHORIZATION/plan/ledger or approve their own output.",
+    "Only the coordinator integrates, reruns affected tests, and binds the final A/B review to the final tree.",
+    "RECON and REVIEW workstreams are read-only and never count as writers.",
+    "When workstreams are absent, the Task is single-path; do not invent empty parallel work."
+  ]
+}

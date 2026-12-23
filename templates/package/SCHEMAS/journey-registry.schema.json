@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Journey registry",
+  "type": "object",
+  "required": ["journeys"],
+  "properties": {
+    "journeys": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["journey_id", "priority"],
+        "properties": {
+          "journey_id": {"type": "string"},
+          "name": {"type": "string"},
+          "actor": {"type": "string"},
+          "priority": {"enum": ["P0", "P1", "P2", "P3"]},
+          "layers": {"type": "array", "items": {"type": "string"}},
+          "browsers": {"type": "array", "items": {"type": "string"}},
+          "focused_tasks": {"type": "array", "items": {"type": "string"}},
+          "full_system_task": {"type": ["string", "null"]},
+          "independent_task": {"type": ["string", "null"]},
+          "smoke_ids": {"type": "array", "items": {"type": "string"}}
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

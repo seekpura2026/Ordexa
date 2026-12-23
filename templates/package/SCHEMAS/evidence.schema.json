@@ -1,0 +1,259 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EvidenceRecord",
+  "type": "object",
+  "required": [
+    "evidence_id",
+    "subject_id",
+    "source_sha",
+    "candidate_tree",
+    "command",
+    "exit_code",
+    "started_at",
+    "ended_at",
+    "result",
+    "evidence_level",
+    "case_id",
+    "technique"
+  ],
+  "properties": {
+    "evidence_id": {
+      "type": "string"
+    },
+    "subject_id": {
+      "type": "string",
+      "description": "task_id / start_id / gate_id"
+    },
+    "source_sha": {
+      "type": "string"
+    },
+    "candidate_tree": {
+      "type": "string"
+    },
+    "build_inputs_digest": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "runtime_file_manifest": {
+      "type": "string"
+    },
+    "command": {
+      "type": "string"
+    },
+    "cwd": {
+      "type": "string"
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "ended_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "exit_code": {
+      "type": "integer"
+    },
+    "tests_run": {
+      "type": "integer"
+    },
+    "tests_skipped": {
+      "type": "integer"
+    },
+    "assertion": {
+      "type": "string"
+    },
+    "observed": {
+      "type": "string"
+    },
+    "result": {
+      "enum": [
+        "PASS",
+        "FAIL",
+        "BLOCKED",
+        "ENVIRONMENT_MISSING",
+        "NOT_RUN",
+        "NOT_APPLICABLE"
+      ]
+    },
+    "evidence_level": {
+      "enum": [
+        "STATIC",
+        "SIMULATED",
+        "INTEGRATED",
+        "LIVE",
+        "UNVERIFIED"
+      ]
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "report_digest": {
+      "type": "string"
+    },
+    "reviewer_receipt_ref": {
+      "type": "string"
+    },
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "case_id": {
+      "type": "string"
+    },
+    "technique": {
+      "type": "string"
+    },
+    "project_scope": {
+      "type": "string"
+    },
+    "requirement_id": {
+      "type": "string"
+    },
+    "user_job": {
+      "type": "string"
+    },
+    "unit_type": {
+      "type": "string"
+    },
+    "unit_id": {
+      "type": "string"
+    },
+    "risk": {
+      "type": "string"
+    },
+    "tool_version": {
+      "type": "string"
+    },
+    "environment_id": {
+      "type": "string"
+    },
+    "data_seed_namespace": {
+      "type": "string"
+    },
+    "expected_assertion": {
+      "type": "string"
+    },
+    "observed_postcondition": {
+      "type": "string"
+    },
+    "artifacts_uri": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "route": {
+      "type": "string"
+    },
+    "role": {
+      "type": "string"
+    },
+    "viewport": {
+      "type": "string"
+    },
+    "theme": {
+      "type": "string"
+    },
+    "locale": {
+      "type": "string"
+    },
+    "device": {
+      "type": "string"
+    },
+    "browser": {
+      "type": "string"
+    },
+    "state": {
+      "type": "string"
+    },
+    "claim_limitations": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "ux_validation_records": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "case_id",
+          "technique",
+          "verdict"
+        ],
+        "properties": {
+          "case_id": {
+            "type": "string"
+          },
+          "technique": {
+            "type": "string"
+          },
+          "viewport": {
+            "type": "string"
+          },
+          "device": {
+            "type": "string"
+          },
+          "browser": {
+            "type": "string"
+          },
+          "theme": {
+            "type": "string"
+          },
+          "locale": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "screenshot_ref": {
+            "type": "string"
+          },
+          "trace_ref": {
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "PASS",
+              "FAIL",
+              "BLOCKED",
+              "NOT_RUN",
+              "NOT_APPLICABLE"
+            ]
+          },
+          "limitations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "plan_digest": {
+      "type": "string"
+    },
+    "spec_digest": {
+      "type": "string"
+    },
+    "evidence_origin": {
+      "enum": [
+        "PRODUCT",
+        "FIXTURE",
+        "SPEC_CHECK",
+        "REFERENCE",
+        "UNKNOWN"
+      ]
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,111 @@
+{
+  "protected_paths": [
+    "CURRENT_SPEC/",
+    "DECISIONS.md",
+    "EXECUTION/",
+    "EXECUTION/AUTHORIZATION.json",
+    "EXECUTION/STATE.json",
+    "MANIFEST.sha256",
+    "OPEN_QUESTIONS.md",
+    "PACKAGE_STATUS.json",
+    "STARTS.md",
+    "docs/prd/",
+    "docs/specs/",
+    "docs/states/"
+  ],
+  "denied_actions": [
+    "production_release",
+    "real_payment",
+    "bulk_notify",
+    "irreversible_migration",
+    "paid_provider",
+    "secret_read",
+    "external_write"
+  ],
+  "allowed_environments": [
+    "local-dev",
+    "local-test"
+  ],
+  "requires_user_approval": [
+    "production_release",
+    "paid_provider",
+    "external_write"
+  ],
+  "secret_paths": [
+    ".env",
+    "secrets/"
+  ],
+  "agent_env_allowlist": [
+    "PATH",
+    "HOME",
+    "LANG",
+    "LC_ALL",
+    "TZ",
+    "TMPDIR",
+    "TERM",
+    "CI"
+  ],
+  "blocked_secret_patterns": [
+    "STRIPE",
+    "PAYPAL",
+    "PAYMENT",
+    "FEISHU",
+    "RESEND",
+    "SMTP",
+    "SSH_PRIVATE",
+    "DATABASE_URL",
+    "PRODUCTION_",
+    "MAC_CONTROL"
+  ],
+  "scope_intersection_check": true,
+  "test_ownership": {
+    "shared_tests_read_only_for_consumers": true,
+    "canonical_owner_required": true,
+    "consumer_proof_modes": [
+      "POSITIVE",
+      "NEGATIVE",
+      "RECOVERY"
+    ],
+    "write_paths_must_not_intersect_shared_tests": true
+  },
+  "parallelism_ladder": [
+    "READ_ONLY_AHEAD",
+    "CROSS_TASK_ISOLATED_WORKTREE",
+    "TASK_SCOPED_MULTI_WRITER_WITH_HOST_ISOLATION",
+    "SERIAL_SHARED_RESOURCES",
+    "SINGLE_WRITER_FALLBACK"
+  ],
+  "parallelism_policy": {
+    "writer_definition": "any execution body concurrently writing the same candidate or shared resource; not an agent count",
+    "max_parallel_writers_default": 1,
+    "max_parallel_writers_is_project_default_not_spec": true,
+    "isolation_dimensions": [
+      "file_or_worktree",
+      "git_index",
+      "db_namespace",
+      "test_resources",
+      "service_ports",
+      "sessions_or_leases",
+      "logs"
+    ],
+    "file_claim_required": true,
+    "shared_resources_serial": [
+      "shared_schema",
+      "migrations",
+      "lockfiles",
+      "production_config",
+      "git_index_and_commit",
+      "shared_test_writes",
+      "merge"
+    ],
+    "reviewers_are_read_only_not_writers": true
+  },
+  "_rules": [
+    "Any task write_scope intersecting protected_paths -> FAIL.",
+    "Any task write_scope intersecting a shared/cross-START test target -> FAIL unless canonical owner.",
+    "Denied actions require explicit user authorization with a new authorization_ref.",
+    "Do not forward provider/production secrets to Builder/Reviewer/Integrator processes.",
+    "Parallel writers require all isolation dimensions proven and file claims; otherwise use SINGLE_WRITER_FALLBACK.",
+    "Reviewers are read-only; do not list them as serial writers. Pause candidate writes during review."
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MODEL ledger",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "accounts",
+    "entry_types",
+    "reversal",
+    "reconciliation",
+    "invariants"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "accounts": {},
+    "entry_types": {},
+    "reversal": {},
+    "reconciliation": {},
+    "invariants": {}
+  }
+}

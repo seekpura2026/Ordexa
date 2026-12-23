@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MODEL applicability",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "profile",
+    "model_decision",
+    "sections",
+    "review"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "profile": {
+      "type": "string",
+      "minLength": 1
+    },
+    "model_decision": {
+      "enum": [
+        "REQUIRED",
+        "NOT_APPLICABLE"
+      ]
+    },
+    "sections": {
+      "type": "object",
+      "required": [
+        "objects",
+        "transactions",
+        "roles",
+        "journeys",
+        "pages",
+        "providers",
+        "ledger"
+      ],
+      "properties": {
+        "objects": {
+          "$ref": "#/$defs/section"
+        },
+        "transactions": {
+          "$ref": "#/$defs/section"
+        },
+        "roles": {
+          "$ref": "#/$defs/section"
+        },
+        "journeys": {
+          "$ref": "#/$defs/section"
+        },
+        "pages": {
+          "$ref": "#/$defs/section"
+        },
+        "providers": {
+          "$ref": "#/$defs/section"
+        },
+        "ledger": {
+          "$ref": "#/$defs/section"
+        }
+      },
+      "additionalProperties": false
+    },
+    "review": {
+      "type": "object",
+      "required": [
+        "verdict",
+        "reviewer"
+      ],
+      "properties": {
+        "verdict": {
+          "enum": [
+            "PASS",
+            "PASS_WITH_LIMITATIONS"
+          ]
+        },
+        "reviewer": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reviewed_at": {
+          "type": "string"
+        },
+        "content_digest": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "section": {
+      "type": "object",
+      "required": [
+        "decision",
+        "reason"
+      ],
+      "properties": {
+        "decision": {
+          "enum": [
+            "REQUIRED",
+            "N/A"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

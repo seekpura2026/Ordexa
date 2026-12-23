@@ -1,0 +1,38 @@
+{
+  "schema_version": "1.0",
+  "release_id": "<REL-... or null>",
+  "cases": [
+    {
+      "case_id": "RC-001",
+      "name": "<business-visible case>",
+      "task_id": "<T-...>",
+      "start_id": "<S...>",
+      "test_path": "<tests/.../case.spec.ts>",
+      "source_sha": "sha256:<source/candidate>",
+      "consumer": "<user role or downstream system>",
+      "positive": {
+        "command": "<exact command>",
+        "evidence_ref": null,
+        "status": "NOT_RUN|PASS|FAIL|BLOCKED|ENVIRONMENT_MISSING|NOT_APPLICABLE"
+      },
+      "negative": {
+        "command": "<exact command>",
+        "evidence_ref": null,
+        "status": "NOT_RUN|PASS|FAIL|BLOCKED|ENVIRONMENT_MISSING|NOT_APPLICABLE"
+      },
+      "recovery": {
+        "command": "<exact command>",
+        "evidence_ref": null,
+        "status": "NOT_RUN|PASS|FAIL|BLOCKED|ENVIRONMENT_MISSING|NOT_APPLICABLE"
+      },
+      "last_verified_at": null
+    }
+  ],
+  "_rules": [
+    "A release gate is verified by named business cases, not aggregate test counts.",
+    "Every case must bind a real test_path and a source_sha; stale SHA invalidates the case.",
+    "positive, negative, and recovery are separate results; one PASS does not imply the others.",
+    "Cases for disabled capabilities are marked DISABLED_BY_DESIGN, not PASS.",
+    "No RELEASE_GO when any due case is NOT_RUN, FAIL, or BLOCKED."
+  ]
+}

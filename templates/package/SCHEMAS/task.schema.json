@@ -1,0 +1,1 @@
+{"$schema":"https://json-schema.org/draft/2020-12/schema","title":"Task","type":"object","required":["task_id","start_id","status"],"properties":{"task_id":{"type":"string"},"start_id":{"type":"string"},"status":{"type":"string"},"write_scopes":{"type":"array"},"acceptance":{"type":"object"}},"additionalProperties":true}

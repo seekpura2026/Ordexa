@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://engineering-delivery.local/schemas/missing-semantic-inputs.schema.json",
+  "title": "missing-semantic-inputs",
+  "type": "object",
+  "required": [
+    "draft",
+    "status",
+    "missing",
+    "placeholders"
+  ],
+  "properties": {
+    "draft": {
+      "type": "string",
+      "minLength": 1
+    },
+    "status": {
+      "const": "DRAFT"
+    },
+    "missing": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/missing"
+      }
+    },
+    "placeholders": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "missing": {
+      "type": "object",
+      "required": [
+        "path",
+        "reason",
+        "severity",
+        "owner"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "severity": {
+          "enum": [
+            "P0",
+            "P1",
+            "P2",
+            "P3",
+            "INFO"
+          ]
+        },
+        "owner": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "type": "string"
+        },
+        "due": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "schema_version": "1.0",
+  "_template": true,
+  "status": "UNDECLARED",
+  "mode": "REAL_ONLY",
+  "runtime_mock": "FORBIDDEN",
+  "demo_fallback": "FORBIDDEN",
+  "final_commit": "NO_DEMO_RECORDS",
+  "test_fixtures": "TESTS_ONLY_ISOLATED",
+  "seed_data": "REFERENCE_ONLY",
+  "external_unconfigured": "FAIL_CLOSED",
+  "content_source": null,
+  "demo_artifact_path": null
+}

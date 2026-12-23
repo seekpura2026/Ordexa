@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Accepted test and fixture history",
+  "type": "object",
+  "required": ["schema_version", "records"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "records": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["test_path", "runner", "test_nodes", "file_sha256", "mode", "fixtures", "helpers", "owner_task", "accepted_run_id", "accepted_commit"],
+        "properties": {
+          "test_path": {"type": "string", "minLength": 1},
+          "runner": {"type": "string", "minLength": 1},
+          "test_nodes": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+          "file_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+          "mode": {"enum": ["EXACT", "APPEND_ONLY"]},
+          "fixtures": {"type": "array", "items": {"type": "object", "required": ["path", "sha256"]}},
+          "helpers": {"type": "array", "items": {"type": "object", "required": ["path", "sha256"]}},
+          "owner_task": {"type": "string", "minLength": 1},
+          "accepted_run_id": {"type": "string", "minLength": 1},
+          "accepted_commit": {"type": "string", "minLength": 1}
+        }
+      }
+    }
+  },
+  "additionalProperties": true
+}

@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://engineering-delivery.local/schemas/source-conversion.schema.json",
+  "title": "source-conversion",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "source_id",
+    "original_path",
+    "original_digest",
+    "output_path",
+    "output_digest",
+    "converter",
+    "converter_version",
+    "locator_map",
+    "warnings",
+    "status"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "source_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "original_path": {
+      "type": "string",
+      "minLength": 1
+    },
+    "original_digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "output_path": {
+      "type": "string",
+      "minLength": 1
+    },
+    "output_digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "converter": {
+      "type": "string",
+      "minLength": 1
+    },
+    "converter_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "locator_map": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/locator"
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "status": {
+      "enum": [
+        "PASS",
+        "WARN",
+        "FAIL"
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "locator": {
+      "type": "object",
+      "required": [
+        "normalized_line",
+        "original_page",
+        "original_line",
+        "heading"
+      ],
+      "properties": {
+        "normalized_line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "original_page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "original_line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "heading": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

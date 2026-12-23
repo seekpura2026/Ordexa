@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Task E2E binding",
+  "type": "object",
+  "required": ["mode"],
+  "properties": {
+    "mode": {"enum": ["REQUIRED_FOCUSED", "DEFERRED_TO_SURFACE", "NOT_APPLICABLE", "ENVIRONMENT_E2E", "FULL_SYSTEM", "INDEPENDENT_RECHECK", "PRODUCTION_SMOKE"]},
+    "owner_task": {"type": "string"},
+    "deferred_to": {"type": "array", "items": {"type": "string"}},
+    "scenarios": {"type": "array", "items": {"type": "string"}},
+    "browser_projects": {"type": "array", "items": {"type": "string"}},
+    "journey_ids": {"type": "array", "items": {"type": "string"}},
+    "reason": {"type": "string"},
+    "cases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["case_id", "technique"],
+        "properties": {
+          "case_id": {"type": "string"},
+          "technique": {"type": "string"},
+          "test_path": {"type": "string"},
+          "command": {"type": "string"},
+          "browser_project": {"type": "string"},
+          "assertion": {"type": "string"},
+          "required_artifacts": {"type": "array", "items": {"type": "string"}}
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

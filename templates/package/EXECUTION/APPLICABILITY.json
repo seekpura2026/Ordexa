@@ -1,0 +1,58 @@
+{
+  "schema_version": "1.0",
+  "status": "DRAFT",
+  "as_of": null,
+  "prd_digest": null,
+  "shape_id": null,
+  "mechanisms": [
+    {
+      "mechanism_id": "MECH-API",
+      "decision": "REQUIRED",
+      "reason": "自有 HTTP/API surface; source PRD-...",
+      "trigger": null,
+      "owner_tasks": ["T-..."],
+      "evidence_required": ["openapi_contract", "api_e2e"],
+      "status": "PLANNED",
+      "source_refs": ["PRD-...", "SHAPE:SURF-..."]
+    },
+    {
+      "mechanism_id": "MECH-UI",
+      "decision": "CONDITIONAL",
+      "reason": "只有消费者/经营端页面；触发后必须 routes/components/tokens/states",
+      "trigger": "UI surface enters first vertical slice",
+      "owner_tasks": ["T-F..."],
+      "evidence_required": ["route_contract", "visual_e2e", "a11y"],
+      "status": "PLANNED",
+      "source_refs": ["SHAPE:SURF-..."]
+    },
+    {
+      "mechanism_id": "MECH-DEPLOY",
+      "decision": "CONDITIONAL",
+      "reason": "有可部署服务才做；纯库/CLI 只需包安装",
+      "trigger": "service runtime exists",
+      "owner_tasks": ["T-G07"],
+      "evidence_required": ["install_log", "health_probe", "fresh_e2e"],
+      "status": "PLANNED",
+      "source_refs": ["SHAPE:release_channel"]
+    },
+    {
+      "mechanism_id": "MECH-PROTOTYPE",
+      "decision": "CONDITIONAL",
+      "reason": "HTML/Figma supplied for PRD cross-check; source NOT_RETAINED by default",
+      "trigger": "HTML/Figma/screenshots supplied; retention decided by user",
+      "owner_tasks": ["T-F..."],
+      "evidence_required": ["prototype_observation", "prd_cross_check", "task_scope_refs"],
+      "status": "NOT_TRIGGERED",
+      "source_refs": ["PROTOTYPE:sha256:...", "PRD:..."]
+    }
+  ],
+  "_rules": [
+    "Every mechanism must be REQUIRED/CONDITIONAL/N/A with a factual reason; user examples are not requirements.",
+    "CONDITIONAL without trigger/owner is unassessed, not N/A.",
+    "N/A must have a factual absent surface, not NOT_RUN/ENVIRONMENT_MISSING/BLOCKED.",
+    "The matrix gates contracts/capsules/gates; do not generate a mechanism just because it is popular or was mentioned as an example.",
+    "CONDITIONAL status: NOT_TRIGGERED / OBSERVED_NOT_RETAINED / EXTERNAL_EPHEMERAL are valid; do not use ABSENT as a defect when no prototype was supplied.",
+    "Legal/notifications/search/analytics/support/Provider need domain-mechanisms.md contracts, not only an applicability row.",
+    "Prototype refs are design evidence; do not copy HTML into the package or mark it authoritative."
+  ]
+}

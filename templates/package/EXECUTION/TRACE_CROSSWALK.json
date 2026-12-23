@@ -1,0 +1,14 @@
+{
+  "schema_version": "1.0",
+  "_template": true,
+  "source_system": "<imported package/system>",
+  "source_digest": "<sha256>",
+  "rows": [],
+  "summary": {
+    "MAPPED": 0,
+    "PARTIAL": 0,
+    "NEW": 0,
+    "UNMAPPED": 0,
+    "NOT_APPLICABLE": 0
+  }
+}

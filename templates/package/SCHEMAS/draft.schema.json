@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://engineering-delivery.local/schemas/draft.schema.json",
+  "title": "draft",
+  "type": "object",
+  "required": [
+    "draft_id",
+    "draft_kind",
+    "status",
+    "placeholders",
+    "review_state",
+    "payload",
+    "missing_inputs_ref"
+  ],
+  "properties": {
+    "draft_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "draft_kind": {
+      "enum": [
+        "PRD_DERIVATION",
+        "MODEL",
+        "PLAN_MAPPING",
+        "SEMANTIC_OWNERS",
+        "PLAN_DECISIONS"
+      ]
+    },
+    "status": {
+      "const": "DRAFT"
+    },
+    "placeholders": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "review_state": {
+      "const": "PENDING"
+    },
+    "payload": {
+      "type": "object"
+    },
+    "missing_inputs_ref": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source_refs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://engineering-delivery.local/schemas/domain-gate.schema.json",
+  "title": "Domain gate result (EXECUTION/DOMAIN_GATE.json)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "kind", "evidence_level", "audit_class", "gate",
+               "gate_result", "result", "checked_digest", "inputs_digest", "gate_scope",
+               "pack_count", "task_count", "statement_count", "finding_counts",
+               "findings", "can_close_task", "can_close_start", "can_close_release",
+               "limitations"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "kind": {"const": "DOMAIN_GATE"},
+    "evidence_level": {"const": "STATIC"},
+    "audit_class": {"const": "LINT_ONLY"},
+    "gate": {"const": "L3.6_DOMAIN_PACKS_REVIEWED"},
+    "gate_result": {"enum": ["PASS", "PASS_WITH_LIMITATIONS", "FAIL"]},
+    "result": {"enum": ["PASS", "WARN", "FAIL"]},
+    "checked_digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "inputs_digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "gate_scope": {"enum": ["STRUCTURAL_ONLY", "DEEP"]},
+    "pack_count": {"type": "integer", "minimum": 1},
+    "task_count": {"type": "integer", "minimum": 1},
+    "statement_count": {"type": "integer", "minimum": 1},
+    "finding_counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["P0", "P1", "P2"],
+      "properties": {
+        "P0": {"type": "integer", "minimum": 0},
+        "P1": {"type": "integer", "minimum": 0},
+        "P2": {"type": "integer", "minimum": 0}
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "code", "path", "issue"],
+        "properties": {
+          "severity": {"enum": ["P0", "P1", "P2", "P3"]},
+          "code": {"type": "string", "minLength": 1},
+          "path": {"type": "string", "minLength": 1},
+          "issue": {"type": "string", "minLength": 1},
+          "fix": {"type": "string"}
+        }
+      }
+    },
+    "can_close_task": {"const": false},
+    "can_close_start": {"const": false},
+    "can_close_release": {"const": false},
+    "limitations": {"type": "array", "minItems": 1, "items": {"type": "string"}}
+  }
+}

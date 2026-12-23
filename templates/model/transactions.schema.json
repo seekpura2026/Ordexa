@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MODEL transactions",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "transactions"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "transactions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "transaction_id",
+          "title",
+          "owner_domain",
+          "objects",
+          "command",
+          "readback",
+          "idempotency",
+          "states_before",
+          "states_after",
+          "events",
+          "permissions",
+          "failure_cases",
+          "responsibility"
+        ],
+        "properties": {
+          "transaction_id": {},
+          "title": {},
+          "owner_domain": {},
+          "objects": {},
+          "command": {},
+          "readback": {},
+          "idempotency": {},
+          "states_before": {},
+          "states_after": {},
+          "events": {},
+          "permissions": {},
+          "failure_cases": {},
+          "owner_task": {
+            "type": "string"
+          },
+          "write_objects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "write_classes": {
+            "type": "object",
+            "additionalProperties": {
+              "enum": [
+                "DIRECT_OWNER",
+                "ATOMIC_PARTICIPANT",
+                "SYSTEM_SHARED",
+                "COMMAND_TO_OWNER",
+                "EVENT_TO_OWNER",
+                "SCHEMA_TRIGGER",
+                "BOOTSTRAP"
+              ]
+            }
+          },
+          "consistency": {},
+          "shared_authority": {},
+          "owner_commands": {},
+          "deferred_writes": {},
+          "trigger_writes": {},
+          "bootstrap": {},
+          "bootstrap_reason": {},
+          "mode": {}
+        }
+      }
+    }
+  }
+}

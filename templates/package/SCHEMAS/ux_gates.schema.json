@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "UXGates",
+  "type": "object",
+  "required": [
+    "gates",
+    "visual_faces"
+  ],
+  "properties": {
+    "gates": {
+      "type": "object"
+    },
+    "visual_faces": {
+      "type": "object"
+    }
+  },
+  "additionalProperties": true
+}

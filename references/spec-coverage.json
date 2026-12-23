@@ -1,0 +1,615 @@
+{
+  "schema_version": "1.0",
+  "spec_path": "references/spec.md",
+  "spec_sha256": "1d138ccba58245ad5e5c639a40cdb5e52e9cc124f0fb79ed728a5e3c8ff01e97",
+  "route_rows": 72,
+  "groups": [
+    {
+      "id": "M001",
+      "section": "00",
+      "mechanism": "00 状态五轴分离、MUST/SHOULD、N/A≠ENVIRONMENT_MISSING≠NOT_RUN",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "`onepack` 输出 `STATIC/LINT_ONLY`、`can_close_*=false`；没有逐检查状态机",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M002",
+      "section": "00",
+      "mechanism": "00 四种渐进、无附带执行器",
+      "status": "OPTIONAL",
+      "coverage": "FULL",
+      "artifact": "`SKILL.md`/`package-model.md`；无机器检查",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M003",
+      "section": "01.1",
+      "mechanism": "01.1 入场真实状态探测",
+      "status": "OPTIONAL",
+      "coverage": "FULL",
+      "artifact": "`onboarding-probe.md` 模板；`onepack` 仅看包文件",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M004",
+      "section": "01.2",
+      "mechanism": "01.2 正向/反向两路发现",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "onepack.check_discovery_delta: product/system sources + merged rows",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M005",
+      "section": "01.2",
+      "mechanism": "01.2 覆盖闭包 `source→task→case→evidence`",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "`build_onepack` 生成 coverage；`onepack` 只查 coverage 源存在，不逐 MUST 对账",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M006",
+      "section": "01.2",
+      "mechanism": "01.2 Delta/稳定 ID/双向编译",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "onepack.check_discovery_delta: GREENFIELD/CHANGE + active change; changes_check.py validate/verify/archive (proposal/delta/design/tasks, requirement→implementation/test/evidence rows)",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M007",
+      "section": "01.3",
+      "mechanism": "01.3 用户行为/不变量/服务蓝图",
+      "status": "OPTIONAL",
+      "coverage": "FULL",
+      "artifact": "`package-model`/`ux-and-prototype` 提及；无机器字段",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M008",
+      "section": "01.4",
+      "mechanism": "01.4 架构合同/所有权/事务/幂等",
+      "status": "OPTIONAL",
+      "coverage": "FULL",
+      "artifact": "`current-spec-contract.md`；无核心检查",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M009",
+      "section": "02.1",
+      "mechanism": "02.1 14 类能力状态、HOST_PROVEN",
+      "status": "OPTIONAL",
+      "coverage": "FULL",
+      "artifact": "`audit_package.check_capability`；`onepack` 不查",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M010",
+      "section": "02.2",
+      "mechanism": "02.2 六类专业输入、can_prove/cannot_prove",
+      "status": "OPTIONAL",
+      "coverage": "FULL",
+      "artifact": "`professional-capability-plan.md`；无核心检查",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M011",
+      "section": "02.3",
+      "mechanism": "02.3 采用链/渐进加载/一次有效使用",
+      "status": "OPTIONAL",
+      "coverage": "FULL",
+      "artifact": "`CAPABILITY_PLAN` 旧检查；新包未强制",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M012",
+      "section": "02.4",
+      "mechanism": "02.4 UX 研究→决策→页面→断言",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "ux_design_contract + onepack UX_DESIGN_SOURCE/BASELINE/SKILL；研究→页面断言仍部分文档",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M013",
+      "section": "02.5",
+      "mechanism": "02.5 交互参考/组件迁移/原型保留",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "ux_design_contract.skill_adoption + UI_CONSTRUCTION_POLICY + onepack UX_SKILL_*；完整原型保留仍文档",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M014",
+      "section": "02.6",
+      "mechanism": "02.6 A/B 独立/同候选/只读",
+      "status": "OPTIONAL",
+      "coverage": "FULL",
+      "artifact": "执行合同与旧 receipts；`onepack` 不查",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M015",
+      "section": "03.1",
+      "mechanism": "03.1 UX/UI/渐进披露/渐进增强/表单",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "`quality_rules` 只保证族存在；设计语义不在核心",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M016",
+      "section": "03.2",
+      "mechanism": "03.2 API/权限/事务/事件/Provider",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "runtime_data_policy/provider_contract 静态合同 + onepack DATA_POLICY_*/PROVIDER_*；未覆盖完整 API/权限/事务/事件语义",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M017",
+      "section": "03.3",
+      "mechanism": "03.3 数据/迁移/保留/删除/备份",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "runtime_data_policy 禁止 runtime mock/demo + DATA_POLICY.json；未覆盖迁移/保留/删除/备份语义",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M018",
+      "section": "03.4",
+      "mechanism": "03.4 AI/模型/评测/工具权限/成本",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "`AI_EVAL` 只作为质量族；无 eval 合同检查",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M019",
+      "section": "03.5",
+      "mechanism": "03.5 安全/隐私/供应链",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "`SECURITY` 只作为质量族；无威胁/扫描检查",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M020",
+      "section": "03.6",
+      "mechanism": "03.6 性能/SLO/RTO/RPO/观测",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "`PERFORMANCE` 只作为质量族；无预算检查",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M021",
+      "section": "04.1",
+      "mechanism": "04.1 Issue/Task/START/BUILD/Release 层级",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "`package-model`/`onepack` 区分 Task/START；BUILD/Release 仅 system gates",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M022",
+      "section": "04.2",
+      "mechanism": "04.2 Task 纵切/过大过小/动态切片",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "onepack.check_task_slicing: one outcome, case, write scope, no self-dep",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M023",
+      "section": "04.3",
+      "mechanism": "04.3 START 分组/依赖/集成边界/STOP",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "`build_onepack` 生成 DAG/字段；无分组合理性检查",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M024",
+      "section": "04.4",
+      "mechanism": "04.4 Task 输入合同",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "生成包字段缺失报 P2；legacy 包不查",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M025",
+      "section": "04.5",
+      "mechanism": "04.5 START 输入/唯一授权/默认单 START",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "字段生成；`onepack` 不执行授权/STOP 机检",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M026",
+      "section": "04.6",
+      "mechanism": "04.6 共享资源/七类隔离/并行",
+      "status": "OPTIONAL",
+      "coverage": "FULL",
+      "artifact": "`dynamic-plan-and-ownership.md`；无核心检查",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M027",
+      "section": "05.1",
+      "mechanism": "05.1 Task 状态机/失败不改生命周期",
+      "status": "OPTIONAL",
+      "coverage": "FULL",
+      "artifact": "`audit_package` task-gate；`onepack` 不查状态机",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M028",
+      "section": "05.2",
+      "mechanism": "05.2 有意义 TDD/RED→GREEN→REFACTOR",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "onepack core TDD field + evidence_check.py RED/GREEN/REFACTOR gate (command/exit/assertion/candidate/test_data; RED failure_type/message; refactor_reason)",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M029",
+      "section": "05.3",
+      "mechanism": "05.3 正式测试/冻结候选/同源",
+      "status": "OPTIONAL",
+      "coverage": "FULL",
+      "artifact": "`execution-contract.md`；`onepack` 不查 candidate_tree",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M030",
+      "section": "05.4",
+      "mechanism": "05.4 一组 A/B/同 Tree/修复复验",
+      "status": "OPTIONAL",
+      "coverage": "FULL",
+      "artifact": "receipts 旧检查；review_check.py 两阶段 SPEC_COMPLIANCE/CODE_QUALITY 独立回执（可选执行层）",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M031",
+      "section": "05.5",
+      "mechanism": "05.5 最后独立 Commit/Tree 一致",
+      "status": "OPTIONAL",
+      "coverage": "FULL",
+      "artifact": "旧 task-gate；核心无",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M032",
+      "section": "05.6",
+      "mechanism": "05.6 START 集成/证据复用/条件阶段 A/B",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "system_gates/START 字段；START regression_scope + onepack.check_regression_scope；verify_work.py 执行期收敛检查",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M033",
+      "section": "05.7",
+      "mechanism": "05.7 失败分类/有限重试/恢复",
+      "status": "OPTIONAL",
+      "coverage": "FULL",
+      "artifact": "`execution-contract.md`；无核心",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M034",
+      "section": "06.1",
+      "mechanism": "06.1 风险驱动选测/12 族",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "`quality_rules` 覆盖常见族；不是完整 12 维",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M035",
+      "section": "06.1",
+      "mechanism": "06.1 Q01–Q12 质量维度",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "quality_rules.TECH_DIMENSIONS + onepack.check_quality_metadata",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M036",
+      "section": "06.2",
+      "mechanism": "06.2 五种 E2E 身份",
+      "status": "CORE",
+      "coverage": "FULL",
+      "artifact": "quality_rules.E2E_LAYERS/LAYER_DUE + Task e2e_binding + journey_registry + onepack.check_delivery_bindings",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M037",
+      "section": "06.3",
+      "mechanism": "06.3 正反/边界/异常/恢复用例族",
+      "status": "OPTIONAL",
+      "coverage": "FULL",
+      "artifact": "`acceptance-plan` 模板；无核心",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M038",
+      "section": "06.4",
+      "mechanism": "06.4 UX 可用性验收/claim limitations",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "UX_GATES/UX_CONTRACT 静态槽 + quality_rules V01–V16；真实验收仍施工期",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M039",
+      "section": "06.5",
+      "mechanism": "06.5 V01–V16 视觉面/基线",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "quality_rules.TECH_VISUAL_FACES + onepack.check_quality_metadata",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M040",
+      "section": "06.6",
+      "mechanism": "06.6 多端/i18n/a11y/输入环境",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "`quality_rules` 有 touch/zoom/i18n/motion 标志；无宿主矩阵",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M041",
+      "section": "06.7",
+      "mechanism": "06.7 API/数据/事件/AI/安全/性能专项",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "只保证族存在；无专项合同/证据",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M042",
+      "section": "07.1",
+      "mechanism": "07.1 原生证据链/业务 Oracle",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "evidence_check.py native evidence/Oracle + onepack.check_evidence_slots；verify_work.py 对照 coverage/acceptance/evidence 输出缺口",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M043",
+      "section": "07.2",
+      "mechanism": "07.2 三态分离/P0–P3/DONE/START/GO",
+      "status": "OPTIONAL",
+      "coverage": "FULL",
+      "artifact": "旧 task-gate/start-close；核心只报 STATIC",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M044",
+      "section": "07.3",
+      "mechanism": "07.3 主动反作弊负例",
+      "status": "OPTIONAL",
+      "coverage": "FULL",
+      "artifact": "fixtures 19 条；核心 `onepack` 未覆盖证据伪造",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M045",
+      "section": "07.4",
+      "mechanism": "07.4 机器合同≠执行",
+      "status": "CORE",
+      "coverage": "FULL",
+      "artifact": "`onepack` 固定 `STATIC/LINT_ONLY/can_close_*=false`",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M046",
+      "section": "08.1–08.8",
+      "mechanism": "08.1–08.8 制品/Fresh/Staging/RC/Production/Smoke/形态",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "deployment_contract + EXECUTION/DEPLOYMENT_CONTRACT/INVENTORY + onepack.check_deployment_contract",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M047",
+      "section": "09.1",
+      "mechanism": "09.1 首次采用 7 步",
+      "status": "OPTIONAL",
+      "coverage": "FULL",
+      "artifact": "`SKILL.md` 主链；无机器",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M048",
+      "section": "09.2",
+      "mechanism": "09.2 控制面十类逻辑职责/宿主原生",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "`onepack` 提供 verify/status/start/dispatch/doctor；不是十类全实现",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M049",
+      "section": "09.3",
+      "mechanism": "09.3 adoption/task/start/acceptance/release 对象",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "生成 task/start/acceptance/state；adoption/release 不生成",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M050",
+      "section": "09.4",
+      "mechanism": "09.4 handoff/续工/唯一入口",
+      "status": "CORE",
+      "coverage": "PARTIAL",
+      "artifact": "build_onepack.py generates HANDOFF.json; onepack checks current/state",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M051",
+      "section": "09.5",
+      "mechanism": "09.5 最终约束/五段输出",
+      "status": "OPTIONAL",
+      "coverage": "FULL",
+      "artifact": "`SKILL.md`；无机器",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M052",
+      "section": "附录 34",
+      "mechanism": "附录 34 机制",
+      "status": "N/A",
+      "coverage": "FULL",
+      "artifact": "`spec-alignment.md` 路由；不是已安装/已运行",
+      "owner": "skill-maintainer",
+      "due": null,
+      "reason": "附录 34 项是候选/参考索引，不是 skill 的安装或运行义务；实际采用记录在 CAPABILITY_PLAN。",
+      "approved_by": "spec-owner"
+    },
+    {
+      "id": "M053",
+      "section": "04.3",
+      "mechanism": "04.3 GREENFIELD_NO_SYSTEM 绿地分支",
+      "status": "OPTIONAL",
+      "coverage": "PARTIAL",
+      "artifact": "references/discovery-delta-evidence.md；`system_discovery` 字段未强制",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M054",
+      "section": "04.5",
+      "mechanism": "04.5 连续 START chain 授权容器",
+      "status": "OPTIONAL",
+      "coverage": "PARTIAL",
+      "artifact": "templates/chain.md；`chain_id/authorization_ref/budget/stop_conditions` 文档合同",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M055",
+      "section": "05.1",
+      "mechanism": "05.1 START 唯一状态机与失败/返工回退表",
+      "status": "OPTIONAL",
+      "coverage": "PARTIAL",
+      "artifact": "references/execution-contract.md；AGENT_PROTOCOL 状态枚举",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M056",
+      "section": "05.3",
+      "mechanism": "05.3 候选身份 git_tree + build_inputs_digest + runtime_file_manifest",
+      "status": "OPTIONAL",
+      "coverage": "PARTIAL",
+      "artifact": "references/execution-contract.md；evidence_check 只查 candidate_tree",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M057",
+      "section": "05.6",
+      "mechanism": "05.6 可信恢复协议/重复 Commit 防护",
+      "status": "OPTIONAL",
+      "coverage": "PARTIAL",
+      "artifact": "references/execution-contract.md；handoff resume_point",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M058",
+      "section": "07.2/08.5/08.6",
+      "mechanism": "07.2/08.5/08.6 Release authorization_ref + rc_receipt",
+      "status": "OPTIONAL",
+      "coverage": "PARTIAL",
+      "artifact": "references/deployment-and-full-system-verification.md；templates/release.md",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M059",
+      "section": "08.1",
+      "mechanism": "08.1 同制品发布 MUST / 可复现重建证明",
+      "status": "OPTIONAL",
+      "coverage": "PARTIAL",
+      "artifact": "references/deployment-and-full-system-verification.md",
+      "owner": "skill-maintainer",
+      "due": null
+    },
+    {
+      "id": "M060",
+      "section": "09.3",
+      "mechanism": "09.3 chain 授权对象与机器约定",
+      "status": "OPTIONAL",
+      "coverage": "PARTIAL",
+      "artifact": "templates/chain.md；package-model",
+      "owner": "skill-maintainer",
+      "due": null
+    }
+  ],
+  "spec_lines": 948,
+  "status": "HISTORICAL_SNAPSHOT_NOT_CURRENT",
+  "authority": "NOT_A_CURRENT_COVERAGE_PROOF",
+  "generated_at": "2026-11-25",
+  "note": "v2.5 snapshot; descriptions predate v5.25 execution gates. Do not cite as current coverage; re-derive from code before use."
+}

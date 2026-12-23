@@ -1,0 +1,18 @@
+{
+  "schema_version": "1.0",
+  "domain_id": "<domain>",
+  "cases": [
+    {
+      "case_id": "<case-id>",
+      "task_id": "<task-id>",
+      "statement_ids": ["<statement-id>"],
+      "kind": "behavior",
+      "positive": ["observable success with readback"],
+      "negative": ["unauthorized/unknown/conflict is rejected"],
+      "readback": ["read model or query proving the result"],
+      "test_owner": "<domain>",
+      "external_facts": [],
+      "evidence_refs": []
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Deployment contract",
+  "type": "object",
+  "required": ["applicability"],
+  "properties": {
+    "applicability": {"enum": ["REQUIRED", "CONDITIONAL", "NOT_APPLICABLE"]},
+    "shape": {"type": "string"},
+    "reason": {"type": "string"},
+    "trigger": {"type": "string"},
+    "migration_required": {"type": "boolean"},
+    "artifact": {"type": "object"},
+    "stages": {"type": "array", "items": {"type": "object"}},
+    "release": {"type": "object"},
+    "inventory": {"type": "object"},
+    "providers": {"type": "array", "items": {"type": "object"}},
+    "post_release": {"type": "object"}
+  },
+  "additionalProperties": true
+}

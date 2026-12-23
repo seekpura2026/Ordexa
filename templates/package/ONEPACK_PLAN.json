@@ -1,0 +1,26 @@
+{
+  "schema_version": "1.0",
+  "_template": true,
+  "package": {
+    "name": "<package>",
+    "version": "v0.1"
+  },
+  "starts": [],
+  "tasks": [],
+  "coverage": [],
+  "acceptance": [],
+  "system_gates": [],
+  "runtime_data_policy": {
+    "mode": "REAL_ONLY",
+    "runtime_mock": "FORBIDDEN",
+    "demo_fallback": "FORBIDDEN",
+    "final_commit": "NO_DEMO_RECORDS",
+    "test_fixtures": "TESTS_ONLY_ISOLATED",
+    "seed_data": "REFERENCE_ONLY",
+    "external_unconfigured": "FAIL_CLOSED"
+  },
+  "provider_contract": [],
+  "ux_design_contract": {},
+  "ui_construction_policy": {},
+  "hardening": true
+}

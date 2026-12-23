@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PRDIndex",
+  "type": "object",
+  "required": [
+    "prd",
+    "sections",
+    "statements",
+    "coverage"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string"
+    },
+    "block_parser": {
+      "type": "string",
+      "description": "Deterministic parser identity; the gate re-derives the ledger from the source with this parser."
+    },
+    "kind": {
+      "type": "string"
+    },
+    "empty_review": {
+      "type": "object",
+      "description": "Explicit owner/reason record for a PRD with no business statements.",
+      "properties": {
+        "owner": {"type": "string"},
+        "reason": {"type": "string"}
+      }
+    },
+    "prd": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string"},
+        "sha256": {"type": "string"},
+        "digest": {"type": "string"},
+        "lines": {"type": "integer"}
+      }
+    },
+    "blocks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["block_id", "section_id", "line_start", "line_end", "disposition"],
+        "properties": {
+          "block_id": {"type": "string"},
+          "section_id": {"type": "string"},
+          "line_start": {"type": "integer"},
+          "line_end": {"type": "integer"},
+          "text": {"type": "string"},
+          "text_truncated": {"type": "boolean"},
+          "text_sha256": {"type": "string"},
+          "source_locator": {"type": "string"},
+          "disposition": {"enum": ["STATEMENT", "EXCLUDED"]},
+          "exclude_reason": {"type": ["string", "null"]},
+          "statement_id": {"type": ["string", "null"]},
+          "class": {"type": ["string", "null"]},
+          "classification": {"type": "string"}
+        }
+      }
+    },
+    "sections": {
+      "type": "array"
+    },
+    "statements": {
+      "type": "array"
+    },
+    "dimensions": {
+      "type": "object"
+    },
+    "coverage": {
+      "type": "object"
+    },
+    "review": {
+      "type": "object"
+    },
+    "processed_ranges": {
+      "type": "array"
+    }
+  },
+  "additionalProperties": true
+}

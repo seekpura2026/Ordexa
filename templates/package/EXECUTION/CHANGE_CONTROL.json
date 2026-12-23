@@ -1,0 +1,42 @@
+{
+  "schema_version": "1.0",
+  "_template": true,
+  "rigor_profile": {
+    "profile": "DELIVERY",
+    "rationale": "默认交付；演示/受监管项目按 references/change-control.md 选择 DEMO/REGULATED。",
+    "baseline_batching": {
+      "allowed": true,
+      "requires_same_commit_and_test_file": true,
+      "requires_per_behavior_selector": true,
+      "requires_independent_review": true
+    },
+    "design_observation_batching": {
+      "allowed": true,
+      "page_level_reuse": true,
+      "requires_zone_subset": true,
+      "requires_action_mapping": true,
+      "forbid_reuse_across_roles_states_viewports": true
+    },
+    "review_batching": {
+      "allowed": true,
+      "unit_level": true,
+      "requires_independent_reviewer_for_delivery": true
+    }
+  },
+  "test_revisions": [],
+  "tooling_register": [],
+  "design_revisions": [],
+  "design_conformance": [],
+  "repair_scopes": [],
+  "control_plane_extensions": [],
+  "_rules": [
+    "This ledger is an execution-layer change record, never a second START/Task/acceptance plan.",
+    "Use test_revisions only for a canonical test that must legitimately change; append-only remains the default.",
+    "Tool installation is not adoption; adoption is not runtime verification. Pin versions and record evidence.",
+    "Design revisions must be applied by the recorded apply_path and produce a new design revision; never hand-edit generated indexes.",
+    "Every required design zone needs an as-built status: IMPLEMENTED, MAPPED_EQUIVALENT, DEFERRED or GAP.",
+    "A control-plane extension may add a legal entry point; weakens_gate=true is always rejected.",
+    "Every apply/amend/revision command needs fail-closed negative self-tests; fixtures must not swallow unexpected exceptions.",
+    "The ledger passing does not prove implementation, tests, runtime or business acceptance."
+  ]
+}

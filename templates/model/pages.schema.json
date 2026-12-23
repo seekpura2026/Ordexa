@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MODEL pages",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "pages"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "pages": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "page_id",
+          "route",
+          "actors",
+          "task_goal",
+          "entry",
+          "information_priority",
+          "primary_action",
+          "secondary_action",
+          "source_of_truth",
+          "visible_states",
+          "empty_error",
+          "resume",
+          "responsive",
+          "design_release",
+          "accessibility",
+          "acceptance",
+          "objects",
+          "readback",
+          "surface",
+          "browsers",
+          "viewports",
+          "start_state",
+          "locators",
+          "expected_visible_state",
+          "axe_scope",
+          "keyboard_sequence",
+          "touch_target_px",
+          "visual_baseline",
+          "component_refs",
+          "state_contract",
+          "gate"
+        ],
+        "properties": {
+          "page_id": {},
+          "route": {},
+          "actors": {},
+          "task_goal": {},
+          "entry": {},
+          "information_priority": {},
+          "primary_action": {},
+          "secondary_action": {},
+          "source_of_truth": {},
+          "visible_states": {},
+          "empty_error": {},
+          "resume": {},
+          "responsive": {},
+          "design_release": {},
+          "accessibility": {},
+          "acceptance": {},
+          "objects": {},
+          "readback": {},
+          "surface": {},
+          "browsers": {},
+          "viewports": {},
+          "start_state": {},
+          "locators": {},
+          "expected_visible_state": {},
+          "axe_scope": {},
+          "keyboard_sequence": {},
+          "touch_target_px": {},
+          "visual_baseline": {},
+          "component_refs": {},
+          "state_contract": {},
+          "gate": {}
+        }
+      }
+    }
+  }
+}

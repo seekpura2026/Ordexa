@@ -1,0 +1,261 @@
+{
+  "schema_version": "1.0",
+  "gates": {
+    "G0": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "reviewer_role": null
+    },
+    "G1": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "reviewer_role": null
+    },
+    "G2": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "reviewer_role": null
+    },
+    "G3": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "reviewer_role": null
+    },
+    "G4": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "reviewer_role": null
+    },
+    "G5": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "reviewer_role": null
+    },
+    "G6": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "reviewer_role": null
+    },
+    "G7": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "reviewer_role": null
+    },
+    "G8": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "reviewer_role": null
+    },
+    "G9": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "reviewer_role": null
+    },
+    "G10": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "reviewer_role": null
+    },
+    "G11": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "reviewer_role": null
+    },
+    "G12": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "reviewer_role": null
+    }
+  },
+  "visual_faces": {
+    "V01": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "limitations": [],
+      "reviewer_role": null
+    },
+    "V02": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "limitations": [],
+      "reviewer_role": null
+    },
+    "V03": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "limitations": [],
+      "reviewer_role": null
+    },
+    "V04": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "limitations": [],
+      "reviewer_role": null
+    },
+    "V05": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "limitations": [],
+      "reviewer_role": null
+    },
+    "V06": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "limitations": [],
+      "reviewer_role": null
+    },
+    "V07": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "limitations": [],
+      "reviewer_role": null
+    },
+    "V08": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "limitations": [],
+      "reviewer_role": null
+    },
+    "V09": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "limitations": [],
+      "reviewer_role": null
+    },
+    "V10": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "limitations": [],
+      "reviewer_role": null
+    },
+    "V11": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "limitations": [],
+      "reviewer_role": null
+    },
+    "V12": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "limitations": [],
+      "reviewer_role": null
+    },
+    "V13": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "limitations": [],
+      "reviewer_role": null
+    },
+    "V14": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "limitations": [],
+      "reviewer_role": null
+    },
+    "V15": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "limitations": [],
+      "reviewer_role": null
+    },
+    "V16": {
+      "status": "NOT_RUN",
+      "evidence_refs": [],
+      "reviewer": null,
+      "manual_review": false,
+      "notes": "",
+      "limitations": [],
+      "reviewer_role": null
+    }
+  },
+  "_rules": [
+    "G0–G12 are skill checkpoints; structural gates must have evidence. G6/G7/G12 and V12/V15 require real visual/AT reviewer-agent evidence; static audit cannot judge images.",
+    "Use AGENT_REVIEWED (preferred) or MANUAL (legacy alias) for independent reviewer-agent review; a PASS still needs evidence_refs.",
+    "The reviewer is an independent REVIEWER_AGENT/VISION_AGENT, never the end user. reviewer_role=USER/HUMAN/CUSTOMER/OWNER is invalid; do not ask the user to review pixels.",
+    "N/A requires a factual reason; NOT_RUN/BLOCKED/ENVIRONMENT_MISSING are not N/A."
+  ]
+}

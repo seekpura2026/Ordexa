@@ -1,0 +1,23 @@
+{
+  "schema_version": "1.0",
+  "rigor_mode": "START_GATED",
+  "package_mode": "IN_PACKAGE",
+  "profile": "DELIVERY",
+  "decision_basis": {
+    "user_intent": "delivery",
+    "builder_count": 1,
+    "team_count": 1,
+    "task_count": 0,
+    "multi_instance": false,
+    "regulated": false,
+    "external_audit": false,
+    "ci_available": false,
+    "delivery_claim": true,
+    "defaulted": true
+  },
+  "evidence": [],
+  "user_confirmation": {"required": false, "confirmed": false, "ref": null},
+  "allowed_transitions": [],
+  "locked_at": "1970-01-01T00:00:00Z",
+  "review": null
+}

@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Authorization",
+  "type": "object",
+  "required": [
+    "authorization_id",
+    "granted_by",
+    "scope",
+    "budget",
+    "high_risk",
+    "terminal",
+    "package_digest",
+    "plan_digest"
+  ],
+  "properties": {
+    "authorization_id": {
+      "type": "string"
+    },
+    "granted_by": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "scope": {
+      "type": "object"
+    },
+    "budget": {
+      "type": "object"
+    },
+    "high_risk": {
+      "type": "object"
+    },
+    "terminal": {
+      "type": "string"
+    },
+    "package_digest": {
+      "type": "string"
+    },
+    "plan_digest": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": true
+}

@@ -1,0 +1,77 @@
+{
+  "schema_version": "2.0",
+  "origin": "DEPLOYED_RUNTIME",
+  "inventory_digest": null,
+  "source_sha": null,
+  "environment_id": null,
+  "deployed_at": null,
+  "artifact_digest": null,
+  "install": {
+    "checkout_commit": null,
+    "lockfile_digest": null,
+    "runtime": null,
+    "db_version": null,
+    "install_command": null,
+    "start_command": null,
+    "exit_code": null,
+    "run_id": null,
+    "raw_log_ref": null
+  },
+  "fresh": {
+    "local": {
+      "status": "NOT_RUN",
+      "empty_store_proof": null,
+      "migration_result": null,
+      "restart_readback": null,
+      "evidence_refs": []
+    },
+    "remote": {
+      "status": "NOT_RUN",
+      "empty_store_proof": null,
+      "migration_result": null,
+      "restart_readback": null,
+      "evidence_refs": []
+    }
+  },
+  "core_probes": [
+    {
+      "name": "domain_tls",
+      "status": "NOT_RUN",
+      "observed_at": null,
+      "evidence_ref": null
+    }
+  ],
+  "enabled_capabilities": [],
+  "disabled_capabilities": [],
+  "provider_states": [
+    {
+      "capability": "payments",
+      "state": "NOT_CONFIGURED",
+      "probe_ref": null,
+      "last_verified_at": null,
+      "live_receipt_ref": null
+    }
+  ],
+  "migration": {
+    "version": null,
+    "rollback_tested": false,
+    "forward_fix_tested": false,
+    "evidence_refs": []
+  },
+  "smoke": {
+    "status": "NOT_RUN",
+    "read_only": true,
+    "synthetic_write_object_id": null,
+    "cleanup_ref": null,
+    "evidence_refs": []
+  },
+  "post_release": {
+    "status": "NOT_STARTED",
+    "window_days": 30,
+    "health": null,
+    "reconciliation": null,
+    "incidents": [],
+    "evidence_refs": []
+  },
+  "live_verifier_refs": []
+}

@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Execution Fact",
+  "description": "A structured observation for one case/task. It records what was run and observed; it does not itself prove semantic correctness or reviewer independence.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "case",
+    "commit",
+    "expected",
+    "observed",
+    "runtimeIdentity",
+    "actor",
+    "objectOrFixture",
+    "requestOrAction",
+    "independentReadback",
+    "negativeOrBoundary",
+    "specReview",
+    "codeReview",
+    "reviewMode",
+    "factRefs"
+  ],
+  "properties": {
+    "case": {"type": "string", "minLength": 1},
+    "commit": {"type": "string", "pattern": "^[0-9a-f]{40,64}$"},
+    "expected": {"type": "string", "minLength": 1},
+    "observed": {"type": "string", "minLength": 1},
+    "runtimeIdentity": {"type": "string", "minLength": 1},
+    "actor": {"type": "string", "minLength": 1},
+    "objectOrFixture": {"type": "string", "minLength": 1},
+    "requestOrAction": {"type": "string", "minLength": 1},
+    "independentReadback": {"type": "string", "minLength": 1},
+    "negativeOrBoundary": {"type": "string", "minLength": 1},
+    "specReview": {"type": "string", "minLength": 1},
+    "codeReview": {"type": "string", "minLength": 1},
+    "reviewMode": {"type": "string", "enum": ["SELF_REVIEW", "INDEPENDENT_AGENT", "HUMAN", "CI"]},
+    "reviewer": {"type": ["string", "null"]},
+    "factRefs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "sha256"],
+        "properties": {
+          "path": {"type": "string", "minLength": 1},
+          "sha256": {"type": "string", "pattern": "^(?:sha256:)?[0-9a-f]{64}$"}
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://engineering-delivery.local/schemas/prd-derivation.schema.json",
+  "title": "PRD derivation contract",
+  "type": "object",
+  "required": ["schema_version", "kind", "prd_index_sha256", "status", "review", "obligations"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "kind": {"const": "PRD_DERIVATION"},
+    "prd_index_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "status": {"enum": ["DRAFT", "REVIEWED", "APPROVED"]},
+    "review": {
+      "type": "object",
+      "required": ["verdict", "reviewer"],
+      "properties": {
+        "verdict": {"enum": ["PENDING", "PASS", "PASS_WITH_LIMITATIONS"]},
+        "reviewer": {"type": "string"}
+      }
+    },
+    "obligations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["derivation_id", "source_statement_ids",
+                     "class", "title", "rule", "type", "actor", "object", "trigger",
+                     "outcome", "readback", "oracle", "task_ids", "acceptance_ids",
+                     "rationale", "confidence"],
+        "properties": {
+          "derivation_id": {"type": "string", "pattern": "^DER-[A-Za-z0-9_.-]+$"},
+          "source_statement_ids": {"type": "array", "items": {"type": "string"}},
+          "source_locators": {"type": "array", "items": {"type": "string"}},
+          "class": {"enum": ["MUST", "SHOULD", "COULD", "DECISION"]},
+          "title": {"type": "string"},
+          "rule": {"type": "string"},
+          "type": {"enum": ["BEHAVIOR", "RULE", "STATE", "PERMISSION", "DATA", "NFR", "UX", "INTEGRATION"]},
+          "actor": {"type": "string"},
+          "object": {"type": "string"},
+          "trigger": {"type": "string"},
+          "outcome": {"type": "string"},
+          "given": {"type": "string"},
+          "when": {"type": "string"},
+          "then": {"type": "string"},
+          "negative_cases": {"type": "array", "items": {"type": "object"}},
+          "negative_na_reason": {"type": "string"},
+          "readback": {"type": "string"},
+          "oracle": {"type": "string"},
+          "model_refs": {"type": "array", "items": {"type": "string"}},
+          "task_ids": {"type": "array", "items": {"type": "string"}},
+          "acceptance_ids": {"type": "array", "items": {"type": "string"}},
+          "rationale": {"type": "string"},
+          "confidence": {"enum": ["HIGH", "MEDIUM", "LOW"]}
+        }
+      }
+    },
+    "exclusions": {"type": "array", "items": {"type": "object"}},
+    "questions": {"type": "array", "items": {"type": "object"}},
+    "conflicts": {"type": "array", "items": {"type": "object"}},
+    "glossary": {"type": "array", "items": {"type": "object"}}
+  }
+}

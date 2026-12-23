@@ -1,0 +1,75 @@
+{
+  "authorization_id": "AUTH-001",
+  "granted_by": "user",
+  "granted_at": "<RFC3339>",
+  "source_ref": "<thread/message/ticket id>",
+  "quote": "<verbatim user approval or ticket summary; do not rewrite>",
+  "evidence_sha256": "sha256:<source evidence hash if available>",
+  "scope": {
+    "starts": [
+      "S1"
+    ],
+    "must_ids": [
+      "<REQ-...>"
+    ],
+    "exclusions": [
+      "production_release",
+      "real_payment",
+      "irreversible_migration"
+    ]
+  },
+  "budget": {
+    "max_starts": 8,
+    "max_tasks": 70,
+    "max_commits": 70,
+    "max_wall_clock_days": 21,
+    "max_retries_per_gate": 1,
+    "max_parallel_writers": 1
+  },
+  "parallelism": {
+    "max_parallel_writers": 1,
+    "is_project_default_not_spec": true,
+    "writer_unit": "concurrent execution body writing the same candidate or shared resource",
+    "isolation_required": [
+      "file_or_worktree",
+      "git_index",
+      "db_namespace",
+      "test_resources",
+      "service_ports",
+      "sessions_or_leases",
+      "logs"
+    ],
+    "fallback": "SINGLE_WRITER_FALLBACK"
+  },
+  "host_trust": {
+    "default_receipt": "HOST_RETURNED_RECEIPT",
+    "signature_required_for": [
+      "high_risk_security_review",
+      "production_release"
+    ],
+    "task_start_close_signature_required": false
+  },
+  "high_risk": {
+    "default": "DENY",
+    "allowed": [],
+    "forbidden": [
+      "production_release",
+      "real_payment",
+      "bulk_notify",
+      "irreversible_migration",
+      "paid_provider",
+      "secret_read",
+      "external_write"
+    ]
+  },
+  "terminal": "PACKAGE_DELIVERED",
+  "execution_mode": "SINGLE_START_PER_USER_TURN",
+  "macro_start_ids": [],
+  "continuous_chain": false,
+  "cross_session_continuation": false,
+  "valid_until": "<RFC3339 or null only with explicit user decision>",
+  "revoked_at": null,
+  "package_digest": "sha256:<package>",
+  "plan_digest": "sha256:<plan>",
+  "shape_digest": "sha256:<shape>"
+}

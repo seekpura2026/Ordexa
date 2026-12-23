@@ -1,0 +1,224 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://engineering-delivery.local/schemas/round-ledger.schema.json",
+  "title": "round-ledger",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "policy",
+    "rounds"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "policy": {
+      "$ref": "#/$defs/policy"
+    },
+    "rounds": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/round"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "policy": {
+      "type": "object",
+      "required": [
+        "max_rounds",
+        "max_attempts_per_finding",
+        "max_role_wait_seconds"
+      ],
+      "properties": {
+        "max_rounds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_attempts_per_finding": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_role_wait_seconds": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "epoch": {
+      "type": "object",
+      "required": [
+        "plan_digest",
+        "source_round_digest",
+        "host_inventory_digest",
+        "evidence_origin"
+      ],
+      "properties": {
+        "plan_digest": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_round_digest": {
+          "type": "string",
+          "minLength": 1
+        },
+        "host_inventory_digest": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence_origin": {
+          "enum": [
+            "PRODUCT",
+            "FIXTURE",
+            "SPEC_CHECK",
+            "REFERENCE",
+            "UNKNOWN"
+          ]
+        },
+        "spec_digest": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "finding": {
+      "type": "object",
+      "required": [
+        "finding_id",
+        "severity",
+        "code",
+        "owner",
+        "status"
+      ],
+      "properties": {
+        "finding_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "severity": {
+          "enum": [
+            "P0",
+            "P1",
+            "P2",
+            "P3",
+            "INFO"
+          ]
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "owner": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "OPEN",
+            "CLOSED",
+            "WAIVED"
+          ]
+        },
+        "fix_ref": {
+          "type": "string"
+        },
+        "recheck_ref": {
+          "type": "string"
+        },
+        "reviewer_context": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "round": {
+      "type": "object",
+      "required": [
+        "round_id",
+        "epoch",
+        "inputs",
+        "outputs",
+        "findings",
+        "result",
+        "next_round"
+      ],
+      "properties": {
+        "round_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "epoch": {
+          "$ref": "#/$defs/epoch"
+        },
+        "inputs": {
+          "type": "object"
+        },
+        "outputs": {
+          "type": "object"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/finding"
+          }
+        },
+        "result": {
+          "enum": [
+            "PASS",
+            "PASS_WITH_LIMITATIONS",
+            "FAIL"
+          ]
+        },
+        "next_round": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "rounds": {
+            "items": {
+              "properties": {
+                "result": {
+                  "const": "PASS"
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "rounds": {
+            "items": {
+              "properties": {
+                "findings": {
+                  "items": {
+                    "properties": {
+                      "status": {
+                        "enum": [
+                          "CLOSED",
+                          "WAIVED"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "schema_version": "1.0",
+  "_template": true,
+  "status": "POLICY_NOT_IMPLEMENTATION",
+  "authority": "PRODUCT_JOURNEY_AND_APPROVED_DESIGN_THEN_EXISTING_COMPONENTS",
+  "framework": "<Next/React/etc or N/A>",
+  "design_system": {
+    "design_system_id": "<id>",
+    "tokens_ref": "CURRENT_SPEC/tokens.json",
+    "components_ref": "CURRENT_SPEC/components.json",
+    "themes": [
+      "light"
+    ],
+    "locales": [
+      "zh-CN"
+    ],
+    "breakpoints": [
+      "mobile",
+      "desktop"
+    ],
+    "a11y": "labels/focus/keyboard/contrast/aria-live/reduced-motion"
+  },
+  "reuse_order": [
+    "approved design system",
+    "existing project components",
+    "optional external reference",
+    "new local component"
+  ],
+  "external_skill": {
+    "name": "<optional skill reference, not mandatory>",
+    "candidate_id": null,
+    "problem_id": null,
+    "installed_by": "USER_OR_AUTHORIZED_AGENT",
+    "mandatory": false,
+    "usage": "OPTIONAL_ONLY_WHEN_CURRENT_UI_TASK_BENEFITS",
+    "do_not": [
+      "force every START",
+      "control product scope",
+      "replace authorization/SDK",
+      "auto-fetch remote components at runtime"
+    ],
+    "authorization_ref": null
+  },
+  "acceptance": {
+    "state": "NOT_RUN",
+    "checks": [
+      "component reuse and tokens",
+      "real business API/SDK and authorization",
+      "positive/negative/recovery",
+      "browser E2E",
+      "responsive",
+      "keyboard/focus",
+      "automated a11y",
+      "locale/theme/RTL",
+      "loading/empty/error/recovery",
+      "no demo business side effects"
+    ],
+    "enforcement": "NATIVE_TESTS_AND_INDEPENDENT_REVIEW_IN_OWNING_TASK_AND_START",
+    "never_assume_pass": true
+  }
+}

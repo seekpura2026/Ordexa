@@ -1,0 +1,30 @@
+{
+  "chain_id": "<CHAIN-ID>",
+  "plan_version": "v1",
+  "plan_digest": "sha256:<plan>",
+  "starts": [
+    {
+      "start_id": "S1",
+      "objective": "<one stage result>",
+      "task_ids": [
+        "T-S1-001"
+      ],
+      "depends_on": [],
+      "status": "PLANNED",
+      "entry_gate": {
+        "result": "NOT_RUN",
+        "checked_at": null,
+        "evidence_ref": null
+      },
+      "exit_gate": [],
+      "integration_gate_ids": [],
+      "integrated_tree": null,
+      "included_task_commits": [],
+      "stage_review_mode": "NOT_DECIDED",
+      "stage_review_receipts": [],
+      "no_new_stage_risk_reason": null,
+      "test_debt_remaining": [],
+      "handoff_ref": null
+    }
+  ]
+}

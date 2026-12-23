@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://engineering-delivery.local/schemas/fix-map.schema.json",
+  "title": "P0/P1 fix map (FIX_MAP.json)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "domain_id", "fixes"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "domain_id": {"type": "string", "minLength": 1},
+    "fixes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["finding_id", "review_ref", "change_refs", "status"],
+        "properties": {
+          "finding_id": {"type": "string", "minLength": 1},
+          "review_ref": {"type": "string", "minLength": 1},
+          "change_refs": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+          "validation_refs": {"type": "array", "items": {"type": "string"}},
+          "recheck_ref": {"type": "string"},
+          "status": {"enum": ["APPLIED", "RECHECKED", "REVERTED"]}
+        },
+        "allOf": [
+          {
+            "if": {"properties": {"status": {"enum": ["RECHECKED"]}}},
+            "then": {"required": ["recheck_ref"]}
+          }
+        ]
+      }
+    }
+  }
+}

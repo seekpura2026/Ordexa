@@ -1,0 +1,224 @@
+{
+  "schema_version": "1.0",
+  "shape_id": "SHAPE-<project>-001",
+  "project": {
+    "name": "<project>",
+    "prd_ref": "<path or id>",
+    "prd_digest": "sha256:<...>",
+    "determined_at": "<RFC3339>",
+    "determined_by": "<agent/user>",
+    "confidence": "HIGH"
+  },
+  "classification": {
+    "primary_shape": "UNDETERMINED",
+    "secondary_shapes": [],
+    "absent_surfaces": [
+      {
+        "kind": "web_ui",
+        "evidence": "<why absent>"
+      }
+    ],
+    "evidence_refs": [
+      "<repo path / probe / route table>"
+    ],
+    "reclassification_triggers": [
+      "new_surface",
+      "new_persistence",
+      "new_async",
+      "new_model",
+      "new_device",
+      "new_data_source",
+      "new_release_channel",
+      "migration_cutover"
+    ]
+  },
+  "surfaces": [
+    {
+      "surface_id": "SURF-001",
+      "kind": "<web_ui|api|cli|sdk|mobile|miniapp|desktop|ai|data|device|job>",
+      "host": "<browser|os|device|registry|cloud>",
+      "consumers": [
+        "<user/role/consumer>"
+      ],
+      "authoritative_truth": "<db/ledger/event/device/provider>",
+      "criticality": "HIGH",
+      "lifecycle": "<invoke/exit/retry/session>",
+      "release_channel": "<web/container/registry/store/firmware>",
+      "evidence_ref": "<repo path / probe>"
+    }
+  ],
+  "truth": {
+    "authoritative_stores": [
+      "<db/ledger/device>"
+    ],
+    "derived_stores": [
+      "<cache/index>"
+    ],
+    "reconciliation": "<read-back / ledger / event>"
+  },
+  "identity": {
+    "authn": "<...>",
+    "authz_model": "<...>",
+    "roles": [],
+    "object_level": true,
+    "device_identity": null
+  },
+  "async": {
+    "mode": "<none|events+jobs>",
+    "events": [],
+    "jobs": [],
+    "delivery": "<...>",
+    "idempotency": "<...>"
+  },
+  "ai": {
+    "used": false,
+    "kinds": [],
+    "models": [],
+    "prompts": [],
+    "retrieval": null,
+    "tools": [],
+    "eval_datasets": [],
+    "human_review": null
+  },
+  "device": {
+    "used": false,
+    "protocols": [],
+    "fleet_size": null,
+    "real_device_available": null,
+    "simulator_only": null,
+    "ota": null
+  },
+  "artifacts": {
+    "<artifact_id>": {
+      "status": "REQUIRED|CONDITIONAL|N/A",
+      "trigger": null,
+      "reason_code": null,
+      "factual_basis": "<evidence>",
+      "owner_task": "<T-...>",
+      "evidence_ref": "<path>",
+      "approved_by": null,
+      "expires_at": null
+    }
+  },
+  "tests": {
+    "<test_family_id>": {
+      "status": "REQUIRED|CONDITIONAL|N/A",
+      "trigger": null,
+      "reason_code": null,
+      "runner": "<command or equivalent>",
+      "case_ids": [],
+      "required_evidence": [],
+      "environment": "<local-test>",
+      "approved_by": null
+    }
+  },
+  "task_slicing": {
+    "unit": "observable_outcome",
+    "max_work_objects": 4,
+    "split_if": [
+      "two_independent_outcomes",
+      "unrelated_migration_or_provider_risk",
+      "cannot_freeze_write_set",
+      "cannot_verify_in_one_env"
+    ],
+    "merge_if": [
+      "empty_interface_only",
+      "fake_frontend_backend_test_split",
+      "no_independent_acceptance"
+    ],
+    "parallelism": {
+      "shared_resources": [
+        "schema",
+        "migration",
+        "lockfile",
+        "test_db",
+        "port",
+        "device"
+      ],
+      "max_parallel_writers": 1,
+      "max_parallel_writers_is_project_default_not_spec": true,
+      "isolation_dimensions": [
+        "file_or_worktree",
+        "git_index",
+        "db_namespace",
+        "test_resources",
+        "service_ports",
+        "sessions_or_leases",
+        "logs"
+      ]
+    }
+  },
+  "start_planning": {
+    "clusters": [
+      {
+        "start_id": "S1",
+        "objective": "<capability cluster>",
+        "task_ids": [
+          "<T-...>"
+        ],
+        "depends_on": [],
+        "environment": [
+          "local-test"
+        ],
+        "integration_boundaries": [],
+        "risk": "MED",
+        "stop_boundary": "<gate>"
+      }
+    ],
+    "dag": true,
+    "environment_gates": [],
+    "high_risk_boundaries": [
+      "no production",
+      "no real payment"
+    ],
+    "stop_conditions": [
+      "P0/P1",
+      "scope_change",
+      "missing_env"
+    ],
+    "budget": {
+      "max_starts": 8,
+      "max_tasks": 60,
+      "max_commits": 60
+    }
+  },
+  "release": {
+    "artifact_kinds": [],
+    "channels": [],
+    "fresh_mapping": "<clean install / consumer project>",
+    "staging_mapping": "<target equivalent>",
+    "real_device_mapping": null,
+    "rollback": "<...>",
+    "rc_required": true
+  },
+  "na_register": [
+    {
+      "item": "<artifact/test>",
+      "reason_code": "NO_VISUAL_UI",
+      "factual_basis": "<evidence>",
+      "impact": "<...>",
+      "compensation": "<...>",
+      "approved_by": "<reviewer-b/user>",
+      "expires_at": "<date>"
+    }
+  ],
+  "negative_checks": [
+    {
+      "id": "NC-01",
+      "claim": "<wrong shape artifact>",
+      "expected": "REJECT",
+      "fixture": "<...>"
+    }
+  ],
+  "reclassification": {
+    "triggers": [],
+    "watch_paths": [
+      "src/",
+      "CURRENT_SPEC/",
+      "infra/",
+      "docs/prd/"
+    ],
+    "owner": "coordinator"
+  },
+  "notes": []
+}

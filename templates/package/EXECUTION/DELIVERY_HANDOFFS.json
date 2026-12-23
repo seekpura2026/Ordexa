@@ -1,0 +1,36 @@
+{
+  "schema_version": "1.0",
+  "pages": [
+    {
+      "page_id": "<PAGE-...>",
+      "route": "/<route>",
+      "owner_task": "<T-...>",
+      "accountable_start": "<S...>",
+      "candidate_ui_tasks": ["<T-...>"],
+      "implementation_file": "NOT_YET_PROVEN",
+      "implementation_owner": "NOT_YET_PROVEN",
+      "api_ref": "<operation_id or NOT_DEFINED>",
+      "sdk_ref": "<operation_id or NOT_GENERATED>",
+      "browser_test": "<test path or NOT_RUN>",
+      "required_negative": "<negative behavior>",
+      "status": "NOT_IMPLEMENTED|IMPLEMENTED|DEV_VERIFIED"
+    }
+  ],
+  "sdk": [
+    {
+      "operation_id": "<operation_id>",
+      "owner_task": "<T-...>",
+      "accountable_start": "<S...>",
+      "openapi": "NOT_DEFINED",
+      "typed_contract": "NOT_DEFINED",
+      "generated_client": "NOT_GENERATED",
+      "consumer_test": "NOT_RUN",
+      "status": "NOT_IMPLEMENTED|IMPLEMENTED|DEV_VERIFIED"
+    }
+  ],
+  "_rules": [
+    "A page is not implemented until file, authorized API/SDK, and browser test are proven.",
+    "An SDK candidate is not implemented until OpenAPI, typed contract, generated client, permission, and consumer round-trip are proven.",
+    "Visual components cannot create business authority."
+  ]
+}

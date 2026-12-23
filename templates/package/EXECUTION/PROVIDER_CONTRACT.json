@@ -1,0 +1,7 @@
+{
+  "schema_version": "1.0",
+  "_template": true,
+  "mock_in_runtime": "FORBIDDEN",
+  "status": "UNDECLARED",
+  "providers": []
+}

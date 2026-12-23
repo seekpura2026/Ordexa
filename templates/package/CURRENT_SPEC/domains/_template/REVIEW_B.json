@@ -1,0 +1,18 @@
+{
+  "schema_version": "1.0",
+  "kind": "REVIEW",
+  "domain_id": "<domain>",
+  "reviewer": "review-b:<domain>",
+  "reviewer_context": "ctx-B",
+  "builder": "builder:<domain>",
+  "verdict": "PASS_WITH_LIMITATIONS",
+  "legacy_bootstrap": false,
+  "findings": [],
+  "receipt": {
+    "receipt_id": "R-B",
+    "reviewer_context_id": "ctx-B",
+    "agent_run_id": "run-B",
+    "host_call_ref": "host-B",
+    "verdict": "APPROVED"
+  }
+}

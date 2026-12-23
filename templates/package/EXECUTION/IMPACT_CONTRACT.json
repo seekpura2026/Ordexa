@@ -1,0 +1,8 @@
+{
+  "schema_version": "1.0",
+  "kind": "IMPACT_CONTRACT",
+  "_template": true,
+  "consumer_candidates": [],
+  "schedule_descendants": [],
+  "verified_impacts": []
+}

@@ -1,0 +1,19 @@
+{
+  "case": "<CASE or task>",
+  "commit": "<40-64 hex>",
+  "expected": "<original expected result>",
+  "observed": "<actual observed result>",
+  "runtimeIdentity": "<service version/instance/health/build digest or spec identity>",
+  "actor": "<real role/actor>",
+  "objectOrFixture": "<real object or fixture>",
+  "requestOrAction": "<real request/user action>",
+  "independentReadback": "<independent query/readback>",
+  "negativeOrBoundary": "<independent negative/boundary check>",
+  "specReview": "<business semantics vs original rule, item by item>",
+  "codeReview": "<code/transaction/permission/impact/test-validity review>",
+  "reviewMode": "SELF_REVIEW",
+  "reviewer": null,
+  "factRefs": [
+    {"path": "evidence/<run>.log", "sha256": "<64 hex>"}
+  ]
+}

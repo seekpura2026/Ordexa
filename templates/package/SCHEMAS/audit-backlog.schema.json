@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Audit P2/P3 backlog",
+  "type": "object",
+  "required": ["schema_version", "items", "status"],
+  "properties": {
+    "schema_version": {"enum": ["1.0", "2.0"]},
+    "plan_semantic_digest": {},
+    "status": {"enum": ["NONE", "OPEN", "CLOSED"]},
+    "release_blockers": {"type": "array", "items": {"type": "string"}},
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["backlog_id", "severity", "role", "owner", "due", "status"],
+        "properties": {
+          "backlog_id": {},
+          "severity": {"enum": ["P2", "P3"]},
+          "role": {},
+          "code": {},
+          "ref": {},
+          "issue": {},
+          "fix": {},
+          "owner": {},
+          "due": {},
+          "status": {"enum": ["OPEN", "DONE", "ACCEPTED", "DEFERRED"]},
+          "release_blocking": {"type": "boolean"}
+        }
+      }
+    }
+  }
+}

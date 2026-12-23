@@ -1,0 +1,1 @@
+{"$schema":"https://json-schema.org/draft/2020-12/schema","title":"Blocker","type":"object","required":["id","status","owner"],"properties":{"id":{"type":"string"},"status":{"type":"string"},"owner":{"type":"string"}},"additionalProperties":true}

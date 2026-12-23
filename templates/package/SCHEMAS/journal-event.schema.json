@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Execution journal event",
+  "type": "object",
+  "required": ["schema_version", "event_id", "seq", "at", "type", "payload_digest", "event_digest"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "event_id": {"type": "string", "minLength": 1},
+    "seq": {"type": "integer", "minimum": 1},
+    "at": {"type": "string", "minLength": 1},
+    "type": {"type": "string", "minLength": 1},
+    "task_id": {"type": "string"},
+    "start_id": {"type": "string"},
+    "actor": {"type": "string"},
+    "run_id": {"type": "string"},
+    "candidate": {"type": "string"},
+    "commit": {"type": "string"},
+    "payload": {"type": "object"},
+    "payload_digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "prev_event_digest": {"type": "string"},
+    "event_digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+  },
+  "additionalProperties": true
+}

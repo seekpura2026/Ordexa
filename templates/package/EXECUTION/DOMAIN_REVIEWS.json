@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0",
+  "status": "DRAFT",
+  "as_of": null,
+  "gate": "L3.6_DOMAIN_PACKS_REVIEWED",
+  "gate_result": "PENDING",
+  "rules": [
+    "One domain pack per START/domain; Builder must not review its own pack.",
+    "REVIEW_A covers product/business/UX; REVIEW_B covers engineering/security/data.",
+    "P0/P1 must be fixed and rechecked by the original reviewer; P2 needs owner/due gate.",
+    "review_status.residual_p1 must be 0 before L3.6.",
+    "Run checks/audit_domains.py --root . --write; PASS/WARN with no P0/P1 is the machine gate."
+  ],
+  "summary": {
+    "domain_packs": 0,
+    "reviewed": 0,
+    "residual_p1_contract": 0,
+    "open_external_p1": {},
+    "pack_statements": 0
+  },
+  "domains": []
+}

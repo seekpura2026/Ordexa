@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Release",
+  "type": "object",
+  "required": [
+    "release_id",
+    "go_no_go"
+  ],
+  "properties": {
+    "release_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "go_no_go": {
+      "enum": [
+        "NOT_RUN",
+        "NO_GO",
+        "GO"
+      ]
+    },
+    "artifact_digest": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "authorization_ref": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "rc_receipt": {
+      "type": [
+        "string",
+        "object",
+        "null"
+      ]
+    },
+    "stages": {
+      "type": [
+        "array",
+        "object",
+        "null"
+      ]
+    },
+    "providers": {
+      "type": [
+        "array",
+        "object",
+        "null"
+      ]
+    }
+  },
+  "additionalProperties": true
+}

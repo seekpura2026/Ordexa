@@ -1,0 +1,18 @@
+{
+  "blockers": [
+    {
+      "id": "B-001",
+      "status": "OPEN",
+      "gate": "<start/task/gate>",
+      "owner": "<user/legal/ops/security>",
+      "decision_needed": "<what the owner must decide>",
+      "workaround": "<safe alternative or ENVIRONMENT_MISSING>",
+      "evidence": "<probe/log/ref>",
+      "due_gate": "<latest gate before this must be resolved>"
+    }
+  ],
+  "_rules": [
+    "OPEN blocker with due_gate reached -> next_legal_action=ASK_USER/STOP.",
+    "Do not downgrade a blocker to PASS; record ENVIRONMENT_MISSING or an explicit owner waiver."
+  ]
+}

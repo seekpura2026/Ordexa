@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Product surface ownership",
+  "type": "object",
+  "required": ["schema_version", "surfaces"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "surfaces": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["kind", "id", "owner_task", "acceptance_id"],
+        "properties": {
+          "kind": {"enum": ["API", "PAGE", "ROUTE", "OBJECT", "PROVIDER"]},
+          "id": {"type": "string", "minLength": 1},
+          "owner_task": {"type": "string", "minLength": 1},
+          "acceptance_id": {"type": "string", "minLength": 1},
+          "evidence_case": {"type": "string"},
+          "source_ref": {"type": "string"}
+        }
+      }
+    }
+  },
+  "additionalProperties": true
+}

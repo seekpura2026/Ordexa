@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MODEL notifications",
+  "type": "object",
+  "required": ["schema_version", "notifications"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "notifications": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["notification_id", "channel", "trigger", "template", "consent", "opt_out", "dedupe"],
+        "properties": {
+          "notification_id": {},
+          "channel": {},
+          "trigger": {},
+          "template": {},
+          "consent": {},
+          "opt_out": {},
+          "dedupe": {}
+        }
+      }
+    }
+  }
+}

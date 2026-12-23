@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MODEL objects",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "objects"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "objects": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "object_id",
+          "title",
+          "authority",
+          "fields",
+          "states",
+          "commands",
+          "events",
+          "read_models",
+          "consumers",
+          "invariants",
+          "responsibility",
+          "relations"
+        ],
+        "properties": {
+          "object_id": {},
+          "title": {},
+          "authority": {},
+          "fields": {},
+          "states": {},
+          "commands": {},
+          "events": {},
+          "read_models": {},
+          "consumers": {},
+          "invariants": {},
+          "owner_task": {
+            "type": "string"
+          },
+          "writer_tasks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "event_routes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "event",
+                "from_task",
+                "to_task",
+                "handler",
+                "payload",
+                "idempotency",
+                "ordering",
+                "retry",
+                "denial"
+              ],
+              "properties": {
+                "event": {},
+                "from_task": {},
+                "to_task": {},
+                "handler": {},
+                "payload": {},
+                "idempotency": {},
+                "ordering": {},
+                "retry": {},
+                "denial": {}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

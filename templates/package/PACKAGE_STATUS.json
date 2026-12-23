@@ -1,0 +1,31 @@
+{
+  "schema_version": "1.0",
+  "generated_from": "EXECUTION/STATE.json",
+  "as_of": "<RFC3339>",
+  "package": "<package>",
+  "version": "<v0.1>",
+  "phase": "PRD_REVIEWED",
+  "package_digest": "sha256:<manifest digest>",
+  "shape_id": "<SHAPE-ID>",
+  "shape_digest": "sha256:<SHAPE.json digest>",
+  "chain_id": "<CHAIN-ID>",
+  "chain_status": "PAUSED",
+  "counts": {
+    "starts": 0,
+    "tasks": 0,
+    "musts": 0,
+    "shoulds": 0
+  },
+  "product_code": "NOT_IMPLEMENTED",
+  "product_tests": "NOT_RUN",
+  "runtime_evidence": "NOT_RUN",
+  "verified_completed_starts": [],
+  "real_product_tests_run": 0,
+  "sdk_generation": "NOT_STARTED",
+  "provider_live_connections": "NOT_CONFIGURED",
+  "design_contracts": "NOT_READY",
+  "active_proof_contract": null,
+  "production_go": false,
+  "next_legal_action": "<from STATE.json>",
+  "_note": "View generated from STATE.json. Do not edit independently."
+}

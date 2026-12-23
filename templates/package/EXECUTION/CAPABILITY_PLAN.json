@@ -1,0 +1,157 @@
+{
+  "schema_version": "1.0",
+  "plan_id": "CAP-<task>-001",
+  "task_id": "<T-...>",
+  "workstream_id": "<WS-... or null>",
+  "start_id": "<S...>",
+  "as_of": "<RFC3339>",
+  "host_inventory": {
+    "discovery_method": [
+      "Skill tool listing",
+      "skill dirs",
+      "MCP tools/list",
+      "CLI --version",
+      "dependency manifest"
+    ],
+    "skills": [
+      {
+        "name": "<...>",
+        "scope": "global|project|plugin",
+        "entry": "SKILL.md",
+        "version": "<...>",
+        "permissions": [],
+        "source": "<...>",
+        "status": "DECLARED_UNVERIFIED",
+        "issuer": null,
+        "run_id": null,
+        "source_tree": null,
+        "environment": null,
+        "tested_limitations": []
+      }
+    ],
+    "tools": [
+      {
+        "name": "<...>",
+        "kind": "MCP|CLI|BROWSER|LIBRARY|RUNNER",
+        "version": "<...>",
+        "permissions": [],
+        "status": "HOST_PROVEN|DECLARED_UNVERIFIED|LOCAL_REFERENCE|NOT_AVAILABLE",
+        "issuer": null,
+        "run_id": null,
+        "source_tree": null,
+        "environment": null,
+        "tested_limitations": []
+      }
+    ],
+    "limitations": []
+  },
+  "gaps": [
+    {
+      "problem_id": "GAP-001",
+      "problem": "<...>",
+      "needed_capability": "RESEARCH|PATTERN|DESIGN_SYSTEM|COMPONENT|SKILL|TOOL|STANDARD",
+      "affected_targets": [
+        "route:<...>",
+        "component:<...>",
+        "case:<...>"
+      ],
+      "existing_capability_probe": {
+        "checked": [],
+        "result": "SUFFICIENT|INSUFFICIENT|UNKNOWN",
+        "evidence": []
+      }
+    }
+  ],
+  "candidates": [
+    {
+      "candidate_id": "CAND-001",
+      "problem_id": "GAP-001",
+      "resource_type": "AGENT_SKILL|COMPONENT_LIB|INTERACTIVE_REF|RESEARCH|STANDARD|MCP|CLI|TEST_TOOL",
+      "name": "<...>",
+      "source": "<...>",
+      "version_or_revision": "<...>",
+      "license": "<...>",
+      "security": {
+        "scripts": "<...>",
+        "network": "<...>",
+        "write_scope": "<...>",
+        "findings": []
+      },
+      "expected_increment": "<...>",
+      "cannot_prove": [],
+      "options": [
+        "ADOPT",
+        "ADAPT",
+        "COMBINE",
+        "REJECT",
+        "SELF_BUILD"
+      ]
+    }
+  ],
+  "selection": {
+    "selected": [],
+    "rejected": [
+      {
+        "candidate_id": "CAND-001",
+        "reason": "NO_REAL_GAP|DUPLICATE|LICENSE|SECURITY|VERSION|STACK|MAINTENANCE|USER_DECLINED",
+        "evidence": "<...>",
+        "decided_by": null
+      }
+    ],
+    "mode": "READ_ONLY_REFERENCE|INSTALL_AND_PROBE|ADOPT_METHOD|ADOPT_CODE|ADOPT_COMPONENT|EQUIVALENT_IN_HOUSE|DISCARD",
+    "rationale": "<...>"
+  },
+  "progressive_loading": [
+    {
+      "candidate_id": "CAND-001",
+      "layer": "METADATA|INSTRUCTION|RESOURCE",
+      "path": "<...>",
+      "purpose": "<...>",
+      "digest": "sha256:<...>"
+    }
+  ],
+  "invocations": [
+    {
+      "candidate_id": "CAND-001",
+      "workstream_id": "<WS-... or null>",
+      "host_call_ref": "<...>",
+      "agent_run_id": "<...>",
+      "command_or_tool": "<...>",
+      "input_ref": "<...>",
+      "output_ref": "<...>",
+      "result": "SUCCESS|FAILED|PARTIAL|NOT_RUN",
+      "failure_reason": null
+    }
+  ],
+  "adoption": [
+    {
+      "candidate_id": "CAND-001",
+      "problem_id": "GAP-001",
+      "mechanism_id": "MECH-001",
+      "mechanism_mode": "METHOD_ADOPTED|PATTERN_TO_VALIDATE|OPTIONAL_PROVIDER|REFERENCE_ONLY",
+      "decision_ref": null,
+      "decision": "ADOPT|ADAPT|COMBINE|REJECT|DEFER",
+      "target_requirement_ids": [],
+      "target_task_ids": [],
+      "artifact_paths": [],
+      "run_case_ids": [],
+      "status": "DISCOVERED|EVALUATED|SELECTED|INSTALLED_AND_PROBED|READ_AND_USED|INVOKED|ADOPTED_IN_DECISION|ADOPTED_IN_ARTIFACT|VERIFIED_IN_RUNTIME|REJECTED|DEFERRED",
+      "verified_in_runtime": {
+        "case_id": null,
+        "candidate_tree": null,
+        "run_id": null,
+        "evidence_ref": null
+      },
+      "rollback": "<...>",
+      "history": []
+    }
+  ],
+  "governance": {
+    "dependency_lock": "<...>",
+    "license_manifest": "<...>",
+    "permissions": "<...>",
+    "uninstall_path": "<...>",
+    "upgrade_policy": "PINNED|REVIEW_BEFORE_UPGRADE"
+  },
+  "plans": []
+}

@@ -1,0 +1,459 @@
+{
+  "roles": [
+    "coordinator",
+    "builder",
+    "recon",
+    "specialist",
+    "reviewer_a",
+    "reviewer_b",
+    "integrator"
+  ],
+  "state_machine": [
+    {
+      "from": "PLANNED",
+      "event": "ready",
+      "to": "READY",
+      "required_artifacts": [
+        "capsule"
+      ],
+      "writer": "planner",
+      "evidence": []
+    },
+    {
+      "from": "READY",
+      "event": "admit",
+      "to": "ADMITTED",
+      "required_artifacts": [
+        "authorization",
+        "write_scope"
+      ],
+      "writer": "coordinator",
+      "evidence": []
+    },
+    {
+      "from": "ADMITTED",
+      "event": "red",
+      "to": "RED_VERIFIED",
+      "required_artifacts": [
+        "failing_test_run"
+      ],
+      "writer": "builder",
+      "evidence": [
+        "junit"
+      ]
+    },
+    {
+      "from": "RED_VERIFIED",
+      "event": "implement",
+      "to": "IMPLEMENTING",
+      "required_artifacts": [],
+      "writer": "builder",
+      "evidence": []
+    },
+    {
+      "from": "IMPLEMENTING",
+      "event": "tested",
+      "to": "TESTED_CANDIDATE",
+      "required_artifacts": [
+        "candidate_identity",
+        "test_runs",
+        "refactor_run_or_reason"
+      ],
+      "writer": "builder",
+      "evidence": [
+        "junit",
+        "trace"
+      ]
+    },
+    {
+      "from": "TESTED_CANDIDATE",
+      "event": "review",
+      "to": "REVIEWING",
+      "required_artifacts": [
+        "reviewer_briefs"
+      ],
+      "writer": "coordinator",
+      "evidence": []
+    },
+    {
+      "from": "REVIEWING",
+      "event": "accepted",
+      "to": "REVIEW_ACCEPTED",
+      "required_artifacts": [
+        "reviewer_receipts"
+      ],
+      "writer": "coordinator",
+      "evidence": [
+        "review"
+      ]
+    },
+    {
+      "from": "REVIEW_ACCEPTED",
+      "event": "commit",
+      "to": "COMMITTED",
+      "required_artifacts": [
+        "commit_tree"
+      ],
+      "writer": "coordinator",
+      "evidence": [
+        "git"
+      ]
+    },
+    {
+      "from": "COMMITTED",
+      "event": "adjudicate",
+      "to": "DONE",
+      "required_artifacts": [
+        "done_adjudication"
+      ],
+      "writer": "coordinator",
+      "evidence": [
+        "git",
+        "review",
+        "junit"
+      ]
+    },
+    {
+      "from": "ADMITTED",
+      "event": "equivalent_check",
+      "to": "EQUIVALENT_CHECK",
+      "required_artifacts": [
+        "equivalence_basis"
+      ],
+      "writer": "builder",
+      "evidence": [
+        "static",
+        "contract"
+      ]
+    },
+    {
+      "from": "EQUIVALENT_CHECK",
+      "event": "implement",
+      "to": "IMPLEMENTING",
+      "required_artifacts": [],
+      "writer": "builder",
+      "evidence": []
+    },
+    {
+      "from": "IMPLEMENTING",
+      "event": "test_fail",
+      "to": "IMPLEMENTING",
+      "required_artifacts": [
+        "failure_record"
+      ],
+      "writer": "builder",
+      "evidence": [
+        "junit"
+      ]
+    },
+    {
+      "from": "TESTED_CANDIDATE",
+      "event": "test_fail",
+      "to": "IMPLEMENTING",
+      "required_artifacts": [
+        "failure_record"
+      ],
+      "writer": "builder",
+      "evidence": [
+        "junit"
+      ]
+    },
+    {
+      "from": "REVIEWING",
+      "event": "p0_p1_found",
+      "to": "IMPLEMENTING",
+      "required_artifacts": [
+        "review_findings"
+      ],
+      "writer": "coordinator",
+      "evidence": [
+        "review"
+      ]
+    },
+    {
+      "from": "REVIEW_ACCEPTED",
+      "event": "candidate_stale",
+      "to": "IMPLEMENTING",
+      "required_artifacts": [
+        "drift_record"
+      ],
+      "writer": "coordinator",
+      "evidence": [
+        "git"
+      ]
+    }
+  ],
+  "write_policy": {
+    "control_plane_paths": [
+      "EXECUTION/",
+      "CURRENT_SPEC/",
+      "MANIFEST.sha256"
+    ],
+    "protected_paths": [
+      "CURRENT_SPEC/",
+      "DECISIONS.md",
+      "EXECUTION/",
+      "EXECUTION/AUTHORIZATION.json",
+      "EXECUTION/STATE.json",
+      "MANIFEST.sha256",
+      "OPEN_QUESTIONS.md",
+      "PACKAGE_STATUS.json",
+      "STARTS.md",
+      "docs/prd/",
+      "docs/specs/",
+      "docs/states/"
+    ],
+    "denied_actions": [
+      "production_release",
+      "real_payment",
+      "bulk_notify",
+      "irreversible_migration",
+      "paid_provider",
+      "secret_read",
+      "external_write"
+    ],
+    "allowed_environments": [
+      "local-dev",
+      "local-test"
+    ],
+    "requires_user_approval": [
+      "production_release",
+      "paid_provider",
+      "external_write"
+    ],
+    "secret_paths": [
+      ".env",
+      "secrets/"
+    ],
+    "scope_intersection_check": true
+  },
+  "candidate_identity": {
+    "formula": "git_tree + build_inputs_digest[] + runtime_file_manifest",
+    "tool": "<command/script>"
+  },
+  "evidence_levels": [
+    "STATIC",
+    "SIMULATED",
+    "INTEGRATED",
+    "LIVE",
+    "UNVERIFIED"
+  ],
+  "agent_env": {
+    "allowlist": [
+      "PATH",
+      "HOME",
+      "LANG",
+      "LC_ALL",
+      "TZ",
+      "TMPDIR",
+      "TERM",
+      "CI"
+    ],
+    "blocked_secret_patterns": [
+      "STRIPE",
+      "PAYPAL",
+      "PAYMENT",
+      "FEISHU",
+      "RESEND",
+      "SMTP",
+      "SSH_PRIVATE",
+      "DATABASE_URL",
+      "PRODUCTION_",
+      "MAC_CONTROL"
+    ]
+  },
+  "retry_policy": {
+    "max_attempts": 1,
+    "retry_before_merge_only": true,
+    "fail_closed_after_possible_merge": true
+  },
+  "post_merge_verification": {
+    "required": true,
+    "mode": "detached_sha_worktree",
+    "head_must_not_move": true
+  },
+  "parallelism_ladder": [
+    "READ_ONLY_AHEAD",
+    "CROSS_TASK_ISOLATED_WORKTREE",
+    "TASK_SCOPED_MULTI_WRITER_WITH_HOST_ISOLATION",
+    "SERIAL_SHARED_RESOURCES",
+    "SINGLE_WRITER_FALLBACK"
+  ],
+  "parallelism_policy": {
+    "writer_definition": "any execution body (agent, subagent, process, human, CI) concurrently writing the same candidate or shared resource",
+    "max_parallel_writers_default": 1,
+    "max_parallel_writers_is_project_default_not_spec": true,
+    "isolation_dimensions": [
+      "file_or_worktree",
+      "git_index",
+      "db_namespace",
+      "test_resources",
+      "service_ports",
+      "sessions_or_leases",
+      "logs"
+    ],
+    "file_claim_required": true,
+    "shared_resources_serial": [
+      "shared_schema",
+      "migrations",
+      "lockfiles",
+      "production_config",
+      "git_index_and_commit",
+      "shared_test_writes",
+      "merge"
+    ],
+    "reviewers_are_read_only_not_writers": true,
+    "cross_host_mutable_json_as_cas": "INVALID",
+    "fallback_when_isolation_unproven": "SINGLE_WRITER_FALLBACK"
+  },
+  "delegation_policy": {
+    "coordinator_owns": [
+      "plan",
+      "state",
+      "final_candidate",
+      "final_commit",
+      "final_review_binding"
+    ],
+    "allowed_patterns": [
+      "PARALLEL_RECON",
+      "TASK_PARALLEL",
+      "TASK_WORKSTREAMS",
+      "REVIEW_PARALLEL"
+    ],
+    "workstream_required_fields": [
+      "workstream_id",
+      "parent_task_id",
+      "kind",
+      "objective",
+      "owner_role",
+      "write_scope",
+      "read_scope",
+      "file_claims",
+      "isolation_ref",
+      "capability_plan_ref",
+      "acceptance_ids",
+      "status",
+      "integration_owner"
+    ],
+    "forbidden": [
+      "subagent_owns_plan",
+      "subagent_owns_state",
+      "subagent_own_commit",
+      "subagent_self_review",
+      "second_review_panel",
+      "write_overlap_without_isolation",
+      "layer_split_fake_task"
+    ],
+    "unproven_isolation": "SINGLE_WRITER_FALLBACK",
+    "second_workflow": "FORBIDDEN",
+    "specialist_review_policy": "RISK_TRIGGERED_ONLY"
+  },
+  "stage_policy": {
+    "stage_source": "TASKS.execution_stage",
+    "allowed_environments": {
+      "CODE": [
+        "local-dev",
+        "local-test"
+      ],
+      "STAGING": [
+        "staging",
+        "independent-staging"
+      ],
+      "PRODUCTION": [
+        "production-read-only",
+        "production-deploy"
+      ]
+    },
+    "environment_stage_mismatch": "BLOCKED",
+    "production_write_requires_authorization_ref": true,
+    "production_smoke_default_read_only": true,
+    "task_done_is_not_release_go": true,
+    "release_requires_separate_release_record": true,
+    "production_deploy_requires_authorization_ref": true
+  },
+  "review_policy": {
+    "default_mode": "TWO_HOST_SUBAGENT_CONTEXTS",
+    "default_description": "two real host-native subagent calls with independent contexts, same frozen candidate",
+    "fallback_modes": [
+      "INDEPENDENT_CONTEXT_REVIEWS",
+      "AUTHORIZED_OTHER_PRINCIPAL"
+    ],
+    "same_context_self_roleplay": "INVALID",
+    "sequential_allowed": true,
+    "parallel_allowed": true,
+    "cross_vendor_required": false,
+    "cross_model_required": false,
+    "signature_required_by_default": false,
+    "start_review_mode": "STAGE_AB_REQUIRED_OR_REUSE_VALID_TASK_REVIEWS"
+  },
+  "review_axes": {
+    "SPEC_REVIEW": "requirement, contract, business semantics",
+    "QUALITY_REVIEW": "source quality, static checks, security, maintainability",
+    "_note": "Axes are inspection scopes, not independent review count. A/B roles remain product/UX and engineering/security."
+  },
+  "host_trust": {
+    "default_receipt": "HOST_RETURNED_RECEIPT",
+    "default_required_fields": [
+      "host_call_ref_or_real_agent_run_id",
+      "context_id",
+      "candidate_tree",
+      "real_tool_result"
+    ],
+    "signature_required_for": [
+      "high_risk_security_review",
+      "production_release"
+    ],
+    "task_start_close_signature_required": false,
+    "missing_genuine_receipt": "ALLOW_CODE_AND_TEST_BUT_CLOSE_HOLD",
+    "self_reported": "INVALID",
+    "do_not_fake": true
+  },
+  "lease_policy": {
+    "required": true,
+    "required_fields": [
+      "task_id",
+      "lease_id",
+      "holder",
+      "phase",
+      "expires_at",
+      "write_scope",
+      "fencing_token",
+      "lease_store_ref"
+    ],
+    "failure_freeze": true,
+    "pcr_required_to_reopen": true,
+    "no_direct_state_overwrite": true,
+    "stale_or_expired_lease": "REJECT_WRITE_AND_STOP",
+    "fencing_token_behind": "REJECT_WRITE_AND_STOP",
+    "single_machine_alternative": {
+      "allowed": true,
+      "modes": [
+        "PROTECTED_LOCK",
+        "ATOMIC_APPEND"
+      ],
+      "required_refs": [
+        "protected_state_ref"
+      ]
+    }
+  },
+  "stop_conditions": [
+    "no_authorization",
+    "state_conflict",
+    "missing_capsule",
+    "scope_escape",
+    "stale_evidence",
+    "p0_p1_open",
+    "budget_exhausted",
+    "high_risk_denied",
+    "environment_missing"
+  ],
+  "source_precedence": [
+    "user_authorization",
+    "confirmed_prd",
+    "confirmed_decisions",
+    "chain_plan",
+    "task_capsule",
+    "derived_views"
+  ],
+  "state_machine_note": "Failure/rollback events change gate position, not the lifecycle enum; CLOSED_BLOCKED is not DONE."
+}

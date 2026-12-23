@@ -1,0 +1,14 @@
+{
+  "schema_version": "1.0",
+  "_template": true,
+  "status": "UNDECLARED",
+  "applicability": "REQUIRED",
+  "design_inputs": [],
+  "design_system": {},
+  "baseline": {
+    "status": "MISSING"
+  },
+  "skill_adoption": [],
+  "no_external_skill_reason": null,
+  "gaps": []
+}

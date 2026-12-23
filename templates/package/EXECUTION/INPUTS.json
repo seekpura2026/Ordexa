@@ -1,0 +1,31 @@
+{
+  "schema_version": "1.0",
+  "inputs": [
+    {
+      "source_id": "INPUT-001",
+      "kind": "PRD|HTML_PROTOTYPE|FIGMA|SCREENSHOT|VIDEO|DESIGN_SYSTEM|COMPONENT_LIB|INTERACTIVE_PROTOTYPE|API_CONTRACT|EXISTING_CODE|BRAND|CONTENT",
+      "source": "<path/url/repo>",
+      "version": "<...>",
+      "digest": "sha256:<...>",
+      "fetched_at": "<RFC3339>",
+      "observed_at": "<RFC3339 or null>",
+      "retention": "RETAINED|NOT_RETAINED|EXTERNAL_REF|NOT_PROVIDED",
+      "owner": "<...>",
+      "license": "<...>",
+      "security": {"scripts": "<...>", "network": "<...>", "pii": "<...>", "findings": []},
+      "authority": "PRD|APPROVED_DESIGN|PROJECT_CONTRACT|DESIGN_EVIDENCE|REFERENCE|OBSERVED",
+      "can_prove": ["<...>"],
+      "cannot_prove": ["<...>"],
+      "extracted_artifacts": ["CURRENT_SPEC/routes.json", "CURRENT_SPEC/components.json"],
+      "conflict_refs": [],
+      "reviewer": "<reviewer-a/b>"
+    }
+  ],
+  "_rules": [
+    "Every input has a digest and a can_prove/cannot_prove statement.",
+    "Screenshots are observation evidence, never baseline authority.",
+    "External HTML/scripts/skills are low-trust; do not auto-execute installation scripts.",
+    "HTML/Figma are NOT_RETAINED by default; record digest/observed_at, do not copy the source into the package.",
+    "NOT_RETAINED/EXTERNAL_REF inputs are design evidence only; they cannot become authoritative contracts or production evidence."
+  ]
+}

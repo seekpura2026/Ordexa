@@ -1,0 +1,15 @@
+{
+  "schema_version": "1.0",
+  "_template": true,
+  "gates": [],
+  "no_gate_reason": "<factual reason + owner when no cross-Task/cross-START integration gate is required; required when gates is empty>",
+  "_rules": [
+    "INTEGRATION_GATES.json is the single authority for due integration gates; STARTS.md may only render a view.",
+    "due_start is the earliest START where both sides exist; do not defer first proof to the final release START.",
+    "No START CLOSED_DONE or PACKAGE_DELIVERED while a gate due at that point is OPEN or BLOCKED.",
+    "SATISFIED requires evidence_ref bound to the actual integrated tree/source_sha, not a declaration.",
+    "WAIVED requires a non-builder approver, factual reason, and expiry; high-risk/data-loss gates must not be waived silently.",
+    "A gate may be derived from STARTS/TASKS at generation time, but only one file stores its status.",
+    "Empty gates require no_gate_reason and _template=false; cross-START dependencies without a gate are a P1."
+  ]
+}

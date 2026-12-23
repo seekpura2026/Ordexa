@@ -1,0 +1,14 @@
+{
+  "schema_version": "1.0",
+  "_template": true,
+  "rows": [],
+  "no_shared_tests_reason": "<factual reason when no test target is shared across Tasks/STARTs; required when rows is empty>",
+  "_rules": [
+    "A shared/cross-START test target has exactly one canonical owner Task; consumers may execute but must not write it.",
+    "Shared rows name canonical_owner_start or integration_owner for cross-Task readback; a Task-local row may leave both empty.",
+    "owner_task must declare the test target in its test_paths; consumers must prove POSITIVE/NEGATIVE/RECOVERY locally.",
+    "kind is TASK_LOCAL, SHARED_TEST_EXCLUSIVE or CROSS_START_EXCLUSIVE; tasks[] is the full participant list.",
+    "A generated package must set _template=false and either provide rows or a factual no_shared_tests_reason.",
+    "Owner declaration without owner evidence is not completion; consumers without consumer evidence are NOT_RUN."
+  ]
+}

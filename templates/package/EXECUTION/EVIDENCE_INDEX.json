@@ -1,0 +1,20 @@
+{
+  "schema_version": "1.0",
+  "records": [
+    {
+      "evidence_id": "EV-<...>",
+      "kind": "junit|trace|screenshot|db_assertion|stdout_exit|device_log|eval_report|reconciliation_report|TDD",
+      "path": "evidence/<...>",
+      "sha256": null,
+      "candidate_tree": null,
+      "run_id": null
+    }
+  ],
+  "_rules": [
+    "An evidence_id used by COVERAGE must resolve here and to a real artifact.",
+    "The record must bind the same candidate_tree/run_id as the Task/START evidence.",
+    "Package JSON alone is not execution evidence.",
+    "TDD records need red/green/refactor phases; each has run_id/command/exit_code/assertion/candidate_tree/test_data.",
+    "RED needs failure_type (ASSERTION/EXPECTED_FAILURE/NOT_IMPLEMENTED) and failure_message; REFACTOR exit_code=0 or refactor_reason."
+  ]
+}

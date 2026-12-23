@@ -1,0 +1,40 @@
+{
+  "schema_version": "1.0",
+  "receipts": [
+    {
+      "receipt_id": "R-A",
+      "task_id": "<T-...>",
+      "candidate_tree": null,
+      "reviewer_role": "A",
+      "reviewer_context_id": "ctx-A",
+      "host_receipt_kind": "HOST_RETURNED_RECEIPT",
+      "host_call_ref": "host-A",
+      "agent_run_id": "run-A",
+      "started_at": null,
+      "ended_at": null,
+      "verdict": "APPROVED",
+      "findings": [],
+      "evidence_refs": []
+    },
+    {
+      "receipt_id": "R-B",
+      "task_id": "<T-...>",
+      "candidate_tree": null,
+      "reviewer_role": "B",
+      "reviewer_context_id": "ctx-B",
+      "host_receipt_kind": "HOST_RETURNED_RECEIPT",
+      "host_call_ref": "host-B",
+      "agent_run_id": "run-B",
+      "started_at": null,
+      "ended_at": null,
+      "verdict": "APPROVED",
+      "findings": [],
+      "evidence_refs": []
+    }
+  ],
+  "_rules": [
+    "A and B need different reviewer_context_id and different real run identifiers.",
+    "SELF_REPORTED is invalid; if the host exposes no run id, use a real tool/message reference.",
+    "Both receipts must bind the same final candidate_tree, equal to the commit tree."
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "must_count": 1,
+  "requirements": [
+    {
+      "source_id": "<REQ-...>",
+      "statement": "<short statement>",
+      "responsibility": "ASSIGNED",
+      "delivery_status": "SPECIFIED",
+      "task_id": "T-S1-001",
+      "case_ids": [
+        "A-T-S1-001-1"
+      ],
+      "evidence_id": null,
+      "coverage": "UNCOVERED",
+      "deferred_authorizer": null
+    }
+  ],
+  "_rules": [
+    "UNASSIGNED means no owner. UNCOVERED means no valid evidence, not no owner.",
+    "delivery_status >= DEV_VERIFIED requires an evidence_id.",
+    "coverage_gate requires source_id -> task_id -> case_id -> evidence_id."
+  ]
+}

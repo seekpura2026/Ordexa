@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MODEL journeys",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "journeys"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "journeys": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "journey_id",
+          "title",
+          "actor",
+          "goal",
+          "steps",
+          "objects",
+          "pages",
+          "acceptance"
+        ],
+        "properties": {
+          "journey_id": {},
+          "title": {},
+          "actor": {},
+          "goal": {},
+          "steps": {},
+          "objects": {},
+          "pages": {},
+          "acceptance": {},
+          "result_transaction_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "result_object_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "result_postcondition": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}

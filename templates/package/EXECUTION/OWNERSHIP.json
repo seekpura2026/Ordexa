@@ -1,0 +1,18 @@
+{
+  "schema_version": "1.0",
+  "as_of": "2026-01-01T00:00:00Z",
+  "status": "MIGRATION_PENDING",
+  "facts": [
+    {
+      "fact_id": "example_fact",
+      "description": "Replace with a business fact; one writer only.",
+      "authority_domain": "<domain>",
+      "write_authority": ["<domain>"],
+      "projections": [],
+      "consumers": [],
+      "conformance_cases": ["<conformance-case-id>"],
+      "invariants": ["one writer", "projections cannot authorize writes"],
+      "status": "ACTIVE"
+    }
+  ]
+}

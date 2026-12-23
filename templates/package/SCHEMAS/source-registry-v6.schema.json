@@ -1,0 +1,388 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://engineering-delivery.local/schemas/source-registry-v6.schema.json",
+  "title": "source-registry-v6",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "mode",
+    "package_scope",
+    "dimensions",
+    "sources",
+    "current_round",
+    "round_refs",
+    "conflicts"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "6.0"
+    },
+    "mode": {
+      "enum": [
+        "PRD_ONLY",
+        "TECH_DESIGN_ONLY",
+        "DUAL",
+        "MULTI_SOURCE"
+      ]
+    },
+    "package_scope": {
+      "enum": [
+        "PRODUCT_ACCEPTANCE",
+        "TECHNICAL_CONSTRUCTION",
+        "FULL"
+      ]
+    },
+    "dimensions": {
+      "type": "object",
+      "required": [
+        "product",
+        "ux",
+        "system",
+        "data",
+        "api",
+        "permissions_state",
+        "operations_security",
+        "release"
+      ],
+      "properties": {
+        "product": {
+          "$ref": "#/$defs/dimension"
+        },
+        "ux": {
+          "$ref": "#/$defs/dimension"
+        },
+        "system": {
+          "$ref": "#/$defs/dimension"
+        },
+        "data": {
+          "$ref": "#/$defs/dimension"
+        },
+        "api": {
+          "$ref": "#/$defs/dimension"
+        },
+        "permissions_state": {
+          "$ref": "#/$defs/dimension"
+        },
+        "operations_security": {
+          "$ref": "#/$defs/dimension"
+        },
+        "release": {
+          "$ref": "#/$defs/dimension"
+        }
+      },
+      "additionalProperties": false
+    },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/source"
+      }
+    },
+    "current_round": {
+      "type": "string",
+      "minLength": 1
+    },
+    "round_refs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "conflicts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/conflict"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "dimension": {
+      "type": "object",
+      "required": [
+        "state",
+        "source",
+        "reason"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "SOURCED",
+            "DERIVED",
+            "ABSENT",
+            "BLOCKED"
+          ]
+        },
+        "source": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "conversion": {
+      "type": "object",
+      "required": [
+        "converter",
+        "version",
+        "receipt"
+      ],
+      "properties": {
+        "converter": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "receipt": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "attachment": {
+      "type": "object",
+      "required": [
+        "id",
+        "path",
+        "digest",
+        "retention"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "retention": {
+          "enum": [
+            "RETAINED",
+            "NOT_RETAINED",
+            "EXTERNAL_REF",
+            "NOT_PROVIDED"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "source": {
+      "type": "object",
+      "required": [
+        "id",
+        "kind",
+        "role",
+        "status",
+        "path",
+        "digest",
+        "version",
+        "authority",
+        "supersedes",
+        "retention"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "PRD",
+            "TECH_DESIGN",
+            "UX",
+            "ADR",
+            "API",
+            "SPEC",
+            "INTERVIEW",
+            "LEGACY_DOC"
+          ]
+        },
+        "role": {
+          "enum": [
+            "PRODUCT",
+            "SYSTEM",
+            "UX",
+            "REFERENCE"
+          ]
+        },
+        "status": {
+          "enum": [
+            "PRESENT",
+            "ABSENT",
+            "DERIVED",
+            "BLOCKED",
+            "SUPERSEDED",
+            "UNSUPPORTED"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^(sha256:[0-9a-f]{64})?$"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "authority": {
+          "enum": [
+            "AUTHORITATIVE",
+            "SUPPORTING",
+            "REFERENCE"
+          ]
+        },
+        "supersedes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "effective_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "original_digest": {
+          "type": "string",
+          "pattern": "^(sha256:[0-9a-f]{64})?$"
+        },
+        "normalized_path": {
+          "type": "string"
+        },
+        "normalized_digest": {
+          "type": "string",
+          "pattern": "^(sha256:[0-9a-f]{64})?$"
+        },
+        "locator_map": {
+          "type": "string"
+        },
+        "conversion": {
+          "$ref": "#/$defs/conversion"
+        },
+        "retention": {
+          "enum": [
+            "RETAINED",
+            "NOT_RETAINED",
+            "EXTERNAL_REF",
+            "NOT_PROVIDED"
+          ]
+        },
+        "index_ref": {
+          "type": "string"
+        },
+        "coverage_ref": {
+          "type": "string"
+        },
+        "attachments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/attachment"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "PRESENT"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "required": [
+              "path",
+              "digest"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "digest": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "conflict": {
+      "type": "object",
+      "required": [
+        "conflict_id",
+        "sources",
+        "topic",
+        "winner",
+        "resolution",
+        "owner",
+        "adjudicator",
+        "status"
+      ],
+      "properties": {
+        "conflict_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sources": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 1
+        },
+        "winner": {
+          "type": "string",
+          "minLength": 1
+        },
+        "resolution": {
+          "type": "string",
+          "minLength": 1
+        },
+        "owner": {
+          "type": "string",
+          "minLength": 1
+        },
+        "adjudicator": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "OPEN",
+            "RESOLVED",
+            "REJECTED"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

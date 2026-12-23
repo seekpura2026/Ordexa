@@ -1,0 +1,55 @@
+{
+  "schema_version": "1.0",
+  "kind": "PACKAGE_VIEW",
+  "as_of": "<RFC3339>",
+  "package": {
+    "name": "<package>",
+    "version": "<v0.1>",
+    "phase": "PRD_REVIEWED",
+    "digest": "sha256:<package>"
+  },
+  "authorization": {
+    "ref": "AUTH-001",
+    "status": null
+  },
+  "chain": {
+    "id": "<CHAIN-ID>",
+    "plan_version": "<v1>",
+    "plan_digest": "sha256:<plan>",
+    "status": "PAUSED",
+    "stop_reason": "<reason>"
+  },
+  "counts": {
+    "starts": 0,
+    "tasks": 0,
+    "musts": 0,
+    "shoulds": 0
+  },
+  "domain_gate": {
+    "result": "PENDING",
+    "gate_result": "PENDING",
+    "packs": 0,
+    "tasks": 0,
+    "statements": 0,
+    "finding_counts": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 0
+    }
+  },
+  "domain_lint": {
+    "result": null,
+    "finding_counts": null
+  },
+  "blockers": [
+    "B-001"
+  ],
+  "next_legal_action": {
+    "id": "ACT-001",
+    "type": "HANDOFF",
+    "target": "continue_package_construction",
+    "preconditions": [],
+    "command": null,
+    "owner": "agent"
+  }
+}

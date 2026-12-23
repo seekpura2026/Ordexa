@@ -1,0 +1,41 @@
+{
+  "gates": [
+    {
+      "gate_id": "A-T-S1-001-1",
+      "surface": "<web|api|cli|sdk|mobile|device|ai|data|job>",
+      "suite_id": "<unit|api_contract|db_migration|browser|a11y|cli_contract|device_matrix|ai_eval|data_quality|...>",
+      "layer": "TASK_FOCUSED",
+      "first_run_due": "TASK",
+      "critical_user_journey": false,
+      "first_run_exception": null,
+      "owner_start": "S1",
+      "recheck_of": [],
+      "command": "<exact command>",
+      "cwd": ".",
+      "env": [
+        "<VAR=value or reference>"
+      ],
+      "timeout_sec": 900,
+      "pass_rule": "exit=0 && failures=0 && skipped=0 && required_tags present",
+      "oracle": "<authoritative postcondition>",
+      "required_tags": [
+        "<positive|negative|scope|axe|keyboard|protocol|eval|reconciliation|...>"
+      ],
+      "required_artifacts": [
+        "<junit|trace|screenshot|stdout_exit|device_log|eval_report|reconciliation_report>"
+      ],
+      "task_ids": [
+        "T-S1-001"
+      ]
+    }
+  ],
+  "_rules": [
+    "Automated suites are separate from A/B independent review and professional UX review.",
+    "A critical journey must first run at TASK or START_CLOSE; STAGING/RC/PRODUCTION needs first_run_exception with factual reason, evidence, non-builder approval, and expiry.",
+    "Every gate records layer, first_run_due, and owner_start; a core journey must not first run at STAGING_FULL/RC_INDEPENDENT unless it is genuinely unobservable earlier.",
+    "Later layers re-run/aggregate earlier evidence; they do not replace first-run responsibility.",
+    "Do not set manual_acceptance_required=false to skip spec-required reviews.",
+    "A gate without a command, oracle, or evidence schema is not executable.",
+    "Artifacts are surface-specific: Web uses trace/screenshot, CLI uses stdout/stderr/exit_code, device uses protocol/device logs, AI uses eval/tool trace, data uses reconciliation report."
+  ]
+}
