@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Demo</title>
+<link rel="stylesheet" href="../design/tokens.css">
+<style>
+  body { margin: 0; font-family: var(--font-body); color: var(--color-text); background: var(--color-surface); }
+  :focus-visible { outline: 3px solid var(--color-focus); outline-offset: 2px; }
+  #demo-bar { position: fixed; left: 8px; bottom: 8px; font-size: 12px; background: Canvas; color: CanvasText; border: 1px solid; padding: 4px 8px; }
+  /* 产品的样式写在这里，只用 tokens.css 里的变量 */
+</style>
+<main id="view"></main>
+<div id="demo-bar">演示数据，刷新就还原
+  <select id="pick-role" aria-label="角色"></select>
+  <select id="pick-page" aria-label="页面和状态"></select>
+</div>
+<script>
+// 用法：index.html#P-02/对话框打开   没写状态就是第一个状态
+const ROLES = [];              // 例：['员工','主管','仓库']
+const db = {};                 // 所有页面共用这一份数据，一页改了，别页看得到
+const PAGES = {
+  // 'P-02': {
+  //   title: '待我审批',
+  //   states: ['默认', '没有申请', '对话框打开'],
+  //   render: (state, role) => `<h1>待我审批</h1>…`,          返回 HTML，外来文字用 esc()
+  //   actions: { approve: id => { …改 db…; go('P-02'); } },   HTML 里写 <button data-do="approve" data-arg="1">
+  // },
+};
+let role = ROLES[0];
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const here = () => { const [p, s] = decodeURIComponent(location.hash.slice(1)).split('/'); return [PAGES[p] ? p : Object.keys(PAGES)[0], s]; };
+const go = (page, state) => { const h = '#' + page + (state ? '/' + state : ''); if (decodeURIComponent(location.hash) === h) draw(); else location.hash = h; };
+function draw() {
+  const [id, wanted] = here(); if (!id) return;
+  const page = PAGES[id], state = page.states.includes(wanted) ? wanted : page.states[0];
+  document.title = page.title; $('view').innerHTML = page.render(state, role);
+  $('pick-page').value = id + '/' + state; $('pick-role').value = role;
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-do]'); if (!b) return;
+  PAGES[here()[0]].actions[b.dataset.do](b.dataset.arg);
+});
+$('pick-role').innerHTML = ROLES.map(r => `<option>${esc(r)}</option>`).join('');
+$('pick-page').innerHTML = Object.entries(PAGES).flatMap(([id, p]) => p.states.map(s => `<option value="${id}/${esc(s)}">${id} ${esc(p.title)} · ${esc(s)}</option>`)).join('');
+$('pick-role').onchange = e => { role = e.target.value; draw(); };
+$('pick-page').onchange = e => { location.hash = '#' + e.target.value; };
+addEventListener('hashchange', draw); draw();
+</script>
+</html>

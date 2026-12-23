@@ -1,0 +1,52 @@
+# 从这里开始：〔产品名〕
+
+这是一份施工包。照着它，从空目录做到能部署的系统。你不需要别的背景。
+
+**产品**：〔一两句话：谁用，做成什么事〕
+**技术**：〔框架、数据库、版本〕
+**本机要有**：git、Python 3.9 以上、〔Node 版本、包管理器、Docker、Playwright 浏览器〕
+
+## 开始，或接着做
+
+在本文件所在的目录运行：
+
+```bash
+python3 package/tool/ordexa.py next
+```
+
+它说现在在哪、下一步做什么、读哪一节、做完运行什么。照做，再运行 `next`，直到它说完成。中途断了，重新运行 `next` 就接得上。
+
+## 怎么分工
+
+主会话只运行 `next`、派活、读结果、运行收口的命令，自己不写业务代码。
+
+- 一张任务卡派一个新会话，话术 `package/roles/implementer.md`。
+- 一次评审派一个新会话，话术由 `review` 写的请求点名。做的人不评自己。
+- 派活时只填话术里 `〔 〕` 的路径，其余原样发出。
+- 开不了新会话时，分开做，并在 `README.md` 里写明“评审不是独立会话做的”。
+
+## 规矩
+
+1. 没有先失败的测试，不写业务代码。
+2. `package/` 是合同。要改就走 `package/guide/6-change.md`，不直接动。
+3. `construction/log.jsonl` 和运行记录由工具写，不手改。工具拦人时改内容，不改工具。
+4. 没跑就写没跑，模拟的就写模拟。
+5. 过了就做下一步，不停下来问“要不要继续”。
+
+只有三种情况找负责人：缺只有负责人才能给的东西；一个决定会改变产品范围；要上线、花钱、做收不回来的事。遇到了也先做不受影响的部分。
+
+## 包里有什么
+
+| 要找 | 看 |
+|---|---|
+| 产品怎么用、每条规则的数值 | `package/spec.md` |
+| 状态、权限、旅程 | `package/model.md` |
+| 每页长什么样 | `package/design/pages/`、`package/demo/index.html` |
+| 颜色、组件 | `package/design/system.md`、`tokens.css` |
+| 架构、库表、接口、外部服务 | `package/design/architecture.md`、`data.sql`、`api.json`、`external.md` |
+| 要做的卡、要证明的行为 | `package/plan.json`、`package/tasks/`、`package/acceptance.json` |
+| 为什么这样定，还有什么等答复 | `package/DECISIONS.md`、`package/decisions.json` |
+
+几处说法不一样时：数值和规则以 `spec.md` 为准，状态和权限以 `model.md` 为准，接口以 `api.json` 为准；然后走 `6-change.md` 改成一致。
+
+**特别注意**：〔这个项目最容易做错的一两件事，带数值；没有就删掉这行〕
