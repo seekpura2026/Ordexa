@@ -1,0 +1,250 @@
+# Ordexa 新版：第 1 步的设计
+
+这份文件定三样东西：仓库怎么摆、包和记录长什么样、命令怎么用。写工具的人和写说明的人都照它做，两边才对得上。
+目标见仓库外的《升级规划》。一句话：一个全新的 AI，只拿到这个 skill 和一份 PRD，就能做出有真实测试记录、能部署的系统。
+
+## 1. 四条原则
+
+1. **主干不能选。** 行为级 TDD、Playwright E2E、官方 axe、全量验证、部署演练，每个项目都跑；真不适用（例如没有页面）由计划里的事实决定，不由 AI 勾选。
+2. **工具只管客观的事**：下一步、编号和漏项、真跑命令、读原始报告、比对、导出、查密钥。写得好不好由另一个会话评审。
+3. **一份计划、一份日志。** 进度全部由日志算出来，不另存状态。给人看的进度页是生成的。
+4. **每次拦人都说三件事**：哪里不行、在什么位置、怎么改。能不拦就只提醒。
+
+## 2. 仓库
+
+```text
+SKILL.md            入口，5,000 token 以内
+guides/plan/        出包各步，一步一份：1-sources 2-explore 3-spec 4-model 5-pages 6-contracts 7-tasks 8-pack
+guides/build/       施工各步，随包带走：0-setup 1-task 2-review 3-stage 4-release 5-audit 6-change
+guides/audit.md     单独做一次审计时用；guides/fix.md 单独做一次整改时用
+roles/              派给另一个会话的话术：product-explorer tech-explorer package-auditor implementer
+                    reviewer-product reviewer-engineering final-auditor
+templates/          包里各文件的空模板，带一小段填好的例子
+starters/           node-next、node-fastify-next：测试配置、axe 助手、compose、Dockerfile 的可用写法
+tool/               ordexa.py 和它的模块；只用 Python 3.9 标准库
+tests/              工具自己的测试
+legacy/v6.3.4/      旧版原样，搬完再说；安装时不带
+```
+
+`tool/`、`guides/build/`、`roles/` 会被 `ordexa.py pack` 复制进包里，所以没装 skill 的 AI 也能照着包施工。
+
+出包在一个工作目录里进行：`sources/`（原始资料，只读）、`package/`（写出来的包）、`construction/`（这一段自己的日志和评审，不导出）。
+导出的压缩包解开就是施工项目的起点：根目录有 `START.md` 和给各种 AI 工具看的 `AGENTS.md`（几行，指向 START.md），其余都在 `package/`；代码写在根目录。
+
+## 3. 包
+
+出包时在一个工作目录里写 `package/`。编号一经写入不再改号。
+
+```text
+package/
+  START.md            给施工方：这是什么、从哪开始（一条命令）；导出时放到根目录
+  DECISIONS.md        给负责人的一页：资料定了什么、要他定的几件事、要他给的东西
+  decisions.json      requirements.json      acceptance.json      plan.json      commands.json      deploy.json
+  explore/            product.md  technical.md  compare.json
+  spec.md             完整的产品规格
+  model.md            对象、状态、规则、权限、旅程
+  design/             system.md  tokens.css  pages/P-01.md…  architecture.md  data.sql  api.json  external.md
+  demo/index.html     能点的 Demo，用同一份 tokens.css
+  tasks/T-01.md…
+  guide/ roles/ tool/ MANIFEST.json      由 pack 放进来
+```
+
+### 3.1 JSON 文件
+
+```text
+decisions.json     [{id:"D-01", topic, status:"written|code|proposed|conflict", choice, source:["PRD.md:12"],
+                     reason, alternative, ask:bool, answer?}]
+requirements.json  [{id:"R-001", text, source:["PRD.md:12-14"], origin:"written|added|assumed", scope:"in|later|out", note?}]
+compare.json       [{id:"X-01", found_by:"product|technical|both", what, class:"must|enhance|base|configurable|future|unrelated",
+                     goes_to:["R-012"] 或 [], decided:"D-05"?, why}]
+acceptance.json    [{id:"B-001", title, requirements:["R-001"], layer:"<commands.json 里的一层>",
+                     covers:["createOrder:201"]?, journey:"J-01"?, page:"P-02"?, state:"对话框打开"?, given, when, then}]
+plan.json          {starts:[{id:"S-0", title, goal, units:[{id:"U-01", title, journeys:["J-01"], tasks:["T-01"]}]}]}
+```
+
+- 出处写 `文件:行` 或 `文件:起-止`，行号从 1 数。
+- `class` 对应总规范第 05 条的六类。归到 future、unrelated 的不进范围，但要留在表里。
+- 行为（B-…）是最小的验收单位：一次输入或操作，一个能看见、能读回的结果，值要写死。
+- `model.md` 里每条旅程的标题写成 `### J-01 名称`。
+
+### 3.2 页面和任务卡的表头
+
+放在两行 `---` 之间，一行一个 `键: 值`，多个值用逗号隔开。
+
+```text
+页面：id, route, title, roles, requirements, operations, states
+任务：id, title, depends, requirements, pages, operations, tables, behaviors, risk(normal|high)
+```
+
+- 页面的 `states` 是这页真会出现的状态，第一个是默认状态。每个状态都要有一条 a11y 行为。
+- 任务卡正文按这个顺序：结果；要读的（文件和小节）；要改的文件；做的顺序；容易错的规则（写死的值）；不做的。
+
+### 3.3 接口和数据库
+
+- `design/api.json`：OpenAPI 3.1。每个操作有 `operationId`、`x-requirements`、`x-tables:{read:[],write:[]}`、`x-caller:"page|worker|external"`，写明所有会返回的错误。
+- `design/data.sql`：能直接执行。没有接口碰到的表，上一行写 `-- internal: 谁在用`。
+
+### 3.4 commands.json
+
+```json
+{
+  "install": "pnpm install --frozen-lockfile",
+  "services": "docker compose -f compose.dev.yml up -d --wait",
+  "check": "pnpm typecheck && pnpm lint",
+  "build": "pnpm build",
+  "start": "pnpm start",
+  "code": ["src/**", "app/**"],
+  "test": {
+    "unit": {"run": "pnpm exec vitest run", "kind": "vitest", "files": ["tests/unit/**/*.test.ts"]},
+    "api":  {"run": "pnpm exec vitest run --config vitest.api.ts", "kind": "vitest", "files": ["tests/api/**/*.test.ts"]},
+    "e2e":  {"run": "pnpm exec playwright test", "kind": "playwright", "files": ["tests/e2e/**/*.spec.ts"]},
+    "a11y": {"run": "pnpm exec playwright test", "kind": "playwright", "files": ["tests/a11y/**/*.spec.ts"]}
+  }
+}
+```
+
+- 层的名字由项目定；有页面就必须有 `e2e` 和 `a11y` 两层。
+- `kind`：`vitest`、`playwright` 由工具自己加报告和“不重试”的参数；别的测试工具写 `junit`，另给 `report`（报告路径）。
+- 工具把要跑的文件加在命令后面。每次跑测试前先跑 `services`（要能重复运行）。
+- 工具给命令加三个环境变量：`COMPOSE_PROJECT_NAME`（按主仓库定，干净克隆和主仓库共用同一套开发用数据库容器）、`E2E_PORT`（每次一个空闲端口）、`ORDEXA_RUN`（每次一个新名字，测试拿它建自己的库，跑完删）。
+- `code` 是业务代码的位置，用来提醒评审“red 的时候动了业务代码”。
+
+### 3.5 deploy.json
+
+```json
+{"steps": {"build": "…", "up": "…", "migrate": "…", "smoke": "…", "mark": "…", "read": "…", "restart": "…",
+           "backup": "…", "wipe": "…", "restore": "…", "upgrade": "…", "rollback": "…", "stop": "…", "down": "…"},
+ "not_needed": {"migrate": "没有数据库"}}
+```
+
+命令里可以用 `{name}`（这次演练独有的容器前缀）、`{port}`、`{dir}`（放备份的临时目录）、`{prev}`（上一个 START 收口时的提交号）、`{here}`（当前提交号）。
+`mark` 从正式入口写进一个对象，`read` 把它读出来打印；前后两次 `read` 的输出必须一样。
+
+## 4. 测试怎么对上行为
+
+- **编号写进测试标题**：`test('B-012 库存不够时下单被拒', …)`。工具在原始报告的完整标题里找编号，不用选择器，也不猜文件名。
+- 一条行为可以有几个测试（多组数据、多个浏览器），要全过才算过。
+- 跳过、没跑到、重试才过，都不算过。Vitest 读它的 JSON 报告（显示通过但留着失败信息的，是重试过的），同时看退出码；Playwright 读 JSON 报告（`flaky` 是重试过的）；`junit` 读 JUnit。退出码不是 0，报告里又找不到对应的失败，算没通过。
+- **什么算 red**：断言失败。浏览器里等不到要的元素也算。找不到模块、语法错误、连不上网站、钩子里出错、一条测试都没跑到，不算。
+- 一张卡的行为可以一条一条做，也可以几条一组。`green` 只要求点名的行为通过；同一文件里还没轮到的行为可以继续红着，别的测试不能红。
+- axe：`a11y` 层的测试用官方 `@axe-core/playwright`，把完整结果用 `testInfo.attach('axe', …)` 附上（助手在 `starters/`）。工具从 Playwright 报告里取出原始结果，核对四件事：确实是 axe-core、扫的是这一页、扫到了东西（passes 不为 0）、违规为 0。
+- 开工先考测试工具（`exam`）：工具往每一层放一个会过、一个会失败、一个跳过、一个重试才过的小测试，看读出来的对不对，再删掉。读不对就不能开工。
+
+## 5. 命令
+
+都写成 `python3 package/tool/ordexa.py <命令>`；出包时用 skill 里的那一份，加 `--root <工作目录>`。只有 `next` 需要记住。
+
+| 命令 | 做什么 |
+|---|---|
+| `next` | 说清现在在哪、下一步做什么、读哪份说明、做完运行什么。永远只给一件事 |
+| `init <资料目录>` | 建出包的工作目录：把资料复制进 `sources/`，放好模板 |
+| `check [步骤]` | 查漏：格式、断链、没归属、没覆盖、出处不存在。默认查到当前这一步为止 |
+| `pack` | 全部 `check` 过了才成包：放进工具、说明、话术，写清单，查密钥，压缩；再解到空目录里重查一遍 |
+| `exam` | 考测试工具，见第 4 节 |
+| `red T-05 [B-021 …]` | 跑这些行为的测试，要看到它们因为断言失败；成功后把测试提交 |
+| `green T-05 [B-021 …]` | 测试文件和 red 时一字不差，全过；成功后提交 |
+| `refactor T-05 [--none "理由"]` | 整理之后再跑这张卡的全部测试；成功后提交 |
+| `proof B-021 --break <补丁>` | 行为早就成立、看不到 red 时用：工具打上弄坏它的补丁，看到测试失败，再还原 |
+| `review T-05`（或 `review model`、`review package`） | 写出评审请求，并备好一个干净克隆给评审动手；评审交回结果后再运行一次，核对并记下 |
+| `done T-05 [--tests-changed "理由"]` | 在当前提交上跑全部非浏览器测试和这张卡的浏览器测试，评审都过，工作区干净，才关卡。动过已关任务的旧测试要写理由 |
+| `close U-02` / `close S-1` | 收口。U：跑这块业务的旅程。S：在干净克隆里从安装开始跑全部，再打标签 |
+| `verify` | 最后的全量：干净克隆，安装、检查、构建、全部测试，逐条对计划。谁都能跑 |
+| `rehearse` | 部署演练，见第 7 节 |
+| `audit` | 写出终审请求，核对结果；有问题就变成新卡 |
+| `change begin "为什么"` / `change end` | 施工中改包的唯一办法：改完查漏，列出受影响的卡，已关的重开 |
+| `reopen T-03 "为什么"` | 已关的卡有毛病：先加一条能重现它的行为，再走一遍 |
+| `status` | 打印进度，生成 `construction/PROGRESS.md` |
+
+退出码：0 成，1 不行（会说怎么改），2 用法不对或环境缺东西。
+
+顺序由 `next` 管：
+- 出包：1 对齐真源 → 2 双轴探索 → 3 定规格 → 4 建模（`review model`）→ 5 页面、设计系统、Demo → 6 工程合同 → 7 任务和验收 → 8 `review package`，然后 `pack`。
+- 施工：第一个 START 固定是 `S-0`，只搭环境：工程骨架、测试工具、数据库、一条健康检查和一个能打开的首页，先过 `exam` 再做第一条 red。之后按计划一张卡一张卡走：red → green（可反复）→ refactor → review → done；一个 Unit 的卡都关了就 `close U-…`，一个 START 的都关了就 `close S-…`；全部收口后 `verify` → `rehearse` → `audit` → 完成。
+- 过了就直接给下一步，从不说“等人确认”。要负责人定的事集中在 DECISIONS.md；没答复的先按建议做，在进度页上列着。
+
+`next` 的样子：
+
+```text
+现在：S-1 › U-02 › T-05「库存不够时不能下单」 第 2 步，共 5 步
+做什么：写业务代码，让 B-021、B-022 通过。测试文件不要再动。
+读：package/tasks/T-05.md，package/guide/1-task.md 的“通过”一节
+做完运行：python3 package/tool/ordexa.py green T-05
+```
+
+拦人的样子：
+
+```text
+不行：B-021 的测试没有因为断言失败，是找不到模块。
+在哪：tests/api/orders.test.ts，报告 construction/runs/0007-T-05-red/report.json.gz
+怎么改：先写一个空的 createOrder（返回 undefined），让测试走到断言，再运行 red。
+```
+
+## 6. 施工记录
+
+```text
+construction/
+  log.jsonl                         唯一的日志，只追加；写的时候加文件锁
+  runs/0007-T-05-red/               record.json  report.json.gz  output.txt（大就截断，写明截了多少）
+  reviews/T-05/1-engineering/       REQUEST.md  RESULT.json
+  verify/1/  rehearse/1/  audit/1/
+  PROGRESS.md                       生成的
+```
+
+- 一条日志：`{"n":7,"time":…,"event":"red","task":"T-05","behaviors":{"B-021":"failed:assertion"},"ok":true,"commit":…,"run":"runs/0007-T-05-red"}`。没过的也记。
+- `red`、`green`、`refactor` 成功后由工具提交，信息写 `T-05 red: B-021 B-022`。这样先有失败的测试、后有代码，从提交记录就能看出来。运行前后工作区的内容必须一样。
+- 日志随每次提交进 git，不另做防伪。要不要相信，看别人在干净克隆里跑 `verify` 的结果。
+- 命令超时要连子进程一起停掉；Playwright 用 SIGINT，不然网站会留在端口上。
+
+### 评审
+
+`review` 按卡决定要几路：有页面或 `risk: high` 的两路（product、engineering），其余只要 engineering。`model` 和 `package` 用 package-auditor 一路。`REQUEST.md` 写明：话术文件、任务卡、提交范围、改了哪些文件、测试里被改掉或删掉的旧行、干净克隆在哪、怎么把项目跑起来、结果写到哪。`RESULT.json`：
+
+```json
+{"role":"engineering","commit":"…","verdict":"pass|changes",
+ "checked":[{"what":"同时下 20 单","command":"…","result":"正好 1 单成功"}],
+ "findings":[{"id":"F1","level":"must|should","where":"src/orders.ts:41","what":"…","repro":"…","expected":"…"}]}
+```
+
+工具核对：提交对得上；`checked` 至少三条，每条有命令或操作和结果；每条发现的位置真的存在；有没解决的 must 就不能是 pass。改过代码之后，再评一轮，只看改动和上轮的发现。施工方不同意某条发现，写明理由，由另一个新会话裁一次。
+工具证明不了评审真的是另一个会话，说明里要写明这一点；它只保证评审确实动手查过。
+
+## 7. 部署演练
+
+`rehearse` 从干净克隆开始，按固定顺序跑，任何一步不对就停，全部原始输出留档：
+
+1. `build` → `up`（空的数据卷）→ `migrate` → `smoke`
+2. `mark` → `read` 记下输出
+3. `restart` → `read` 要一样
+4. `backup` → `wipe` → `restore` → `read` 要一样
+5. 用 `{prev}` 从头起一套旧版 → `mark` → `upgrade` → `smoke` → `read` 要一样 → `rollback` → `smoke` → `read` 要一样
+6. `stop` → `smoke` 这次必须失败（证明冒烟真的在看网站）→ `down`
+
+上一版取上一个 START 收口时的提交，所以有两个以上 START 的项目都能演练升级和回滚。没有上一个 START 时第 5 段写“没有上一版”，不算过也不算没过，如实列出。`not_needed` 里的步骤要有理由，进报告。
+
+## 8. 会拦人的事
+
+| 名字 | 什么时候 |
+|---|---|
+| 缺文件、格式不对 | 这一步该有的文件没有，或读不出来 |
+| 断链 | 用到的编号不存在，或任务互相等 |
+| 没归属 | 在范围内的需求、页面、接口、表、行为没有任务；一条行为有两张卡 |
+| 没覆盖 | 需求没有行为；页面没有 e2e；页面的某个状态没有 a11y；接口没有成功和被拒两种；旅程没有从头走到尾的 e2e |
+| 出处不对 | 写的行不存在或是空行 |
+| 包被改了 | 施工中动了包，又没有走 change |
+| 没先失败 | 测试没有因为断言失败 |
+| 测试变了 | red 之后又改测试；或者改掉、删掉了已关任务的测试，又没有写理由 |
+| 没通过 | 失败、跳过、没跑到、重试才过、报告里找不到 |
+| 无障碍 | 没有 axe 原始结果，或有违规 |
+| 评审没过 | 没评、评的不是当前提交、有没解决的 must、没有动手查的记录 |
+| 没提交 | 工作区不干净 |
+| 复验不一致 | 干净克隆里结果不同 |
+| 演练失败 | 某一步出错，或读回来的不一样 |
+| 有密钥 | 导出时查到 |
+
+其余一律只提醒：像没写完的字样（待定、TODO）、一张卡超过 12 条行为、超过 3 轮评审。
+
+## 9. 从旧版搬什么
+
+去向以 `docs/step0/DISPOSITION.md` 为准。内容照搬或改写进新说明的，优先是那份清单里“旧版最好的十样”和第 4 节“没人会走到的好内容”。工具里直接搬的：安全写文件（`path_safety.py`）、查密钥（`export_package.py`，先修误报和漏扫）、真跑命令时的记录方法（`host_evidence.py`）。旧文件一律不删，留在 `legacy/`。
+
+说明里的例子不许用会议室预订，也不许用业主的产品；统一用“办公用品申领”：员工提申请，主管审批，仓库发货，库存不能变负数。
