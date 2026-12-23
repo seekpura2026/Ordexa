@@ -1,9 +1,10 @@
 """Table importers for structured sources (P3-1, docs/design/P3-importers.md).
 
-CSV (and TSV), JSON tables and basic XLSX workbooks become ordinary source blocks: one block per data row or
-record, under a synthetic heading per table/worksheet. A block's text is ``field: value | ...`` in the columns'
-order (escaped so one record stays one line), and its fields are kept so ``intake.texts`` and ``verify._units``
-can compare and cite each cell. Nested JSON objects flatten to dotted field names; arrays stay compact JSON.
+CSV (and TSV), JSON tables, basic XLSX workbooks and Gherkin .feature test specifications become ordinary source
+blocks: one block per data row or record (or Scenario), under a synthetic heading per table/worksheet/Feature.
+A block's text is ``field: value | ...`` in the columns' order (escaped so one record stays one line), and its
+fields are kept so ``intake.texts`` and ``verify._units`` can compare and cite each cell. Nested JSON objects
+flatten to dotted field names; arrays stay compact JSON.
 Block IDs are the Markdown ones (``<alias>#<heading>@<content>``); re-registration reuses ``intake._anchor``.
 Input is never changed; errors are I02 and leave the registry untouched.
 """
@@ -17,9 +18,9 @@ from ordexa import intake, secrets
 from ordexa.errors import OrdexaError
 
 FORMATS = {".md": "markdown", ".markdown": "markdown", ".csv": "csv", ".tsv": "tsv", ".json": "json",
-           ".yaml": "openapi", ".yml": "openapi", ".xlsx": "xlsx"}
+           ".yaml": "openapi", ".yml": "openapi", ".xlsx": "xlsx", ".feature": "testspec"}
 TABLE = "table"
-SUPPORTED = ".md, .markdown, .csv, .tsv, .json, .yaml, .yml, .xlsx"
+SUPPORTED = ".md, .markdown, .csv, .tsv, .json, .yaml, .yml, .xlsx, .feature"
 MAX_NESTING = 32  # nested JSON objects flattened before I02
 
 
@@ -58,6 +59,9 @@ def parse(rel, text, alias, fmt=None):
     elif fmt == "xlsx":
         from ordexa import xlsx
         return xlsx.parse(rel, text, alias)
+    elif fmt == "testspec":
+        from ordexa import gherkin
+        return gherkin.parse(rel, text, alias)
     else:
         raise OrdexaError("I02", rel, "no table importer for format '{}'".format(fmt))
     return _headings(), intake.assign_ids(alias, blocks)
