@@ -4,9 +4,9 @@ Ordexa（原 engineering-delivery v7）：一个“需求 → 场景 → 任务 
 agent 只写语义；工具决定下一步、亲自跑测试、记录证据，并如实标注可信等级与评审来源。
 
 - 状态：当前分支已到 P3（P1 + P2a–P2d-alt + P3-1/P3-2 + 嵌套 JSON/XLSX/Gherkin/YAML 特性 + P3-3 阶段 A/B +
-  P3-live + P3-Node + `help pack` + P3-final2 适配器模板/`read_runs` 批量读取 + P3-final3 JUnit 过滤/alone
-  与文档收口）：**15 个命令、23 条阻断规则**；核心代码预算为 P3 上限 16,500 行（超过 16,700 行判定失败；
-  当前 16,028 行）。版本记录见
+  P3-live + P3-Node + `help pack` + P3-final2 适配器模板/`read_runs` 批量读取 + P3-final3 JUnit 过滤/alone +
+  P3-tables ODS/HTML 表格导入与文档收口）：**15 个命令、23 条阻断规则**；核心代码预算为 P3 上限 16,500 行
+  （超过 16,700 行判定失败；当前 16,300 行）。版本记录见
   `docs/PLAN.md` 开头的版本记录（每一版一行，最新的在最后）；这里不重复写，免得过时。
 - P3-live `env=live` 策略 v1（`docs/design/P3-live.md`）：每个执行阶段只跑 1 次（`repeat`、高风险默认 3
   与失败放大都不生效；RED/GREEN/L1 内环仍各跑一次），`DELIVERY.md` 写明每个 live 场景最近一次通过的
@@ -131,15 +131,31 @@ agent 只写语义；工具决定下一步、亲自跑测试、记录证据，�
   公式缓存字符串、数字（原样文本，不做样式/日期转换或公式求值）、布尔、错误、空单元格、稀疏列和缺失单元格；
   身份/脱敏/转义/E05 与 CSV/JSON 行一致。ZIP 限制：文件 ≤32 MiB、单条目 ≤16 MiB、解压总量 ≤64 MiB、≤512 条目；
   拒绝加密、路径穿越、绝对路径、XML DOCTYPE/ENTITY 与外部工作表；`.xls`/`.xlsm` 不支持，坏文件 I02 且不写登记表。
-- 导入块使用合成标题（`table` / `openapi` / XLSX 工作表名），支持按块或标题排除、E05 覆盖检查、`intake blocks`、
+- `.ods`（OpenDocument 电子表格）使用零依赖标准库（`zipfile` + `xml.etree.ElementTree`）基础导入：`content.xml`
+  的 `office:spreadsheet` 表按顺序各自成为独立表（标题/表头为工作表名，含 `table:display="false"` 隐藏表；标题哈希
+  `ods\n<工作表名>`），首条非空行为表头，后续每行一个 `kind:"row"` 块；支持 `number-rows-repeated`/
+  `number-columns-repeated`（空尾行重复跳过；异常重复 >1,048,576 或超限 I02）、`covered-table-cell`、多段
+  `text:p`（换行连接）、字符串/富文本/数字/百分比/货币/布尔/日期/时间/公式缓存值（`office:value`/
+  `office:string-value` 原样文本，不计算公式/样式）；身份/脱敏/转义/E05 与 CSV/XLSX 一致。ZIP/XML 安全与
+  XLSX 同级（文件 ≤32 MiB、单条目 ≤16 MiB、总解压 ≤64 MiB、≤512 条目；拒绝加密/路径穿越/DOCTYPE/ENTITY）；
+  限制：≤16,384 列、≤1,048,576 行、≤100,000 展开行、≤500,000 单元格；坏文件 I02 且不写登记表。
+- `.html`/`.htm` 使用标准库 `html.parser.HTMLParser` 导入 UTF-8 文本（≤8 MiB，非 UTF-8 I02）：提取所有顶层
+  `<table>`（嵌套 `<table>` I02；`script`/`style`/`template`/`noscript` 内容忽略）；`<caption>` 作标题，无 caption
+  时单表为 `table`、多表按序 `table 1`/`table 2`，重复标题追加 ` (2)` 等；标题哈希 `html\n<标题>`。支持
+  `thead`/`tbody`/`tfoot`/`tr`/`th`/`td`、实体解码（`&amp;`、`&#...;`、`&nbsp;` 等）、大小写不敏感、容错未闭合标签；
+  `colspan`/`rowspan` 展开（原格保留文本、跨格补空串，span 1..1000）；HTML 空白折叠为空格，`<br>` 变换行；
+  `line`/`end` 取 `<tr>` 的源行号。首条非空行为表头（空表头/重复表头/只有表头无数据/空表/无表/超宽额外非空格
+  均 I02），行块语义/字段/首列 ID/行号列/脱敏/转义/E05 与 CSV/XLSX/ODS 一致；限制 ≤100,000 行、≤16,384 列、
+  ≤500,000 单元格；坏文件 I02 且不写登记表。
+- 导入块使用合成标题（`table` / `openapi` / XLSX 或 ODS 工作表名 / HTML caption 或 `table N`），支持按块或标题排除、E05 覆盖检查、`intake blocks`、
   脱敏（块文本/字段/ident 不保留密钥形状）；新导入器不改源文件，坏文件失败 I02 且不写登记表。
 - 测试规格可用 `.feature`（Gherkin，见上）或 Markdown/CSV/TSV/JSON；
   观察项 O12（非阻断，`docs/design/P3-final.md`）：活动需求陈述命中权限/角色/访问控制/拒绝措辞、已有场景但不是
   任何场景标 `negative: true` 时，提示“建议为权限/拒绝路径补负例场景（guard negative）”；无场景、暂缓/撤回需求或
   已有负例场景不提示，每个需求只报一条；不改变阻断规则数。仍是保守提示，没有角色 × 操作表。
   P3 剩余未做（如实收口）：
-  - 非 XLSX 单文件多表：Markdown 多表、XLSX 多工作表、JSON 多记录**已支持**；旧 `.xls`、ODS、HTML 等
-    格式的导入未支持（`docs/design/P3-importers.md`）。
+  - 旧 `.xls`（BIFF 二进制）留待下一任务；旧的其他二进制表格格式未支持（Markdown 多表、XLSX/ODS 多工作表、
+    HTML 多表格、JSON 多记录均已支持；`docs/design/P3-importers.md`）。
   - 强外部 L2 锚（独立 CI 适配器/发布证明）属 P5，未做；当前 GitHub Actions 已真实通过 `unit` 与手动
     `verifier-docker` 端到端测试（见 `docs/PLAN.md` 与下文 CI）。
   - JUnit 适配器：`junit.filter` 可选节点过滤 + `ordered` alone 重跑已由 P3-final3 实现；设计限制仍如实保留——
@@ -288,7 +304,8 @@ ORDEXA_TEST_PYTHON=<带 pytest 的 python> python3 -m unittest discover -s tests
 
 - `unit` job（ubuntu-latest，Python 3.12，`pytest==8.4.2`，`timeout-minutes: 15`）：设置
   `ORDEXA_TEST_PYTHON=python`，运行 `tests/test_p3_importers.py`、`tests/test_p3_openapi.py`、
-  `tests/test_p3_xlsx.py`、`tests/test_p3_gherkin.py`、`tests/test_p3_yaml_features.py`、
+  `tests/test_p3_xlsx.py`、`tests/test_p3_ods.py`、`tests/test_p3_html.py`、`tests/test_p3_gherkin.py`、
+  `tests/test_p3_yaml_features.py`、
   `tests/test_guards_observation.py`、`tests/test_adapter_templates.py`、`tests/test_perf_read_runs.py`、
   `tests/test_pack_tools.py`、`tests/test_package_skill.py`、`tests/test_junit.py`、
   `tests/test_junit_adapter.py`、`tests/test_junit_filter.py`、`tests/test_node_runtime.py`、`tests/test_live_policy.py`、
@@ -307,7 +324,7 @@ ORDEXA_TEST_PYTHON=<带 pytest 的 python> python3 -m unittest discover -s tests
 上限以 `docs/PLAN.md` §9.1 与 `docs/design/P3-importers.md` §8 为准；`python3 tools/check_budgets.py` 打印每一项的
 当前用量和上限：核心代码行数（`ordexa/`、`ordexa_runtime/`、`bin/ordexa`、`bin/ordexa-verifier`，非空行，不含测试、
 工具与 `templates/`；P3 上限 16,500 行，超过 16,700 行才失败，见 `docs/design/P3-adapters.md` §6/§8；
-当前 16,028 行）、
+当前 16,300 行）、
 SKILL.md（≤ 2,500）和单个说明页
 （≤ 1,200）的 token 数（近似：ASCII 字符 / 3.5 + 每个非 ASCII 字符 1）、15 个命令、23 条阻断规则、单行长度 ≤ 120。
 
