@@ -1,4 +1,4 @@
-# P3 detailed design: CSV / TSV, JSON table, OpenAPI 3.x, XLSX, ODS, HTML tables and Gherkin importers (v1)
+# P3 detailed design: CSV / TSV, JSON table, OpenAPI 3.x, XLSX, XLS, ODS, HTML tables and Gherkin importers (v1)
 
 - Base: `ordexa-p3-importers` from `aead313` (P2d-alt). P3-1 delivered CSV / TSV and JSON tables;
   P3-2 delivered the OpenAPI 3.x importer for YAML and JSON (§10); P3-importers2 delivered nested JSON
@@ -6,12 +6,15 @@
   `.feature` test-spec importer (§13) and YAML anchors/aliases, merge keys, core tags and multiple
   documents (§10.2, §10.8). P3-tables delivered the zero-dependency ODS importer (§14) and HTML
   multi-table importer (§15) plus the shared sheet/table header-data builder in `importers.py`.
-- Delivered: `ordexa/importers.py`, `ordexa/openapi.py`, `ordexa/xlsx.py`, `ordexa/ods.py`,
+  P3-xls delivered the legacy `.xls` importer (OLE2/CFB + BIFF8, §16), completing the old-format
+  spreadsheet task.
+- Delivered: `ordexa/importers.py`, `ordexa/openapi.py`, `ordexa/xlsx.py`, `ordexa/xls.py`, `ordexa/ods.py`,
   `ordexa/html_tables.py`, `ordexa/gherkin.py`, `intake.py` dispatch, record/OpenAPI text readers and
   identity anchoring, `verify.py` units reader, `help/intake.md`, `tools/check_budgets.py`,
   `tests/test_p3_importers.py`, `tests/test_p3_openapi.py`, `tests/test_p3_xlsx.py`,
-  `tests/test_p3_ods.py`, `tests/test_p3_html.py`, `tests/test_p3_gherkin.py`,
-  `tests/test_p3_yaml_features.py` and the copied benchmark fixture `tests/fixtures/notification-openapi.yaml`.
+  `tests/test_p3_xls.py`, `tests/test_p3_ods.py`, `tests/test_p3_html.py`, `tests/test_p3_gherkin.py`,
+  `tests/test_p3_yaml_features.py`, the copied benchmark fixture `tests/fixtures/notification-openapi.yaml`
+  and the `.xls` fixtures in `tests/fixtures/xls/` (with README and generator).
 
 ## 0. Scope
 
@@ -29,20 +32,21 @@ only registers it in `.ordexa/sources/<alias>.json`.
 | `.json` | JSON table, or OpenAPI 3.x object (§10.1) | one block per record, or per operation/schema |
 | `.yaml`, `.yml` | OpenAPI 3.x (YAML subset, §10) | one block per operation and component schema |
 | `.xlsx` | Basic XLSX workbook (ZIP/XML, stdlib only, §12) | one block per data row of each worksheet, under a per-sheet heading |
+| `.xls` | Legacy Excel 97–2003 workbook (OLE2/CFB + BIFF8, stdlib only, §16); HTML tables saved as `.xls` fall back to §15 | one block per data row of each non-empty worksheet, under a per-sheet heading |
 | `.ods` | Basic ODS spreadsheet (ZIP/XML, stdlib only, §14) | one block per data row of each sheet (hidden sheets included), under a per-sheet heading |
 | `.html`, `.htm` | HTML tables (HTMLParser, stdlib only, §15) | one block per data row of each top-level table, under a caption/table heading |
 | `.feature` | Gherkin test specification (§13) | one block per Scenario / Scenario Outline under a per-Feature heading |
 
-Any other extension (including no extension, `.xls`, `.xlsm`) fails with I02:
-`unsupported source format '<ext>'; supported: .md, .markdown, .csv, .tsv, .json, .yaml, .yml, .xlsx, .ods, .html, .htm, .feature`.
+Any other extension (including no extension, `.xlsm`) fails with I02:
+`unsupported source format '<ext>'; supported: .md, .markdown, .csv, .tsv, .json, .yaml, .yml, .xlsx, .xls, .ods, .html, .htm, .feature`.
 UTF-8 decoding is checked in `intake.register` as before; a non-UTF-8 file fails I02
 `source is not UTF-8 text`. Markdown parsing, anchoring, IDs and errors are untouched; only
 extension dispatch is new.
 
 Out of scope (OpenAPI / YAML was delivered by P3-2 in §10 and extended in §10.8; nested JSON and
-basic XLSX by §11/§12; Gherkin by §13; ODS and HTML tables by §14/§15): legacy binary `.xls` (BIFF)
-and macro `.xlsm` (legacy `.xls` is the next task), styles/dates/formula evaluation, streaming
-parsers and non-table JSON; multiple tables remain unsupported in one CSV/JSON file.
+basic XLSX by §11/§12; Gherkin by §13; ODS and HTML tables by §14/§15; legacy BIFF8 `.xls` by §16):
+XML Spreadsheet 2003 (`.xls` XML), macro `.xlsm`, BIFF5/7 and encrypted `.xls`, styles/dates/formula
+evaluation, streaming parsers and non-table JSON; multiple tables remain unsupported in one CSV/JSON file.
 
 ## 1. Input rules
 
@@ -223,6 +227,7 @@ Markdown source-ID semantics rather than a new record-only reconciler.
 | `.xlsx` empty workbook/sheet, empty/duplicate header, header-only, extra column | I02 naming sheet/column/row (§12.4) |
 | `.ods` bad ZIP/XML/DOCTYPE/encryption/path traversal/limits, empty/duplicate sheet, empty/duplicate header, header-only, extra column, bad repeats | I02 naming sheet/row/column and actionable reason (§14.4) |
 | `.html`/`.htm` no/empty/nested table, empty/duplicate header, header-only, extra column, invalid/huge span, size/limits | I02 naming table/line/column/span (§15.3) |
+| `.xls` bad CFB/BIFF/chains/encryption/Book-BIFF5/7/XML Spreadsheet/limits, empty/duplicate sheet, header/value/extra-column errors, SST/formula errors | I02 naming the sheet/record/offset and actionable reason (§16.5) |
 | Bad file modifying an existing alias | Old `.ordexa/sources/<alias>.json` is left byte-for-byte unchanged |
 
 The registry write happens only after parsing, redaction and anchoring succeed; all errors are
@@ -248,8 +253,11 @@ raised before `paths.write_text`.
 ## 6. Limitations (documented in `help/intake.md`)
 
 - **XLSX is basic** (§12): no styles, date conversion, formula evaluation or shared-formula expansion;
-  cached cell values only, numbers stay raw text, external links are ignored, and `.xls`/`.xlsm` are
-  unsupported. **ODS is basic** (§14): hidden sheets are included, repeated rows/cells and covered
+  cached cell values only, numbers stay raw text, external links are ignored, and `.xlsm` is
+  unsupported. **XLS is basic** (§16): BIFF8 (Excel 97–2003) only, no styles/date formatting, formula
+  evaluation or VBA/macro execution; cached formula results only; hidden worksheets are imported and
+  empty worksheets are skipped; HTML tables saved as `.xls` use the HTML importer; XML Spreadsheet 2003,
+  `.xlsm`, BIFF5/7 and encrypted `.xls` are I02 unsupported. **ODS is basic** (§14): hidden sheets are included, repeated rows/cells and covered
   cells keep grid positions, typed values and formula caches stay raw text, no styles/date conversion/
   formula evaluation; `.ods` is read as bytes and limited like XLSX. **HTML tables are basic** (§15):
   all top-level tables are imported, captions name headings, entities decode, `colspan`/`rowspan`
@@ -336,9 +344,15 @@ non-blank lines (+481: `ordexa/gherkin.py` 233, `ordexa/openapi.py` +229, `ordex
 Later P3 tasks reached 16,028 at the 16,500 cap (fails above 16,700; `docs/design/P3-adapters.md` §6/§8).
 Measured after P3-tables: core non-blank lines **16,300** (+272: `ordexa/ods.py` 100,
 `ordexa/html_tables.py` 120, `ordexa/importers.py` +50, `ordexa/xlsx.py` +2), within 16,500 and at the
-16,300 target; the cap is unchanged. The tolerance behavior and failure message format are unchanged;
-the docstring in `tools/check_budgets.py` names this design. The stale `tests/test_p2a1b.py` cap check was
-updated to read `LIMITS` dynamically because it still asserted the older P2 11,000/11,200 pair.
+16,300 target; the cap is unchanged. Measured after P3-xls: core non-blank lines **16,915** (+615:
+`ordexa/xls.py` 612 for the full OLE2/CFB container + BIFF8 record/SST/cell parser, `ordexa/importers.py`
++3 for `.xls` dispatch/SUPPORTED; `ordexa/intake.py` unchanged line count with `.xls` added to the
+byte-read/drift tuples). The legacy `.xls` task therefore raises the P3 core report cap to **18,000**
+lines and the failure tolerance to **18,200** (same +200 tolerance), leaving 1,085 lines under the
+report cap; the target was ≤ 17,500 (actual 16,915). The tolerance behavior and failure message format
+are unchanged; the docstring in `tools/check_budgets.py` names this design. The stale
+`tests/test_p2a1b.py` cap check was updated to read `LIMITS` dynamically because it still asserted the
+older P2 11,000/11,200 pair.
 
 ## 9. Verification commands (P3-1 / P3-2)
 
@@ -348,6 +362,8 @@ updated to read `LIMITS` dynamically because it still asserted the older P2 11,0
 - Existing intake/Markdown regression set: `tests/test_p1b1.py`, `tests/test_p2b2.py`,
   `tests/test_p2b2b.py`, `tests/test_p2b2c.py`, `tests/test_p2b2_flows.py`, `tests/test_flow.py`
   (plus the budget test in `tests/test_p2a1b.py`).
+- P3-xls: `tests/test_p3_xls.py` plus regression `tests/test_p3_importers.py`,
+  `tests/test_p3_xlsx.py`, `tests/test_p3_ods.py`, `tests/test_p3_html.py`, `tests/test_p3_openapi.py`.
 - `python3 tools/check_budgets.py`, `python3 tools/build_rules.py --check`,
   `python3 tools/build_omissions.py --check`.
 
@@ -743,8 +759,8 @@ Anchors/aliases, merge keys, core tags and multiple documents are supported (§1
 ### 14.1 Detection and inputs
 
 - Extension `.ods` (case-insensitive) selects importer `"ods"`; `SUPPORTED` adds `.ods`.
-  `.xls` (legacy BIFF binary, next task), `.xlsm` and other extensions remain I02 unsupported
-  format. `.md/.markdown/.csv/.tsv/.json/.yaml/.yml/.xlsx/.html/.htm/.feature` behavior is unchanged.
+  `.xlsm` and other extensions remain I02 unsupported format (legacy BIFF8 `.xls` is the separate
+  §16 importer). `.md/.markdown/.csv/.tsv/.json/.yaml/.yml/.xlsx/.html/.htm/.feature` behavior is unchanged.
 - The file is read as bytes (never modified); the registry `sha256` is the SHA-256 of the bytes and
   `source_drift` hashes bytes for `.ods` so unchanged spreadsheets do not report E14. `parse`
   requires bytes; a non-bytes input fails I02. Errors are I02 and leave an existing alias's registry
@@ -823,7 +839,7 @@ Anchors/aliases, merge keys, core tags and multiple documents are supported (§1
 - No style, date/number-format conversion, formula evaluation, external reference or spreadsheet
   layout semantics; values stay raw text. Hidden sheets are imported. Very large empty trailing
   repetitions are skipped efficiently; non-empty expansion is capped by the documented limits.
-  Single ODS file may hold many sheets; legacy `.xls` is the next task.
+  Single ODS file may hold many sheets; legacy `.xls` is covered by §16.
 - `tests/test_p3_ods.py`: stdlib ODS ZIP fixture builder; multi-sheet types (strings, rich text,
   multi-paragraph, float/percentage/currency, boolean, date/time, formula caches, empty/sparse),
   hidden sheets, repeated rows/columns, covered cells, whitespace, identity/rownum/leading IDs,
@@ -902,3 +918,151 @@ Anchors/aliases, merge keys, core tags and multiple documents are supported (§1
   missing cells, whitespace/`<br>`, unclosed tags, header/value/nested/span/limit errors, >8 MiB,
   detect/SUPPORTED, redaction/escaping, and real CLI flow (register/blocks/E05, edit-by-ID anchor,
   move stability, drift, bad/non-UTF-8 files leave registry untouched, secret redaction).
+
+## 16. P3-xls: legacy `.xls` importer (OLE2/CFB + BIFF8, stdlib only)
+
+### 16.1 Detection, inputs and HTML fallback
+
+- Extension `.xls` (case-insensitive) selects importer `"xls"`; `FORMATS`/`SUPPORTED` add `.xls`
+  (`... .xlsx, .xls, .ods, .html, .htm, .feature`). `.xlsm`, XML Spreadsheet 2003 and other
+  extensions remain I02 unsupported. `intake.register` reads `.xls` as bytes (like `.xlsx`/`.ods`),
+  hashes the bytes with SHA-256 and `source_drift` hashes bytes for `.xls`; `parse` requires bytes
+  (text input I02 `must be read as binary`). Files are never modified; errors are I02 and leave an
+  existing alias registry byte-for-byte unchanged.
+- Files larger than 32 MiB fail I02 before signature checks. The 8-byte signature must be
+  `D0 CF 11 E0 A1 B1 1A E1`. Without it:
+  - XML Spreadsheet 2003 (UTF-8/UTF-16 `urn:schemas-microsoft-com:office:spreadsheet` or an XML
+    `<Workbook`) fails I02 with an explicit unsupported message;
+  - content containing `<table` (case-insensitive) is decoded as UTF-8 (non-UTF-8 → I02 naming the
+    HTML problem) and delegated to `html_tables.parse` (§15); its headings, blocks, IDs and errors
+    are exactly the HTML importer's, and its registry hash is the `.xls` bytes' SHA-256;
+  - anything else fails I02 `missing signature` with the supported alternatives.
+- Only the standard library `struct` is used. No macro/VBA statement or external workbook link is
+  ever executed; only the `Workbook` stream is read.
+
+### 16.2 OLE2/CFB container (MS-CFB)
+
+- Header: major version 3 or 4 with sector shift 9 (512 bytes) or 12 (4096 bytes) respectively
+  (any other shift/version I02), byte order `0xFFFE`, mini sector shift 6 (64-byte mini sectors),
+  mini stream cutoff 4096, FAT sector count ≥ 1 and ≤ file sectors, first directory sector,
+  first mini FAT sector/count, first DIFAT sector/count, 109 header DIFAT slots. Sector count is
+  derived from the file size; sectors are addressed by `(n + 1) * sector_size`.
+- FAT sectors come from the 109 header DIFAT slots plus any DIFAT sector chain (each DIFAT sector
+  holds `sector_size / 4 - 1` FAT sector numbers then the next DIFAT sector). DIFAT loops,
+  out-of-range sectors, invalid marks, duplicate FAT sectors, missing chains and count mismatches
+  are I02. The FAT is built from the listed FAT sectors; missing/too-large counts are I02.
+- The directory is read through the FAT chain from the first directory sector (loops, free/invalid
+  marks, out-of-range sectors and chain-length overflow are I02). Directory entries are 128 bytes:
+  name length 2..64 even with a UTF-16LE null-terminated name, object type 0 unused / 1 storage /
+  2 stream / 5 root (other types I02), start sector and 64-bit stream size. In v3 the high 32 bits
+  of the stream size must be zero; stream size ≤ 32 MiB. Limits: ≤4,096 directory entries,
+  ≤2,048 streams, exactly one root entry.
+- The `Workbook` stream is matched case-insensitively; duplicate matches are I02. A container with
+  no `Workbook` but a `Book` stream fails I02 explaining BIFF5/7 (`Book`) is unsupported and only
+  BIFF8 (Excel 97–2003) is supported; any other container without `Workbook` fails I02 (macros and
+  other storages are ignored). Streams ≥4,096 bytes are read through the FAT chain; streams <4,096
+  bytes use the root entry's mini stream (read by its FAT chain) and the mini FAT chain. All chains
+  reject self-loops, init/endless loops, free/invalid marks, out-of-range sectors and over-declared
+  size; the final sector is truncated to the declared stream size.
+
+### 16.3 BIFF8 Workbook stream
+
+- The stream is a sequence of 4-byte record headers `<HH` (record id, body length) with body-size,
+  truncation and boundary checks and a limit of 1,000,000 records. It must start with BOF `0x0809`
+  whose version is `0x0600` and substream type is `0x0005` (workbook globals); other versions
+  I02 (including BIFF5/7). The global substream ends at its EOF `0x000A` (missing EOF I02).
+- `FILEPASS` `0x002F` anywhere in globals or a worksheet fails I02: encrypted `.xls` is not
+  supported. `BOUNDSHEET` `0x0085` supplies sheet stream offset, visibility and sheet type; only
+  worksheet type `0x00` is imported and charts/macro/VB sheets are skipped. Hidden and very-hidden
+  worksheets are imported (like ODS). Names are BIFF8 short Unicode strings (compressed 8-bit or
+  UTF-16LE with bit-0 flag); empty/whitespace or duplicate worksheet names are I02. Each offset
+  must point to a BOF record boundary with substream type `0x0010` (worksheet).
+- `SST` `0x00FC` plus immediately following `CONTINUE` `0x003C` records hold shared strings:
+  cstTotal/cstUnique header (unique ≤500,000), then XLUnicodeRichExtendedString items
+  (`cch` ≤32,767; flags bit 0 UTF-16LE vs 8-bit latin-1; bits 2/3 optional extension/rich runs;
+  reserved bits I02). Rich-text runs `cRun * 4` and extension `cbExtRst` (≤1 MiB) bytes are skipped.
+  When character data crosses a `CONTINUE` boundary, the continuation starts with a 1-byte option
+  grbit whose bit 0 sets UTF-16LE vs compressed for the remaining characters; splits in headers,
+  runs or extension data have no option byte. Truncated/malformed/bad-flag/trailing SST bytes I02;
+  `LABELSST` without an SST or with an out-of-range index I02.
+- Worksheet SubstRecs are processed until EOF `0x000A` (missing EOF or an unexpected nested BOF
+  I02):
+  - `LABELSST` `0x00FD` (row, col, xf, SST index); `LABEL` `0x0204` / `RSTRING` `0x00D6` inline
+    XLUnicodeString (compressed/UTF-16, optional rich/ext; `CONTINUE` supported); `NUMBER` `0x0203`
+    IEEE double; `RK` `0x027E` and `MULRK` `0x00BD` full RK decode (30-bit signed integer or
+    high-half IEEE double, `/100` flag, MULRK contiguous column range validated).
+  - `BOOLERR` `0x0205`: flag 0 boolean 0/1 → `false`/`true`; flag 1 error code 0x00, 0x07, 0x0F,
+    0x17, 0x1D, 0x24, 0x2A → `#NULL!`, `#DIV/0!`, `#VALUE!`, `#REF!`, `#NAME?`, `#NUM!`, `#N/A`,
+    other codes `#ERROR(0xNN)` (upper-case hex); invalid flag/value I02.
+  - `FORMULA` `0x0006`: cached result only. Cached numeric IEEE double, special result kinds 0
+    string (followed by `STRING` `0x0207`, optional `CONTINUE`; missing STRING I02), 1 boolean,
+    2 error (same code map) and 3 empty (ignored). Formula tokens are ignored, never evaluated;
+    non-finite numeric results I02.
+  - `BLANK` `0x0201`, `MULBLANK` `0x00BE`, `ROW`, `DIMENSIONS`, `COLINFO` and unknown records are
+    ignored. Date/time serials and styles are not converted; numbers stay numeric text.
+  - Coordinates: row 0..1,048,575, column 0..16,383 (out-of-range I02; negative impossible in the
+    16-bit fields). Empty string cell values are ignored. Repeated records for the same coordinate
+    use **last record wins** (documented and tested); blank/whitespace-only rows are skipped.
+    Limits: ≤500,000 non-empty cells per workbook.
+  - Number display: `0` for any zero (including -0); integral values within ±2^53 as integer text
+    without `.0`; otherwise Python's shortest round-trip float representation (e.g. `0.1`, `1e+20`).
+
+### 16.4 Sheets, blocks and identity
+
+- Worksheet streams with no non-empty rows are skipped; a workbook with no non-empty worksheet
+  fails I02 (`no non-empty worksheets`) and one with no worksheet sheets fails I02 (`no worksheets`).
+- Each non-empty worksheet becomes one synthetic heading via `importers.table_heading("xls", raw
+  sheet name)`: level 1, line 1, redacted/escaped title/trail, hash `intake.hash8("xls\n" + raw
+  sheet name)`. Moving/renaming the file or reordering sheets keeps row IDs; equally named rows on
+  different sheets get distinct IDs.
+- Rows are sorted by Excel row number; `line`/`end` are the 1-based Excel row number (not record
+  index). The first non-empty row is the header; later non-empty rows become `kind:"row"` blocks via
+  the shared `importers.table_blocks` (`XLS sheet` kind in errors): trimmed unique non-empty header
+  names, no non-blank value beyond the header width, header-only / empty-header / duplicate-header
+  errors naming sheet, row and column; sparse columns filled with empty strings. `fields` are
+  `[[header, escaped value], ...]`, text is `field: value | ...` (`intake.cell`, so an empty value
+  renders `field:`), values are redacted/escaped, and identity uses the shared rules: first header
+  in `_ID_HEADS` → `keycol: 0` + first-value ID; `_ROWNUM_HEADS` → `rownum: true`; otherwise
+  `_leading_ident` (exact first-cell ID or leading `R4：...`). E05 coverage/units/exclusions match
+  CSV/XLSX/ODS rows.
+
+### 16.5 Errors, security and limits (all I02; registry untouched)
+
+| Case | Behaviour |
+|---|---|
+| File >32 MiB, short file, non-OLE2 bytes, XML Spreadsheet 2003, truncated header | I02 actionable message; XML/HTML fallback per §16.1 |
+| Bad CFB version/shift/byte-order/cutoff/FAT count, DIFAT invalid/loop/out-of-range/count mismatch | I02 naming the header field/chain |
+| Directory chain loop/out-of-range/too long, invalid entry type/name, v3 high size bits, oversized stream | I02 naming entry/chain |
+| Missing/duplicate `Workbook`, `Book`-only BIFF5/7, empty stream | I02 explaining supported BIFF8 Workbook stream |
+| FAT/miniFAT/mini-stream chain loop, out-of-range, invalid mark, too long/short, stream size mismatch | I02 naming chain/stream and declared size |
+| BIFF record truncated/too many, bad BOF version/type, missing EOF, bad BOUNDSHEET offset/name/duplicate/empty | I02 naming offset/record/sheet |
+| `FILEPASS`, malformed/truncated/bad-flag/oversized SST or CONTINUE, missing/out-of-range shared string | I02 (encrypted/unsupported or SST reason) |
+| Bad/truncated cell record, bad RK/MULRK range, invalid BOOLERR flag/value, bad formula cached kind/result, missing STRING, non-finite number, row/col out of range | I02 naming worksheet/cell/record |
+| Empty/duplicate/header-only sheet, empty/duplicate header, extra column beyond header, no non-empty worksheets | I02 naming sheet/row/column |
+| HTML disguised `.xls` bad markup/nested table/non-UTF-8/empty | I02 from `html_tables.parse` (§15) |
+| Source file | Never modified; parsing failures write no registry file (existing alias unchanged) |
+
+### 16.6 Limitations, fixtures and tests
+
+- BIFF8 (Excel 97–2003) OLE2/CFB only. BIFF5/7 (`Book` stream), encrypted workbooks, XML
+  Spreadsheet 2003 (`.xls` XML), `.xlsm`, macros/VBA and external workbook links are not imported
+  (explicit I02 where detected; macros/external storages ignored and never executed). No style or
+  date/number-format conversion, no formula evaluation or shared-formula expansion: cached
+  formula results only; numbers stay numeric text. Hidden worksheets are imported; empty ones are
+  skipped. A lone HTML table saved as `.xls` uses the HTML importer. Duplicate coordinates use last
+  record wins.
+- Committed real fixtures and a generator are in `tests/fixtures/xls/` with a README:
+  `simple.xls` (CFB mini stream, `Loans`, Chinese rich-text SST), `multi.xls` (`Loans` + `Notes`),
+  and `features.xls` (cached formula string/numeric/boolean/error, long ASCII and CJK strings
+  forcing SST `CONTINUE` with `0x00`/`0x01` option bytes, rich text). The active column of the
+  first two stores LibreOffice's numeric `1`/`0` for ODS booleans (no style conversion), while
+  `features.xls` and synthetic `BOOLERR` tests cover real `true`/`false`.
+- `tests/test_p3_xls.py`: synthetic CFB v3/v4 builder (mini stream, FAT chain, DIFAT chain >109
+  FAT sectors) and BIFF8 builder; fixture assertions (values, Chinese, rich text, formula/error/
+  bool, long CONTINUE strings, headings/IDs/lines/keycol/ident/E05/units); cell types, RK/MULRK,
+  BOOLERR all codes, FORMULA cached kinds, STRING CONTINUE, duplicate-coordinate last-wins,
+  blank/empty/whitespace rows, hidden/chart/macro sheets, SST rich/ext/CONTINUE header+character
+  splits, malformed SST/cells/records/headers, every CFB corruption above, HTML fallback/XML
+  Spreadsheet detection, detect/SUPPORTED; CLI flow (binary registration hash, blocks listing,
+  E05, ID anchoring, move stability, drift, bad files leave registry untouched, secret redaction,
+  HTML disguised `.xls` registration, real multi-sheet fixture).
