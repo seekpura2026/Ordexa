@@ -3,8 +3,8 @@
 Ordexa（原 engineering-delivery v7）：一个“需求 → 场景 → 任务 → 证据”的施工协调器 skill。
 agent 只写语义；工具决定下一步、亲自跑测试、记录证据，并如实标注可信等级与评审来源。
 
-- 状态：当前分支已到 P3（P1 + P2a–P2d-alt + P3-1/P3-2 + P3-3 阶段 A/B + P3-live + `help pack`）：**15 个命令、23 条
-  阻断规则**；核心代码预算为 P3 上限 16,000 行（超过 16,200 行判定失败；当前 14,978 行）。版本记录见
+- 状态：当前分支已到 P3（P1 + P2a–P2d-alt + P3-1/P3-2 + P3-3 阶段 A/B + P3-live + P3-Node + `help pack`）：**15 个命令、23 条
+  阻断规则**；核心代码预算为 P3 上限 16,000 行（超过 16,200 行判定失败；当前 15,079 行）。版本记录见
   `docs/PLAN.md` 开头的版本记录（每一版一行，最新的在最后）；这里不重复写，免得过时。
 - P3-live `env=live` 策略 v1（`docs/design/P3-live.md`）：每个执行阶段只跑 1 次（`repeat`、高风险默认 3
   与失败放大都不生效；RED/GREEN/L1 内环仍各跑一次），`DELIVERY.md` 写明每个 live 场景最近一次通过的
@@ -18,6 +18,18 @@ agent 只写语义；工具决定下一步、亲自跑测试、记录证据，�
   "{report}"]}}}`。每轮运行整条命令、每次用新的临时报告路径（16 MiB 上限、拒绝符号链接/DOCTYPE/ENTITY），
   `<failure>` 记为 ASSERTION、`<error>` 记为 ERROR，跳过/重复/缺失令牌报 E07；`tests/test_junit_adapter.py`
   覆盖真实 CLI 全流程与宿主机 L2 job 模拟。
+- P3-Node（`docs/design/P3-node.md`）：L2 基础镜像加入 Debian `nodejs npm` 并设置
+  `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium`（不下载 Playwright 浏览器）。提交同时含
+  `package.json` 与 `package-lock.json` 时，项目镜像在构建期以
+  `npm ci --ignore-scripts --no-audit --no-fund` 安装依赖到 `/app/node_modules`（不执行 lifecycle scripts），并设置
+  `ORDEXA_NODE_MODULES=/app/node_modules`；仅 `package.json` 无 lock 保持旧行为（不装 Node 依赖），只有 lock 无
+  `package.json`、非法 JSON/UTF-8 或单文件超过 8 MiB 为项目镜像错误（可行动的 error statement）；缓存摘要无 Node
+  文件时保持旧公式，有 Node 文件时包含基础镜像、requirements 行与原始 package 文件文本。`JunitRunner` 在
+  checkout 与 canary 临时目录、`verifier/job.py` 在 probe 根创建指向依赖目录的 `node_modules` symlink
+  （`ORDEXA_NODE_MODULES` 优先，其次项目根 `node_modules`；已有则不覆盖，清理不跟随链接），
+  `resolve_executable` 按真实路径解析 `./node_modules/.bin/...`（npm/pnpm 软链）。限制：仅支持根目录单
+  `node_modules`、仅 `package-lock.json`（不支持 pnpm/yarn lock）、不跑 package scripts、不下载 Playwright 浏览器。
+  `tests/test_node_runtime.py` 覆盖单元行为，`tests/test_l2_container.py::DockerTests` 有真实 Node L2 端到端用例。
 - 规划：`docs/PLAN.md`（唯一依据）。初版规则目录：`docs/rules.p1.json`；各阶段详细设计在 `docs/design/`。
 - 测试数据：`examples/` 下的示例 PRD（只用于测试，不是文档示例）。
 - 约束：Python 3.9+ 标准库，零依赖；不使用 POSIX 专用 API；单行 ≤ 120 字符。
@@ -57,10 +69,13 @@ agent 只写语义；工具决定下一步、亲自跑测试、记录证据，�
   在一次性 Docker 容器内（`--network none`、只读验证者代码、独立 `/tmp` 与 `/work`）用固定工具链重跑测试，
   再用 ed25519（`ssh-keygen -Y sign`）把结论签成 `results/<id>.json` + `.json.sig` 并追加 `log/results.log`；
   `audit` 请求只在宿主机只读验证者自己的已签结果与日志，不运行仓库代码。
-- 容器基础镜像：`python:3.12-slim` + git + chromium + fonts-liberation + pytest 等；项目 `requirements.txt`
-  在带网络的构建期装入按依赖摘要缓存的项目镜像层。浏览器 E2E 在项目 `requirements.txt` 里声明 `playwright`，
-  测试用 `/usr/bin/chromium`（或 `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium` / `executable_path`）；
-  离线容器不包含 Playwright 自带浏览器下载路径，也没有网络或宿主机 Docker daemon。
+- 容器基础镜像：`python:3.12-slim` + git + chromium + fonts-liberation + Debian `nodejs npm` + pytest 等，
+  并设置 `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium`；项目 `requirements.txt` 与 Node
+  `package.json`+`package-lock.json` 在带网络的构建期装入按依赖摘要缓存的项目镜像层（npm 用
+  `npm ci --ignore-scripts --no-audit --no-fund`，见 P3-Node）。浏览器 E2E 在项目 `requirements.txt` 里声明
+  `playwright`，测试用 `/usr/bin/chromium`（或 `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium` /
+  `executable_path`）；Node Playwright 测试同样通过该环境变量使用系统 Chromium。离线容器不包含 Playwright
+  自带浏览器下载路径，也没有网络或宿主机 Docker daemon；运行期依赖目录以 `node_modules` symlink 暴露。
 - 构建者侧：`ordexa init --verifier <dir>` 读取 `<dir>/verifier.pub`，写入
   `config["verifier"] = {"key","dir"}`（未给 `--verifier` 时，`ORDEXA_VERIFIER_DIR` 下存在 `verifier.pub` 也会采用）；
   DELIVERY profile 下，`close <T>` 成功后自动请求该 close 提交的 `task`，`close <M>` 成功后请求 HEAD 的
@@ -99,10 +114,11 @@ agent 只写语义；工具决定下一步、亲自跑测试、记录证据，�
   字段/ident 不保留密钥形状）；新导入器不改源文件，坏文件失败 I02 且不写登记表。
 - P3 剩余未做（如实列出）：测试规格导入器、Excel/多工作表/单文件多表、嵌套 JSON、YAML 多文档/锚点等
   完整 YAML 特性、guard 负例、构建/冒烟/P95 适配器、性能优化；强外部 L2 锚（CI）也未做；JUnit 适配器未实现
-  按节点过滤/`alone` 重跑（每轮整条命令）、L2 容器内 Node/Playwright 运行时（基础镜像仍只有
-  Python+pytest）、测试身份检查（`identity: null`、`around: []`）与 `own` 静态断言检查（记 observation）。
-  `env=live` 策略已由 P3-live v1 实现（`docs/design/P3-live.md`），JUnit 整条命令仍会在其他令牌需要多轮时
-  多次调用命令。
+  按节点过滤/`alone` 重跑（每轮整条命令）、测试身份检查（`identity: null`、`around: []`）与 `own` 静态断言
+  检查（记 observation）。L2 容器 Node/Playwright 运行时已由 P3-Node 实现（基础镜像含 `nodejs npm`、项目
+  lock 安装与 `node_modules` 暴露），但仅支持根目录 `node_modules`、`package-lock.json`、无 lifecycle scripts
+  且不下载 Playwright 浏览器。`env=live` 策略已由 P3-live v1 实现（`docs/design/P3-live.md`），JUnit 整条命令
+  仍会在其他令牌需要多轮时多次调用命令。
 
 ## `help pack`：完整开发包清单
 
@@ -176,8 +192,10 @@ Ordexa 本身提供清单、证据记录与检查；文档层、浏览器 E2E �
 - 从 `ordexa next` 开始。默认 runner 是 pytest：项目的 Python（需带 pytest）由 config `python` 指定；
   `ordexa doctor` 检查并给出修法。要改用通用 JUnit 命令适配器：`ordexa init --runner junit --junit-config
   junit.json`（`junit.json` 是 `junit` 对象），`ordexa doctor` 显示 `runner  junit <执行文件或 MISSING>
-  command: <argv>` 与 parser-only / 命令 canary；配置只支持整条命令，不支持按测试节点过滤。L2 容器仍只带
-  Python+pytest，Node/vitest/Playwright 需要另行准备运行时。
+  command: <argv>` 与 parser-only / 命令 canary；配置只支持整条命令，不支持按测试节点过滤。L2 容器的
+  Python+pytest 之外还带 Debian `nodejs npm`；Node 项目提交 `package.json`+`package-lock.json` 即由项目镜像
+  安装并在运行期暴露 `node_modules`（`ORDEXA_NODE_MODULES`）；Playwright 浏览器不下载，使用系统 Chromium
+  （`PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium`）。
 - pytest 插件在 `ordexa_runtime/`，只加到子进程的 `PYTHONPATH` 上；JUnit 适配器每次运行使用新的临时报告路径
   （`{report}` 占位符、`ORDEXA_REPORT` 或 `report_env`），并在解析前拒绝 DOCTYPE/ENTITY。
 
@@ -202,7 +220,8 @@ ORDEXA_TEST_PYTHON=<带 pytest 的 python> python3 -m unittest discover -s tests
 - `unit` job（ubuntu-latest，Python 3.12，`pytest==8.4.2`，`timeout-minutes: 15`）：设置
   `ORDEXA_TEST_PYTHON=python`，运行 `tests/test_p3_importers.py`、`tests/test_p3_openapi.py`、
   `tests/test_pack_tools.py`、`tests/test_package_skill.py`、`tests/test_junit.py`、
-  `tests/test_junit_adapter.py`、`tests/test_live_policy.py`、`tests/test_l2_builder.py` 与
+  `tests/test_junit_adapter.py`、`tests/test_node_runtime.py`、`tests/test_live_policy.py`、
+  `tests/test_l2_builder.py` 与
   `tests/test_l2_container.py -k "not DockerTests"`（Unit 子集）。不需要 Docker、私有服务或额外网络
   （除安装 pytest），也不依赖固定的本机 venv 路径。
 - `verifier-docker` job（仅 `workflow_dispatch` 手动触发，ubuntu-latest，`timeout-minutes: 30`）：设置
@@ -216,7 +235,7 @@ ORDEXA_TEST_PYTHON=<带 pytest 的 python> python3 -m unittest discover -s tests
 
 上限以 `docs/PLAN.md` §9.1 与 `docs/design/P3-importers.md` §8 为准；`python3 tools/check_budgets.py` 打印每一项的
 当前用量和上限：核心代码行数（`ordexa/`、`ordexa_runtime/`、`bin/ordexa`、`bin/ordexa-verifier`，非空行，不含测试
-和工具；P3 上限 16,000 行，超过 16,200 行才失败，见 `docs/design/P3-adapters.md` §6；当前 14,978 行）、
+和工具；P3 上限 16,000 行，超过 16,200 行才失败，见 `docs/design/P3-adapters.md` §6；当前 15,079 行）、
 SKILL.md（≤ 2,500）和单个说明页
 （≤ 1,200）的 token 数（近似：ASCII 字符 / 3.5 + 每个非 ASCII 字符 1）、15 个命令、23 条阻断规则、单行长度 ≤ 120。
 

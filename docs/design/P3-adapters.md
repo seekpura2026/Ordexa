@@ -139,7 +139,10 @@ Stage B implementation target: `runner.JunitRunner` (or a small factory returnin
   recorded (§3.4).
 - **command availability**: `argv[0]` is resolved as a path inside the checkout if it contains a
   separator and is relative, otherwise via `shutil.which`. Resolve with the actual argv[0] on
-  PATH. No automatic `npm install` — dependencies must already be installed in the environment.
+  PATH. Dependencies are not installed by the runner: L0/L1 use the builder's installed
+  `node_modules` (or `$ORDEXA_NODE_MODULES`); L2 builds a project image from committed
+  `package.json` + `package-lock.json` (P3-Node, `docs/design/P3-node.md`) and exposes its
+  `/app/node_modules` as a symlink in checkouts/probes/canary directories.
 
 ### 1.3 Token naming and uniqueness
 
@@ -184,10 +187,13 @@ Stage B implementation target: `runner.JunitRunner` (or a small factory returnin
 - **`verifier`**: `ordexa/verifier/job.py` reads config from the commit’s tree, so stage B selects
   the adapter from that config and must run the configured command with the verifier’s own
   toolchain/PATH, never the builder’s. If the command/executable is unavailable in the L2
-  container, the canary must fail and the job returns an error statement — never a pass. The L2
-  base image currently provisions Python+pytest only; Node/vitest/Playwright JS support needs a
-  separate image/install design (offscreen in stage B unless the plan adds it). JUnit reports for
-  Python projects can use the existing container Python (e.g. pytest `--junitxml={report}`).
+  container, the canary must fail and the job returns an error statement — never a pass. The
+  Node/vitest/Playwright runtime gap was delivered by P3-Node (`docs/design/P3-node.md`): the L2
+  base image includes Debian `nodejs` + `npm` and `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium`,
+  a commit with `package.json` + `package-lock.json` gets a cached project image built with
+  `npm ci --ignore-scripts`, and `job.py` exposes `$ORDEXA_NODE_MODULES` (`/app/node_modules`) as a
+  `node_modules` symlink in the probe. JUnit reports for Python projects can still use the existing
+  container Python (e.g. pytest `--junitxml={report}`).
   `result_files` in `job.py` is pytest-specific (conftests/ini); add the `.ordexa/config.json`
   command entry points and scripts referenced by `junit.command`/`canary.command` to the signed
   “files that can change results” list, including `guard` for `.ordexa/config.json` itself.
@@ -555,7 +561,9 @@ branching, and the L2 probe/result-file guard. Actual usage stays well below the
   scenario. The JUnit adapter is whole-command, so P3-live records the JUnit physical-invocation
   limit rather than excluding tests from the command.
 - Should the L2 container gain a pinned Node runtime for vitest/Playwright JUnit commands, or
-  is builder-side L0/L1 enough until P5 CI/L2 work? (Current container has Python+pytest only.)
+  is builder-side L0/L1 enough until P5 CI/L2 work? **Resolved by P3-Node**
+  (`docs/design/P3-node.md`): Debian `nodejs npm` in the base image, `package-lock.json`
+  `npm ci --ignore-scripts` project images, and `node_modules` symlinks in checkouts/probes/canaries.
 - Should stage B add a `junit.filter_template`/node-id selection mechanism (to avoid whole-suite
   runs per round and enable alone reruns), or keep the whole-command model until measured cost
   requires it? This design keeps whole-command for the first wiring.
@@ -635,11 +643,14 @@ Implemented in `ordexa-p3-junit-b`:
 - **`env=live` policy** (§6 open question): implemented by P3-live v1 (`docs/design/P3-live.md`);
   stage B itself had no live special-casing. JUnit's whole-command adapter still executes every
   configured invocation when other tokens need rounds; P3-live records that caveat.
-- **Node / vitest / Playwright runtime in L2 container**: the base image still has only
-  Python+pytest; the job can run JUnit commands that use the container's Python (e.g.
-  pytest `--junitxml={report}` or a Python script) but not Node tools unless a separate image /
-  install design is added. `verifier/install.py` self-test remains pytest-based (JUnit fixture
-  self-test left as follow-up).
+- **Node / vitest / Playwright runtime in L2 container**: delivered by P3-Node
+  (`docs/design/P3-node.md`) after stage B. The base image now has Debian `nodejs` + `npm` and
+  `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium`; L2 JUnit projects with committed
+  `package.json` + `package-lock.json` build a cached project image with
+  `npm ci --ignore-scripts --no-audit --no-fund` and expose `node_modules` to checkouts, the probe
+  and canary directories. Limits (unchanged): Playwright browsers are not downloaded, pnpm/yarn
+  locks are unsupported, only a single root `node_modules` is exposed, and package lifecycle
+  scripts never run. `verifier/install.py` self-test remains pytest-based.
 - **Whole-command cost / selection**: no `filter_template`, no node-id filtering, no `alone`
   reruns; every repeat reruns the whole configured command.
 - **Degraded pytest capabilities under JUnit**: `identity: null`, `around: []`, `own: null`
