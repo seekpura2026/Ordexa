@@ -1,0 +1,2 @@
+FAIL step0:stale-bytecode-not-evidence red=(1, '_________________________________\n\n    def test_f():\n>       assert f() == 1\nE       assert 0 == 1\nE        +  where 0 = f()\n\ntest_impl.py:5: AssertionError\n=========================== short test summary info ============================\nFAILED test_impl.py::test_f - assert 0 == 1\n1 failed in 0.02s\n') green=(1, '_________________________________\n\n    def test_f():\n>       assert f() == 1\nE       assert 0 == 1\nE        +  where 0 = f()\n\ntest_impl.py:5: AssertionError\n=
+done step0_probes 2 steps

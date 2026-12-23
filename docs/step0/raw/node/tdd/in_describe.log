@@ -1,0 +1,2 @@
+red       exit 1: FAIL TDD_JUNIT_NODE_AMBIGUOUS: tests/t00.spec.ts::stores a room matched 0 testcases   
+red       exit 1: FAIL TDD_ASSERTION_FLOOR: 0 < 2   

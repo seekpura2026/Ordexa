@@ -1,0 +1,108 @@
+$ pnpm exec vitest list --json > c.json; head -c 200 c.json
+  exit 0: [
+  {
+    "name": "stores a room",
+    "file": "/work/misc-inventory/tests/unit/rooms.test.ts"
+  }
+]
+## vitest: all run
+$ python3 -I checks/native_inventory.py compare --collection c.json --report r.json --runner vitest
+  exit 0: {
+  "schema_version": "1.0",
+  "kind": "NATIVE_INVENTORY",
+  "result": "PASS",
+  "collection": 3,
+  "report": 3,
+  "missing": 0,
+  "errors": [],
+  "limitations": [
+    "Compares inventory/selectors; it does not judge assertion semantics."
+  ]
+}
+## vitest: one listed test skipped
+$ python3 -I checks/native_inventory.py compare --collection c.json --report r.json --runner vitest
+  exit 1: {
+  "schema_version": "1.0",
+  "kind": "NATIVE_INVENTORY",
+  "result": "FAIL",
+  "collection": 3,
+  "report": 3,
+  "missing": 0,
+  "errors": [
+    "target row not passed: ('/work/misc-inventory/tests/unit/two.test.ts', 'g skipped', '') status='skipped'"
+  ],
+  "limitations": [
+    "Compares inventory/selectors; it does not judge assertion semantics."
+  ]
+}
+## vitest: one passed on retry
+$ python3 -I checks/native_inventory.py compare --collection c.json --report r.json --runner vitest
+  exit 0: {
+  "schema_version": "1.0",
+  "kind": "NATIVE_INVENTORY",
+  "result": "PASS",
+  "collection": 3,
+  "report": 3,
+  "missing": 0,
+  "errors": [],
+  "limitations": [
+    "Compares inventory/selectors; it does not judge assertion semantics."
+  ]
+}
+## vitest: one file not run
+$ python3 -I checks/native_inventory.py compare --collection c.json --report r.json --runner vitest
+  exit 1: {
+  "schema_version": "1.0",
+  "kind": "NATIVE_INVENTORY",
+  "result": "FAIL",
+  "collection": 3,
+  "report": 1,
+  "missing": 2,
+  "errors": [
+    "missing execution row: ('/work/misc-inventory/tests/unit/two.test.ts', 'g flaky', '')",
+    "missing execution row: ('/work/misc-inventory/tests/unit/two.test.ts', 'g skipped', '')"
+  ],
+  "limitations": [
+    "Compares inventory/selectors; it does not judge assertion semantics."
+  ]
+}
+## playwright --list as the collection
+$ python3 -I checks/native_inventory.py compare --collection c.json --report r.json --runner playwright
+  exit 1: {
+  "schema_version": "1.0",
+  "kind": "NATIVE_INVENTORY",
+  "result": "FAIL",
+  "errors": [
+    "unsupported playwright collection format"
+  ]
+}
+## playwright, hand-made collection, all run
+$ python3 -I checks/native_inventory.py compare --collection c.json --report r.json --runner playwright
+  exit 0: {
+  "schema_version": "1.0",
+  "kind": "NATIVE_INVENTORY",
+  "result": "PASS",
+  "collection": 2,
+  "report": 2,
+  "missing": 0,
+  "errors": [],
+  "limitations": [
+    "Compares inventory/selectors; it does not judge assertion semantics."
+  ]
+}
+## playwright, passed on retry
+$ python3 -I checks/native_inventory.py compare --collection c.json --report r.json --runner playwright
+  exit 1: {
+  "schema_version": "1.0",
+  "kind": "NATIVE_INVENTORY",
+  "result": "FAIL",
+  "collection": 2,
+  "report": 2,
+  "missing": 0,
+  "errors": [
+    "target row not passed: ('a.spec.ts', 'flaky', '') status='failed'"
+  ],
+  "limitations": [
+    "Compares inventory/selectors; it does not judge assertion semantics."
+  ]
+}

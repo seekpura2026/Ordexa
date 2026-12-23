@@ -1,0 +1,11 @@
+red       exit 0: RED_VERIFIED  ASSERTION expected [] to deeply equal [ { id: 1, name: 'Blue' } ] 
+freeze   exit 0 
+-- fails on every try
+green    {'TMODE': 'fail'} exit 1: FAIL TDD_GREEN_DID_NOT_PASS   
+-- first try fails, no retry allowed
+green    {'TMODE': 'retry'} exit 1: FAIL TDD_GREEN_DID_NOT_PASS   
+-- passes only on retry
+green    {'TMODE': 'retry', 'VT_RETRY': '2'} exit 0: GREEN_VERIFIED    
+evidence run {'TMODE': 'retry', 'VT_RETRY': '2'} exit 0: result=PASS error=None runner_exit=0 validation=None blockers=None gate_status=PASS hist=ValueError: test path not git-tracked
+    junit: ['<testsuites name="vitest tests" tests="2" failures="0" errors="0" time="0.009609705">'] skipped_tags=0 failure_tags=0 words=[]
+    recorded fields mentioning tests: ['test_node', 'test_file', 'test_history_error']

@@ -1,0 +1,18 @@
+Traceback (most recent call last):
+  File "/private/tmp/eng/step0/mac/old/templates/package/checks/verify_skill.py", line 15376, in <module>
+    main()
+  File "/private/tmp/eng/step0/mac/old/templates/package/checks/verify_skill.py", line 8285, in main
+    write_compiler_fixture(cp)
+  File "/private/tmp/eng/step0/mac/old/templates/package/checks/verify_skill.py", line 905, in write_compiler_fixture
+    admit_source_round(root)
+  File "/private/tmp/eng/step0/mac/old/templates/package/checks/verify_skill.py", line 724, in admit_source_round
+    _intake_rounds.write_review(root, review)
+  File "/private/tmp/eng/step0/mac/old/templates/package/checks/intake_rounds.py", line 172, in write_review
+    path_safety.write_text(root, target,
+  File "/private/tmp/eng/step0/mac/old/templates/package/checks/path_safety.py", line 45, in write_text
+    target = contained_target(root, target)
+  File "/private/tmp/eng/step0/mac/old/templates/package/checks/path_safety.py", line 34, in contained_target
+    rel = parent.relative_to(root)
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/pathlib.py", line 929, in relative_to
+    raise ValueError("{!r} is not in the subpath of {!r}"
+ValueError: '/var/folders/68/w678hd65615_1qpd8k2nbdlc0000gn/T/tmpqh111smd/compiler-pipeline/EXECUTION/INTAKE_REVIEWS' is not in the subpath of '/private/var/folders/68/w678hd65615_1qpd8k2nbdlc0000gn/T/tmpqh111smd/compiler-pipeline' OR one path is relative and the other is absolute.

@@ -1,0 +1,6 @@
+-- syntax error in test
+red       exit 1: FAIL TDD_JUNIT_NODE_AMBIGUOUS: tests/t00.spec.ts::stores a room matched 0 testcases   
+-- missing local module, static import
+red       exit 1: FAIL TDD_JUNIT_NODE_AMBIGUOUS: tests/t00.spec.ts::stores a room matched 0 testcases   
+-- missing npm package, static import
+red       exit 1: FAIL TDD_JUNIT_NODE_AMBIGUOUS: tests/t00.spec.ts::stores a room matched 0 testcases   

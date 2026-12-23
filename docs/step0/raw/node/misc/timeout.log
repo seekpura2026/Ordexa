@@ -1,0 +1,2 @@
+capture(timeout=3) of a command with a background child returned after 3s, timed_out=True exit=124
+children still alive: 2

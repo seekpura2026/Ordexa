@@ -1,0 +1,2 @@
+-- npx instead of pnpm exec
+red       exit 1: FAIL TDD_TEST_RUNNER_MISSING   

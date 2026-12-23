@@ -1,0 +1,65 @@
+## browser installed by playwright, no --browser
+$ node scripts/a11y_scan.mjs --out o/0.json --url http://127.0.0.1:3100/
+{"result":"ENVIRONMENT_MISSING","detail":"no Chromium executable found; pass --browser"}
+exit 2
+## clean
+$ node scripts/a11y_scan.mjs --browser /ms-playwright/chromium-1187/chrome-linux/chrome --out o/clean.json --url http://127.0.0.1:3100/
+{"result":"SCANNED","out":"o/clean.json","engine":{"name":"axe-core","version":"4.10.3","path":"vendor/axe-core/axe.min.js","sha256":"sha256:880970c081707360e64f34cea25ff91892f5bc95675b0776925b9709dd8a68bb"},"url":"http://127.0.0.1:3100/","viewport":"1024x768","state":"default","violations":0,"incomplete":0,"passes":19}
+exit 0
+violations: none | url http://127.0.0.1:3100/ | state default page-load
+## violation
+$ node scripts/a11y_scan.mjs --browser /ms-playwright/chromium-1187/chrome-linux/chrome --out o/bad.json --url http://127.0.0.1:3100/bad
+{"result":"SCANNED","out":"o/bad.json","engine":{"name":"axe-core","version":"4.10.3","path":"vendor/axe-core/axe.min.js","sha256":"sha256:880970c081707360e64f34cea25ff91892f5bc95675b0776925b9709dd8a68bb"},"url":"http://127.0.0.1:3100/bad","viewport":"1024x768","state":"default","violations":1,"incomplete":0,"passes":18}
+exit 0
+violations: image-alt(critical) | url http://127.0.0.1:3100/bad | state default page-load
+## bad page, dialog opened
+$ node scripts/a11y_scan.mjs --browser /ms-playwright/chromium-1187/chrome-linux/chrome --out o/dlg.json --url http://127.0.0.1:3100/bad --setup-js document.querySelector('#open').click() --ready-selector [role=dialog] --state dialog-open
+{"result":"SCANNED","out":"o/dlg.json","engine":{"name":"axe-core","version":"4.10.3","path":"vendor/axe-core/axe.min.js","sha256":"sha256:880970c081707360e64f34cea25ff91892f5bc95675b0776925b9709dd8a68bb"},"url":"http://127.0.0.1:3100/bad","viewport":"1024x768","state":"dialog-open","violations":3,"incomplete":0,"passes":19}
+exit 0
+violations: image-alt(critical),label(critical),target-size(serious) | url http://127.0.0.1:3100/bad | state dialog-open selector:[role=dialog]
+## good page, dialog opened
+$ node scripts/a11y_scan.mjs --browser /ms-playwright/chromium-1187/chrome-linux/chrome --out o/dlg2.json --url http://127.0.0.1:3100/ --setup-js document.querySelector('#open').click() --ready-selector [role=dialog] --state dialog-open
+{"result":"SCANNED","out":"o/dlg2.json","engine":{"name":"axe-core","version":"4.10.3","path":"vendor/axe-core/axe.min.js","sha256":"sha256:880970c081707360e64f34cea25ff91892f5bc95675b0776925b9709dd8a68bb"},"url":"http://127.0.0.1:3100/","viewport":"1024x768","state":"dialog-open","violations":0,"incomplete":0,"passes":21}
+exit 0
+violations: none | url http://127.0.0.1:3100/ | state dialog-open selector:[role=dialog]
+## dialog claimed but never opened
+$ node scripts/a11y_scan.mjs --browser /ms-playwright/chromium-1187/chrome-linux/chrome --out o/nd.json --url http://127.0.0.1:3100/bad --state dialog-open --ready-selector [role=dialog] --ready-timeout 2000
+{"result":"SCAN_ERROR","detail":"locator.waitFor: Timeout 2000ms exceeded.\nCall log:\n  - waiting for locator('[role=dialog]').first() to be visible\n"}
+exit 4
+## dialog claimed, constant probe
+$ node scripts/a11y_scan.mjs --browser /ms-playwright/chromium-1187/chrome-linux/chrome --out o/fake.json --url http://127.0.0.1:3100/bad --state dialog-open --state-probe-js true
+{"result":"SCANNED","out":"o/fake.json","engine":{"name":"axe-core","version":"4.10.3","path":"vendor/axe-core/axe.min.js","sha256":"sha256:880970c081707360e64f34cea25ff91892f5bc95675b0776925b9709dd8a68bb"},"url":"http://127.0.0.1:3100/bad","viewport":"1024x768","state":"dialog-open","violations":1,"incomplete":0,"passes":18}
+exit 0
+violations: image-alt(critical) | url http://127.0.0.1:3100/bad | state dialog-open probe:true
+## dialog claimed, selector body
+$ node scripts/a11y_scan.mjs --browser /ms-playwright/chromium-1187/chrome-linux/chrome --out o/fake2.json --url http://127.0.0.1:3100/bad --state dialog-open --ready-selector body
+{"result":"SCANNED","out":"o/fake2.json","engine":{"name":"axe-core","version":"4.10.3","path":"vendor/axe-core/axe.min.js","sha256":"sha256:880970c081707360e64f34cea25ff91892f5bc95675b0776925b9709dd8a68bb"},"url":"http://127.0.0.1:3100/bad","viewport":"1024x768","state":"dialog-open","violations":1,"incomplete":0,"passes":18}
+exit 0
+violations: image-alt(critical) | url http://127.0.0.1:3100/bad | state dialog-open selector:body
+## 404 page
+$ node scripts/a11y_scan.mjs --browser /ms-playwright/chromium-1187/chrome-linux/chrome --out o/404.json --url http://127.0.0.1:3100/nope
+{"result":"SCANNED","out":"o/404.json","engine":{"name":"axe-core","version":"4.10.3","path":"vendor/axe-core/axe.min.js","sha256":"sha256:880970c081707360e64f34cea25ff91892f5bc95675b0776925b9709dd8a68bb"},"url":"http://127.0.0.1:3100/nope","viewport":"1024x768","state":"default","violations":0,"incomplete":0,"passes":15}
+exit 0
+violations: none | url http://127.0.0.1:3100/nope | state default page-load
+## no browser at all
+$ node scripts/a11y_scan.mjs --browser /nope --out o/nb.json --url http://127.0.0.1:3100/
+{"result":"ENVIRONMENT_MISSING","detail":"no Chromium executable found; pass --browser"}
+exit 2
+## server down
+$ node scripts/a11y_scan.mjs --browser /ms-playwright/chromium-1187/chrome-linux/chrome --out o/down.json --url http://127.0.0.1:3999/
+{"result":"SCAN_ERROR","detail":"page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3999/\nCall log:\n  - navigating to \"http://127.0.0.1:3999/\", waiting until \"load\"\n"}
+exit 4
+## pnpm project with only @playwright/test
+$ node scripts/a11y_scan.mjs --browser /ms-playwright/chromium-1187/chrome-linux/chrome --out o/x.json --url http://127.0.0.1:3100/
+{"result":"ENVIRONMENT_MISSING","detail":"node playwright is not installed in this package"}
+exit 2
+## what the gate function artifact_check._axe_errors says (context: only the command)
+clean []
+bad ["axe_report has unresolved violations: ['critical']"]
+dlg ["axe_report has unresolved violations: ['critical', 'critical', 'serious']"]
+dlg2 []
+fake ["axe_report has unresolved violations: ['critical']"]
+fake2 ["axe_report has unresolved violations: ['critical']"]
+404 []
+## clean page, plan says browsers=[chromium]; report browser = chrome
+["E2E_MATRIX_UNCOVERED: browser=chrome not in ['chromium']"]

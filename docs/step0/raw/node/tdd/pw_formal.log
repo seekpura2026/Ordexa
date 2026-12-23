@@ -1,0 +1,13 @@
+freeze   exit 0 
+evidence run {'TMODE': 'fail'} exit 1: result=FAIL error=None runner_exit=1 validation=None blockers=None gate_status=NOT_RUN hist=None
+    junit: ['<testsuites id="" name="" tests="2" failures="1" skipped="0" errors="0" time="5.003462">'] skipped_tags=0 failure_tags=1 words=['retry', "retry'"]
+    recorded fields mentioning tests: ['test_node', 'test_file']
+evidence run {'TMODE': 'pass'} exit 0: result=PASS error=None runner_exit=0 validation=None blockers=None gate_status=PASS hist=ValueError: test path not git-tracked
+    junit: ['<testsuites id="" name="" tests="2" failures="0" skipped="0" errors="0" time="5.40431">'] skipped_tags=0 failure_tags=0 words=[]
+    recorded fields mentioning tests: ['test_node', 'test_file', 'test_history_error']
+evidence run {'TMODE': 'skip'} exit 0: result=PASS error=None runner_exit=0 validation=None blockers=None gate_status=PASS hist=ValueError: test path not git-tracked
+    junit: ['<testsuites id="" name="" tests="2" failures="0" skipped="1" errors="0" time="3.325099">'] skipped_tags=1 failure_tags=0 words=[]
+    recorded fields mentioning tests: ['test_node', 'test_file', 'test_history_error']
+evidence run {'TMODE': 'retry', 'PW_RETRIES': '2'} exit 0: result=PASS error=None runner_exit=0 validation=None blockers=None gate_status=PASS hist=ValueError: test path not git-tracked
+    junit: ['<testsuites id="" name="" tests="2" failures="0" skipped="0" errors="0" time="4.42378">'] skipped_tags=0 failure_tags=0 words=[]
+    recorded fields mentioning tests: ['test_node', 'test_file', 'test_history_error']

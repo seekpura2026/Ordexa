@@ -1,0 +1,2 @@
+python3 t.py: wrong code exit 1 (want 1), right code exit 0 (want 0)
+python3 -I t.py: wrong code exit 1 (want 1), right code exit 0 (want 0)

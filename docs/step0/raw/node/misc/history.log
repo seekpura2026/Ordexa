@@ -1,0 +1,53 @@
+## EXACT
+$ python3 -I checks/test_history_check.py write --root . --test-path tests/unit/rooms.test.ts --runner vitest --node 'tests/unit/rooms.test.ts::stores a room' --owner-task T1 --run-id R1 --commit $(git rev-parse HEAD) --mode EXACT
+  exit 0: {
+  "result": "WRITTEN",
+  "record": {
+    "schema_version":
+$ python3 -I checks/test_history_check.py verify --root .
+  exit 0: {"result": "PASS", "errors": []}
+## assertion weakened
+$ python3 -I checks/test_history_check.py verify --root .
+  exit 1: {"result": "FAIL", "errors": ["tests/unit/rooms.test.ts: test file changed"]}
+## weakened, then recorded again by a later task
+$ python3 -I checks/test_history_check.py write --root . --test-path tests/unit/rooms.test.ts --runner vitest --node 'tests/unit/rooms.test.ts::stores a room' --owner-task T1 --run-id R1 --commit $(git rev-parse HEAD) --mode EXACT
+  exit 0: {
+  "result": "WRITTEN",
+  "record": {
+    "schema_version":
+$ python3 -I checks/test_history_check.py verify --root .
+  exit 0: {"result": "PASS", "errors": []}
+## new test appended under EXACT
+$ python3 -I checks/test_history_check.py write --root . --test-path tests/unit/rooms.test.ts --runner vitest --node 'tests/unit/rooms.test.ts::stores a room' --owner-task T1 --run-id R1 --commit $(git rev-parse HEAD) --mode EXACT
+  exit 0: {
+  "result": "WRITTEN",
+  "record": {
+    "schema_version":
+$ python3 -I checks/test_history_check.py verify --root .
+  exit 1: {"result": "FAIL", "errors": ["tests/unit/rooms.test.ts: test file changed"]}
+## APPEND_ONLY
+$ python3 -I checks/test_history_check.py write --root . --test-path tests/unit/rooms.test.ts --runner vitest --node 'tests/unit/rooms.test.ts::stores a room' --owner-task T1 --run-id R1 --commit $(git rev-parse HEAD) --mode APPEND_ONLY
+  exit 0: {
+  "result": "WRITTEN",
+  "record": {
+    "schema_version":
+## new test appended
+$ python3 -I checks/test_history_check.py verify --root .
+  exit 0: {"result": "PASS", "errors": []}
+## weakened
+$ python3 -I checks/test_history_check.py verify --root .
+  exit 1: {"result": "FAIL", "errors": ["tests/unit/rooms.test.ts: append-only test change is not append-only"]}
+## test.only appended: the old test no longer runs
+$ python3 -I checks/test_history_check.py verify --root .
+  exit 0: {"result": "PASS", "errors": []}
+['Tests  1 passed | 1 skipped (2)']
+## vitest config now excludes the file
+$ python3 -I checks/test_history_check.py verify --root .
+  exit 0: {"result": "PASS", "errors": []}
+$ pnpm exec vitest run
+  exit 0: RUN  v3.2.4 /work/misc-history
+
+No test files found, exiting with code 0
+
+include: tests/none/**
+exclude:  **/node_modules/**, **/dist/**, **/cypress/**, **/.{idea,git,cache,output,temp}/**, **/{karma

@@ -1,0 +1,4 @@
+run 1 exit 0 in 160s
+run 2 exit 0 in 149s
+fixtures exit 0
+coverage exit 0

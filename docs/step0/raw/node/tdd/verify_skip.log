@@ -1,0 +1,18 @@
+freeze   exit 0 
+evidence run {} exit 0: result=PASS error=None runner_exit=0 validation=None blockers=None gate_status=PASS hist=ValueError: test path not git-tracked
+    junit: ['<testsuites name="vitest tests" tests="2" failures="0" errors="0" time="0.002825982">'] skipped_tags=0 failure_tags=0 words=[]
+    recorded fields mentioning tests: ['test_node', 'test_file', 'test_history_error']
+onepack verify after all passed: FAIL ['P1:ACCEPTANCE_EVIDENCE_ARTIFACTS', 'P1:ACCEPTANCE_EVIDENCE_ARTIFACTS_MISSING', 'P2:DEPLOYMENT_NA_EVIDENCE', 'P2:TASK_ACCEPTANCE_INVARIANTS_GENERIC']
+evidence run {'TMODE': 'skip'} exit 0: result=PASS error=None runner_exit=0 validation=None blockers=None gate_status=PASS hist=ValueError: test path not git-tracked
+    junit: ['<testsuites name="vitest tests" tests="2" failures="0" errors="0" time="0.00118426">'] skipped_tags=1 failure_tags=0 words=[]
+    recorded fields mentioning tests: ['test_node', 'test_file', 'test_history_error']
+onepack verify after target skipped: FAIL ['P1:ACCEPTANCE_EVIDENCE_ARTIFACTS', 'P1:ACCEPTANCE_EVIDENCE_ARTIFACTS_MISSING', 'P2:DEPLOYMENT_NA_EVIDENCE', 'P2:TASK_ACCEPTANCE_INVARIANTS_GENERIC']
+evidence run {'TMODE': 'retry', 'VT_RETRY': '2'} exit 0: result=PASS error=None runner_exit=0 validation=None blockers=None gate_status=PASS hist=ValueError: test path not git-tracked
+    junit: ['<testsuites name="vitest tests" tests="2" failures="0" errors="0" time="0.005749174">'] skipped_tags=0 failure_tags=0 words=[]
+    recorded fields mentioning tests: ['test_node', 'test_file', 'test_history_error']
+onepack verify after passed on retry: FAIL ['P1:ACCEPTANCE_EVIDENCE_ARTIFACTS', 'P1:ACCEPTANCE_EVIDENCE_ARTIFACTS_MISSING', 'P2:DEPLOYMENT_NA_EVIDENCE', 'P2:TASK_ACCEPTANCE_INVARIANTS_GENERIC']
+   ACCEPTANCE_EVIDENCE_ARTIFACTS_MISSING {'severity': 'P1', 'code': 'ACCEPTANCE_EVIDENCE_ARTIFACTS_MISSING', 'path': 'A-T00-1', 'issue': "PASS evidence lacks required artifact(s): ['contract_report'].", 'fix': 'Attach the declared artifacts; a zero-artifact PAS A-T00-1
+   ACCEPTANCE_EVIDENCE_ARTIFACTS {'severity': 'P1', 'code': 'ACCEPTANCE_EVIDENCE_ARTIFACTS', 'path': 'A-T00-1', 'issue': "Gate A-T00-1 PASS evidence EV-63f48666353e16c6 is missing artifacts ['contract_report'].", 'fix': 'Re-run evidence capture with eve A-T00-1
+   MANIFEST_MISMATCH {'severity': 'P1', 'code': 'MANIFEST_MISMATCH', 'path': 'src/t00/rooms.ts', 'issue': 'File hash differs from MANIFEST.sha256.', 'fix': 'Do not edit immutable package files; regenerate the manifest if the change is intent src/t00/rooms.ts
+   HANDOFF_BLOCKERS_EMPTY {'severity': 'P1', 'code': 'HANDOFF_BLOCKERS_EMPTY', 'path': 'HANDOFF.json', 'issue': '2 P0/P1 finding(s) exist but handoff blockers is empty.', 'fix': 'Record the failing gates as blockers; do not present start authoriz HANDOFF.json
+   HANDOFF_NEXT_ACTION_STALE {'severity': 'P1', 'code': 'HANDOFF_NEXT_ACTION_STALE', 'path': 'HANDOFF.json', 'issue': "P0/P1 findings exist but next_legal_action={'type': 'RUN', 'target': 'START_00/T00', 'owner': 'agent'}.", 'fix': 'Set the next act HANDOFF.json
