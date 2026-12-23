@@ -48,7 +48,8 @@ class PackageSkillTests(unittest.TestCase):
                         "templates/pack/docs/UI-UX规格.md", "templates/pack/docs/架构与工程合同.md",
                         "templates/pack/docs/独立审计报告.md", "templates/pack/docs/整改与复验报告.md",
                         "templates/pack/e2e/README.md", "templates/pack/e2e/test_core_journey.py",
-                        "templates/pack/evidence/README.md"):
+                        "templates/pack/evidence/README.md",
+                        "templates/adapters/README.md", "templates/adapters/junit_check.py"):
                 self.assertIn("ordexa-skill/" + rel, names)
             for name in names:
                 parts = name.split("/")
@@ -99,7 +100,8 @@ class PackageSkillTests(unittest.TestCase):
         problems = module.validate([rel for rel in files if rel != "bin/ordexa"], REPO)
         self.assertIn("missing required file: bin/ordexa", problems)
         for missing in ("tools/check_pack.py", "templates/pack/README.md",
-                        "templates/pack/docs/UI-UX规格.md"):
+                        "templates/pack/docs/UI-UX规格.md", "templates/adapters/junit_check.py",
+                        "templates/adapters/README.md"):
             problems = module.validate([rel for rel in files if rel != missing], REPO)
             self.assertIn("missing required file: " + missing, problems)
         self.assertFalse(any("__pycache__" in rel for rel in files))
