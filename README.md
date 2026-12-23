@@ -3,8 +3,9 @@
 Ordexa（原 engineering-delivery v7）：一个“需求 → 场景 → 任务 → 证据”的施工协调器 skill。
 agent 只写语义；工具决定下一步、亲自跑测试、记录证据，并如实标注可信等级与评审来源。
 
-- 状态：当前分支已到 P3（P1 + P2a–P2d-alt + P3-1/P3-2 + P3-3 阶段 A/B + P3-live + P3-Node + `help pack`）：**15 个命令、23 条
-  阻断规则**；核心代码预算为 P3 上限 16,000 行（超过 16,200 行判定失败；当前 15,079 行）。版本记录见
+- 状态：当前分支已到 P3（P1 + P2a–P2d-alt + P3-1/P3-2 + 嵌套 JSON/XLSX 导入 + P3-3 阶段 A/B + P3-live + P3-Node +
+  `help pack`）：**15 个命令、23 条阻断规则**；核心代码预算为 P3 上限 16,000 行（超过 16,200 行判定失败；当前
+  15,459 行）。版本记录见
   `docs/PLAN.md` 开头的版本记录（每一版一行，最新的在最后）；这里不重复写，免得过时。
 - P3-live `env=live` 策略 v1（`docs/design/P3-live.md`）：每个执行阶段只跑 1 次（`repeat`、高风险默认 3
   与失败放大都不生效；RED/GREEN/L1 内环仍各跑一次），`DELIVERY.md` 写明每个 live 场景最近一次通过的
@@ -106,13 +107,20 @@ agent 只写语义；工具决定下一步、亲自跑测试、记录证据，�
 
 - `intake add` 按扩展名分派（`docs/design/P3-importers.md`，`ordexa help intake`）：`.md`/`.markdown` 保持原
   Markdown 切块；`.csv`/`.tsv` 按 RFC 4180 每行一个块；`.json` 支持对象数组或含唯一对象数组字段的包装对象，
-  每条记录一个块（只接受标量值，拒绝嵌套/重复键/非有限数等）；`.yaml`/`.yml` 以及顶层为 OpenAPI 的 `.json`
+  每条记录一个块（嵌套对象按源顺序展开为点分字段名，数组保留为紧凑 JSON 字符串，空对象/数组为 `{}`/`[]`；
+  点分字段冲突、超过 32 层嵌套、重复键、非有限数等报 I02）；`.yaml`/`.yml` 以及顶层为 OpenAPI 的 `.json`
   按 OpenAPI 3.x 解析，每个 operation（身份取唯一 `operationId`，否则 `METHOD path`）和 `components.schemas`
   下每个 schema（身份取名字）各一个块，支持 `ident` 重锚定；YAML 子集解析用标准库，拒绝锚点/别名/标签/多文档，
   `$ref` 原样保留、不解析。
-- 导入块使用固定合成标题（`table` / `openapi`），支持按块或标题排除、E05 覆盖检查、`intake blocks`、脱敏（块文本/
-  字段/ident 不保留密钥形状）；新导入器不改源文件，坏文件失败 I02 且不写登记表。
-- P3 剩余未做（如实列出）：测试规格导入器、Excel/多工作表/单文件多表、嵌套 JSON、YAML 多文档/锚点等
+- `.xlsx` 使用零依赖标准库（`zipfile` + `xml.etree.ElementTree`）基础导入：每个工作表按顺序成为一个独立表
+  （标题/表头为工作表名），首条非空行为表头，后续每行一个 `kind:"row"` 块；支持共享字符串/富文本、内联字符串、
+  公式缓存字符串、数字（原样文本，不做样式/日期转换或公式求值）、布尔、错误、空单元格、稀疏列和缺失单元格；
+  身份/脱敏/转义/E05 与 CSV/JSON 行一致。ZIP 限制：文件 ≤32 MiB、单条目 ≤16 MiB、解压总量 ≤64 MiB、≤512 条目；
+  拒绝加密、路径穿越、绝对路径、XML DOCTYPE/ENTITY 与外部工作表；`.xls`/`.xlsm` 不支持，坏文件 I02 且不写登记表。
+- 导入块使用合成标题（`table` / `openapi` / XLSX 工作表名），支持按块或标题排除、E05 覆盖检查、`intake blocks`、
+  脱敏（块文本/字段/ident 不保留密钥形状）；新导入器不改源文件，坏文件失败 I02 且不写登记表。
+- 测试规格的 Markdown/CSV/TSV/JSON 写法直接由现有导入器支持（无单独的测试规格格式/专用导入器）；
+  P3 剩余未做（如实列出）：专用测试规格格式、非 XLSX 单文件多表、YAML 多文档/锚点等
   完整 YAML 特性、guard 负例、构建/冒烟/P95 适配器、性能优化；强外部 L2 锚（CI）也未做；JUnit 适配器未实现
   按节点过滤/`alone` 重跑（每轮整条命令）、测试身份检查（`identity: null`、`around: []`）与 `own` 静态断言
   检查（记 observation）。L2 容器 Node/Playwright 运行时已由 P3-Node 实现（基础镜像含 `nodejs npm`、项目
@@ -219,7 +227,7 @@ ORDEXA_TEST_PYTHON=<带 pytest 的 python> python3 -m unittest discover -s tests
 
 - `unit` job（ubuntu-latest，Python 3.12，`pytest==8.4.2`，`timeout-minutes: 15`）：设置
   `ORDEXA_TEST_PYTHON=python`，运行 `tests/test_p3_importers.py`、`tests/test_p3_openapi.py`、
-  `tests/test_pack_tools.py`、`tests/test_package_skill.py`、`tests/test_junit.py`、
+  `tests/test_p3_xlsx.py`、`tests/test_pack_tools.py`、`tests/test_package_skill.py`、`tests/test_junit.py`、
   `tests/test_junit_adapter.py`、`tests/test_node_runtime.py`、`tests/test_live_policy.py`、
   `tests/test_l2_builder.py` 与
   `tests/test_l2_container.py -k "not DockerTests"`（Unit 子集）。不需要 Docker、私有服务或额外网络
@@ -229,13 +237,13 @@ ORDEXA_TEST_PYTHON=<带 pytest 的 python> python3 -m unittest discover -s tests
   构建 `python:3.12-slim` 基础镜像/安装 Chromium、容器内重跑与签名等）。它会拉镜像、装包并运行真实容器，
   较慢且依赖 runner 的 Docker 与网络；在真实 GitHub runner 上验证前不要改成自动触发。
 - 限制：该 workflow 加入时尚未在真实 GitHub runner 上实际运行过；本地已用同一 `unit` pytest 命令验证通过
-  （109 passed，约 104 秒，本地 Python 3.14 + pytest 8.4.2），真实 runner 的 Python 3.12 行为待 push 后首次运行确认。
+  （178 passed，10 deselected，约 128 秒，本地 Python 3.14 + pytest 8.4.2），真实 runner 的 Python 3.12 行为待 push 后首次运行确认。
 
 ## 预算（`python3 tools/check_budgets.py`，测试里也会跑）
 
 上限以 `docs/PLAN.md` §9.1 与 `docs/design/P3-importers.md` §8 为准；`python3 tools/check_budgets.py` 打印每一项的
 当前用量和上限：核心代码行数（`ordexa/`、`ordexa_runtime/`、`bin/ordexa`、`bin/ordexa-verifier`，非空行，不含测试
-和工具；P3 上限 16,000 行，超过 16,200 行才失败，见 `docs/design/P3-adapters.md` §6；当前 15,079 行）、
+和工具；P3 上限 16,000 行，超过 16,200 行才失败，见 `docs/design/P3-adapters.md` §6；当前 15,459 行）、
 SKILL.md（≤ 2,500）和单个说明页
 （≤ 1,200）的 token 数（近似：ASCII 字符 / 3.5 + 每个非 ASCII 字符 1）、15 个命令、23 条阻断规则、单行长度 ≤ 120。
 

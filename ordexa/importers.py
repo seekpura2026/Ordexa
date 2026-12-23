@@ -1,10 +1,11 @@
 """Table importers for structured sources (P3-1, docs/design/P3-importers.md).
 
-CSV (and TSV) and JSON tables become ordinary source blocks: one block per data row or record, under one
-synthetic heading ``table``. A block's text is ``field: value | ...`` in the columns' order (escaped so one
-record stays one line), and its fields are kept so ``intake.texts`` and ``verify._units`` can compare and cite
-each cell. Block IDs are the Markdown ones (``<alias>#<heading>@<content>``); re-registration reuses
-``intake._anchor``. Input is never changed; errors are I02 and leave the registry untouched.
+CSV (and TSV), JSON tables and basic XLSX workbooks become ordinary source blocks: one block per data row or
+record, under a synthetic heading per table/worksheet. A block's text is ``field: value | ...`` in the columns'
+order (escaped so one record stays one line), and its fields are kept so ``intake.texts`` and ``verify._units``
+can compare and cite each cell. Nested JSON objects flatten to dotted field names; arrays stay compact JSON.
+Block IDs are the Markdown ones (``<alias>#<heading>@<content>``); re-registration reuses ``intake._anchor``.
+Input is never changed; errors are I02 and leave the registry untouched.
 """
 import csv
 import io
@@ -16,9 +17,10 @@ from ordexa import intake, secrets
 from ordexa.errors import OrdexaError
 
 FORMATS = {".md": "markdown", ".markdown": "markdown", ".csv": "csv", ".tsv": "tsv", ".json": "json",
-           ".yaml": "openapi", ".yml": "openapi"}
+           ".yaml": "openapi", ".yml": "openapi", ".xlsx": "xlsx"}
 TABLE = "table"
-SUPPORTED = ".md, .markdown, .csv, .tsv, .json, .yaml, .yml"
+SUPPORTED = ".md, .markdown, .csv, .tsv, .json, .yaml, .yml, .xlsx"
+MAX_NESTING = 32  # nested JSON objects flattened before I02
 
 
 def _head(name):
@@ -53,6 +55,9 @@ def parse(rel, text, alias, fmt=None):
     elif fmt == "openapi":
         from ordexa import openapi
         return openapi.parse(rel, text, alias, "yaml")
+    elif fmt == "xlsx":
+        from ordexa import xlsx
+        return xlsx.parse(rel, text, alias)
     else:
         raise OrdexaError("I02", rel, "no table importer for format '{}'".format(fmt))
     return _headings(), intake.assign_ids(alias, blocks)
@@ -103,9 +108,10 @@ def _leading_ident(raw):
     return (found[1] if found else None), None
 
 
-def _block(fields, ident, keycol, rownum, line, end):
+def _block(fields, ident, keycol, rownum, line, end, head=None):
+    head = head or {"heading": intake.hash8(TABLE), "trail": [TABLE], "title": TABLE}
     text = " | ".join(intake.cell(name, value) for name, value in fields)
-    block = {"heading": intake.hash8(TABLE), "trail": [TABLE], "title": TABLE, "line": line, "end": end,
+    block = {"heading": head["heading"], "trail": head["trail"], "title": head["title"], "line": line, "end": end,
              "kind": "row", "text": text, "fields": fields}
     if keycol is not None:
         block["keycol"] = keycol
@@ -356,18 +362,72 @@ def _scalar_value(rel, number, line, key, value):
     if value is False:
         return "false"
     if isinstance(value, str):
-        _utf8(rel, value, "JSON record {} field '{}'".format(number, key))
+        _utf8(rel, value, "JSON record {} field '{}'".format(number, secrets.redact(key)))
         return value
     if isinstance(value, float) and not math.isfinite(value):
         raise OrdexaError("I02", rel, "JSON record {} (line {}) field '{}' is not a finite number".format(
-            number, line, key))
+            number, line, secrets.redact(key)))
     return json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
+def _flatten_record(rel, number, line, record):
+    """One JSON record as an ordered dict of dotted field names. Nested objects recurse in key order; empty
+    objects/arrays stay as leaves; a dotted-name collision is I02 rather than a silent overwrite."""
+    flat = {}
+
+    def add(key, value):
+        if key in flat:
+            raise OrdexaError("I02", rel, "JSON record {} (line {}) field '{}' conflicts with another field after "
+                              "flattening nested objects; rename one key".format(
+                                  number, line, secrets.redact(key)))
+        flat[key] = value
+
+    def walk(prefix, value, depth):
+        if isinstance(value, dict):
+            if not value:
+                add(prefix, value)
+                return
+            if depth >= MAX_NESTING:
+                raise OrdexaError("I02", rel, "JSON record {} (line {}) field '{}' is nested deeper than {} "
+                                  "objects; flatten it or encode it as a string".format(
+                                      number, line, secrets.redact(prefix), MAX_NESTING))
+            for key, child in value.items():
+                if not key:
+                    raise OrdexaError("I02", rel, "JSON record {} (line {}) field '{}' has an empty field "
+                                      "name".format(number, line, secrets.redact(prefix)))
+                walk(prefix + "." + key, child, depth + 1)
+        else:
+            add(prefix, value)
+
+    for key, value in record.items():
+        if not key:
+            raise OrdexaError("I02", rel, "JSON record {} (line {}) has an empty field name".format(number, line))
+        walk(key, value, 0)
+    return flat
+
+
+def _display_value(rel, number, line, key, value):
+    """Display text of one flattened JSON value: scalars as before, arrays as compact JSON, {} empty object."""
+    if isinstance(value, dict):
+        return "{}"
+    if isinstance(value, list):
+        try:
+            raw = json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        except ValueError:
+            raise OrdexaError("I02", rel, "JSON record {} (line {}) field '{}' is not a finite number".format(
+                number, line, secrets.redact(key)))
+        _utf8(rel, raw, "JSON record {} field '{}'".format(number, secrets.redact(key)))
+        return raw
+    return _scalar_value(rel, number, line, key, value)
+
+
 def _json_blocks(rel, rows):
+    flat_rows = []
+    for number, (record, line, end) in enumerate(rows, 1):
+        flat_rows.append((_flatten_record(rel, number, line, record), line, end))
     columns, seen = [], set()
-    for record, _line, _end in rows:
-        for key in record:
+    for flat, _line, _end in flat_rows:
+        for key in flat:
             if key not in seen:
                 seen.add(key)
                 columns.append(key)
@@ -376,26 +436,19 @@ def _json_blocks(rel, rows):
     id_header = head_norm in _ID_HEADS
     rownum = head_norm in _ROWNUM_HEADS
     blocks = []
-    for number, (record, line, end) in enumerate(rows, 1):
-        field_keys = [key for key in columns if key in record]
+    for number, (flat, line, end) in enumerate(flat_rows, 1):
+        field_keys = [key for key in columns if key in flat]
         fields, raw_values = [], []
         for key in field_keys:
-            if not key:
-                raise OrdexaError("I02", rel, "JSON record {} (line {}) has an empty field name".format(number, line))
             _utf8(rel, key, "JSON record {} field name".format(number))
-            value = record[key]
-            if isinstance(value, (dict, list)):
-                raise OrdexaError("I02", rel, "JSON record {} (line {}) field '{}' holds {}; JSON table values "
-                                  "must be scalars (string, number, true/false, null)".format(
-                                      number, line, secrets.redact(key), _json_kind(value)))
-            raw = _scalar_value(rel, number, line, key, value)
+            raw = _display_value(rel, number, line, key, flat[key])
             raw_values.append(raw)
             name = _escape(secrets.redact(key))
             fields.append([name, _escape(secrets.redact(raw))])
         key_index = field_keys.index(first) if id_header and first in field_keys else None
         ident, block_key = None, key_index
         if id_header and key_index is not None:
-            if record[first] is not None:
+            if flat[first] is not None:
                 ident = _id_value(secrets.redact(raw_values[key_index]))
         elif not id_header and raw_values:
             ident, block_key = _leading_ident(raw_values[0])

@@ -693,10 +693,13 @@ def register(root, target, kind, alias=None):
         raise OrdexaError("I02", rel, "source file not found")
     from ordexa import importers
     fmt = importers.detect(rel)
-    try:
-        text = paths.read_text(root, rel)
-    except UnicodeDecodeError:
-        raise OrdexaError("I02", rel, "source is not UTF-8 text")
+    if fmt == "xlsx":
+        raw = paths.read_bytes(root, rel)
+    else:
+        try:
+            text = paths.read_text(root, rel)
+        except UnicodeDecodeError:
+            raise OrdexaError("I02", rel, "source is not UTF-8 text")
     existing = {source["alias"]: source for source in load_sources(root)}
     by_path = {source["path"]: source for source in existing.values()}
     if alias is None:
@@ -709,9 +712,12 @@ def register(root, target, kind, alias=None):
     from ordexa import secrets  # the registry never holds a secret-shaped match (P2c-2b item 2)
     if fmt == "markdown":
         headings, blocks = parse(secrets.redact(text), alias)  # moved file re-registers (§3.9)
+    elif fmt == "xlsx":
+        headings, blocks = importers.parse(rel, raw, alias, fmt)
     else:
         headings, blocks = importers.parse(rel, text, alias, fmt)
-    ids, sha = {block["id"] for block in blocks}, hashlib.sha256(text.encode("utf-8")).hexdigest()
+    ids = {block["id"] for block in blocks}
+    sha = hashlib.sha256(raw if fmt == "xlsx" else text.encode("utf-8")).hexdigest()
     fresh, renamed = _anchor(old, headings, blocks, sha) if old else ([], [])
     kept = {b["id"]: b for b in (old or {}).get("blocks", [])}
     for block in blocks:
@@ -741,11 +747,14 @@ def source_drift(root, sources):
     drift = []
     for source in sources:
         try:
-            text = paths.read_text(root, source["path"])
+            if source["path"].lower().endswith(".xlsx"):
+                data = paths.read_bytes(root, source["path"])
+            else:
+                data = paths.read_text(root, source["path"]).encode("utf-8")
         except (OSError, UnicodeDecodeError):
             drift.append((source["path"], "missing or unreadable"))
             continue
-        if hashlib.sha256(text.encode("utf-8")).hexdigest() != source["sha256"]:
+        if hashlib.sha256(data).hexdigest() != source["sha256"]:
             drift.append((source["path"], "changed since intake"))
     return drift
 

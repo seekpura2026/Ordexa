@@ -165,14 +165,75 @@ class JsonParser(unittest.TestCase):
             ("NaN", "invalid JSON"),
             ('[{"a": 1e999}]', "not a finite number"),
             ('[{"a": "\\ud800"}]', "unpaired Unicode surrogate"),
-            ('[{"id": "T-1", "tags": ["a"]}]', "field 'tags' holds an array"),
-            ('[{"id": "T-1", "meta": {"x": 1}}]', "field 'meta' holds an object"),
             ('"x"', "found a string"),
         ]
         for text, fragment in cases:
             finding = error_of(self, "t.json", text)
             self.assertEqual(finding.code, "I02", text)
             self.assertIn(fragment, finding.message, text)
+
+    def test_nested_objects_arrays_empty_and_order(self):
+        text = ('[{"id": "T-1", "user": {"name": "A", "age": 3}, "tags": ["x", "y"], "meta": {}, '
+                '"items": [], "flag": true, "none": null},\n'
+                ' {"id": "T-2", "user": {"name": "B", "roles": ["admin", {"x": 1}]}, '
+                '"extra": {"deep": {"k": 1.5}}}]\n')
+        _, blocks = importers.parse("t.json", text, "t")
+        first, second = blocks
+        self.assertEqual(first["fields"], [
+            ["id", "T-1"], ["user.name", "A"], ["user.age", "3"], ["tags", '["x","y"]'], ["meta", "{}"],
+            ["items", "[]"], ["flag", "true"], ["none", "null"]])
+        self.assertEqual(first["text"], 'id: T-1 | user.name: A | user.age: 3 | tags: ["x","y"] | '
+                                        'meta: {} | items: [] | flag: true | none: null')
+        self.assertEqual(second["fields"], [
+            ["id", "T-2"], ["user.name", "B"], ["user.roles", '["admin",{"x":1}]'],
+            ["extra.deep.k", "1.5"]])
+        self.assertEqual([b["ident"] for b in blocks], ["T-1", "T-2"])
+        self.assertTrue(all(b["keycol"] == 0 for b in blocks))
+        self.assertEqual(verify._units(first), [
+            "id: T-1", "user.name: A", "user.age: 3", 'tags: ["x","y"]', "meta: {}", "items: []",
+            "flag: true", "none: null"])
+        _, lead = importers.parse("t.json", '[{"rule": {"label": "R4：员工可以预订"}, "note": "x"}]', "t")
+        self.assertEqual(lead[0]["ident"], "R4")
+        self.assertNotIn("keycol", lead[0])
+        self.assertEqual(lead[0]["fields"][0], ["rule.label", "R4：员工可以预订"])
+
+    def test_nested_redaction_escaping_and_errors(self):
+        record = {"id": "T-1", "user": {"token": SECRET, "note": "a|b\\c\n\t", "list": ["ok", SECRET]},
+                  "meta": {SECRET: {"v": 1}}}
+        _, blocks = importers.parse("t.json", json.dumps([record], ensure_ascii=False), "t")
+        fields = blocks[0]["fields"]
+        self.assertEqual(fields[:4], [
+            ["id", "T-1"], ["user.token", "<redacted>"], ["user.note", "a\\|b\\\\c\\n\\t"],
+            ["user.list", '["ok","<redacted>"]']])
+        self.assertEqual(fields[4][0], "meta.<redacted>.v")
+        self.assertEqual(secrets.find(json.dumps(blocks, ensure_ascii=False)), [])
+        cases = [
+            ('[{"a.b": 1, "a": {"b": 2}}]', ["record 1", "line 1", "field 'a.b'", "conflicts"]),
+            ('[{"a": {"b": 2}, "a.b": 1}]', ["record 1", "line 1", "field 'a.b'", "conflicts"]),
+            ('[{"a": {"": 1}}]', ["record 1", "line 1", "empty field name"]),
+            ('[{"a": [1e999]}]', ["record 1", "line 1", "not a finite number"]),
+            ('[{"a": ["\\ud800"]}]', ["unpaired Unicode surrogate"]),
+        ]
+        for text, fragments in cases:
+            finding = error_of(self, "t.json", text)
+            self.assertEqual(finding.code, "I02", text)
+            for fragment in fragments:
+                self.assertIn(fragment, finding.message, text)
+        deep = 1
+        for index in range(33):
+            deep = {"k{}".format(index): deep}
+        value = json.dumps([deep])
+        _, ok = importers.parse("t.json", value, "t")
+        self.assertEqual(ok[0]["fields"][0][1], "1")
+        nested = 1
+        for index in range(34):
+            nested = {"k{}".format(index): nested}
+        finding = error_of(self, "t.json", json.dumps([nested]))
+        self.assertEqual(finding.code, "I02")
+        self.assertIn("nested deeper than 32", finding.message)
+        self.assertIn("record 1", finding.message)
+        self.assertIn("line 1", finding.message)
+        self.assertIn("field 'k33", finding.message)
 
     def test_redaction_and_escapes(self):
         text = json.dumps([{"id": "T-1", "token": SECRET, "note": "a|b\\c\n\t"}], ensure_ascii=False)
@@ -189,7 +250,9 @@ class JsonParser(unittest.TestCase):
         self.assertEqual(importers.detect("a.JSON"), "json")
         self.assertEqual(importers.detect("a.yaml"), "openapi")
         self.assertEqual(importers.detect("a.yml"), "openapi")
-        for path in ("a.xlsx", "a.txt", "README"):
+        self.assertEqual(importers.detect("a.xlsx"), "xlsx")
+        self.assertIn(".xlsx", importers.SUPPORTED)
+        for path in ("a.xls", "a.xlsm", "a.txt", "README"):
             with self.assertRaises(OrdexaError) as cm:
                 importers.detect(path)
             finding = cm.exception.findings[0]
@@ -363,6 +426,28 @@ class ImportFlow(ProjectCase):
         self.assertNotIn("SLA-03", blocks)
         self.assertIn("docs/sla.csv:4  编号: SLA-04 | 分类: 空调 | 响应时限: 12小时", blocks)
 
+    def test_nested_json_end_to_end(self):
+        self.write("docs/tickets.json", json.dumps([
+            {"id": "T-1", "user": {"name": "张三"}, "tags": ["vip", "beta"]},
+            {"id": "T-2", "user": {"name": "李四"}, "tags": []}], ensure_ascii=False, indent=1) + "\n")
+        out = self.ordexa("intake", "add", "docs/tickets.json", "--kind", "spec", expect=0)[1]
+        self.assertIn("Registered docs/tickets.json as 'tickets': 2 blocks (2 new, 0 changed)", out)
+        listing = self.ordexa("intake", "blocks", expect=0)[1]
+        self.assertIn('id: T-1 | user.name: 张三 | tags: ["vip","beta"]', listing)
+        self.assertIn("id: T-2 | user.name: 李四 | tags: []", listing)
+        source = self.source("tickets")
+        ids = {b["ident"]: b["id"] for b in source["blocks"]}
+        self.assertEqual(source["blocks"][0]["fields"],
+                         [["id", "T-1"], ["user.name", "张三"], ["tags", '["vip","beta"]']])
+        self.assertIn("E05 docs/tickets.json:2", self.ordexa("verify", expect=1)[1])
+        self.add([
+            {"kind": "requirement", "as": "r1", "source_ids": ["T-1"], "blocks": [ids["T-1"]],
+             "priority": "MUST", "statement": "user.name: 张三"},
+            {"kind": "scenario", "requirement": "@r1", "title": "nested user known", "layer": "unit"},
+            {"kind": "exclusion", "block": ids["T-2"], "reason": "sample"}])
+        out = self.ordexa("verify", expect=0)[1]
+        self.assertNotIn("E05", out)
+
     def test_markdown_source_behavior_is_unchanged(self):
         text = ("# Notes PRD\n\n## 1. Rules\n\n- MUST R1：Users can add a note.\n\n"
                 "| ID | Rule |\n|---|---|\n| R2 | Notes are private. |\n\n```json\n{\"limit\": 80}\n```\n")
@@ -391,7 +476,7 @@ class ImportFlow(ProjectCase):
             ("bad_quote.csv", 'a,b\n"x"y,2\n', "malformed"),
             ("bad_count.csv", "a,b\n1\n", "field(s); the header has 2"),
             ("bad.json", '[{"a": 1},', "invalid JSON"),
-            ("nested.json", '[{"a": [1]}]', "must be scalars"),
+            ("nested_conflict.json", '[{"a.b": 1, "a": {"b": 2}}]', "conflicts with another field"),
             ("bad.yaml", "a: 1\n", "missing top-level 'openapi'"),
         ]
         for name, text, fragment in cases:
