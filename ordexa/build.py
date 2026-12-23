@@ -570,7 +570,8 @@ def exercise(ctx, run, commit, tokens, scopes, classifier, repeats, test_side_fr
         if junit:
             bundle = run.execute_junit(
                 folder, tokens, repeats, known, everything,
-                choose=(lambda its, found: _everything(ctx, its, found, [])) if everything else None)
+                choose=(lambda its, found: _everything(ctx, its, found, [])) if everything else None,
+                ordered=everything, single=live)
             items, report, scope = bundle["items"], bundle["report"], runner.Scope(scopes)
             by_token, found, unknown = bundle["by_token"], list(bundle["findings"]), bundle["unknown"]
             listed, gaps = dict(bundle["listed"]), {}
