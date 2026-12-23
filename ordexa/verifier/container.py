@@ -24,7 +24,8 @@ DEFAULT_BASE = "/var/lib/ordexa-verifier"
 TIMEOUT = {"task": 15 * 60, "suite": 60 * 60, "audit": 15 * 60}
 DNS = "1.1.1.1 8.8.8.8"
 BASE_PACKAGES = "pytest==8.4.2 tomli==2.5.0 iniconfig==2.1.0 pluggy==1.6.0 packaging==26.3 pygments==2.21.0"
-BASE_APT = "git ca-certificates chromium fonts-liberation"
+BASE_APT = "git ca-certificates chromium fonts-liberation nodejs npm"
+PACKAGE_CAP = 8 * 2 ** 20
 REQ_LINE = re.compile(
     r"^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9._,-]+\])?"
     r"((==|>=|<=|~=|!=|>|<)[A-Za-z0-9.*+-]+(,(==|>=|<=|~=|!=|>|<)[A-Za-z0-9.*+-]+)*)?"
@@ -76,7 +77,8 @@ def _image_id(docker, image):
 
 
 def base_dockerfile(base_image, dns=DNS):
-    """The verifier base image: python slim, git, chromium + fonts-liberation, pytest, with the DNS bind-mount trick."""
+    """The verifier base image: python slim, git, chromium + fonts-liberation, Debian nodejs + npm, pytest, with
+    the DNS bind-mount trick. The image tag is the Dockerfile hash, so changing it rebuilds on the next install."""
     return (
         "# syntax=docker/dockerfile:1\n"
         "FROM {b} AS dnscfg\n"
@@ -84,24 +86,60 @@ def base_dockerfile(base_image, dns=DNS):
         "RUN for server in $BUILD_DNS; do echo \"nameserver $server\"; done > /dns.conf\n"
         "FROM {b}\n"
         "ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1\n"
+        "ENV PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium\n"
         "RUN --mount=type=bind,from=dnscfg,source=/dns.conf,target=/etc/resolv.conf \\\n"
         "    apt-get update && apt-get install -y --no-install-recommends " + BASE_APT + " \\\n"
         "    && rm -rf /var/lib/apt/lists/* && pip install --no-cache-dir " + BASE_PACKAGES + "\n"
     ).format(b=base_image, d=dns)
 
 
-def proj_dockerfile(base_image, dns=DNS):
-    """A project image: the verifier base plus the project's requirements.txt."""
-    return (
+def proj_dockerfile(base_image, dns=DNS, node=False, requirements=True):
+    """A project image: the verifier base plus package.json/package-lock.json installed with ``npm ci
+    --ignore-scripts`` (no npm lifecycle scripts) into /app and/or the project's requirements.txt."""
+    head = (
         "# syntax=docker/dockerfile:1\n"
         "FROM {b} AS dnscfg\n"
         "ARG BUILD_DNS=\"{d}\"\n"
         "RUN for server in $BUILD_DNS; do echo \"nameserver $server\"; done > /dns.conf\n"
         "FROM {b}\n"
-        "COPY requirements.txt /tmp/requirements.txt\n"
-        "RUN --mount=type=bind,from=dnscfg,source=/dns.conf,target=/etc/resolv.conf \\\n"
-        "    pip install --no-cache-dir -r /tmp/requirements.txt\n"
     ).format(b=base_image, d=dns)
+    body = ""
+    if node:
+        body += (
+            "WORKDIR /app\n"
+            "COPY package.json package-lock.json /app/\n"
+            "RUN --mount=type=bind,from=dnscfg,source=/dns.conf,target=/etc/resolv.conf \\\n"
+            "    npm ci --ignore-scripts --no-audit --no-fund && mkdir -p /app/node_modules\n"
+        )
+    if requirements:
+        body += (
+            "COPY requirements.txt /tmp/requirements.txt\n"
+            "RUN --mount=type=bind,from=dnscfg,source=/dns.conf,target=/etc/resolv.conf \\\n"
+            "    pip install --no-cache-dir -r /tmp/requirements.txt\n"
+        )
+    if node:
+        body += "ENV ORDEXA_NODE_MODULES=/app/node_modules\n"
+    return head + body
+
+
+def package_object(name, text):
+    """A package.json or package-lock.json must be a valid JSON object (protocol.loads rejects NaN/Infinity)."""
+    try:
+        value = protocol.loads(text)
+    except Invalid as exc:
+        raise Invalid("{} is not valid JSON: {}".format(name, exc))
+    if not isinstance(value, dict):
+        raise Invalid("{} must be a JSON object".format(name))
+    return value
+
+
+def project_image_name(base_image, text, lines, node=None):
+    """The cached project image name. Without Node files keep the old requirements-text formula (old caches stay
+    valid); with Node files include the base image, the validated requirements lines and raw package texts."""
+    if node is None:
+        return "ordexa-verifier-proj-" + _sha12(base_image + "\n" + text)
+    return "ordexa-verifier-proj-" + _sha12(
+        base_image + "\n" + "\n".join(lines) + "\n" + node[0] + "\n" + node[1])
 
 
 def requirements_lines(text):
@@ -336,24 +374,51 @@ def _copy_bundle(src, dst):
         os.close(fd)
 
 
-def _bundle_file(tools, work, request, name):
-    """A file's text from the request's commit in the bundle, through the verifier's hardened git; None if absent."""
+def _bundle_file(tools, work, request, name, cap=2 ** 20, strict=False):
+    """A file's text from the request's commit in the bundle, through the verifier's hardened git; None if absent.
+    ``strict`` (package files): over ``cap`` bytes or invalid UTF-8 is Invalid instead of None/replaced."""
     inspect = work / "inspect"
     shutil.rmtree(str(inspect), ignore_errors=True)
     os.mkdir(str(inspect), 0o700)
     git = protocol.Git(tools["git"])
+    out = None
     try:
         git(inspect, "init", "-q", "--template=")
         git(inspect, "fetch", "-q", "--no-tags", str(work / (request["id"] + ".bundle")),
             "refs/ordexa/l2/" + request["id"] + ":refs/heads/l2")
         out = git(inspect, "show", request["commit"] + ":" + name, check=False)
-        if out is not None and len(out) <= 2 ** 20:
-            return out.decode("utf-8", "replace")
     except (Invalid, OSError, subprocess.SubprocessError):
-        pass
+        out = None
     finally:
         shutil.rmtree(str(inspect), ignore_errors=True)
-    return None
+    if out is None:
+        return None
+    if len(out) > cap:
+        if strict:
+            raise Invalid("{} is over {} bytes".format(name, cap))
+        return None
+    if strict:
+        try:
+            return out.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise Invalid("{} is not valid UTF-8: {}".format(name, exc))
+    return out.decode("utf-8", "replace")
+
+
+def _package_files(tools, work, request):
+    """(package.json, package-lock.json) texts when both are committed and valid JSON objects <= 8 MiB each;
+    None when package-lock.json is absent (old behavior, even if package.json exists); Invalid for a lock
+    without package.json or invalid/oversized package files."""
+    lock = _bundle_file(tools, work, request, "package-lock.json", cap=PACKAGE_CAP, strict=True)
+    if lock is None:
+        return None
+    pkg = _bundle_file(tools, work, request, "package.json", cap=PACKAGE_CAP, strict=True)
+    if pkg is None:
+        raise Invalid("package-lock.json is committed without package.json: add package.json or remove "
+                      "package-lock.json")
+    package_object("package.json", pkg)
+    package_object("package-lock.json", lock)
+    return pkg, lock
 
 
 def _record(p, tools, image, ident):
@@ -370,16 +435,15 @@ def _record(p, tools, image, ident):
 
 
 def _project_image(p, tools, work, request):
-    """Base image or a cached project image built from the commit's requirements.txt."""
+    """Base image or a cached project image built from the commit's requirements.txt and Node package files."""
     base_image = tools["base_image"]
     docker = _docker(tools)
     text = _bundle_file(tools, work, request, "requirements.txt")
-    if text is None:
+    lines = requirements_lines(text) if text is not None else []
+    node = _package_files(tools, work, request)
+    if node is None and not lines:
         return base_image
-    lines = requirements_lines(text)
-    if not lines:
-        return base_image
-    image = "ordexa-verifier-proj-" + _sha12(base_image + "\n" + text)
+    image = project_image_name(base_image, text, lines, node)
     ident = _image_id(docker, image)
     if ident:
         _record(p, tools, image, ident)
@@ -388,8 +452,13 @@ def _project_image(p, tools, work, request):
     shutil.rmtree(str(ctx), ignore_errors=True)
     os.mkdir(str(ctx), 0o700)
     try:
-        (ctx / "requirements.txt").write_text("\n".join(lines) + "\n", "utf-8")
-        (ctx / "Dockerfile.proj").write_text(proj_dockerfile(base_image, _dns(tools)), "utf-8")
+        if lines:
+            (ctx / "requirements.txt").write_text("\n".join(lines) + "\n", "utf-8")
+        if node is not None:
+            (ctx / "package.json").write_text(node[0], "utf-8")
+            (ctx / "package-lock.json").write_text(node[1], "utf-8")
+        (ctx / "Dockerfile.proj").write_text(
+            proj_dockerfile(base_image, _dns(tools), node=node is not None, requirements=bool(lines)), "utf-8")
         done = subprocess.run(docker + ["build", "--build-arg", "BUILD_DNS=" + _dns(tools), "-t", image,
                                         "-f", str(ctx / "Dockerfile.proj"), str(ctx)],
                               capture_output=True, text=True, timeout=3600)

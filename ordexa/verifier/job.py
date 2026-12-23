@@ -432,6 +432,7 @@ def job(places, folder, request, tools):
         probe = tempfile.mkdtemp(prefix="ordexa-l2-co-")
         try:
             evidence.extract(repo, commit, probe, protocol.left_out)
+            runner.link_node_modules(probe, probe)
             run_ = runner.JunitRunner(probe, {"runner": "junit", "junit": config.get("junit")})
         except (OrdexaError, OSError) as exc:
             shutil.rmtree(probe, ignore_errors=True)

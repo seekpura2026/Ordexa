@@ -205,8 +205,24 @@ class Unit(unittest.TestCase):
     def test_base_dockerfile_has_chromium_and_fonts(self):
         text = container.base_dockerfile("python:3.12-slim")
         self.assertIn("--no-install-recommends git ca-certificates chromium fonts-liberation", text)
+        self.assertIn("nodejs npm", text)
+        self.assertIn("ENV PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium", text)
         self.assertIn("rm -rf /var/lib/apt/lists/*", text)
         self.assertIn("source=/dns.conf,target=/etc/resolv.conf", text)
+
+    @unittest.skipUnless(SSH_KEYGEN, "NOT_RUN: no ssh-keygen in PATH")
+    def test_node_lock_without_package_is_a_project_image_error(self):
+        tmp = Path(tempfile.mkdtemp(prefix="ordexa-l2-node-bad-"))
+        self.addCleanup(shutil.rmtree, str(tmp), True)
+        p = minimal_base(tmp / "base")
+        repo = tmp / "project"
+        head = make_project(repo, {"package-lock.json": '{"name":"x","lockfileVersion":3,"packages":{}}\n'})
+        ident = protocol.request(str(repo), "task", "T-0001", head, queue=str(p.queue))["id"]
+        self.assertEqual(container.serve(str(p.base), once=True), 0)
+        found = verify_sig(p.base, ident)
+        self.assertEqual(found["outcome"], "error")
+        self.assertIn("the project image cannot be built", found["reasons"][0])
+        self.assertIn("without package.json", found["reasons"][0])
 
     def test_requirements_validation(self):
         self.assertEqual(container.requirements_lines(
@@ -748,6 +764,70 @@ class DockerTests(unittest.TestCase):
         self.assertEqual(found["tokens"]["SC_0001"]["runs"], R3)
         self.assertEqual(found["tokens"]["SC_0001"]["nodes"],
                          ["tests/test_sample.py::test_browser__SC_0001"])
+
+    def test_node_junit_package_project_NOT_RUN_without_docker(self):
+        base = json.loads(self.p.tools.read_text("utf-8"))["base_image"]
+        probe = ('command -v node; node --version; npm --version; echo "$PLAYWRIGHT_CHROMIUM_EXECUTABLE"; '
+                 'test -x /usr/bin/chromium')
+        done = subprocess.run(list(DOCKER) + ["run", "--rm", base, "sh", "-c", probe],
+                              capture_output=True, text=True, timeout=120)
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        lines = done.stdout.strip().splitlines()
+        self.assertTrue(lines[0].startswith("/usr/bin/"), lines)
+        self.assertRegex(lines[1], r"^v\d+\.")
+        self.assertRegex(lines[2], r"^\d+\.\d+")
+        self.assertEqual(lines[3], "/usr/bin/chromium")
+        package = json.dumps({"name": "ordexa-node-sample", "version": "1.0.0", "private": True},
+                             indent=2) + "\n"
+        lock = json.dumps({"name": "ordexa-node-sample", "version": "1.0.0", "lockfileVersion": 3,
+                           "requires": True, "packages": {"": {"name": "ordexa-node-sample",
+                                                                "version": "1.0.0"}}}, indent=2) + "\n"
+        script = r'''import fs from "node:fs";
+import path from "node:path";
+const report = process.argv[2];
+const issues = [];
+if (!/^v\d+\./.test(process.version)) issues.push("node version " + process.version);
+if (!process.execPath.startsWith("/usr/bin/")) issues.push("node path " + process.execPath);
+if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE !== "/usr/bin/chromium") issues.push("chromium env");
+if (process.env.ORDEXA_NODE_MODULES !== "/app/node_modules") issues.push("node_modules env");
+if (!fs.existsSync("/app/node_modules")) issues.push("/app/node_modules missing");
+const link = path.join(process.cwd(), "node_modules");
+let isLink = false;
+try { isLink = fs.lstatSync(link).isSymbolicLink(); } catch (err) {}
+if (!isLink) issues.push("checkout node_modules not a symlink");
+else if (fs.realpathSync(link) !== fs.realpathSync("/app/node_modules")) {
+  issues.push("node_modules target " + fs.realpathSync(link));
+}
+const escaped = issues.join("; ").replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+const body = issues.length ? `<failure message="${escaped}" type="AssertionError">${escaped}</failure>` : "";
+const name = "node " + process.execPath + " " + process.version + " [SC-0001]";
+const xml = '<testsuite name="node"><testcase classname="node" name="' + name + '">' + body +
+  "</testcase></testsuite>";
+fs.writeFileSync(report, xml);
+'''
+        repo = self.tmp / "node-project"
+        head = make_project(repo, {
+            ".ordexa/config.json": json.dumps({
+                "schema": "ordexa/config@1", "runner": "junit", "junit": {
+                    "command": ["node", "tests/node_junit.mjs", "{report}"], "timeout": 60}}),
+            "package.json": package, "package-lock.json": lock, "tests/node_junit.mjs": script})
+        ident = self.queue("task", "T-0001", head, repo=repo)
+        self.serve()
+        found = self.statement(ident)
+        self.assertEqual(found["outcome"], "pass", found.get("reasons"))
+        self.assertEqual(found["tokens"]["SC_0001"]["result"], "passed")
+        self.assertEqual(found["tokens"]["SC_0001"]["runs"], R3)
+        nodes = found["tokens"]["SC_0001"]["nodes"]
+        self.assertEqual(len(nodes), 1)
+        self.assertIn("[SC-0001]", nodes[0])
+        self.assertRegex(nodes[0], r"/usr/bin/node v\d+\.\d+\.\d+")
+        tools = json.loads(self.p.tools.read_text("utf-8"))
+        expected_name = container.project_image_name(base, None, [], (package, lock))
+        self.assertIn(expected_name, tools["images"])
+        inspect = subprocess.run(list(DOCKER) + ["image", "inspect", "--format", "{{.Id}}", expected_name],
+                                 capture_output=True, text=True, timeout=120)
+        self.assertEqual(inspect.returncode, 0, inspect.stderr)
+        self.assertEqual(inspect.stdout.strip(), tools["images"][expected_name])
 
     def test_timeout_NOT_RUN_without_docker(self):
         head = commit(self.repo, {"tests/test_sample.py":

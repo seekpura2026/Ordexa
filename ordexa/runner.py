@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import os
+import posixpath
 import re
 import shutil
 import stat
@@ -126,16 +127,55 @@ def junit_config(config):
             "canary": {"command": list(canary["command"])} if canary.get("command") else None}
 
 
+def node_modules_dir(root):
+    """The dependency directory to expose as ``node_modules``: $ORDEXA_NODE_MODULES when it is a directory (the L2
+    project image sets ``/app/node_modules``), else ``<root>/node_modules`` when that is one; None otherwise."""
+    for candidate in (os.environ.get("ORDEXA_NODE_MODULES"), os.path.join(str(root), "node_modules")):
+        if candidate and os.path.isdir(candidate):
+            return os.path.realpath(candidate)
+    return None
+
+
+def link_node_modules(root, target):
+    """Symlink ``target/node_modules`` to ``node_modules_dir(root)`` when the target has none; return the link path
+    or None (source missing, target present or symlink failure: the command then fails naturally, not hidden)."""
+    dest = os.path.join(str(target), "node_modules")
+    if os.path.lexists(dest):
+        return None
+    source = node_modules_dir(root)
+    if source is None:
+        return None
+    try:
+        os.symlink(source, dest)
+    except OSError:
+        return None
+    return dest
+
+
 def resolve_executable(root, name):
-    """argv[0] resolved to an absolute executable: a path in ``root`` (with a separator) or on PATH; else None."""
+    """argv[0] resolved to an absolute executable: a path in ``root`` (with a separator) or on PATH; else None.
+    A relative ``node_modules/...`` path may resolve through the checkout's symlink into the dependency directory
+    ($ORDEXA_NODE_MODULES or ``root/node_modules``); ``..`` escapes are refused and pnpm/npm bin symlinks are
+    accepted only when their real target lies in the checkout or that dependency directory."""
     if not isinstance(name, str) or not name:
         return None
     if ("/" in name or "\\" in name) and not os.path.isabs(name):
         base = os.path.realpath(str(root))
-        path = os.path.realpath(os.path.join(base, name))
-        if not (path.startswith(base + os.sep)) or not os.path.isfile(path) or not os.access(path, os.X_OK):
+        rel = posixpath.normpath(name.replace("\\", "/"))
+        if rel == ".." or rel.startswith("../"):
             return None
-        return path
+        deps = node_modules_dir(root)
+        candidates = []
+        if deps and (rel == "node_modules" or rel.startswith("node_modules/")):
+            candidates.append(os.path.join(deps, *rel.split("/")[1:]))
+        candidates.append(os.path.join(base, name))
+        allowed = [base] + ([deps] if deps else [])
+        for candidate in candidates:
+            path = os.path.realpath(candidate)
+            if any(path.startswith(area + os.sep) for area in allowed) and os.path.isfile(path) and os.access(
+                    path, os.X_OK):
+                return path
+        return None
     return shutil.which(name)
 
 
@@ -347,6 +387,7 @@ class JunitRunner:
         return self._invoke(run_root, str(run_root), str(run_root))
 
     def _invoke(self, run_root, cwd, exe_root, command=None):
+        link_node_modules(self.root, cwd)
         scratch = tempfile.mkdtemp(prefix="ordexa-run-", dir=self.tmp)
         report_path = os.path.join(scratch, "report.xml")
         try:
