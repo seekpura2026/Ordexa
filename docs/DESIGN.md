@@ -162,6 +162,19 @@ plan.json          {starts:[{id:"S-0", title, goal, units:[{id:"U-01", title, jo
 - 施工：第一个 START 固定是 `S-0`，只搭环境：工程骨架、测试工具、数据库、一条健康检查和一个能打开的首页，先过 `exam` 再做第一条 red。之后按计划一张卡一张卡走：red → green（可反复）→ refactor → review → done；一个 Unit 的卡都关了就 `close U-…`，一个 START 的都关了就 `close S-…`；全部收口后 `verify` → `rehearse` → `audit` → 完成。
 - 过了就直接给下一步，从不说“等人确认”。要负责人定的事集中在 DECISIONS.md；没答复的先按建议做，在进度页上列着。
 
+`next` 会指到说明里的某一节，所以小节标题是固定的，两边都照这张表：
+
+| 文件 | 小节 |
+|---|---|
+| `guides/plan/1-sources.md` … `8-pack.md` | 整份读，不指小节 |
+| `guides/build/0-setup.md` | 搭骨架、考测试工具、第一张卡 |
+| `guides/build/1-task.md` | 开始一张卡、先失败、再通过、整理、页面的测试、看不到失败时、关卡 |
+| `guides/build/2-review.md` | 派评审、处理发现、有分歧时 |
+| `guides/build/3-stage.md` | 收口一块业务、收口一个阶段 |
+| `guides/build/4-release.md` | 最后的全量、部署演练、交付说明 |
+| `guides/build/5-audit.md` | 派终审、处理终审的发现 |
+| `guides/build/6-change.md` | 改包、重开一张卡 |
+
 `next` 的样子：
 
 ```text
