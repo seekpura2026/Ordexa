@@ -811,9 +811,25 @@ fs.writeFileSync(report, xml);
                 "schema": "ordexa/config@1", "runner": "junit", "junit": {
                     "command": ["node", "tests/node_junit.mjs", "{report}"], "timeout": 60}}),
             "package.json": package, "package-lock.json": lock, "tests/node_junit.mjs": script})
-        ident = self.queue("task", "T-0001", head, repo=repo)
-        self.serve()
-        found = self.statement(ident)
+        cli_base = self.tmp / "node-cli-base"
+        env = dict(os.environ)
+        env.pop("ORDEXA_DOCKER", None)
+        env.pop("ORDEXA_VERIFIER_DIR", None)
+        done = subprocess.run([sys.executable, str(CLI), "install", "--base", str(cli_base), "--source",
+                               str(REPO), "--commit", self.source_commit, "--docker", DOCKER_STRING],
+                              capture_output=True, text=True, timeout=600, env=env)
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        cli_tools = json.loads((cli_base / "tools.json").read_text("utf-8"))
+        self.assertEqual(cli_tools["base_image"], base)
+        base_image_id = subprocess.run(list(DOCKER) + ["image", "inspect", "--format", "{{.Id}}", base],
+                                       capture_output=True, text=True, timeout=120)
+        self.assertEqual(base_image_id.returncode, 0, base_image_id.stderr)
+        self.assertEqual(cli_tools["base_image_id"], base_image_id.stdout.strip())
+        ident = protocol.request(str(repo), "task", "T-0001", head, queue=str(cli_base / "queue"))["id"]
+        done = subprocess.run([sys.executable, str(CLI), "serve", "--base", str(cli_base), "--once"],
+                              capture_output=True, text=True, timeout=600, env=env)
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        found = verify_sig(cli_base, ident)
         self.assertEqual(found["outcome"], "pass", found.get("reasons"))
         self.assertEqual(found["tokens"]["SC_0001"]["result"], "passed")
         self.assertEqual(found["tokens"]["SC_0001"]["runs"], R3)
@@ -821,7 +837,7 @@ fs.writeFileSync(report, xml);
         self.assertEqual(len(nodes), 1)
         self.assertIn("[SC-0001]", nodes[0])
         self.assertRegex(nodes[0], r"/usr/bin/node v\d+\.\d+\.\d+")
-        tools = json.loads(self.p.tools.read_text("utf-8"))
+        tools = json.loads((cli_base / "tools.json").read_text("utf-8"))
         expected_name = container.project_image_name(base, None, [], (package, lock))
         self.assertIn(expected_name, tools["images"])
         inspect = subprocess.run(list(DOCKER) + ["image", "inspect", "--format", "{{.Id}}", expected_name],
