@@ -127,7 +127,7 @@ def copy_part(source, target, what):
     files = [p for p in sorted(source.glob("*")) if p.is_file() and p.name not in SKIP] if source.is_dir() else []
     if not files:
         raise Usage(f"skill 不完整：缺 {what}（{source}）")
-    target.mkdir(parents=True)
+    target.mkdir(parents=True, exist_ok=True)
     for path in files:
         shutil.copyfile(str(path), str(target / path.name))
 
