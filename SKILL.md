@@ -78,7 +78,7 @@ python3 package/tool/ordexa.py next
 | `product-explorer` `tech-explorer` | 出包第 2 步，两个都派，互不相见 |
 | `package-auditor` | `review model`、`review package` |
 | `implementer` | 施工的每张卡 |
-| `reviewer-product` `reviewer-engineering` | 每张卡做完，派哪几个由 `review` 决定 |
+| `reviewer-product` `reviewer-engineering` | 一块业务（Unit）的卡都关了之后，`review U-02` 写出几份请求就派几个 |
 | `final-auditor` | 全部做完之后；或单独做审计时 |
 
 ## 只有三种情况停下来找负责人

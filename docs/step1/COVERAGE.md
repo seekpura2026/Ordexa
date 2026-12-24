@@ -50,7 +50,7 @@
 | 18 | 按需要用专业 Skill，遵守架构和设计系统 | `plan/7` 第 3 节（卡里点名）；`build/1`“整理” | 说明 |
 | 19 | 四级验收 | 行为 `build/1`；块和阶段 `build/3`；发布 `build/4` | 工具 |
 | 19 | 模拟、真外部、人工、生产分开记 | `build/4`“交付说明”的表 | 说明 |
-| 20 | 不同视角的独立评审，修完再评 | `build/2`；`reviewer-product.md`、`reviewer-engineering.md` | 工具查记录 |
+| 20、25 | 不同视角的独立评审，修完再评；不重复审计 | 按 Unit 评：`build/2`、`plan/7` 第 2 节；`reviewer-product.md`、`reviewer-engineering.md` | 工具查记录 |
 | 20 | 结果和提交绑定，说完成前先运行 | `done`、`verify`；`build/4` | 工具 |
 | 21 | 证据可复核，进度来自事实 | `construction/`；`status`；`SKILL.md` 规矩 4、5 | 工具 |
 | 22 | 断点续跑，重开已关的卡 | `next`；`templates/START.md`；`build/6`“重开一张卡” | 工具 |

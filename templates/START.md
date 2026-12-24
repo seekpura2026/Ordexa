@@ -21,7 +21,7 @@ python3 package/tool/ordexa.py next
 主会话只运行 `next`、派活、读结果、运行收口的命令，自己不写业务代码。
 
 - 一张任务卡派一个新会话，话术 `package/roles/implementer.md`。
-- 一次评审派一个新会话，话术由 `review` 写的请求点名。做的人不评自己。
+- 评审按一块业务（Unit）做，不按卡：这块的卡都关了才评，过了才收口。一份请求派一个新会话，话术由 `review` 写的请求点名。做的人不评自己。
 - 派活时只填话术里 `〔 〕` 的路径，其余原样发出。
 - 开不了新会话时，分开做，并在 `README.md` 里写明“评审不是独立会话做的”。
 
@@ -39,12 +39,14 @@ python3 package/tool/ordexa.py next
 
 | 要找 | 看 |
 |---|---|
+| 负责人的原话 | `package/sources/` |
 | 产品怎么用、每条规则的数值 | `package/spec.md` |
 | 状态、权限、旅程 | `package/model.md` |
 | 每页长什么样 | `package/design/pages/`、`package/demo/index.html` |
 | 颜色、组件 | `package/design/system.md`、`tokens.css` |
 | 架构、库表、接口、外部服务 | `package/design/architecture.md`、`data.sql`、`api.json`、`external.md` |
 | 要做的卡、要证明的行为 | `package/plan.json`、`package/tasks/`、`package/acceptance.json` |
+| 一张卡或一块业务的全部行为、接口、库表 | 运行 `python3 package/tool/ordexa.py show T-05`（或 `show U-02`） |
 | 为什么这样定，还有什么等答复 | `package/DECISIONS.md`、`package/decisions.json` |
 
 几处说法不一样时：数值以 `spec.md` 为准，条件、状态、权限以 `model.md` 为准，界面上的字以页面文件为准，接口以 `api.json` 为准；然后走 `6-change.md` 改成一致。
