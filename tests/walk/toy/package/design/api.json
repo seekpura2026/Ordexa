@@ -1,0 +1,14 @@
+{
+ "openapi": "3.1.0",
+ "info": {"title": "办公用品申领", "version": "1"},
+ "paths": {
+  "/api/health": {"get": {"operationId": "getHealth", "x-requirements": ["R-006"], "x-tables": {"read": [], "write": []}, "x-caller": "external",
+    "responses": {"200": {"description": "通"}, "503": {"description": "数据库断了"}}}},
+  "/api/requests": {
+   "get": {"operationId": "listRequests", "x-requirements": ["R-005"], "x-tables": {"read": ["item", "request"], "write": []}, "x-caller": "page",
+    "responses": {"200": {"description": "库存和记录"}}},
+   "post": {"operationId": "createRequest", "x-requirements": ["R-002", "R-003", "R-004"], "x-tables": {"read": ["item"], "write": ["item", "request"]}, "x-caller": "page",
+    "responses": {"201": {"description": "成功"}, "400": {"description": "数量不对"}, "409": {"description": "库存不够"}}}
+  }
+ }
+}

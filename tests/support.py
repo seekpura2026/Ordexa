@@ -1,0 +1,221 @@
+"""各种测试共用：拼出一份完整的 skill。"""
+import atexit
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+
+
+def make_skill(target):
+    """tool/ 用真的；说明和话术还没写好时放占位文件，工具的测试不看它们的内容。不带模板。"""
+    target = Path(target)
+    shutil.copytree(str(REPO / "tool"), str(target / "tool"), ignore=shutil.ignore_patterns("__pycache__"))
+    for folder, names in {"guides/build": ["0-setup", "1-task", "2-review", "3-stage", "4-release", "5-audit", "6-change"],
+                          "roles": ["reviewer-product", "reviewer-engineering", "final-auditor", "package-auditor"]}.items():
+        if (REPO / folder).is_dir():
+            shutil.copytree(str(REPO / folder), str(target / folder))
+        else:
+            (target / folder).mkdir(parents=True)
+            for name in names:
+                (target / folder / f"{name}.md").write_text(f"# {name}\n", encoding="utf-8")
+    return target
+
+
+# ---- 一个很小的施工项目，用几行 Python 冒充测试工具，好让顺序和拦人的测试跑得快 ----
+
+RUNNER = r'''
+import json, os, sys, time
+from xml.sax.saxutils import quoteattr
+sys.path.insert(0, "src")
+sys.dont_write_bytecode = True
+out, bad = [], 0
+for name in sys.argv[1:]:
+    for line in open(name, encoding="utf-8"):
+        if "|" not in line: continue
+        title, code = (x.strip() for x in line.split("|", 1))
+        inner = ""
+        if code.startswith("skip"): inner = "<skipped/>"
+        elif code.startswith("flaky"): inner = "<flakyFailure/>"
+        else:
+            try:
+                import app
+                if not eval(code, {"app": app, "time": time, "os": os}): inner, bad = '<failure type="AssertionError" message="不相等"/>', 1
+            except Exception as error: inner, bad = "<error type=%s message=%s/>" % (quoteattr(type(error).__name__), quoteattr(str(error))), 1
+        out.append("<testcase name=%s>%s</testcase>" % (quoteattr(title), inner))
+if os.path.exists("exit-3"): bad = 3
+if not os.path.exists("no-report"): open("report.xml", "w", encoding="utf-8").write("<testsuite>" + "".join(out) + "</testsuite>")
+sys.exit(bad)
+'''
+
+
+def write(root, files):
+    for name, content in files.items():
+        path = Path(root) / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content if isinstance(content, str) else json.dumps(content, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def card(ident, behaviors, depends="", requirements="R-001", operations="", tables="", pages="", risk="normal"):
+    return (f"---\nid: {ident}\ntitle: 卡 {ident}\ndepends: {depends}\nrequirements: {requirements}\npages: {pages}\noperations: {operations}\n"
+            f"tables: {tables}\nbehaviors: {behaviors}\nrisk: {risk}\n---\n结果。\n")
+
+
+def behavior(ident, **more):
+    return {"id": ident, "title": f"行为 {ident}", "requirements": ["R-001"], "layer": "unit", "given": "无", "when": "算", "then": "对", **more}
+
+
+def package_files():
+    """一份能过全部查漏的最小包：没有页面、接口和数据库。"""
+    return {
+        "START.md": "开始", "DECISIONS.md": "没有要定的", "decisions.json": [], "spec.md": "规格", "model.md": "模型\n### J-01 走一遍\n",
+        "explore/product.md": "从用户推", "explore/technical.md": "从系统推", "explore/compare.json": [],
+        "requirements.json": [{"id": "R-001", "text": "会算库存", "source": ["PRD.md:1"], "origin": "written", "scope": "in"}],
+        "design/architecture.md": "一个程序", "design/external.md": "没有", "design/api.json": {"openapi": "3.1.0", "paths": {}},
+        "acceptance.json": [behavior("B-001"), behavior("B-002"), behavior("B-003", journey="J-01")],
+        "tasks/T-01.md": card("T-01", "B-001"), "tasks/T-02.md": card("T-02", "B-002, B-003", "T-01"),
+        "plan.json": {"starts": [{"id": "S-0", "title": "环境", "goal": "g", "units": [{"id": "U-01", "title": "骨架", "journeys": [], "tasks": ["T-01"]}]},
+                                 {"id": "S-1", "title": "库存", "goal": "g", "units": [{"id": "U-02", "title": "库存", "journeys": ["J-01"], "tasks": ["T-02"]}]}]},
+        "commands.json": {"install": "true", "check": "true", "build": "true", "start": "true", "code": ["src/**"], "test": {
+            "unit": {"run": f"{sys.executable} runner.py", "kind": "junit", "report": "report.xml", "files": ["tests/**/*.check"]}}},
+        "deploy.json": deploy_plan(),
+    }
+
+
+def deploy_plan():
+    """用一个文件夹冒充部署：网站是一个文件，数据是另一个文件。"""
+    app = "$HOME/{name}"
+    steps = {
+        "build": "test -f src/app.py", "up": f"mkdir -p {app} && cp src/app.py {app}/site && touch {app}/data", "migrate": "true",
+        "smoke": f"test -f {app}/site", "mark": f"echo pen-3 >> {app}/data", "read": f"cat {app}/data", "restart": "true",
+        "backup": f"cp {app}/data {{dir}}/data", "wipe": f"rm {app}/data && touch {app}/data", "restore": f"cp {{dir}}/data {app}/data",
+        "upgrade": f"cp src/app.py {app}/site", "rollback": f"echo {{prev}} > {app}/site", "stop": f"rm {app}/site", "down": f"rm -rf {app}"}
+    return {"steps": steps, "not_needed": {}}
+
+
+def git(root, *args):
+    done = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=str(root), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+class Case(unittest.TestCase):
+    """每个测试一个自己的目录，名字里带空格和中文，而且经过一层符号链接。"""
+
+    def setUp(self):
+        self.box = Path(tempfile.mkdtemp(prefix="ordexa-test-")).resolve()
+        self.addCleanup(shutil.rmtree, str(self.box), True)
+        (self.box / "真的 目录").mkdir()
+        (self.box / "链接").symlink_to(self.box / "真的 目录")
+        self.root = self.box / "链接" / "项 目"
+        self.env = {**os.environ, "HOME": str(self.box), "TMPDIR": str(self.box / "tmp"), "GIT_CEILING_DIRECTORIES": str(self.box), "PYTHONDONTWRITEBYTECODE": "1"}
+        (self.box / "tmp").mkdir()
+
+    def ordexa(self, *args, ok=0, says=(), env=None, tool=None):
+        done = subprocess.run([sys.executable, str(tool or self.root / "package/tool/ordexa.py"), *args], cwd=str(self.root if self.root.is_dir() else self.box),
+                              env={**self.env, **(env or {})}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.assertEqual(done.returncode, ok, f"{args}\n{done.stdout}")
+        if ok == 1:
+            for part in ("不行：", "在哪：", "怎么改："):
+                self.assertIn(part, done.stdout)
+        for text in [says] if isinstance(says, str) else says:
+            self.assertIn(text, done.stdout)
+        return done.stdout
+
+    def build(self, files=None, exam=True):
+        """直接摆出一个解压好的包，提交，考过测试工具。"""
+        shutil.copytree(str(REPO / "tool"), str(self.root / "package/tool"), ignore=shutil.ignore_patterns("__pycache__"))
+        content = {**package_files(), **(files or {})}
+        write(self.root, {"START.md": content.pop("START.md"), "runner.py": RUNNER, "src/app.py": "stock = 0\n", ".gitignore": "report.xml\nnode_modules\ntest-results\n"})
+        write(self.root / "package", content)
+        self.stamp()
+        git(self.root, "init", "-q")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "收到的包")
+        if exam:
+            self.ordexa("exam")
+
+    def stamp(self):
+        """照包的内容重写清单，只给搭环境用。"""
+        sys.path.insert(0, str(REPO / "tool"))
+        import plan
+        write(self.root / "package", {"MANIFEST.json": {"files": plan.manifest(self.root / "package")}})
+
+    def answer(self, *findings, **change):
+        """替评审写结果，写到每个还没有结果的请求旁边。"""
+        for path in sorted((self.root / "construction").rglob("REQUEST.md")):
+            if not path.with_name("RESULT.json").exists():
+                result = json.loads(re.search(r"```json\n(.*?)```", path.read_text(encoding="utf-8"), re.S).group(1))
+                result.update(verdict="changes" if any(f["level"] == "must" for f in findings) else "pass", findings=list(findings),
+                              checked=[{"what": "x", "command": "y", "result": "z"}] * 3)
+                result.update(change)
+                path.with_name("RESULT.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+
+    def to_review(self, task, tests, code):
+        """走到评审之前：red、green、refactor。"""
+        write(self.root, tests)
+        self.ordexa("red", task)
+        write(self.root, code)
+        self.ordexa("green", task)
+        self.ordexa("refactor", task, "--none", "很短")
+
+    def card_done(self, task, tests, code, *more):
+        self.to_review(task, tests, code)
+        self.ordexa("review", task)
+        self.answer()
+        self.ordexa("review", task)
+        return self.ordexa("done", task, *more)
+
+    T1 = ({"tests/one.check": "B-001 库存是 5 | app.stock == 5\n"}, {"src/app.py": "stock = 5\n"})
+    T2 = ({"tests/two.check": "B-002 拿走 2 剩 3 | app.take(2) == 3\nB-003 走一遍 | app.take(5) == 0\n"},
+          {"src/app.py": "stock = 5\ndef take(n): return stock - n\n"})
+
+    def first_start(self):
+        self.card_done("T-01", *self.T1)
+        self.ordexa("close", "U-01")
+        self.ordexa("close", "S-0")
+
+    def all_starts(self):
+        self.first_start()
+        self.card_two()
+        self.ordexa("close", "U-02")
+        self.ordexa("close", "S-1")
+
+    def card_two(self, *more):
+        write(self.root, {"src/app.py": "stock = 5\ndef take(n): return None\n"})
+        self.card_done("T-02", *self.T2, *more)
+
+    # ---- 现成的进度：每种只真走一次，之后复制 ----
+    _saved = {}
+
+    def load(self, name, files=None):
+        """fresh：考过测试工具；s0：S-0 收口了；reviewed：T-02 等着 done；all：全部 START 收口了。"""
+        key = name + json.dumps(files or {}, sort_keys=True)
+        if key not in Case._saved:
+            self.build(files)
+            if name == "s0":
+                self.first_start()
+            elif name == "reviewed":
+                self.first_start()
+                self.make_reviewed()
+            elif name == "all":
+                self.all_starts()
+            keep = Path(tempfile.mkdtemp(prefix="ordexa-saved-"))
+            atexit.register(shutil.rmtree, str(keep), True)
+            Case._saved[key] = keep / "copy"
+            shutil.copytree(str(self.root), str(keep / "copy"), symlinks=True)
+        else:
+            shutil.copytree(str(Case._saved[key]), str(self.root), symlinks=True)
+
+    def make_reviewed(self):
+        write(self.root, {"src/app.py": "stock = 5\ndef take(n): return None\n"})
+        self.to_review("T-02", *self.T2)
+        self.ordexa("review", "T-02")
+        self.answer()
+        self.ordexa("review", "T-02")

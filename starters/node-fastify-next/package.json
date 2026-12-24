@@ -1,0 +1,35 @@
+{
+  "name": "app",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.30.1",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "node server/index.ts",
+    "build": "next build",
+    "start": "NODE_ENV=production node server/index.ts",
+    "typecheck": "next typegen && tsc --noEmit",
+    "lint": "oxlint --deny-warnings app lib scripts server tests",
+    "migrate": "node scripts/migrate.mjs"
+  },
+  "dependencies": {
+    "fastify": "^5.12.10",
+    "next": "^16.5.3",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "oxlint": "^1.99.0",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

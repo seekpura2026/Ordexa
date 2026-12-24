@@ -1,0 +1,14 @@
+[
+ {"id": "B-001", "title": "数据库通的时候健康检查返回 200", "requirements": ["R-006"], "layer": "api", "covers": ["getHealth:200"], "given": "数据库正常", "when": "GET /api/health", "then": "200，status 是 ok"},
+ {"id": "B-002", "title": "数据库不通的时候健康检查返回 503", "requirements": ["R-006"], "layer": "api", "covers": ["getHealth:503"], "given": "数据库连不上", "when": "GET /api/health", "then": "503，status 是 database_down"},
+ {"id": "B-003", "title": "打开首页能看到系统名称", "requirements": ["R-001"], "layer": "e2e", "page": "P-01", "given": "无", "when": "打开 /", "then": "一级标题是 办公用品申领"},
+ {"id": "B-004", "title": "首页默认状态没有无障碍违规", "requirements": ["R-001"], "layer": "a11y", "page": "P-01", "state": "默认", "given": "无", "when": "打开 /", "then": "axe 没有违规"},
+ {"id": "B-005", "title": "申领数量只收 1 到 99 的整数", "requirements": ["R-002"], "layer": "unit", "given": "无", "when": "读 0、-1、1.5、100", "then": "都不收"},
+ {"id": "B-006", "title": "申领 2 支笔成功，库存从 5 变 3", "requirements": ["R-003", "R-005"], "layer": "api", "covers": ["createRequest:201", "listRequests:200"], "given": "库存 5", "when": "申领 2 支", "then": "201，还剩 3，列表里有这条"},
+ {"id": "B-007", "title": "库存 5 支时申领 6 支被拒", "requirements": ["R-003", "R-004"], "layer": "api", "covers": ["createRequest:409"], "given": "库存 5", "when": "申领 6 支", "then": "409，还剩 5，库存还是 5"},
+ {"id": "B-008", "title": "同时来 20 个申领正好 5 个成功", "requirements": ["R-003"], "layer": "api", "given": "库存 5", "when": "同时 20 个各申领 1 支", "then": "5 个 201，15 个 409，库存 0"},
+ {"id": "B-009", "title": "数量是 0 时接口返回 400", "requirements": ["R-002"], "layer": "api", "covers": ["createRequest:400"], "given": "无", "when": "申领 0 支", "then": "400"},
+ {"id": "B-010", "title": "员工申领 1 支笔，刷新后库存少 1、记录还在", "requirements": ["R-005"], "layer": "e2e", "journey": "J-01", "page": "P-02", "given": "库存大于 0", "when": "填 1 提交再刷新", "then": "库存少 1，记录里有 签字笔 × 1"},
+ {"id": "B-011", "title": "申领页默认状态没有无障碍违规", "requirements": ["R-005"], "layer": "a11y", "page": "P-02", "state": "默认", "given": "无", "when": "打开 /requests", "then": "axe 没有违规"},
+ {"id": "B-012", "title": "申领页库存不足时没有无障碍违规", "requirements": ["R-004"], "layer": "a11y", "page": "P-02", "state": "库存不足", "given": "库存不到 99", "when": "申领 99 支", "then": "看到库存不够，axe 没有违规"}
+]

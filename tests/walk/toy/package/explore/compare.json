@@ -1,0 +1,4 @@
+[
+ {"id": "X-01", "found_by": "both", "what": "同时申领", "class": "must", "goes_to": ["R-003"], "why": "PRD 写了不能变负数"},
+ {"id": "X-02", "found_by": "product", "what": "采购补货", "class": "future", "goes_to": [], "why": "这一版不做"}
+]

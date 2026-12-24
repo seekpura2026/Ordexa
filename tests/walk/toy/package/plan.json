@@ -1,0 +1,4 @@
+{"starts": [
+ {"id": "S-0", "title": "环境", "goal": "能跑测试、能部署的空系统", "units": [{"id": "U-01", "title": "骨架", "journeys": [], "tasks": ["T-01"]}]},
+ {"id": "S-1", "title": "申领", "goal": "员工能申领", "units": [{"id": "U-02", "title": "申领", "journeys": ["J-01"], "tasks": ["T-02"]}]}
+]}
