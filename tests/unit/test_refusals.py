@@ -157,6 +157,8 @@ class Package(Case):
         self.assertIn("red T-01", self.ordexa("next"))
         self.card_done("T-01", {"tests/one.check": "B-001 库存是 6 | app.stock == 6\n"}, {"src/app.py": "stock = 6\n"})
         self.assertIn("close U-01", self.ordexa("next"))
+        self.ordexa("close", "U-01")
+        self.ordexa("close", "S-0", says="S-0.2")
 
     def test_reopen_needs_a_test_that_shows_the_problem(self):
         self.load("s0")
@@ -220,6 +222,16 @@ class Gate(Case):
         self.ordexa("done", "T-02", ok=1, says=["没提交", "随手.txt"])
         os.unlink(self.root / "随手.txt")
         self.ordexa("done", "T-02")
+
+    def test_secret_file_is_not_committed(self):
+        self.load("s0")
+        write(self.root, {**STUB, ".env": "PASSWORD=x"})
+        self.to_review("T-02", *self.T2)
+        self.assertNotIn(".env", git(self.root, "ls-files").split())
+        self.ordexa("review", "T-02", ok=1, says=["没提交", ".env", ".gitignore"])
+        write(self.root, {".gitignore": "report.xml\n.env\n"})
+        self.ordexa("refactor", "T-02")
+        self.ordexa("review", "T-02")
 
     def test_closed_test_weakened(self):
         self.load("s0")
@@ -331,6 +343,15 @@ class Machine(Case):
         self.assertLess(time.monotonic() - begin, 30)
         left = subprocess.run(["pgrep", "-f", "sleep 471"], stdout=subprocess.PIPE, text=True).stdout
         self.assertEqual(left, "")
+
+    def test_children_are_found_without_ps(self):
+        import runner
+        if not os.path.isdir("/proc"):
+            self.skipTest("只有 Linux 有 /proc")
+        child = subprocess.Popen(["sleep", "9"])
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        self.assertIn((child.pid, os.getpid()), runner.process_table())
 
     def test_log_line_cut_short(self):
         self.load("s0")

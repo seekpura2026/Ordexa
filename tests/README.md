@@ -1,0 +1,39 @@
+# 怎么跑测试
+
+| 命令 | 测什么 | 要什么 | 用时 |
+|---|---|---|---|
+| `python3 tests/run.py unit` | 查漏、每一种拦人、施工的顺序、并发、超时、密钥 | Python 3.9、git | UNIT |
+| `python3 tests/run.py tools` | 真的 Vitest、Playwright、axe，每种容易读错的情况 | 加上 node、pnpm、Chromium | TOOLS |
+| `python3 tests/run.py` | 上面两样 | 同上 | BOTH |
+| `python3 tests/walk/walk.py --work <还不存在的目录>` | 从 `init` 走到“全部完成” | 加上 Docker | WALK |
+| 同上，加 `--starter node-fastify-next` | 用另一套起步模板再走一遍 | 同上 | FAST |
+| `sh tests/walk/linux/run.sh [起步模板]` | 在 Linux 容器里走到 `verify` | Docker | LINUX |
+
+时间是在 10 核、16 GB 的 Mac 上量的。最多四份同时跑。单独跑一类：`python3 tests/unit/test_refusals.py Review`。
+
+第一次要装浏览器：在 `starters/node-next/` 的一份拷贝里 `pnpm install`，再 `pnpm exec playwright install chromium-headless-shell`。
+
+## 环境变量
+
+- `ORDEXA_PORTS=4200-4229`：测试用的端口范围；`DEV_DB_PORTS=4230-4239`：开发数据库的端口范围。都不设就由系统挑。
+- `TMPDIR`：干净克隆和临时文件放哪。`PLAYWRIGHT_BROWSERS_PATH`：浏览器装在哪。
+- 走一遍的目录放在别的 git 仓库里面时，设 `GIT_CEILING_DIRECTORIES`。
+
+## 走一遍（walk）
+
+产品是“办公用品申领”，包写在 `walk/toy/package/`，每一步的代码和测试写在 `walk/toy/product/`（Fastify 不同的部分在 `product-node-fastify-next/`）。
+脚本每一步先运行 `next`，核对它指到了该去的地方，再照它打印的命令运行；评审结果由脚本预先写好。
+S-0 搭环境，S-1 做申领。第一轮终审故意提一条发现，变成 S-2 的新卡，这样第二次演练时上一版已经能写数据，升级和回滚前后真的比了数据。
+
+容器名都以 `ordexa-dev-` 开头，走完或出错都会清掉。`--work` 目录留着给人看，自己删。
+
+## 各种拒绝在哪
+
+| 设计第 8 节的行 | 测试 |
+|---|---|
+| 缺文件、断链、没归属、没覆盖、出处不对、有密钥 | `unit/test_checks.py` |
+| 包被改了、没先失败、测试变了、没通过、评审没过、没提交、复验不一致、演练失败 | `unit/test_refusals.py` |
+| 无障碍 | `tools/test_real_tools.py` 的 `AxeFlow` |
+
+`tools/cases/` 是故意写坏的测试文件，不要单独去跑。
+说明和话术（`guides/`、`roles/`）还没有时，测试放占位文件代替，见 `support.py` 的 `make_skill`。

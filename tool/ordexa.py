@@ -126,7 +126,7 @@ def main(argv):
         if not project.package.is_dir():
             raise Usage(f"{project.root} 里没有 package/。出包先运行 init <资料目录> --root <工作目录>")
         text, code = run(project, args), 0
-        if args.command not in ("next", "status", "check"):
+        if args.command not in ("next", "status") and not (args.command == "check" and project.building):
             text += "\n\n" + next_step(project)
     except (Refuse, Refusals) as error:
         items = [error] if isinstance(error, Refuse) else error.items

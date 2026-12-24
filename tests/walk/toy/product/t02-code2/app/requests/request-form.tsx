@@ -8,6 +8,7 @@ export function RequestForm({ item }: { item: string }) {
   async function submit(form: FormData) {
     const response = await fetch('/api/requests', {
       method: 'POST',
+      headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ item, quantity: Number(form.get('quantity')) }),
     })
     const body = await response.json()

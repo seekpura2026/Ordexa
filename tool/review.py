@@ -3,11 +3,10 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
 
-from base import Refusals, Refuse, matches, to_json
+from base import TOOL, Refusals, Refuse, matches, to_json
 from plan import Package
-from runner import clone, environment, scratch
+from runner import clone, discard, environment, scratch
 from state import State, need_task
 
 EXAMPLE = {"role": "", "commit": "", "verdict": "pass 或 changes",
@@ -26,7 +25,7 @@ def roles_for(state, subject):
 
 def role_file(project, role):
     name = f"reviewer-{role}.md" if role in ("product", "engineering") else f"{role}.md"
-    return ("package/roles/" if project.building else "skill 目录的 roles/") + name
+    return ("package/roles/" if project.building else f"{TOOL.parent}/roles/") + name
 
 
 def review(project, subject):
@@ -40,14 +39,14 @@ def review(project, subject):
             raise Refusals(problems)
         project.commit(f"送评审：{subject}", ["package", "sources", "construction"])
     else:
-        from work import need_all_green, ready_to_test
+        from work import need_all_green, need_open, ready_to_test
         state = ready_to_test(project)
         if subject != "audit":
             task = need_task(state, subject)
-            if not task.closed:
-                need_all_green(task, project)
-                if task.refactored != project.tree():
-                    raise Refuse("没通过", f"{subject} 的代码还没过 refactor，现在评了也白评", "construction/log.jsonl", "先运行 " + project.command(f"refactor {subject}"))
+            need_open(task, project)
+            need_all_green(task, project)
+            if task.refactored != project.tree():
+                raise Refuse("没通过", f"{subject} 的代码还没过 refactor，现在评了也白评", "construction/log.jsonl", "先运行 " + project.command(f"refactor {subject}"))
         project.need_clean()
     return ask_or_collect(project, state, subject)
 
@@ -291,7 +290,7 @@ def need_review(project, state, subject):
 def drop_clones(project, subject):
     base = scratch(project, "x").parent
     for path in base.glob(f"review-{subject}-*") if base.is_dir() else []:
-        shutil.rmtree(str(path), ignore_errors=True)
+        discard(path)
 
 
 def audit(project):

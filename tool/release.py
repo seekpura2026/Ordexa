@@ -16,7 +16,7 @@ from pathlib import Path
 
 from base import TOOL, Project, Refusals, Refuse, Usage, sha, to_json
 from plan import Package, affected, changed_files, manifest
-from runner import Recorder, clone, free_port, project_name, scratch, tail
+from runner import Recorder, clone, discard, free_port, project_name, scratch, tail
 from state import State, need_task
 
 SKILL = TOOL.parent
@@ -90,7 +90,7 @@ SECRET_TEXT = [re.compile(p) for p in (
 SECRET_PAIR = re.compile(r"""(?ix)(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|密码|口令|密钥)["']?\s*[:=：]\s*
                          (?:"([^"\n]{8,})"|'([^'\n]{8,})'|([^\s"'`,;，。；、)<>|]{8,}))""")
 SECRET_URL = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://([^\s:/@\"'`]+):([^\s/@\"'`]+)@([^\s/:\"'`?]+)")
-PLACEHOLDER = re.compile(r"(?i)[$<{%*]|\.\.\.|…|example|changeme|change-me|placeholder|your[-_ ]|dummy|process\.env|os\.environ|xxxx|\(|示例|rehearsal")
+PLACEHOLDER = re.compile(r"(?i)[$<{%*]|\.\.\.|…|example|changeme|change-me|placeholder|your[-_ ]|dummy|process\.env|os\.environ|xxxx|\(|示例")
 
 
 def looks_secret(value):
@@ -335,7 +335,7 @@ class Rehearsal:
                 self.step("down")
             except Refuse as error:
                 self.project.remind("收拾演练的容器没成，请手动清理名字以 " + self.name + " 开头的容器和卷：" + error.what)
-        shutil.rmtree(str(self.data), ignore_errors=True)
+        discard(self.data)
 
 
 def rehearse(project):

@@ -5,7 +5,7 @@ import unittest
 import zipfile
 
 import context  # noqa: F401
-from support import Case, REPO, behavior, card, git, make_skill, package_files, write
+from support import Case, behavior, card, make_skill, package_files, write
 
 
 def full():

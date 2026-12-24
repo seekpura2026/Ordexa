@@ -3,8 +3,10 @@
 要 node、pnpm 和装好的 Chromium（见 tests/README.md）。
 """
 import http.server
+import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -105,6 +107,13 @@ class Playwright(RealTools):
     def test_not_ready(self):
         self.expect("cases/noserver.spec.ts", {"B-209": "failed:error"}, env={"NO_SERVER": "1"})
         self.expect("cases/missing.spec.ts", {"B-210": "missing"}, "Cannot find module")
+
+    def test_timeout_closes_the_site(self):
+        write(self.root, {"cases/hang.spec.ts": "import { test } from '@playwright/test'\ntest('B-214 卡住', async ({ page }) => { test.setTimeout(0); await page.goto('/'); await new Promise(() => {}) })\n"})
+        self.expect("cases/hang.spec.ts", {"B-214": "failed:error"}, "秒没跑完，已停掉", env={"ORDEXA_TIMEOUT": "5"})
+        port = json.loads(next(self.root.glob("construction/runs/*/record.json")).read_text(encoding="utf-8"))["commands"][0]["env"]["E2E_PORT"]
+        with socket.socket() as probe:
+            self.assertNotEqual(probe.connect_ex(("127.0.0.1", int(port))), 0, "网站还留在端口上")
 
     def test_old_server_on_the_port(self):
         class Old(http.server.BaseHTTPRequestHandler):

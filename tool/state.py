@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from collections import OrderedDict
 
-from base import Refuse
+from base import TOOL, Refuse
 from plan import GUIDES, STEPS, Package, changed_files
 
 
@@ -96,10 +96,10 @@ class State:
         """每个对象只看最近一轮。"""
         if e["event"] == "review-asked":
             if e.get("ruling"):
-                self.reviews[e["task"]]["ruling"][e["ruling"]] = e
+                self.reviews.setdefault(e["task"], {"round": e["round"], "asked": e, "results": {}, "ruling": {}})["ruling"][e["ruling"]] = e
             else:
                 self.reviews[e["task"]] = {"round": e["round"], "asked": e, "results": {}, "ruling": {}, "previous": self.reviews.get(e["task"])}
-        elif e.get("verdict"):
+        elif e.get("verdict") and e["task"] in self.reviews:
             self.reviews[e["task"]]["results"][e["role"]] = e
 
     # ---- 判断 ----
@@ -173,6 +173,10 @@ def guide(name, *sections):
     return f"package/guide/{name}.md 的" + "".join(f"“{s}”" for s in sections)
 
 
+def plan_guide(step):
+    return str(TOOL.parent / "guides/plan" / f"{GUIDES[step]}.md")
+
+
 def next_step(project):
     return next_building(project) if project.building else next_planning(project)
 
@@ -183,7 +187,7 @@ def next_planning(project):
         return say("还没开始", "建出包的工作目录", "SKILL.md", project.command("init <资料目录>"))
     tree = project.tree() if project.has_repo() else ""
     for step in range(1, 9):
-        now, read = f"出包第 {step} 步，共 8 步：{STEPS[step]}", f"guides/plan/{GUIDES[step]}.md"
+        now, read = f"出包第 {step} 步，共 8 步：{STEPS[step]}", plan_guide(step)
         if step < 8 and step not in state.steps:
             return say(now, f"写出这一步的文件，写完查漏。查出问题就照着改，再查", read, cmd(f"check {step}"))
         subject = {4: "model", 8: "package"}.get(step)
@@ -199,7 +203,7 @@ def next_planning(project):
         what = "把 START.md、DECISIONS.md 写完，全部查漏通过后送评审" if step == 8 else "送评审"
         return say(now, what, read, cmd(f"review {subject}"))
     if not state.packed or state.packed["tree"] != tree:
-        return say("出包第 8 步，共 8 步：成包", "评审过了，成包", "guides/plan/8-pack.md", cmd("pack"))
+        return say("出包第 8 步，共 8 步：成包", "评审过了，成包", plan_guide(8), cmd("pack"))
     return say("包已经成了", f"把 {state.packed['zip']} 解压到一个新的空目录，施工从那里开始", "解压出来的 START.md", "在新目录里 python3 package/tool/ordexa.py next")
 
 

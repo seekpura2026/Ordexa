@@ -26,7 +26,7 @@ def limit_seconds():
     return int(os.environ.get("ORDEXA_TIMEOUT") or 1800)
 
 
-HELD = []  # 占住的端口，进程结束自动放开
+HELD = {}  # 正在用的端口：锁着的文件
 
 
 def hold(port):
@@ -39,12 +39,17 @@ def hold(port):
     except OSError:
         stream.close()
         return False
-    HELD.append(stream)
+    HELD[port] = stream
     return True
 
 
+def release(port):
+    if port in HELD:
+        HELD.pop(port).close()
+
+
 def free_port():
-    """默认由系统挑；ORDEXA_PORTS=4200-4239 可以限定范围。"""
+    """用完要 release。默认由系统挑；ORDEXA_PORTS=4200-4239 可以限定范围。"""
     wanted = os.environ.get("ORDEXA_PORTS")
     low, high = (int(x) for x in wanted.split("-")) if wanted else (0, 0)
     for port in random.sample(range(low, high + 1), high - low + 1):
@@ -73,16 +78,30 @@ def new_run():
 
 
 def environment(project):
-    return {"COMPOSE_PROJECT_NAME": project_name(project), "E2E_PORT": str(free_port()), "ORDEXA_RUN": new_run()}
+    port = free_port()
+    release(port)  # 安装、构建这些命令用不到它；真要占端口的，每层测试另外挑
+    return {"COMPOSE_PROJECT_NAME": project_name(project), "E2E_PORT": str(port), "ORDEXA_RUN": new_run()}
 
 
 # ---- 一条命令 ----
 
+def process_table():
+    """[(进程, 父进程)]。精简的 Linux 镜像里没有 ps，就读 /proc。"""
+    if shutil.which("ps"):
+        listing = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], stdout=subprocess.PIPE, text=True).stdout
+        return [tuple(int(x) for x in line.split()) for line in listing.splitlines()]
+    rows = []
+    for path in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            rows.append((int(path.parent.name), int(path.read_text(errors="replace").rpartition(")")[2].split()[1])))
+        except (OSError, ValueError, IndexError):
+            continue
+    return rows
+
+
 def descendants(pid):
-    listing = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], stdout=subprocess.PIPE, text=True).stdout
     children = {}
-    for line in listing.splitlines():
-        child, parent = (int(x) for x in line.split())
+    for child, parent in process_table():
         children.setdefault(parent, []).append(child)
     out, queue = [], [pid]
     while queue:
@@ -212,10 +231,10 @@ def files_with(root, files, idents):
 
 def run_layer(recorder, name, layer, files):
     """只跑给出的文件，关掉重试，读原始报告。返回 (Report, 退出码)。"""
-    kind = layer["kind"]
+    kind, port = layer["kind"], free_port()
     with tempfile.TemporaryDirectory(prefix="ordexa-report-") as folder:
         report_file = Path(folder) / ("report.xml" if kind == "junit" else "report.json")
-        env = {"E2E_PORT": str(free_port()), "ORDEXA_RUN": new_run()}  # 每一层都用新端口和新名字
+        env = {"E2E_PORT": str(port), "ORDEXA_RUN": new_run()}  # 每一层都用新端口和新名字
         if kind == "vitest":
             extra = f" --reporter=json --outputFile={shlex.quote(str(report_file))} --retry=0"
             chosen = files
@@ -239,6 +258,7 @@ def run_layer(recorder, name, layer, files):
             recorder.project.write(saved, gzip.compress(data, mtime=0))
             recorder.rows[-1].update(report=saved.name, report_sha256=sha(data))
             recorder.save()
+    release(port)
     if code is None:
         report.problems.insert(0, f"超过 {limit_seconds()} 秒没跑完，已停掉")
     elif code != 0 and not report.failed() and not report.problems:
@@ -265,6 +285,15 @@ def clone(project, commit, target):
     project.git("checkout", "-q", "--detach", commit, cwd=target)
     project.git("remote", "remove", "origin", cwd=target)
     return target.resolve()
+
+
+def discard(path):
+    """删掉临时目录里的一份克隆；上一层空了也一起删。"""
+    shutil.rmtree(str(path), ignore_errors=True)
+    try:
+        Path(path).parent.rmdir()
+    except OSError:
+        pass  # 里面还有别的克隆
 
 
 def scratch(project, name):

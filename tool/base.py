@@ -243,11 +243,12 @@ class Project:
         files = self.dirty()
         if files:
             raise Refuse("没提交", "工作区还有没提交的改动", "、".join(files[:8]) + ("…" if len(files) > 8 else ""),
-                         "属于这张卡的改动，重新运行 refactor，工具会提交；不要的就还原；别的改动自己提交")
+                         "属于这张卡的改动，重新运行 refactor，工具会提交；密钥和装出来的东西写进 .gitignore；不要的就还原；别的改动自己提交")
 
     def commit(self, message, only=None):
         """提交。only 给了就只提交那几个目录。没有可提交的就不提交。"""
-        paths = only or ["."]
+        # 密钥文件和装好的依赖万一没写进 .gitignore，也不替人提交；它们会让 done 说“工作区不干净”
+        paths = only or [".", *(f":(exclude,glob)**/{name}" for name in (".env", ".env.local", ".env.production", "*.pem", "node_modules/**"))]
         self.git("add", "-A", "--", *paths)
         if self.git("diff", "--cached", "--quiet", "--", *paths, check=False).returncode != 0:
             who = []

@@ -2,12 +2,11 @@
 from __future__ import annotations
 
 import re
-import shutil
 
 import reports
 from base import Refusals, Refuse, Usage, matches, sha
 from plan import changed_files
-from runner import Recorder, clone, files_with, layer_files, run_layer, scratch, start_services
+from runner import Recorder, clone, discard, files_with, layer_files, run_layer, scratch, start_services
 from state import State, need_task
 
 EVERYTHING = [".", ":(exclude)construction"]
@@ -213,6 +212,7 @@ def exam(project):
                 continue
             content = PYTEST_EXAM
             del expected["B-9904"]
+            project.remind(f"{name} 层读的是 JUnit，它看不出重试过：不要给测试开重试")
         path = project.root / target
         if path.exists():
             raise Refuse("测试变了", "要放小测试的位置已经有文件了", target, "挪开这个文件再考")
@@ -480,7 +480,7 @@ def full_run(project, state, folder, expected):
         finish(recorder, problems, commit=project.head(), behaviors=results)
         return recorder, results
     finally:
-        shutil.rmtree(str(target), ignore_errors=True)
+        discard(target)
 
 
 def close(project, ident):
