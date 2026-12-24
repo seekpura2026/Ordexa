@@ -1,0 +1,405 @@
+[
+ {
+  "id": "R-001",
+  "text": "员工在网页上选物品、填数量、写一句事由，提交申请",
+  "source": [
+   "request.md:5"
+  ],
+  "origin": "written",
+  "scope": "in"
+ },
+ {
+  "id": "R-002",
+  "text": "主管批准后，仓库才能发货",
+  "source": [
+   "request.md:5"
+  ],
+  "origin": "written",
+  "scope": "in"
+ },
+ {
+  "id": "R-003",
+  "text": "一次最多 50 件，按一张申请里所有物品的件数加起来算",
+  "source": [
+   "request.md:6",
+   "request.md:20"
+  ],
+  "origin": "written",
+  "scope": "in"
+ },
+ {
+  "id": "R-004",
+  "text": "A4 纸、墨盒这类贵的物品，每人每月有限额",
+  "source": [
+   "request.md:6"
+  ],
+  "origin": "written",
+  "scope": "in"
+ },
+ {
+  "id": "R-005",
+  "text": "限额具体多少由仓库配置",
+  "source": [
+   "request.md:6"
+  ],
+  "origin": "written",
+  "scope": "in"
+ },
+ {
+  "id": "R-006",
+  "text": "主管只能看自己部门的申请",
+  "source": [
+   "request.md:7"
+  ],
+  "origin": "written",
+  "scope": "in"
+ },
+ {
+  "id": "R-007",
+  "text": "财务能看全公司的申请",
+  "source": [
+   "request.md:7"
+  ],
+  "origin": "written",
+  "scope": "in"
+ },
+ {
+  "id": "R-008",
+  "text": "库存不能变负数；两个主管同时批最后一箱时，不能都批成功，同一箱不能发两次",
+  "source": [
+   "request.md:8"
+  ],
+  "origin": "written",
+  "scope": "in"
+ },
+ {
+  "id": "R-009",
+  "text": "库存不够时不能批准，并告诉主管还剩多少",
+  "source": [
+   "request.md:9"
+  ],
+  "origin": "written",
+  "scope": "in"
+ },
+ {
+  "id": "R-010",
+  "text": "主管不批必须写原因",
+  "source": [
+   "request.md:10"
+  ],
+  "origin": "written",
+  "scope": "in"
+ },
+ {
+  "id": "R-011",
+  "text": "员工在主管处理之前可以自己撤回申请",
+  "source": [
+   "request.md:10"
+  ],
+  "origin": "written",
+  "scope": "in"
+ },
+ {
+  "id": "R-012",
+  "text": "仓库发货时点一下，库存就扣掉",
+  "source": [
+   "request.md:11"
+  ],
+  "origin": "written",
+  "scope": "in"
+ },
+ {
+  "id": "R-013",
+  "text": "仓库可以录入进货",
+  "source": [
+   "request.md:11"
+  ],
+  "origin": "written",
+  "scope": "in"
+ },
+ {
+  "id": "R-014",
+  "text": "物品少于安全库存时，提醒仓库的人",
+  "source": [
+   "request.md:12"
+  ],
+  "origin": "written",
+  "scope": "in"
+ },
+ {
+  "id": "R-015",
+  "text": "员工能看到自己的申请走到哪一步",
+  "source": [
+   "request.md:13"
+  ],
+  "origin": "written",
+  "scope": "in"
+ },
+ {
+  "id": "R-016",
+  "text": "财务月底能导出一张表：每个部门领了什么、多少、多少钱",
+  "source": [
+   "request.md:14"
+  ],
+  "origin": "written",
+  "scope": "in"
+ },
+ {
+  "id": "R-017",
+  "text": "用工号加密码登录",
+  "source": [
+   "request.md:15"
+  ],
+  "origin": "written",
+  "scope": "in"
+ },
+ {
+  "id": "R-018",
+  "text": "账号来自人事给的一份名单",
+  "source": [
+   "request.md:15"
+  ],
+  "origin": "written",
+  "scope": "in"
+ },
+ {
+  "id": "R-019",
+  "text": "不接别的系统",
+  "source": [
+   "request.md:15"
+  ],
+  "origin": "written",
+  "scope": "out"
+ },
+ {
+  "id": "R-020",
+  "text": "主管在手机上能批",
+  "source": [
+   "request.md:16"
+  ],
+  "origin": "written",
+  "scope": "in"
+ },
+ {
+  "id": "R-021",
+  "text": "仓库的页面在旧电脑的小屏幕上能用，字大一点",
+  "source": [
+   "request.md:17"
+  ],
+  "origin": "written",
+  "scope": "in"
+ },
+ {
+  "id": "R-022",
+  "text": "能在公司自己的一台 Linux 服务器上运行，可以用 Docker",
+  "source": [
+   "request.md:18"
+  ],
+  "origin": "written",
+  "scope": "in"
+ },
+ {
+  "id": "R-023",
+  "text": "数据每天备份",
+  "source": [
+   "request.md:18"
+  ],
+  "origin": "written",
+  "scope": "in"
+ },
+ {
+  "id": "R-024",
+  "text": "以后可能接采购，这次不做",
+  "source": [
+   "request.md:19"
+  ],
+  "origin": "written",
+  "scope": "later"
+ },
+ {
+  "id": "R-025",
+  "text": "界面不要花哨",
+  "source": [
+   "request.md:19"
+  ],
+  "origin": "written",
+  "scope": "in"
+ },
+ {
+  "id": "R-026",
+  "text": "主管批准的那一刻就把库存扣掉（IT 的意见，负责人让我们定）",
+  "source": [
+   "request.md:20"
+  ],
+  "origin": "written",
+  "scope": "in"
+ },
+ {
+  "id": "R-027",
+  "text": "仓库可以盘点：录实数和原因，系统把在库改成实数；实数小于已占用时拒绝",
+  "source": [],
+  "origin": "added",
+  "scope": "in",
+  "note": "X-05"
+ },
+ {
+  "id": "R-028",
+  "text": "在库数量的每次变化都留一条流水：时间、经手人、变化量、变后数量、原因、关联单据；流水不能改、不能删",
+  "source": [],
+  "origin": "added",
+  "scope": "in",
+  "note": "X-06"
+ },
+ {
+  "id": "R-029",
+  "text": "已批未发的申请，仓库可以写原因取消，占用和限额同时还回；批准满 7 天没发的排在待发列表最前并标出",
+  "source": [],
+  "origin": "added",
+  "scope": "in",
+  "note": "X-08"
+ },
+ {
+  "id": "R-030",
+  "text": "账号停用后立刻不能登录，他待批的申请自动撤回；已批未发的留在仓库待发列表并标“申请人已停用”",
+  "source": [],
+  "origin": "added",
+  "scope": "in",
+  "note": "X-09"
+ },
+ {
+  "id": "R-031",
+  "text": "任何人不能批自己的申请；一个部门可以有多位审批人，主管请假时由管理员加代批人",
+  "source": [],
+  "origin": "added",
+  "scope": "in",
+  "note": "X-10"
+ },
+ {
+  "id": "R-032",
+  "text": "管理员在网页上导入人员名单、停用账号、重置密码、设置部门审批人",
+  "source": [],
+  "origin": "added",
+  "scope": "in",
+  "note": "X-11"
+ },
+ {
+  "id": "R-033",
+  "text": "物品有名称、规格、发放单位、安全库存、限额；有过记录的物品只能停用，不能删除",
+  "source": [],
+  "origin": "added",
+  "scope": "in",
+  "note": "X-12"
+ },
+ {
+  "id": "R-034",
+  "text": "同一个提交、批准、发货、进货动作重复到达时，只生效一次",
+  "source": [],
+  "origin": "added",
+  "scope": "in",
+  "note": "X-13"
+ },
+ {
+  "id": "R-035",
+  "text": "初始密码随机，首次登录必须改；同一工号连错 5 次锁 15 分钟",
+  "source": [],
+  "origin": "added",
+  "scope": "in",
+  "note": "X-14"
+ },
+ {
+  "id": "R-036",
+  "text": "进货录数量和总金额；发货按移动加权平均价记下金额，以后不变",
+  "source": [],
+  "origin": "added",
+  "scope": "in",
+  "note": "X-15"
+ },
+ {
+  "id": "R-037",
+  "text": "导出表除汇总外带明细，汇总等于明细之和",
+  "source": [],
+  "origin": "added",
+  "scope": "in",
+  "note": "X-16"
+ },
+ {
+  "id": "R-038",
+  "text": "申请记住提交时的部门；员工换部门不影响旧申请和旧报表",
+  "source": [],
+  "origin": "added",
+  "scope": "in",
+  "note": "X-17"
+ },
+ {
+  "id": "R-039",
+  "text": "只有 HTTPS 能访问；数据库端口不对外",
+  "source": [],
+  "origin": "added",
+  "scope": "in",
+  "note": "X-19"
+ },
+ {
+  "id": "R-040",
+  "text": "备份能恢复：有恢复命令，上线前用一份备份恢复并核对条数",
+  "source": [],
+  "origin": "added",
+  "scope": "in",
+  "note": "X-20"
+ },
+ {
+  "id": "R-041",
+  "text": "主管批的时候，同一页看到事由、每样物品的可领数、申请人本月已领数和等待天数",
+  "source": [],
+  "origin": "added",
+  "scope": "in",
+  "note": "X-21"
+ },
+ {
+  "id": "R-042",
+  "text": "仓库可以给已发货的申请录退回：数量不超过已发减已退，写原因，导出里显示为负数行",
+  "source": [],
+  "origin": "added",
+  "scope": "in",
+  "note": "X-22"
+ },
+ {
+  "id": "R-043",
+  "text": "财务只能看和导出，不能批、不能改",
+  "source": [],
+  "origin": "added",
+  "scope": "in",
+  "note": "X-23"
+ },
+ {
+  "id": "R-044",
+  "text": "从自己的旧申请或被驳回的申请复制一张新的",
+  "source": [],
+  "origin": "added",
+  "scope": "later",
+  "note": "X-30"
+ },
+ {
+  "id": "R-045",
+  "text": "主管批准时可以改小某样物品的数量",
+  "source": [],
+  "origin": "added",
+  "scope": "later",
+  "note": "X-31"
+ },
+ {
+  "id": "R-046",
+  "text": "仓库可以填实发数，少于批准数时写原因",
+  "source": [],
+  "origin": "added",
+  "scope": "later",
+  "note": "X-32"
+ },
+ {
+  "id": "R-047",
+  "text": "系统能启动，并能查到是否健康",
+  "source": [],
+  "origin": "added",
+  "scope": "in",
+  "note": "第 7 步，T-01"
+ }
+]

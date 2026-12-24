@@ -1,0 +1,19 @@
+{
+  "steps": {
+    "build": "docker build -t supplies:{here} .",
+    "up": "TAG={here} PORT={port} SITE_HOST=localhost BACKUP_DIR={dir}/backups docker compose -p {name} -f compose.prod.yml up -d --wait",
+    "migrate": "TAG={here} PORT={port} SITE_HOST=localhost BACKUP_DIR={dir}/backups docker compose -p {name} -f compose.prod.yml run --rm web python manage.py migrate --noinput && TAG={here} PORT={port} SITE_HOST=localhost BACKUP_DIR={dir}/backups docker compose -p {name} -f compose.prod.yml run --rm -e DRILL_PASSWORD web python manage.py create_admin --employee-no 90001 --name 演练 --department 演练 --password-env DRILL_PASSWORD --if-missing",
+    "smoke": "python3 scripts/smoke.py https://localhost:{port}",
+    "mark": "python3 scripts/mark.py https://localhost:{port} {dir}/mark.json",
+    "read": "python3 scripts/read.py https://localhost:{port} {dir}/mark.json",
+    "restart": "TAG={here} PORT={port} SITE_HOST=localhost BACKUP_DIR={dir}/backups docker compose -p {name} -f compose.prod.yml restart && TAG={here} PORT={port} SITE_HOST=localhost BACKUP_DIR={dir}/backups docker compose -p {name} -f compose.prod.yml up -d --wait",
+    "backup": "TAG={here} PORT={port} SITE_HOST=localhost BACKUP_DIR={dir}/backups docker compose -p {name} -f compose.prod.yml exec -T backup /app/scripts/backup.sh --to /backups/drill.dump",
+    "wipe": "TAG={here} PORT={port} SITE_HOST=localhost BACKUP_DIR={dir}/backups docker compose -p {name} -f compose.prod.yml exec -T db psql -U supplies -d supplies -v ON_ERROR_STOP=1 -c 'DROP SCHEMA public CASCADE' -c 'CREATE SCHEMA public'",
+    "restore": "TAG={here} PORT={port} SITE_HOST=localhost BACKUP_DIR={dir}/backups docker compose -p {name} -f compose.prod.yml exec -T backup /app/scripts/restore.sh --yes --keep-numbers /backups/drill.dump && TAG={here} PORT={port} SITE_HOST=localhost BACKUP_DIR={dir}/backups docker compose -p {name} -f compose.prod.yml up -d --wait",
+    "upgrade": "TAG={here} PORT={port} SITE_HOST=localhost BACKUP_DIR={dir}/backups docker compose -p {name} -f compose.prod.yml run --rm web python manage.py migrate --noinput && TAG={here} PORT={port} SITE_HOST=localhost BACKUP_DIR={dir}/backups docker compose -p {name} -f compose.prod.yml up -d --wait",
+    "rollback": "TAG={prev} PORT={port} SITE_HOST=localhost BACKUP_DIR={dir}/backups docker compose -p {name} -f compose.prod.yml up -d --wait",
+    "stop": "TAG={here} PORT={port} SITE_HOST=localhost BACKUP_DIR={dir}/backups docker compose -p {name} -f compose.prod.yml stop",
+    "down": "TAG={here} PORT={port} SITE_HOST=localhost BACKUP_DIR={dir}/backups docker compose -p {name} -f compose.prod.yml down -v --remove-orphans"
+  },
+  "not_needed": {}
+}

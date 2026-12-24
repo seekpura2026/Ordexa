@@ -21,7 +21,7 @@
    7. 提交，信息里写发现编号。
 4. **已经被毛病弄坏的数据**：写一个能重复运行的修正脚本，先在副本上跑，列出改了哪些行。在正式数据上运行要负责人同意。
 5. **全部跑一遍**：干净克隆里装、构建、全部测试。和第 2 步的结果比，不许多出红的。
-6. **派新会话复查**：话术 `<skill>/roles/reviewer-engineering.md`，有页面再派 `reviewer-product.md`。没有工具写的请求时，自己写一份 `REQUEST.md`：发现清单、提交范围、干净克隆在哪、怎么启动、结果写到哪。
+6. **派新会话复查**：话术 `<skill>/roles/reviewer-engineering.md`，有页面再派 `reviewer-product.md`。没有工具写的请求时，照 `<skill>/templates/each/request.md` 自己写一份，把发现清单也列进“必读”。
 7. 有 `must` 就再改一轮。
 
 ## `FIXES.md` 的样子

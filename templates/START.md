@@ -47,6 +47,6 @@ python3 package/tool/ordexa.py next
 | 要做的卡、要证明的行为 | `package/plan.json`、`package/tasks/`、`package/acceptance.json` |
 | 为什么这样定，还有什么等答复 | `package/DECISIONS.md`、`package/decisions.json` |
 
-几处说法不一样时：数值和规则以 `spec.md` 为准，状态和权限以 `model.md` 为准，接口以 `api.json` 为准；然后走 `6-change.md` 改成一致。
+几处说法不一样时：数值以 `spec.md` 为准，条件、状态、权限以 `model.md` 为准，界面上的字以页面文件为准，接口以 `api.json` 为准；然后走 `6-change.md` 改成一致。
 
 **特别注意**：〔这个项目最容易做错的一两件事，带数值；没有就删掉这行〕

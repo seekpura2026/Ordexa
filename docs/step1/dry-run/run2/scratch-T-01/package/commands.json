@@ -1,0 +1,44 @@
+{
+  "install": "python3.13 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements-dev.txt && pnpm install --frozen-lockfile && pnpm exec playwright install chromium",
+  "services": "docker compose -f compose.dev.yml up -d --wait",
+  "check": ".venv/bin/ruff check . && .venv/bin/mypy supplies config && .venv/bin/python manage.py makemigrations --check --dry-run",
+  "build": ".venv/bin/python manage.py collectstatic --noinput",
+  "start": ".venv/bin/gunicorn config.wsgi --bind 127.0.0.1:${E2E_PORT:-8000} --workers 3 --threads 4",
+  "code": [
+    "config/**",
+    "supplies/**",
+    "scripts/**"
+  ],
+  "test": {
+    "unit": {
+      "run": ".venv/bin/pytest --junitxml=reports/unit.xml",
+      "kind": "junit",
+      "report": "reports/unit.xml",
+      "files": [
+        "tests/unit/**/test_*.py"
+      ]
+    },
+    "api": {
+      "run": ".venv/bin/pytest --junitxml=reports/api.xml",
+      "kind": "junit",
+      "report": "reports/api.xml",
+      "files": [
+        "tests/api/**/test_*.py"
+      ]
+    },
+    "e2e": {
+      "run": "pnpm exec playwright test",
+      "kind": "playwright",
+      "files": [
+        "tests/e2e/**/*.spec.ts"
+      ]
+    },
+    "a11y": {
+      "run": "pnpm exec playwright test",
+      "kind": "playwright",
+      "files": [
+        "tests/a11y/**/*.spec.ts"
+      ]
+    }
+  }
+}

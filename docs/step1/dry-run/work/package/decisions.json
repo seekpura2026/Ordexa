@@ -1,0 +1,347 @@
+[
+ {
+  "id": "D-01",
+  "topic": "角色",
+  "status": "written",
+  "choice": "四种：员工、主管、仓库、财务",
+  "source": [
+   "request.md:5",
+   "request.md:7",
+   "request.md:11",
+   "request.md:14"
+  ],
+  "ask": false
+ },
+ {
+  "id": "D-02",
+  "topic": "使用规模",
+  "status": "written",
+  "choice": "180 人、6 个部门，一台服务器",
+  "source": [
+   "request.md:3",
+   "request.md:18"
+  ],
+  "ask": false
+ },
+ {
+  "id": "D-03",
+  "topic": "库存什么时候扣",
+  "status": "conflict",
+  "choice": "批准时占用（可领数量立刻减少），发货时扣在库数量。可领 = 在库 - 已批未发；批准时按可领数量判断",
+  "source": [
+   "request.md:8",
+   "request.md:9",
+   "request.md:11",
+   "request.md:20"
+  ],
+  "reason": "只在发货时扣，两个主管会批出同一箱；只在批准时扣，系统数和货架上的数对不上。占用让第 11 行和第 20 行同时成立",
+  "alternative": "批准时直接扣在库，发货只改状态",
+  "ask": false
+ },
+ {
+  "id": "D-04",
+  "topic": "技术栈",
+  "status": "proposed",
+  "choice": "Python 3.13 + Django 5.2 LTS + PostgreSQL 18，服务端渲染网页加少量原生 JS，Docker Compose 部署（caddy、web、db、backup 四个容器）",
+  "source": [
+   "request.md:18"
+  ],
+  "reason": "登录、权限、表单、迁移、防跨站提交都是 Django 自带的，不用自己拼（技53）；行锁和 CHECK 能守住库存；服务端渲染对旧电脑最轻",
+  "alternative": "FastAPI + 单独前端，要自己拼登录和权限",
+  "ask": false
+ },
+ {
+  "id": "D-05",
+  "topic": "批准的粒度",
+  "status": "proposed",
+  "choice": "整张申请一起批或一起不批，主管不能改数量、不能只批几样",
+  "source": [
+   "request.md:5",
+   "request.md:9",
+   "request.md:10"
+  ],
+  "reason": "原文只有“批”和“不批”；库存不够时主管写原因退回，员工改了再提",
+  "alternative": "主管可以逐项减少数量后批准",
+  "ask": false
+ },
+ {
+  "id": "D-06",
+  "topic": "每月限额怎么算",
+  "status": "proposed",
+  "choice": "自然月（北京时间），按提交时间归月；待批、待发货、已发货的件数都算，已驳回、已撤回、已取消和已退回的不算；提交时检查",
+  "source": [
+   "request.md:6"
+  ],
+  "reason": "提交时就算，员工当场知道能不能领，也不能靠连提几张绕过",
+  "alternative": "发货后才算",
+  "ask": false
+ },
+ {
+  "id": "D-07",
+  "topic": "谁批主管自己的申请",
+  "status": "proposed",
+  "choice": "任何人不能批自己的申请。一个部门可以有多位审批人；主管自己的申请由同部门另一位审批人批。管理员在部门审批人里加人就是代批，部门只有一位审批人时页面提示管理员再加一位",
+  "source": [
+   "request.md:5",
+   "request.md:7"
+  ],
+  "reason": "自己批自己，月底的账没有第二个人看过；代批用同一张审批人表就够，不另做起止日期",
+  "alternative": "允许主管批自己的申请",
+  "ask": false
+ },
+ {
+  "id": "D-08",
+  "topic": "金额怎么算",
+  "status": "proposed",
+  "choice": "移动加权平均：进货录总金额，发货金额 = 库存总值 × 数量 ÷ 在库数量，四舍五入到分，发完最后一件取走全部余值；金额按含税录",
+  "source": [
+   "request.md:14"
+  ],
+  "reason": "进货总额始终等于发出总额加库存总值，陈姐能对平（技08、产35）",
+  "alternative": "按最近一次进价算，简单但对不平",
+  "ask": true
+ },
+ {
+  "id": "D-09",
+  "topic": "导出按哪个日期归月",
+  "status": "proposed",
+  "choice": "按发货时间归到自然月（北京时间）；退回算在退回当月；xlsx 文件，两张表：汇总、明细",
+  "source": [
+   "request.md:14"
+  ],
+  "reason": "发出去才是真的领了；xlsx 能把工号和事由存成文本，不会被当公式执行（技32）",
+  "alternative": "按批准时间归月，导出 CSV",
+  "ask": false
+ },
+ {
+  "id": "D-10",
+  "topic": "安全库存怎么提醒",
+  "status": "proposed",
+  "choice": "仓库登录后的首页顶部列出可领数量低于安全库存的物品；不发短信、邮件",
+  "source": [
+   "request.md:12",
+   "request.md:15"
+  ],
+  "reason": "第 15 行写明不接别的系统；仓库每天都要开这个页面发货",
+  "alternative": "每天发一封邮件",
+  "ask": false
+ },
+ {
+  "id": "D-11",
+  "topic": "账号名单的格式和更新",
+  "status": "proposed",
+  "choice": "xlsx 或 UTF-8 的 CSV，列：工号、姓名、部门、身份（空/仓库/财务/管理员，可多个，用顿号隔开）、是否审批人（是/空）。管理员在网页上导入，先看新增、变更、缺少，再确认；缺少的人只列出，不自动停用",
+  "source": [
+   "request.md:15"
+  ],
+  "reason": "漏一行就停掉在职员工风险太大（产10、技28）",
+  "alternative": "名单里没有的人自动停用",
+  "ask": false
+ },
+ {
+  "id": "D-12",
+  "topic": "人事名单",
+  "status": "proposed",
+  "choice": "名单到之前，用 20 人的示例名单开发和测试",
+  "source": [
+   "request.md:15"
+  ],
+  "reason": "真实工号、部门、主管是谁，只有公司能给",
+  "alternative": "上线前由负责人手工录",
+  "ask": true
+ },
+ {
+  "id": "D-13",
+  "topic": "主管在外面怎么打开网页",
+  "status": "proposed",
+  "choice": "系统提供 HTTPS；用公司给的域名和证书；没给之前只在本机用自签证书验证",
+  "source": [
+   "request.md:16",
+   "request.md:18"
+  ],
+  "reason": "手机在公司外面访问，要有外面能到的地址，这只有公司能提供",
+  "alternative": "主管手机装公司 VPN",
+  "ask": true
+ },
+ {
+  "id": "D-14",
+  "topic": "备份",
+  "status": "proposed",
+  "choice": "每天 02:30 用 pg_dump 备份整库，留 30 份每日备份；备份目录由 BACKUP_DIR 指定，默认在本机，公司可以挂另一台机器的目录；超过 26 小时没有成功备份，管理员和仓库首页显示红条",
+  "source": [
+   "request.md:18"
+  ],
+  "reason": "月账要能往回查一个月；同一块盘坏了备份一起没，所以目录要能指到别处",
+  "alternative": "只留 7 份，不提醒",
+  "ask": false
+ },
+ {
+  "id": "D-15",
+  "topic": "加一个管理员身份",
+  "status": "proposed",
+  "choice": "管理员只管人：名单、停用、重置密码、部门审批人；不能批、不能改库存。身份可以叠加，所有人都能提交申请",
+  "source": [
+   "request.md:15"
+  ],
+  "reason": "资料没说谁维护账号，没人维护，第一次有人入职就会卡住",
+  "alternative": "由仓库兼管账号",
+  "ask": false
+ },
+ {
+  "id": "D-16",
+  "topic": "墨盒的限额按人还是按部门",
+  "status": "proposed",
+  "choice": "照原文按每人每月；仓库可以把某样物品的限额留空表示不限",
+  "source": [
+   "request.md:6"
+  ],
+  "reason": "打印机是全部门共用的，换墨的那个人会很快用完限额；改成按部门会推翻第 6 行写明的规则，所以先问",
+  "alternative": "墨盒按每部门每月限额",
+  "ask": true
+ },
+ {
+  "id": "D-17",
+  "topic": "要不要往外发通知",
+  "status": "proposed",
+  "choice": "不发。登录后导航上显示待批数、待发数、低库存数",
+  "source": [
+   "request.md:15"
+  ],
+  "reason": "第 15 行写明不接别的系统",
+  "alternative": "接企业微信群机器人",
+  "ask": false
+ },
+ {
+  "id": "D-18",
+  "topic": "发出去又退回来怎么办",
+  "status": "proposed",
+  "choice": "仓库在申请详情录退回，数量还进在库，金额按原发货单价冲减，限额还回原来那个月",
+  "source": [
+   "request.md:14"
+  ],
+  "reason": "不录退回，部门的金额和货架数都会慢慢偏掉",
+  "alternative": "只用盘点改数，部门金额不改",
+  "ask": false
+ },
+ {
+  "id": "D-19",
+  "topic": "密码和登录",
+  "status": "proposed",
+  "choice": "初始密码 10 位随机，只在导入结果里显示一次；首次登录必须改，新密码 8 到 64 位；同一工号连错 5 次锁 15 分钟；12 小时无操作退出",
+  "source": [
+   "request.md:15"
+  ],
+  "reason": "没有邮箱找回，也不接别的系统；初始密码等于工号会被人冒用",
+  "alternative": "初始密码用身份证后六位",
+  "ask": false
+ },
+ {
+  "id": "D-20",
+  "topic": "批准之后不要了、没人领怎么办",
+  "status": "proposed",
+  "choice": "仓库写原因取消；系统不自动取消，批准满 7 天的排最前",
+  "source": [
+   "request.md:10"
+  ],
+  "reason": "自动取消会让员工白等；一直占着别人就批不了",
+  "alternative": "满 7 天自动取消",
+  "ask": false
+ },
+ {
+  "id": "D-21",
+  "topic": "盘点",
+  "status": "proposed",
+  "choice": "一次盘一种物品，录实数和 2 到 200 字原因，立刻生效；库存总值按当时均价一起调",
+  "source": [
+   "request.md:3",
+   "request.md:8"
+  ],
+  "reason": "货架和系统数早晚对不上，没有入口仓库就会乱录进货来凑",
+  "alternative": "盘点差异由财务确认后才生效",
+  "ask": false
+ },
+ {
+  "id": "D-22",
+  "topic": "缺货的申请怎么办",
+  "status": "proposed",
+  "choice": "允许提交；留在待批，到货后可以再批；选物品时显示可领数",
+  "source": [
+   "request.md:9"
+  ],
+  "reason": "库存不够只说不让批，没说作废（产54）",
+  "alternative": "可领数不够时不让提交",
+  "ask": false
+ },
+ {
+  "id": "D-23",
+  "topic": "进货、退回录错了怎么改",
+  "status": "proposed",
+  "choice": "是该物品最新一条变动时可以作废；之后又变过就不能作废，数量用盘点改，还在库的总值在盘点时改正，已经发出去的金额由财务在导出的表里调。退回录多了又不能作废时，部门金额、本人限额、还能退几件都不跟着改",
+  "source": [
+   "request.md:11"
+  ],
+  "reason": "作废很早的一笔，后面每次发货的金额都要重算，已导出的月表会变",
+  "alternative": "任何时候都能作废，并重算后面的金额",
+  "ask": true
+ },
+ {
+  "id": "D-24",
+  "topic": "仓库能看哪些申请",
+  "status": "proposed",
+  "choice": "待发货、已发货、已取消的能看；待批准、已驳回、已撤回的看不到",
+  "source": [
+   "request.md:5",
+   "request.md:7"
+  ],
+  "reason": "仓库只处理批了的；没批的事由不用给他看",
+  "alternative": "仓库能看全部申请",
+  "ask": false
+ },
+ {
+  "id": "D-25",
+  "topic": "换部门的审批人",
+  "status": "proposed",
+  "choice": "默认去掉他在原部门的审批，导入预览里可以改选留着代批",
+  "source": [
+   "request.md:7"
+  ],
+  "reason": "主管只能看自己部门的（第 7 行）",
+  "alternative": "原部门的审批一直留着，要管理员记得去掉",
+  "ask": false
+ },
+ {
+  "id": "D-26",
+  "topic": "限额和权限的改动要不要留记录",
+  "status": "proposed",
+  "choice": "留，只增不改；物品类给仓库和财务看，人员类给管理员看",
+  "source": [
+   "request.md:6"
+  ],
+  "reason": "临时调高限额领完再调回，事后要查得出",
+  "alternative": "不留",
+  "ask": false
+ },
+ {
+  "id": "D-27",
+  "topic": "页面怎么和服务器打交道",
+  "status": "proposed",
+  "choice": "Django 出整页 HTML，第一屏数据直接写在页面里；所有改数据的动作走 /api/ 下的 JSON 接口，用不到 200 行的原生 JS 发出。没有脚本时能看不能改",
+  "source": [],
+  "reason": "页面规格和测试都能对着同一套接口写；连点、报错留在原页，用 JSON 比整页跳转清楚",
+  "alternative": "纯表单提交加整页跳转，不需要脚本（技29）",
+  "ask": false
+ },
+ {
+  "id": "D-28",
+  "topic": "界面方向",
+  "status": "proposed",
+  "choice": "台账式：顶部一行菜单，下面整宽的表格，动作在行内或对话框里；仓库页面正文 20 像素",
+  "source": [
+   "request.md:17",
+   "request.md:19"
+  ],
+  "reason": "仓库是 1024×768 的旧屏，左侧菜单会吃掉五分之一宽；大家来办的是一行一行的单子",
+  "alternative": "一单一屏：左边单子列表，右边当前这张，适合平板",
+  "ask": false
+ }
+]

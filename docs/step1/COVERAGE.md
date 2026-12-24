@@ -33,7 +33,7 @@
 | 11 | 架构、库表、接口、事务、安全、配置、运维、迁移 | `plan/6`；`templates/design/architecture.md` | 工具查接口和表的归属，评审查内容 |
 | 11 | 方案要比较、要能落地 | `tech-explorer.md` 第 4 点；`plan/6` 第 1 点；`decisions.json` 的 `alternative` | 评审 |
 | 12 | 需求到证据双向追踪 | 各 JSON 的编号；页面和任务的表头；测试标题里的编号 | 工具 |
-| 12 | 追踪到真实代码、共用能力 | `build/3`“查孤岛”；`final-auditor.md` 第 5 点 | 评审 |
+| 12 | 追踪到真实代码、共用能力 | `build/3`“收口一块业务”第 3 点；`final-auditor.md` 第 5 点 | 评审 |
 | 13.1 | 正向重推审计 | `package-auditor.md`“先自己推”；`final-auditor.md` 第 1、2 点；`audit.md` 第 3 点 | 评审 |
 | 13.2 | 反向质询 | `package-auditor.md`；`final-auditor.md` 第 5 点；`audit.md` 第 4 点 | 评审 |
 | 13.3 | 隐藏缺陷 | `reviewer-engineering.md` 的表；`final-auditor.md` 第 3、4、6 点 | 评审 |
@@ -45,7 +45,7 @@
 | 16 | START、Unit、Task、Behavior，纵切 | `plan/7` 第 2 节 | 工具查结构，评审查切法 |
 | 16 | 任务卡的内容；唯一下一步；不反复确认 | `templates/each/task.md`；`next`；`SKILL.md` 三种停下的情况 | 工具 |
 | 17 | 先失败、再通过、整理 | `build/1` | 工具 |
-| 17 | 各种测试按需要做 | `plan/7` 第 1 节的表；`plan/6` 第 7 点（别的端） | 工具查接口、页面、旅程；其余评审 |
+| 17 | 各种测试按需要做 | `plan/7` 第 1 节的表；`plan/6` 第 7 点（别的端）；`build/0` 的测试配置 | 工具查接口、页面、旅程；其余评审 |
 | 17 | 断言有效 | `build/1`“先失败”；`reviewer-engineering.md`（弄坏代码看会不会红） | 评审 |
 | 18 | 按需要用专业 Skill，遵守架构和设计系统 | `plan/7` 第 3 节（卡里点名）；`build/1`“整理” | 说明 |
 | 19 | 四级验收 | 行为 `build/1`；块和阶段 `build/3`；发布 `build/4` | 工具 |
