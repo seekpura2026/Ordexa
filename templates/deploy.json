@@ -1,0 +1,7 @@
+{
+  "steps": {
+    "build": "", "up": "", "migrate": "", "smoke": "", "mark": "", "read": "", "restart": "",
+    "backup": "", "wipe": "", "restore": "", "upgrade": "", "rollback": "", "stop": "", "down": ""
+  },
+  "not_needed": {}
+}

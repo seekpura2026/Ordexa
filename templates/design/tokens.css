@@ -1,0 +1,26 @@
+:root {
+  /* 颜色按用途命名。注释里写算出来的对比度。
+     例子：--color-text: #1d2521;  在 --color-surface 上 15.6:1 */
+  --color-surface: ;
+  --color-text: ;
+  --color-border: ;
+  --color-primary: ;
+  --color-on-primary: ;
+  --color-danger: ;
+  --color-focus: ;
+
+  --font-body: ;
+  --text-sm: ;
+  --text-md: ;
+  --text-lg: ;
+
+  --space-1: ;
+  --space-2: ;
+  --space-4: ;
+
+  --radius: ;
+  --shadow-overlay: ;
+  --duration: ;
+  /* 断点：窄屏 < 〔 〕px，宽屏 ≥ 〔 〕px */
+}
+@media (prefers-reduced-motion: reduce) { :root { --duration: 0ms; } }

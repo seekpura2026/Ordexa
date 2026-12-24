@@ -1,0 +1,41 @@
+:root {
+  /* 颜色按用途命名；冒号后的比值是用 WCAG 公式算出来的 */
+  --color-surface: #ffffff;
+  --color-shade: #f1f4f5;          /* 表头、底部汇总条；正文在上面 14.9:1 */
+  --color-text: #1b2024;           /* 在 surface 上 16.4:1 */
+  --color-muted: #4d5862;          /* 次要文字，在 surface 上 7.3:1，在 shade 上 6.6:1 */
+  --color-border: #7a858f;         /* 输入框、按钮边，在 surface 上 3.8:1 */
+  --color-line: #d5dade;           /* 表格行线，只做分隔，不表达信息 */
+  --color-primary: #0a5a47;        /* 主按钮、链接、当前菜单，在 surface 上 8.2:1 */
+  --color-primary-hover: #07463a;  /* 主按钮悬停和按下 */
+  --color-on-primary: #ffffff;     /* 在 primary 上 8.2:1 */
+  --color-danger: #a8221a;         /* 报错、不够、备份红条，在 surface 上 7.2:1，在 danger-soft 上 6.3:1 */
+  --color-danger-soft: #fdeceb;
+  --color-warn-soft: #fff2c9;      /* 低库存、等太久的底色，正文在上面 14.7:1 */
+  --color-ok-soft: #e2f3ec;        /* 做完后的提示底色，正文在上面 14.3:1 */
+  --color-focus: #1552c9;          /* 焦点圈，在 surface 上 6.8:1，在 shade 上 6.2:1 */
+  --color-scrim: rgb(20 26 30 / 55%);
+
+  --font-body: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --text-sm: 16px;
+  --text-md: 18px;
+  --text-wh: 20px;   /* 仓库页面的正文 */
+  --text-lg: 24px;
+  --text-num: 28px;  /* 可领、在库这类要一眼看清的数 */
+  --line: 1.5;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --tap: 48px;       /* 按钮和输入框的最小高度 */
+
+  --radius: 3px;
+  --shadow-overlay: 0 6px 24px rgb(20 26 30 / 30%);
+  --layer-bar: 10;
+  --layer-dialog: 20;
+  --duration: 120ms;
+  /* 断点：窄屏 < 720px，宽屏 ≥ 720px */
+}
+@media (prefers-reduced-motion: reduce) { :root { --duration: 0ms; } }

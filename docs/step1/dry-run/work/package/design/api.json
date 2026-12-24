@@ -1,0 +1,5304 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "办公用品申领",
+  "version": "1.0.0",
+  "description": "改数据的请求都要带 Django 的 X-CSRFToken；没带或不对返回 403，code 是 CSRF，页面写“页面放太久了，请刷新后再试。”。没有权限一律 404。"
+ },
+ "security": [
+  {
+   "session": []
+  }
+ ],
+ "paths": {
+  "/api/health": {
+   "get": {
+    "operationId": "getHealth",
+    "summary": "查一次数据库（SELECT 1），不需要有表",
+    "x-requirements": [
+     "R-022",
+     "R-047"
+    ],
+    "x-tables": {
+     "read": [],
+     "write": []
+    },
+    "x-caller": "deploy",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "ok",
+          "version"
+         ],
+         "properties": {
+          "ok": {
+           "type": "boolean"
+          },
+          "version": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "DB_DOWN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "DB_DOWN"
+      ]
+     }
+    },
+    "security": []
+   }
+  },
+  "/api/login": {
+   "post": {
+    "operationId": "login",
+    "summary": "登录",
+    "x-requirements": [
+     "R-017",
+     "R-035",
+     "R-039"
+    ],
+    "x-tables": {
+     "read": [
+      "account"
+     ],
+     "write": [
+      "login_attempt",
+      "account",
+      "django_session"
+     ]
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "next",
+          "mustChangePassword"
+         ],
+         "properties": {
+          "next": {
+           "type": "string"
+          },
+          "mustChangePassword": {
+           "type": "boolean"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "BAD_LOGIN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "BAD_LOGIN"
+      ]
+     },
+     "429": {
+      "description": "LOGIN_LOCKED",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "LOGIN_LOCKED"
+      ]
+     }
+    },
+    "security": [],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "employeeNo",
+         "password",
+         "next"
+        ],
+        "properties": {
+         "employeeNo": {
+          "type": "string"
+         },
+         "password": {
+          "type": "string"
+         },
+         "next": {
+          "type": [
+           "string",
+           "null"
+          ]
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/logout": {
+   "post": {
+    "operationId": "logout",
+    "summary": "退出",
+    "x-requirements": [
+     "R-017"
+    ],
+    "x-tables": {
+     "read": [
+      "django_session"
+     ],
+     "write": [
+      "django_session"
+     ]
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "ok"
+         ],
+         "properties": {
+          "ok": {
+           "type": "boolean"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     }
+    },
+    "x-idempotency": "没登录时返回 401，页面照样去登录页。"
+   }
+  },
+  "/api/password": {
+   "post": {
+    "operationId": "changePassword",
+    "summary": "改自己的密码；要改密码的人不用填旧密码",
+    "x-requirements": [
+     "R-035"
+    ],
+    "x-tables": {
+     "read": [
+      "account"
+     ],
+     "write": [
+      "account",
+      "django_session"
+     ]
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "next"
+         ],
+         "properties": {
+          "next": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "422": {
+      "description": "WRONG_OLD_PASSWORD 或 WEAK_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "WRONG_OLD_PASSWORD",
+       "WEAK_PASSWORD"
+      ]
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "oldPassword",
+         "newPassword"
+        ],
+        "properties": {
+         "oldPassword": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "newPassword": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/nav": {
+   "get": {
+    "operationId": "getNav",
+    "summary": "菜单上的数和备份红条；没有这种身份的数返回 null",
+    "x-requirements": [
+     "R-014",
+     "R-040",
+     "R-041"
+    ],
+    "x-tables": {
+     "read": [
+      "account",
+      "department_approver",
+      "request",
+      "item",
+      "backup_run"
+     ],
+     "write": []
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "name",
+          "roles",
+          "isApprover",
+          "pendingApprovals",
+          "toShip",
+          "lowStock",
+          "backupLateHours"
+         ],
+         "properties": {
+          "name": {
+           "type": "string"
+          },
+          "roles": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          },
+          "isApprover": {
+           "type": "boolean"
+          },
+          "pendingApprovals": {
+           "type": [
+            "integer",
+            "null"
+           ]
+          },
+          "toShip": {
+           "type": [
+            "integer",
+            "null"
+           ]
+          },
+          "lowStock": {
+           "type": [
+            "integer",
+            "null"
+           ]
+          },
+          "backupLateHours": {
+           "type": [
+            "integer",
+            "null"
+           ]
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     }
+    }
+   }
+  },
+  "/api/items": {
+   "get": {
+    "operationId": "listItems",
+    "summary": "申领页的物品，只有在用的",
+    "x-requirements": [
+     "R-001",
+     "R-004"
+    ],
+    "x-tables": {
+     "read": [
+      "item",
+      "request",
+      "request_line"
+     ],
+     "write": []
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "items"
+         ],
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Item"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     }
+    }
+   }
+  },
+  "/api/requests": {
+   "post": {
+    "operationId": "createRequest",
+    "summary": "提交申请",
+    "x-requirements": [
+     "R-001",
+     "R-003",
+     "R-004",
+     "R-034",
+     "R-038"
+    ],
+    "x-tables": {
+     "read": [
+      "account",
+      "department_approver",
+      "item",
+      "request",
+      "request_line"
+     ],
+     "write": [
+      "request",
+      "request_line",
+      "request_step",
+      "request_counter"
+     ]
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Request"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "422": {
+      "description": "REQUEST_INVALID",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "REQUEST_INVALID"
+      ]
+     }
+    },
+    "x-idempotency": "同一个人用同一个 submitToken 再来：返回 200 和已建的那张，不新建。",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "submitToken",
+         "lines",
+         "reason"
+        ],
+        "properties": {
+         "submitToken": {
+          "type": "string",
+          "format": "uuid"
+         },
+         "lines": {
+          "type": "array",
+          "items": {
+           "$ref": "#/components/schemas/NewLine"
+          }
+         },
+         "reason": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200,
+          "description": "去掉首尾空白后 2 到 200 字"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "operationId": "listMyRequests",
+    "summary": "我的申请，新的在前",
+    "x-requirements": [
+     "R-015"
+    ],
+    "x-tables": {
+     "read": [
+      "request",
+      "request_line",
+      "department_approver",
+      "account"
+     ],
+     "write": []
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "requests",
+          "total",
+          "page"
+         ],
+         "properties": {
+          "requests": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/RequestRow"
+           }
+          },
+          "total": {
+           "type": "integer"
+          },
+          "page": {
+           "type": "integer"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     }
+    },
+    "parameters": [
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "description": "六种状态之一，空 = 全部",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "required": false,
+      "description": "第几页，每页 50 条，默认 1",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     }
+    ]
+   }
+  },
+  "/api/requests/{id}": {
+   "get": {
+    "operationId": "getRequest",
+    "summary": "一张申请。available、usedInMonth、quota 只给能批的人；amount 只给仓库和财务；其余人得到 null",
+    "x-requirements": [
+     "R-006",
+     "R-007",
+     "R-009",
+     "R-015",
+     "R-041",
+     "R-043"
+    ],
+    "x-tables": {
+     "read": [
+      "request",
+      "request_line",
+      "request_step",
+      "item",
+      "account",
+      "department",
+      "department_approver"
+     ],
+     "write": []
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Request"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ]
+   }
+  },
+  "/api/requests/{id}/approve": {
+   "post": {
+    "operationId": "approveRequest",
+    "summary": "批准，占用库存",
+    "x-requirements": [
+     "R-002",
+     "R-006",
+     "R-008",
+     "R-009",
+     "R-020",
+     "R-026",
+     "R-031",
+     "R-034"
+    ],
+    "x-tables": {
+     "read": [
+      "account",
+      "department_approver",
+      "request",
+      "request_line",
+      "item"
+     ],
+     "write": [
+      "request",
+      "item",
+      "request_step"
+     ]
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Request"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "409": {
+      "description": "OUT_OF_STOCK 或 ALREADY_HANDLED",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "OUT_OF_STOCK",
+       "ALREADY_HANDLED"
+      ]
+     }
+    },
+    "x-idempotency": "同一个人对同一张申请重复做同一个动作：返回 200 和申请现在的样子，不再改数据。",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ]
+   }
+  },
+  "/api/requests/{id}/reject": {
+   "post": {
+    "operationId": "rejectRequest",
+    "summary": "驳回",
+    "x-requirements": [
+     "R-006",
+     "R-010",
+     "R-031"
+    ],
+    "x-tables": {
+     "read": [
+      "account",
+      "department_approver",
+      "request"
+     ],
+     "write": [
+      "request",
+      "request_step"
+     ]
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Request"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "409": {
+      "description": "ALREADY_HANDLED",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "ALREADY_HANDLED"
+      ]
+     },
+     "422": {
+      "description": "BAD_REASON",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "BAD_REASON"
+      ]
+     }
+    },
+    "x-idempotency": "同一个人对同一张申请重复做同一个动作：返回 200 和申请现在的样子，不再改数据。",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "reason"
+        ],
+        "properties": {
+         "reason": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200,
+          "description": "去掉首尾空白后 2 到 200 字"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/requests/{id}/withdraw": {
+   "post": {
+    "operationId": "withdrawRequest",
+    "summary": "申请人撤回",
+    "x-requirements": [
+     "R-011"
+    ],
+    "x-tables": {
+     "read": [
+      "account",
+      "request"
+     ],
+     "write": [
+      "request",
+      "request_step"
+     ]
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Request"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "409": {
+      "description": "ALREADY_HANDLED",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "ALREADY_HANDLED"
+      ]
+     }
+    },
+    "x-idempotency": "同一个人对同一张申请重复做同一个动作：返回 200 和申请现在的样子，不再改数据。",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ]
+   }
+  },
+  "/api/requests/{id}/ship": {
+   "post": {
+    "operationId": "shipRequest",
+    "summary": "发货，扣在库和已占用",
+    "x-requirements": [
+     "R-002",
+     "R-012",
+     "R-034",
+     "R-036"
+    ],
+    "x-tables": {
+     "read": [
+      "account",
+      "request",
+      "request_line",
+      "item"
+     ],
+     "write": [
+      "request",
+      "request_line",
+      "item",
+      "stock_entry",
+      "request_step"
+     ]
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Request"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "409": {
+      "description": "ALREADY_HANDLED",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "ALREADY_HANDLED"
+      ]
+     }
+    },
+    "x-idempotency": "同一个人对同一张申请重复做同一个动作：返回 200 和申请现在的样子，不再改数据。stock_entry 的 action_token 由服务器生成。",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ]
+   }
+  },
+  "/api/requests/{id}/cancel": {
+   "post": {
+    "operationId": "cancelRequest",
+    "summary": "取消待发货的申请，还回占用",
+    "x-requirements": [
+     "R-029"
+    ],
+    "x-tables": {
+     "read": [
+      "account",
+      "request",
+      "request_line",
+      "item"
+     ],
+     "write": [
+      "request",
+      "item",
+      "request_step"
+     ]
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Request"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "409": {
+      "description": "ALREADY_HANDLED",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "ALREADY_HANDLED"
+      ]
+     },
+     "422": {
+      "description": "BAD_REASON",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "BAD_REASON"
+      ]
+     }
+    },
+    "x-idempotency": "同一个人对同一张申请重复做同一个动作：返回 200 和申请现在的样子，不再改数据。",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "reason"
+        ],
+        "properties": {
+         "reason": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200,
+          "description": "去掉首尾空白后 2 到 200 字"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/requests/{id}/lines/{lineId}/return": {
+   "post": {
+    "operationId": "returnLine",
+    "summary": "录退回；申请不是已发货时返回 ALREADY_HANDLED",
+    "x-requirements": [
+     "R-034",
+     "R-042"
+    ],
+    "x-tables": {
+     "read": [
+      "account",
+      "request",
+      "request_line",
+      "item",
+      "stock_entry"
+     ],
+     "write": [
+      "request_line",
+      "item",
+      "stock_entry",
+      "request_step"
+     ]
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Request"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "409": {
+      "description": "ALREADY_HANDLED",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "ALREADY_HANDLED"
+      ]
+     },
+     "422": {
+      "description": "TOO_MANY_RETURNED 或 BAD_REASON",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "TOO_MANY_RETURNED",
+       "BAD_REASON"
+      ]
+     }
+    },
+    "x-idempotency": "同一个 actionToken 再来：返回 200 和第一次的结果，不再改数据。",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "lineId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "actionToken",
+         "quantity",
+         "reason"
+        ],
+        "properties": {
+         "actionToken": {
+          "type": "string",
+          "format": "uuid"
+         },
+         "quantity": {
+          "type": "integer"
+         },
+         "reason": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200,
+          "description": "去掉首尾空白后 2 到 200 字"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/approvals": {
+   "get": {
+    "operationId": "listApprovals",
+    "summary": "我能批的待批准申请，早的在前，不分页",
+    "x-requirements": [
+     "R-006",
+     "R-020",
+     "R-031",
+     "R-041"
+    ],
+    "x-tables": {
+     "read": [
+      "account",
+      "department_approver",
+      "request",
+      "request_line",
+      "item"
+     ],
+     "write": []
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "requests"
+         ],
+         "properties": {
+          "requests": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/ApprovalRow"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     }
+    }
+   }
+  },
+  "/api/shipments": {
+   "get": {
+    "operationId": "listShipments",
+    "summary": "待发货的，满 7 天的在最前，其余早批的在前；带快没了的物品",
+    "x-requirements": [
+     "R-002",
+     "R-012",
+     "R-014",
+     "R-029",
+     "R-030"
+    ],
+    "x-tables": {
+     "read": [
+      "account",
+      "request",
+      "request_line",
+      "item"
+     ],
+     "write": []
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "requests",
+          "lowStock"
+         ],
+         "properties": {
+          "requests": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/ShipRow"
+           }
+          },
+          "lowStock": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/LowStock"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     }
+    }
+   }
+  },
+  "/api/stock": {
+   "get": {
+    "operationId": "listStock",
+    "summary": "全部物品，停用的在最后",
+    "x-requirements": [
+     "R-005",
+     "R-014",
+     "R-033"
+    ],
+    "x-tables": {
+     "read": [
+      "account",
+      "item",
+      "stock_entry"
+     ],
+     "write": []
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "items"
+         ],
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/StockItem"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     }
+    }
+   },
+   "post": {
+    "operationId": "createItem",
+    "summary": "新增物品",
+    "x-requirements": [
+     "R-004",
+     "R-005",
+     "R-033"
+    ],
+    "x-tables": {
+     "read": [
+      "account",
+      "item"
+     ],
+     "write": [
+      "item",
+      "change_log"
+     ]
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StockItem"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "DUPLICATE_ITEM 或 BAD_ITEM",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "DUPLICATE_ITEM",
+       "BAD_ITEM"
+      ]
+     }
+    },
+    "x-idempotency": "重复时靠“名称 + 规格 + 单位”唯一挡住，第二次得到 DUPLICATE_ITEM。",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "name",
+         "spec",
+         "unit",
+         "monthlyQuota",
+         "safetyStock"
+        ],
+        "properties": {
+         "name": {
+          "type": "string"
+         },
+         "spec": {
+          "type": "string"
+         },
+         "unit": {
+          "type": "string"
+         },
+         "monthlyQuota": {
+          "type": [
+           "integer",
+           "null"
+          ]
+         },
+         "safetyStock": {
+          "type": "integer"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/stock/{itemId}/receive": {
+   "post": {
+    "operationId": "receiveStock",
+    "summary": "录进货",
+    "x-requirements": [
+     "R-013",
+     "R-034",
+     "R-036"
+    ],
+    "x-tables": {
+     "read": [
+      "account",
+      "item",
+      "stock_entry"
+     ],
+     "write": [
+      "item",
+      "stock_entry"
+     ]
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StockItem"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "409": {
+      "description": "PRICE_JUMP",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "PRICE_JUMP"
+      ]
+     },
+     "422": {
+      "description": "BAD_QUANTITY 或 BAD_AMOUNT",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "BAD_QUANTITY",
+       "BAD_AMOUNT"
+      ]
+     }
+    },
+    "x-idempotency": "同一个 actionToken 再来：返回 200 和第一次的结果，不再改数据。",
+    "parameters": [
+     {
+      "name": "itemId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "actionToken",
+         "quantity",
+         "totalAmount",
+         "note",
+         "confirmPrice"
+        ],
+        "properties": {
+         "actionToken": {
+          "type": "string",
+          "format": "uuid"
+         },
+         "quantity": {
+          "type": "integer"
+         },
+         "totalAmount": {
+          "type": "string",
+          "pattern": "^\\d{1,7}(\\.\\d{1,2})?$",
+          "description": "金额，单位元，最多两位小数"
+         },
+         "note": {
+          "type": "string",
+          "maxLength": 200
+         },
+         "confirmPrice": {
+          "type": "boolean"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/stock/{itemId}/count": {
+   "post": {
+    "operationId": "countStock",
+    "summary": "盘点；expectedOnHand 是打开页面时看到的在库",
+    "x-requirements": [
+     "R-027"
+    ],
+    "x-tables": {
+     "read": [
+      "account",
+      "item",
+      "stock_entry"
+     ],
+     "write": [
+      "item",
+      "stock_entry"
+     ]
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StockItem"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "409": {
+      "description": "STOCK_CHANGED 或 BELOW_RESERVED 或 NO_RECEIPT",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "STOCK_CHANGED",
+       "BELOW_RESERVED",
+       "NO_RECEIPT"
+      ]
+     },
+     "422": {
+      "description": "BAD_QUANTITY 或 BAD_AMOUNT 或 BAD_REASON",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "BAD_QUANTITY",
+       "BAD_AMOUNT",
+       "BAD_REASON"
+      ]
+     }
+    },
+    "x-idempotency": "同一个 actionToken 再来：返回 200 和第一次的结果，不再改数据。",
+    "parameters": [
+     {
+      "name": "itemId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "actionToken",
+         "expectedOnHand",
+         "counted",
+         "reason",
+         "correctedValue"
+        ],
+        "properties": {
+         "actionToken": {
+          "type": "string",
+          "format": "uuid"
+         },
+         "expectedOnHand": {
+          "type": "integer"
+         },
+         "counted": {
+          "type": "integer"
+         },
+         "reason": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200,
+          "description": "去掉首尾空白后 2 到 200 字"
+         },
+         "correctedValue": {
+          "type": [
+           "string",
+           "null"
+          ],
+          "pattern": "^\\d{1,7}(\\.\\d{1,2})?$",
+          "description": "金额，单位元，最多两位小数"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/stock/{itemId}": {
+   "put": {
+    "operationId": "updateItem",
+    "summary": "改物品，停用和启用也用它；有过流水后单位不能改",
+    "x-requirements": [
+     "R-004",
+     "R-005",
+     "R-033"
+    ],
+    "x-tables": {
+     "read": [
+      "account",
+      "item",
+      "stock_entry"
+     ],
+     "write": [
+      "item",
+      "change_log"
+     ]
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StockItem"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "DUPLICATE_ITEM 或 BAD_ITEM",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "DUPLICATE_ITEM",
+       "BAD_ITEM"
+      ]
+     }
+    },
+    "x-idempotency": "整份覆盖，重复一次结果一样，没变的字段不记改动记录。",
+    "parameters": [
+     {
+      "name": "itemId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "name",
+         "spec",
+         "unit",
+         "monthlyQuota",
+         "safetyStock",
+         "active"
+        ],
+        "properties": {
+         "name": {
+          "type": "string"
+         },
+         "spec": {
+          "type": "string"
+         },
+         "unit": {
+          "type": "string"
+         },
+         "monthlyQuota": {
+          "type": [
+           "integer",
+           "null"
+          ]
+         },
+         "safetyStock": {
+          "type": "integer"
+         },
+         "active": {
+          "type": "boolean"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/ledger": {
+   "get": {
+    "operationId": "listLedger",
+    "summary": "库存流水，新的在前；没选物品时 summary 是 null",
+    "x-requirements": [
+     "R-028"
+    ],
+    "x-tables": {
+     "read": [
+      "account",
+      "item",
+      "stock_entry",
+      "request",
+      "request_line"
+     ],
+     "write": []
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "entries",
+          "summary",
+          "total",
+          "page"
+         ],
+         "properties": {
+          "entries": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Entry"
+           }
+          },
+          "summary": {
+           "anyOf": [
+            {
+             "$ref": "#/components/schemas/Summary"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "total": {
+           "type": "integer"
+          },
+          "page": {
+           "type": "integer"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "BAD_MONTH",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "BAD_MONTH"
+      ]
+     }
+    },
+    "parameters": [
+     {
+      "name": "itemId",
+      "in": "query",
+      "required": false,
+      "description": "空 = 全部",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "name": "month",
+      "in": "query",
+      "required": false,
+      "description": "默认当月",
+      "schema": {
+       "type": "string",
+       "pattern": "^\\d{4}-\\d{2}$"
+      }
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "required": false,
+      "description": "第几页，每页 50 条，默认 1",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     }
+    ]
+   }
+  },
+  "/api/item-changes": {
+   "get": {
+    "operationId": "listItemChanges",
+    "summary": "物品的改动记录",
+    "x-requirements": [
+     "R-033"
+    ],
+    "x-tables": {
+     "read": [
+      "account",
+      "change_log"
+     ],
+     "write": []
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "changes"
+         ],
+         "properties": {
+          "changes": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Change"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "BAD_MONTH",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "BAD_MONTH"
+      ]
+     }
+    },
+    "parameters": [
+     {
+      "name": "month",
+      "in": "query",
+      "required": false,
+      "description": "默认当月",
+      "schema": {
+       "type": "string",
+       "pattern": "^\\d{4}-\\d{2}$"
+      }
+     }
+    ]
+   }
+  },
+  "/api/ledger/{entryId}/void": {
+   "post": {
+    "operationId": "voidEntry",
+    "summary": "作废该物品最新一条进货或退回；warning 是超限额的提示，没有就是空",
+    "x-requirements": [
+     "R-013",
+     "R-042"
+    ],
+    "x-tables": {
+     "read": [
+      "account",
+      "item",
+      "stock_entry",
+      "request",
+      "request_line"
+     ],
+     "write": [
+      "item",
+      "stock_entry",
+      "request_line",
+      "request_step"
+     ]
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "entry",
+          "warning"
+         ],
+         "properties": {
+          "entry": {
+           "$ref": "#/components/schemas/Entry"
+          },
+          "warning": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "409": {
+      "description": "NOT_LATEST 或 ALREADY_RESERVED",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LATEST",
+       "ALREADY_RESERVED"
+      ]
+     }
+    },
+    "x-idempotency": "同一个 actionToken 再来：返回 200 和第一次的结果，不再改数据。同一条只能作废一次（voids_entry_id 唯一）。",
+    "parameters": [
+     {
+      "name": "entryId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "actionToken"
+        ],
+        "properties": {
+         "actionToken": {
+          "type": "string",
+          "format": "uuid"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/reports/monthly": {
+   "get": {
+    "operationId": "getMonthlyReport",
+    "summary": "月表",
+    "x-requirements": [
+     "R-007",
+     "R-016",
+     "R-037",
+     "R-038",
+     "R-042"
+    ],
+    "x-tables": {
+     "read": [
+      "account",
+      "stock_entry",
+      "request",
+      "request_line",
+      "department"
+     ],
+     "write": []
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "month",
+          "firstMonth",
+          "departments",
+          "total"
+         ],
+         "properties": {
+          "month": {
+           "type": "string",
+           "pattern": "^\\d{4}-\\d{2}$"
+          },
+          "firstMonth": {
+           "type": "string",
+           "pattern": "^\\d{4}-\\d{2}$"
+          },
+          "departments": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/ReportDept"
+           }
+          },
+          "total": {
+           "$ref": "#/components/schemas/Total"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "BAD_MONTH",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "BAD_MONTH"
+      ]
+     }
+    },
+    "parameters": [
+     {
+      "name": "month",
+      "in": "query",
+      "required": false,
+      "description": "默认上个月",
+      "schema": {
+       "type": "string",
+       "pattern": "^\\d{4}-\\d{2}$"
+      }
+     }
+    ]
+   }
+  },
+  "/api/reports/monthly.xlsx": {
+   "get": {
+    "operationId": "exportMonthlyReport",
+    "summary": "导出，两张表：汇总、明细",
+    "x-requirements": [
+     "R-016",
+     "R-036",
+     "R-037"
+    ],
+    "x-tables": {
+     "read": [
+      "account",
+      "stock_entry",
+      "request",
+      "request_line",
+      "department"
+     ],
+     "write": []
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "BAD_MONTH",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "BAD_MONTH"
+      ]
+     }
+    },
+    "parameters": [
+     {
+      "name": "month",
+      "in": "query",
+      "required": false,
+      "description": "默认上个月",
+      "schema": {
+       "type": "string",
+       "pattern": "^\\d{4}-\\d{2}$"
+      }
+     }
+    ]
+   }
+  },
+  "/api/all-requests": {
+   "get": {
+    "operationId": "listAllRequests",
+    "summary": "全公司的申请，新的在前",
+    "x-requirements": [
+     "R-007",
+     "R-043"
+    ],
+    "x-tables": {
+     "read": [
+      "account",
+      "request",
+      "request_line",
+      "department",
+      "department_approver"
+     ],
+     "write": []
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "requests",
+          "departments",
+          "total",
+          "page"
+         ],
+         "properties": {
+          "requests": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/RequestRow"
+           }
+          },
+          "departments": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          },
+          "total": {
+           "type": "integer"
+          },
+          "page": {
+           "type": "integer"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "BAD_MONTH",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "BAD_MONTH"
+      ]
+     }
+    },
+    "parameters": [
+     {
+      "name": "month",
+      "in": "query",
+      "required": false,
+      "description": "空 = 全部",
+      "schema": {
+       "type": "string",
+       "pattern": "^\\d{4}-\\d{2}$"
+      }
+     },
+     {
+      "name": "department",
+      "in": "query",
+      "required": false,
+      "description": "部门名，空 = 全部",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "description": "六种状态之一，空 = 全部",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "required": false,
+      "description": "第几页，每页 50 条，默认 1",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     }
+    ]
+   }
+  },
+  "/api/people": {
+   "get": {
+    "operationId": "listPeople",
+    "summary": "全部账号和部门审批人",
+    "x-requirements": [
+     "R-031",
+     "R-032"
+    ],
+    "x-tables": {
+     "read": [
+      "account",
+      "department",
+      "department_approver",
+      "request"
+     ],
+     "write": []
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "people",
+          "departments"
+         ],
+         "properties": {
+          "people": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Person"
+           }
+          },
+          "departments": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Dept"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     }
+    }
+   }
+  },
+  "/api/people/import": {
+   "post": {
+    "operationId": "previewImport",
+    "summary": "上传名单，返回预览，不改数据",
+    "x-requirements": [
+     "R-018",
+     "R-032"
+    ],
+    "x-tables": {
+     "read": [
+      "account",
+      "department",
+      "department_approver"
+     ],
+     "write": [
+      "import_preview"
+     ]
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "previewId",
+          "added",
+          "changed",
+          "missing",
+          "skipped",
+          "errors",
+          "newDepartments",
+          "movedApprovers"
+         ],
+         "properties": {
+          "previewId": {
+           "type": "string",
+           "format": "uuid"
+          },
+          "added": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/PreviewPerson"
+           }
+          },
+          "changed": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/PreviewPerson"
+           }
+          },
+          "missing": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/PreviewPerson"
+           }
+          },
+          "skipped": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/PreviewPerson"
+           }
+          },
+          "errors": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/RowError"
+           }
+          },
+          "newDepartments": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          },
+          "movedApprovers": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/MovedApprover"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "BAD_FILE",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "BAD_FILE"
+      ]
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "multipart/form-data": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "file"
+        ],
+        "properties": {
+         "file": {
+          "type": "string",
+          "format": "binary"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/people/import/confirm": {
+   "post": {
+    "operationId": "confirmImport",
+    "summary": "确认导入。previewId 不是自己的返回 404",
+    "x-requirements": [
+     "R-018",
+     "R-031",
+     "R-032",
+     "R-035"
+    ],
+    "x-tables": {
+     "read": [
+      "account",
+      "department",
+      "department_approver",
+      "import_preview",
+      "request"
+     ],
+     "write": [
+      "account",
+      "department",
+      "department_approver",
+      "import_preview",
+      "change_log"
+     ]
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "alreadyImported",
+          "passwords"
+         ],
+         "properties": {
+          "alreadyImported": {
+           "type": "boolean"
+          },
+          "passwords": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/NewPassword"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "409": {
+      "description": "LAST_ADMIN 或 LAST_APPROVER 或 NO_ONE_CAN_APPROVE",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "LAST_ADMIN",
+       "LAST_APPROVER",
+       "NO_ONE_CAN_APPROVE"
+      ]
+     },
+     "410": {
+      "description": "PREVIEW_EXPIRED",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "PREVIEW_EXPIRED"
+      ]
+     }
+    },
+    "x-idempotency": "同一个 previewId 再来：返回 200，alreadyImported = true，passwords 为空，不再改数据。",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "previewId",
+         "createDepartments",
+         "keepApprovers"
+        ],
+        "properties": {
+         "previewId": {
+          "type": "string",
+          "format": "uuid"
+         },
+         "createDepartments": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         },
+         "keepApprovers": {
+          "type": "array",
+          "items": {
+           "type": "integer"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/people/{id}/deactivate": {
+   "post": {
+    "operationId": "deactivateUser",
+    "summary": "停用，撤回他待批准的申请",
+    "x-requirements": [
+     "R-030",
+     "R-031",
+     "R-032"
+    ],
+    "x-tables": {
+     "read": [
+      "account",
+      "department",
+      "department_approver",
+      "request"
+     ],
+     "write": [
+      "account",
+      "department_approver",
+      "request",
+      "request_step",
+      "django_session",
+      "change_log"
+     ]
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "withdrawn"
+         ],
+         "properties": {
+          "withdrawn": {
+           "type": "integer"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "409": {
+      "description": "NOT_SELF 或 LAST_ADMIN 或 LAST_APPROVER 或 NO_ONE_CAN_APPROVE",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_SELF",
+       "LAST_ADMIN",
+       "LAST_APPROVER",
+       "NO_ONE_CAN_APPROVE"
+      ]
+     }
+    },
+    "x-idempotency": "已停用的再停用：返回 200，withdrawn = 0。",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ]
+   }
+  },
+  "/api/people/{id}/activate": {
+   "post": {
+    "operationId": "activateUser",
+    "summary": "启用",
+    "x-requirements": [
+     "R-030",
+     "R-032",
+     "R-035"
+    ],
+    "x-tables": {
+     "read": [
+      "account"
+     ],
+     "write": [
+      "account",
+      "change_log"
+     ]
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/NewPassword"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     }
+    },
+    "x-idempotency": "在用的再启用：返回 404。",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ]
+   }
+  },
+  "/api/people/{id}/reset-password": {
+   "post": {
+    "operationId": "resetPassword",
+    "summary": "重置密码；已停用的返回 404",
+    "x-requirements": [
+     "R-032",
+     "R-035"
+    ],
+    "x-tables": {
+     "read": [
+      "account"
+     ],
+     "write": [
+      "account",
+      "login_attempt",
+      "django_session",
+      "change_log"
+     ]
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/NewPassword"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     }
+    },
+    "x-idempotency": "每次都生成新的，以最后一次为准。",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ]
+   }
+  },
+  "/api/people/regenerate-passwords": {
+   "post": {
+    "operationId": "regenerateInitialPasswords",
+    "summary": "给所有待改密码的在用账号重新生成初始密码",
+    "x-requirements": [
+     "R-032",
+     "R-035"
+    ],
+    "x-tables": {
+     "read": [
+      "account"
+     ],
+     "write": [
+      "account",
+      "django_session",
+      "change_log"
+     ]
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "passwords"
+         ],
+         "properties": {
+          "passwords": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/NewPassword"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     }
+    },
+    "x-idempotency": "每次都生成新的，以最后一次为准。"
+   }
+  },
+  "/api/people/{id}/roles": {
+   "put": {
+    "operationId": "updateUserRoles",
+    "summary": "改身份，整份覆盖",
+    "x-requirements": [
+     "R-032"
+    ],
+    "x-tables": {
+     "read": [
+      "account"
+     ],
+     "write": [
+      "account",
+      "change_log"
+     ]
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "roles"
+         ],
+         "properties": {
+          "roles": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "409": {
+      "description": "LAST_ADMIN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "LAST_ADMIN"
+      ]
+     }
+    },
+    "x-idempotency": "重复一次结果一样，没变的不记改动记录。",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "warehouse",
+         "finance",
+         "admin"
+        ],
+        "properties": {
+         "warehouse": {
+          "type": "boolean"
+         },
+         "finance": {
+          "type": "boolean"
+         },
+         "admin": {
+          "type": "boolean"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/departments/{id}/approvers/{accountId}": {
+   "put": {
+    "operationId": "addApprover",
+    "summary": "加审批人",
+    "x-requirements": [
+     "R-031",
+     "R-032"
+    ],
+    "x-tables": {
+     "read": [
+      "account",
+      "department"
+     ],
+     "write": [
+      "department_approver",
+      "change_log"
+     ]
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Dept"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "409": {
+      "description": "ACCOUNT_INACTIVE",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "ACCOUNT_INACTIVE"
+      ]
+     }
+    },
+    "x-idempotency": "已经是审批人时返回 200，不改。",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "accountId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ]
+   },
+   "delete": {
+    "operationId": "removeApprover",
+    "summary": "去掉审批人",
+    "x-requirements": [
+     "R-031",
+     "R-032"
+    ],
+    "x-tables": {
+     "read": [
+      "account",
+      "department",
+      "department_approver",
+      "request"
+     ],
+     "write": [
+      "department_approver",
+      "change_log"
+     ]
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Dept"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "409": {
+      "description": "LAST_APPROVER 或 NO_ONE_CAN_APPROVE",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "LAST_APPROVER",
+       "NO_ONE_CAN_APPROVE"
+      ]
+     }
+    },
+    "x-idempotency": "已经不是审批人时返回 200，不改。",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "accountId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ]
+   }
+  },
+  "/api/people-changes": {
+   "get": {
+    "operationId": "listPeopleChanges",
+    "summary": "人员的改动记录，最近 200 条",
+    "x-requirements": [
+     "R-032"
+    ],
+    "x-tables": {
+     "read": [
+      "account",
+      "change_log"
+     ],
+     "write": []
+    },
+    "x-caller": "page",
+    "responses": {
+     "200": {
+      "description": "成功",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "changes"
+         ],
+         "properties": {
+          "changes": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Change"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "NOT_LOGGED_IN",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_LOGGED_IN"
+      ]
+     },
+     "403": {
+      "description": "MUST_CHANGE_PASSWORD",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "MUST_CHANGE_PASSWORD"
+      ]
+     },
+     "404": {
+      "description": "NOT_FOUND",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-codes": [
+       "NOT_FOUND"
+      ]
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "securitySchemes": {
+   "session": {
+    "type": "apiKey",
+    "in": "cookie",
+    "name": "sessionid"
+   }
+  },
+  "schemas": {
+   "Item": {
+    "type": "object",
+    "required": [
+     "id",
+     "name",
+     "spec",
+     "unit",
+     "available",
+     "quotaLeft"
+    ],
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "name": {
+      "type": "string"
+     },
+     "spec": {
+      "type": "string"
+     },
+     "unit": {
+      "type": "string"
+     },
+     "available": {
+      "type": "integer"
+     },
+     "quotaLeft": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     }
+    }
+   },
+   "NewLine": {
+    "type": "object",
+    "required": [
+     "itemId",
+     "quantity"
+    ],
+    "properties": {
+     "itemId": {
+      "type": "integer"
+     },
+     "quantity": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 50
+     }
+    }
+   },
+   "RequestRow": {
+    "type": "object",
+    "required": [
+     "id",
+     "number",
+     "applicantName",
+     "departmentName",
+     "submittedAt",
+     "summary",
+     "totalQuantity",
+     "status",
+     "waitingFor",
+     "waitingDays"
+    ],
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "number": {
+      "type": "string"
+     },
+     "applicantName": {
+      "type": "string"
+     },
+     "departmentName": {
+      "type": "string"
+     },
+     "submittedAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "summary": {
+      "type": "string"
+     },
+     "totalQuantity": {
+      "type": "integer"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "pending",
+       "approved",
+       "shipped",
+       "rejected",
+       "withdrawn",
+       "cancelled"
+      ],
+      "description": "待批准、待发货、已发货、已驳回、已撤回、已取消"
+     },
+     "waitingFor": {
+      "type": "string"
+     },
+     "waitingDays": {
+      "type": "integer"
+     }
+    }
+   },
+   "ApprovalRow": {
+    "type": "object",
+    "required": [
+     "id",
+     "number",
+     "applicantName",
+     "departmentName",
+     "submittedAt",
+     "summary",
+     "totalQuantity",
+     "enough",
+     "waitingDays"
+    ],
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "number": {
+      "type": "string"
+     },
+     "applicantName": {
+      "type": "string"
+     },
+     "departmentName": {
+      "type": "string"
+     },
+     "submittedAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "summary": {
+      "type": "string"
+     },
+     "totalQuantity": {
+      "type": "integer"
+     },
+     "enough": {
+      "type": "boolean"
+     },
+     "waitingDays": {
+      "type": "integer"
+     }
+    }
+   },
+   "Line": {
+    "type": "object",
+    "required": [
+     "lineId",
+     "itemId",
+     "itemName",
+     "itemSpec",
+     "unit",
+     "quantity",
+     "returned",
+     "available",
+     "usedInMonth",
+     "quota",
+     "amount"
+    ],
+    "properties": {
+     "lineId": {
+      "type": "integer"
+     },
+     "itemId": {
+      "type": "integer"
+     },
+     "itemName": {
+      "type": "string"
+     },
+     "itemSpec": {
+      "type": "string"
+     },
+     "unit": {
+      "type": "string"
+     },
+     "quantity": {
+      "type": "integer"
+     },
+     "returned": {
+      "type": "integer"
+     },
+     "available": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "usedInMonth": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "quota": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "amount": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "金额，单位分"
+     }
+    }
+   },
+   "Step": {
+    "type": "object",
+    "required": [
+     "at",
+     "actorName",
+     "action",
+     "reason"
+    ],
+    "properties": {
+     "at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "actorName": {
+      "type": "string"
+     },
+     "action": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string"
+     }
+    }
+   },
+   "Request": {
+    "type": "object",
+    "required": [
+     "id",
+     "number",
+     "status",
+     "applicantName",
+     "applicantActive",
+     "departmentName",
+     "reason",
+     "submittedAt",
+     "submitMonth",
+     "approvedAt",
+     "waitingFor",
+     "waitingDays",
+     "lines",
+     "steps",
+     "canApprove",
+     "canWithdraw",
+     "canShip",
+     "canCancel",
+     "canReturn"
+    ],
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "number": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "pending",
+       "approved",
+       "shipped",
+       "rejected",
+       "withdrawn",
+       "cancelled"
+      ],
+      "description": "待批准、待发货、已发货、已驳回、已撤回、已取消"
+     },
+     "applicantName": {
+      "type": "string"
+     },
+     "applicantActive": {
+      "type": "boolean"
+     },
+     "departmentName": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string"
+     },
+     "submittedAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "submitMonth": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}$"
+     },
+     "approvedAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "waitingFor": {
+      "type": "string"
+     },
+     "waitingDays": {
+      "type": "integer"
+     },
+     "lines": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Line"
+      }
+     },
+     "steps": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Step"
+      }
+     },
+     "canApprove": {
+      "type": "boolean"
+     },
+     "canWithdraw": {
+      "type": "boolean"
+     },
+     "canShip": {
+      "type": "boolean"
+     },
+     "canCancel": {
+      "type": "boolean"
+     },
+     "canReturn": {
+      "type": "boolean"
+     }
+    }
+   },
+   "ShipLine": {
+    "type": "object",
+    "required": [
+     "itemName",
+     "itemSpec",
+     "unit",
+     "quantity"
+    ],
+    "properties": {
+     "itemName": {
+      "type": "string"
+     },
+     "itemSpec": {
+      "type": "string"
+     },
+     "unit": {
+      "type": "string"
+     },
+     "quantity": {
+      "type": "integer"
+     }
+    }
+   },
+   "ShipRow": {
+    "type": "object",
+    "required": [
+     "id",
+     "number",
+     "applicantName",
+     "applicantActive",
+     "departmentName",
+     "approvedAt",
+     "waitingDays",
+     "lines"
+    ],
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "number": {
+      "type": "string"
+     },
+     "applicantName": {
+      "type": "string"
+     },
+     "applicantActive": {
+      "type": "boolean"
+     },
+     "departmentName": {
+      "type": "string"
+     },
+     "approvedAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "waitingDays": {
+      "type": "integer"
+     },
+     "lines": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ShipLine"
+      }
+     }
+    }
+   },
+   "LowStock": {
+    "type": "object",
+    "required": [
+     "itemId",
+     "name",
+     "spec",
+     "unit",
+     "available",
+     "safetyStock"
+    ],
+    "properties": {
+     "itemId": {
+      "type": "integer"
+     },
+     "name": {
+      "type": "string"
+     },
+     "spec": {
+      "type": "string"
+     },
+     "unit": {
+      "type": "string"
+     },
+     "available": {
+      "type": "integer"
+     },
+     "safetyStock": {
+      "type": "integer"
+     }
+    }
+   },
+   "StockItem": {
+    "type": "object",
+    "required": [
+     "id",
+     "name",
+     "spec",
+     "unit",
+     "active",
+     "available",
+     "onHand",
+     "reserved",
+     "safetyStock",
+     "monthlyQuota",
+     "low",
+     "lastUnitPrice",
+     "unitLocked"
+    ],
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "name": {
+      "type": "string"
+     },
+     "spec": {
+      "type": "string"
+     },
+     "unit": {
+      "type": "string"
+     },
+     "active": {
+      "type": "boolean"
+     },
+     "available": {
+      "type": "integer"
+     },
+     "onHand": {
+      "type": "integer"
+     },
+     "reserved": {
+      "type": "integer"
+     },
+     "safetyStock": {
+      "type": "integer"
+     },
+     "monthlyQuota": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "low": {
+      "type": "boolean"
+     },
+     "lastUnitPrice": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "金额，单位分"
+     },
+     "unitLocked": {
+      "type": "boolean"
+     }
+    }
+   },
+   "Summary": {
+    "type": "object",
+    "required": [
+     "opening",
+     "received",
+     "returned",
+     "shipped",
+     "counted",
+     "closing",
+     "difference"
+    ],
+    "properties": {
+     "opening": {
+      "type": "integer"
+     },
+     "received": {
+      "type": "integer"
+     },
+     "returned": {
+      "type": "integer"
+     },
+     "shipped": {
+      "type": "integer"
+     },
+     "counted": {
+      "type": "integer"
+     },
+     "closing": {
+      "type": "integer"
+     },
+     "difference": {
+      "type": "integer"
+     }
+    }
+   },
+   "Entry": {
+    "type": "object",
+    "required": [
+     "id",
+     "at",
+     "itemName",
+     "kind",
+     "change",
+     "balance",
+     "amount",
+     "actorName",
+     "requestId",
+     "requestNumber",
+     "note",
+     "voided",
+     "canVoid"
+    ],
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "itemName": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string"
+     },
+     "change": {
+      "type": "integer"
+     },
+     "balance": {
+      "type": "integer"
+     },
+     "amount": {
+      "type": "integer",
+      "description": "金额，单位分"
+     },
+     "actorName": {
+      "type": "string"
+     },
+     "requestId": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "requestNumber": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "note": {
+      "type": "string"
+     },
+     "voided": {
+      "type": "boolean"
+     },
+     "canVoid": {
+      "type": "boolean"
+     }
+    }
+   },
+   "Change": {
+    "type": "object",
+    "required": [
+     "at",
+     "actorName",
+     "targetName",
+     "field",
+     "before",
+     "after"
+    ],
+    "properties": {
+     "at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "actorName": {
+      "type": "string"
+     },
+     "targetName": {
+      "type": "string"
+     },
+     "field": {
+      "type": "string"
+     },
+     "before": {
+      "type": "string"
+     },
+     "after": {
+      "type": "string"
+     }
+    }
+   },
+   "ReportRow": {
+    "type": "object",
+    "required": [
+     "itemName",
+     "itemSpec",
+     "unit",
+     "quantity",
+     "amount"
+    ],
+    "properties": {
+     "itemName": {
+      "type": "string"
+     },
+     "itemSpec": {
+      "type": "string"
+     },
+     "unit": {
+      "type": "string"
+     },
+     "quantity": {
+      "type": "integer"
+     },
+     "amount": {
+      "type": "integer",
+      "description": "金额，单位分"
+     }
+    }
+   },
+   "ReportDept": {
+    "type": "object",
+    "required": [
+     "name",
+     "rows",
+     "quantity",
+     "amount"
+    ],
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "rows": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ReportRow"
+      }
+     },
+     "quantity": {
+      "type": "integer"
+     },
+     "amount": {
+      "type": "integer",
+      "description": "金额，单位分"
+     }
+    }
+   },
+   "Total": {
+    "type": "object",
+    "required": [
+     "quantity",
+     "amount"
+    ],
+    "properties": {
+     "quantity": {
+      "type": "integer"
+     },
+     "amount": {
+      "type": "integer",
+      "description": "金额，单位分"
+     }
+    }
+   },
+   "Person": {
+    "type": "object",
+    "required": [
+     "id",
+     "employeeNo",
+     "name",
+     "departmentName",
+     "roles",
+     "state",
+     "pendingCount",
+     "toShipCount"
+    ],
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "employeeNo": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "departmentName": {
+      "type": "string"
+     },
+     "roles": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "state": {
+      "type": "string"
+     },
+     "pendingCount": {
+      "type": "integer"
+     },
+     "toShipCount": {
+      "type": "integer"
+     }
+    }
+   },
+   "Approver": {
+    "type": "object",
+    "required": [
+     "accountId",
+     "name",
+     "departmentName",
+     "substitute"
+    ],
+    "properties": {
+     "accountId": {
+      "type": "integer"
+     },
+     "name": {
+      "type": "string"
+     },
+     "departmentName": {
+      "type": "string"
+     },
+     "substitute": {
+      "type": "boolean"
+     }
+    }
+   },
+   "Dept": {
+    "type": "object",
+    "required": [
+     "id",
+     "name",
+     "approvers"
+    ],
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "name": {
+      "type": "string"
+     },
+     "approvers": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Approver"
+      }
+     }
+    }
+   },
+   "PreviewPerson": {
+    "type": "object",
+    "required": [
+     "employeeNo",
+     "name",
+     "departmentName",
+     "changes"
+    ],
+    "properties": {
+     "employeeNo": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "departmentName": {
+      "type": "string"
+     },
+     "changes": {
+      "type": "string"
+     }
+    }
+   },
+   "RowError": {
+    "type": "object",
+    "required": [
+     "row",
+     "reason"
+    ],
+    "properties": {
+     "row": {
+      "type": "integer"
+     },
+     "reason": {
+      "type": "string"
+     }
+    }
+   },
+   "NewPassword": {
+    "type": "object",
+    "required": [
+     "employeeNo",
+     "name",
+     "password"
+    ],
+    "properties": {
+     "employeeNo": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "password": {
+      "type": "string"
+     }
+    }
+   },
+   "MovedApprover": {
+    "type": "object",
+    "required": [
+     "accountId",
+     "name",
+     "fromDepartment"
+    ],
+    "properties": {
+     "accountId": {
+      "type": "integer"
+     },
+     "name": {
+      "type": "string"
+     },
+     "fromDepartment": {
+      "type": "string"
+     }
+    }
+   },
+   "Error": {
+    "type": "object",
+    "required": [
+     "code",
+     "message"
+    ],
+    "properties": {
+     "code": {
+      "type": "string"
+     },
+     "message": {
+      "type": "string",
+      "description": "页面直接显示的原话"
+     },
+     "details": {
+      "type": "object",
+      "description": "errors: 逐条的 {code, message}；current: 申请现在的状态"
+     }
+    }
+   }
+  }
+ },
+ "x-error-messages": {
+  "BAD_LOGIN": {
+   "status": 401,
+   "message": "工号或密码不对。忘记密码请找管理员重置；管理员自己忘了，请找维护服务器的人。"
+  },
+  "LOGIN_LOCKED": {
+   "status": 429,
+   "message": "错了太多次，请 15 分钟后再试。"
+  },
+  "NOT_LOGGED_IN": {
+   "status": 401,
+   "message": "太久没操作，请重新登录。登录后回到刚才那一页。"
+  },
+  "MUST_CHANGE_PASSWORD": {
+   "status": 403,
+   "message": "第一次登录，请先换一个自己的密码。"
+  },
+  "NOT_FOUND": {
+   "status": 404,
+   "message": "没有这个页面，或你没有权限看。"
+  },
+  "DB_DOWN": {
+   "status": 503,
+   "message": "数据库连不上"
+  },
+  "WRONG_OLD_PASSWORD": {
+   "status": 422,
+   "message": "现在的密码不对。"
+  },
+  "WEAK_PASSWORD": {
+   "status": 422,
+   "message": "新密码要 8 到 64 位，不能和工号一样，也不能太常见。"
+  },
+  "REQUEST_INVALID": {
+   "status": 422,
+   "message": "details.errors 里逐条：EMPTY“请至少选一样物品。”；TOO_MANY“一张申请最多 50 件，现在是 {n} 件。”；BAD_REASON“请写明事由，2 到 200 字。”；OVER_QUOTA“{物品} 你本月还能领 {n} {单位}，这张申请要 {m} {单位}。”；ITEM_DISABLED“{物品} 已经停用，请去掉后再提交。”；NO_APPROVER“你们部门还没有能批这张申请的人，请联系管理员。”；BAD_LINES：超过 20 种、同一物品两行、数量不是 1 到 50 的整数"
+  },
+  "OUT_OF_STOCK": {
+   "status": 409,
+   "message": "details.errors 逐种：{物品} 只剩 {n} {单位}，这张申请要 {m} {单位}。"
+  },
+  "ALREADY_HANDLED": {
+   "status": 409,
+   "message": "这张申请刚被{谁}{动作}。申请人撤回的写“申请人刚撤回了这张申请。”；账号停用撤回的写“申请人账号已停用，申请已撤回。”；撤回时写“这张申请已被{谁}批准，不能撤回。请联系仓库取消。”；发货时写“这张申请 {时:分} 已由{谁}取消，不能发货。”；取消时写“这张申请 {时:分} 已由{谁}发货，不能取消。要退回请录退回。”"
+  },
+  "BAD_REASON": {
+   "status": 422,
+   "message": "请写明{不批的、取消的、退回的、盘点的}原因，2 到 200 字。"
+  },
+  "TOO_MANY_RETURNED": {
+   "status": 422,
+   "message": "最多还能退 {n} {单位}。"
+  },
+  "BAD_QUANTITY": {
+   "status": 422,
+   "message": "进货数量要在 1 到 99999 之间。盘点写“实数要在 0 到 99999 之间。”"
+  },
+  "BAD_AMOUNT": {
+   "status": 422,
+   "message": "总金额要在 0 到 9999999.99 之间，最多两位小数。盘点写“总值要在 0 到 9999999.99 之间，最多两位小数。”"
+  },
+  "PRICE_JUMP": {
+   "status": 409,
+   "message": "单价 {新} 元，上次是 {旧} 元，确定没填错？"
+  },
+  "STOCK_CHANGED": {
+   "status": 409,
+   "message": "你打开之后库存变过，现在是 {n} {单位}，请重新核对。"
+  },
+  "BELOW_RESERVED": {
+   "status": 409,
+   "message": "已经批出去 {n} {单位}还没发，实数不能小于 {n}。请先取消待发货的申请。"
+  },
+  "NO_RECEIPT": {
+   "status": 409,
+   "message": "这种物品还没有进货记录，请先录进货。"
+  },
+  "NOT_LATEST": {
+   "status": 409,
+   "message": "这之后库存又变过，不能作废。数量请用盘点改。"
+  },
+  "ALREADY_RESERVED": {
+   "status": 409,
+   "message": "已经批出去了，不能作废。"
+  },
+  "DUPLICATE_ITEM": {
+   "status": 422,
+   "message": "已经有这种物品了。"
+  },
+  "BAD_ITEM": {
+   "status": 422,
+   "message": "哪个框不对写哪个：请填名称，1 到 40 字。规格最多 40 字。请填单位，1 到 4 字。每月限额要空着，或是 0 到 999 的整数。安全库存要是 0 到 99999 的整数。已经有出入库记录，单位不能改；请停用后新建。"
+  },
+  "BAD_MONTH": {
+   "status": 422,
+   "message": "月份要写成 2026-11 这样，不能晚于当月。"
+  },
+  "BAD_FILE": {
+   "status": 422,
+   "message": "只收 xlsx 或 UTF-8 的 CSV，最大 2 MB。"
+  },
+  "PREVIEW_EXPIRED": {
+   "status": 410,
+   "message": "预览过期了，请重新选文件。"
+  },
+  "LAST_ADMIN": {
+   "status": 409,
+   "message": "至少要有一位管理员。"
+  },
+  "NOT_SELF": {
+   "status": 409,
+   "message": "不能停用自己。"
+  },
+  "LAST_APPROVER": {
+   "status": 409,
+   "message": "停用时：他是{部门}唯一的审批人，请先给{部门}加一位。去掉时：每个部门至少要有一位审批人。导入时：没有导入。导入后{部门}就没有审批人了，请先在下面给{部门}加一位。"
+  },
+  "NO_ONE_CAN_APPROVE": {
+   "status": 409,
+   "message": "{部门}还有 {n} 张{谁}提的申请，去掉{谁}后没人能批。请先给{部门}加一位。"
+  },
+  "ACCOUNT_INACTIVE": {
+   "status": 409,
+   "message": "{谁}已停用，不能加。"
+  }
+ }
+}
