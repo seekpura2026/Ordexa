@@ -23,3 +23,49 @@
 - Red needs a stub, so "business code moved during red" appears on almost every card and reviewers will stop reading it.
 - A failed `expect` inside `beforeEach` counts as red, and Vitest's `test.fails` as a pass: the reports do not show the difference. Reviewers must look.
 - Source lines cannot be checked after export, because `sources/` is not in the package.
+
+# Round 1
+
+Everything in FIX-C1, REVIEW-PER-UNIT, FIX-C2 and the three wordings from the joint check is done. Points above that changed since: 2 (a missing `page` is now refused), 6 (`DISPUTE.md` is in the guides), stub reminder (gone from the console), source lines (checked after export too).
+
+Red first:
+- M1–M4, S1–S3, S5–S9: tests written and run before the tool was touched; each failed for the reason in your list. S7's test was rewritten later and failed on the old tool with twice the same port.
+- S4 and FIX-C2: tests written after the fix, then run against the old tool (b6a87f8), where they failed for the right reason.
+- Reviews per Unit: tests written after the change. Against the old tool they fail simply because it wants a review per card, so that red proves little.
+
+| Item | Test |
+|---|---|
+| M1 | `TestFiles` (renamed, shared, moved with a reason) |
+| M2 | `Package.test_change_voids_verify_and_rehearse` |
+| M3 | `Init.test_used_directory_is_left_alone` |
+| M4 | `Checks.test_starter_travels_with_the_package`; the walk takes the skeleton from the zip |
+| S1 | `Package.test_way_back_works_after_a_commit` runs the printed command |
+| S2 | `Shapes` (over 1,000 changes), seven rows in `Checks.test_every_gap`; your `fuzz.py`: 1,592 changes, 0 crashes |
+| S3 | `Rehearse.test_trial_after_the_first_start` |
+| S4 | `AxeFlow.test_axe`, the row without `page` |
+| S5, S7 | `Ports`, `TwoReviewers` |
+| S6, S8 | `Red.test_staged_secret_file_is_not_committed`, `Red.test_code_touched_during_red_is_told_to_reviewer` |
+| S9 | `Package.test_change_names_files_it_cannot_trace` |
+| S10 | `Playwright.test_timeout_closes_the_site`: test only, never red |
+| Review per Unit | `Review`, seven tests |
+| FIX-C2 1–4 | `Checks.test_pack`, `test_any_file_left_as_the_template`, `test_reminders_do_not_block`, `test_show` |
+| Wordings | rows in `test_every_gap`, `test_pack`, `test_reminders_do_not_block` |
+
+Never red, kept as guards: `TestFiles.test_one_of_two_files_removed_after_red`, `Init.test_empty_repository_is_fine_and_only_own_files_are_committed`.
+
+**Runs**
+- Full test run: 74 tests, all pass, 87 s; again with `ORDEXA_PORTS=4200-4214`, the range that failed for you: all pass, 106 s. In Linux 67 unit tests pass, 24 s.
+- Walks on the final tool, all three at the same time: node-next on the Mac 351 s, node-fastify-next on the Mac 366 s (both to 全部完成, with Docker rehearsals), node-next in Linux to `verify` 114 s.
+- The dry-run package (12 pages, 227 behaviours) with the guides of branch `ed-step1-guides` at 1f4e598: `init`, `check`, both reviews (prepared answers), `pack`, unzip, `next`. Its health check says `x-caller: deploy`, which is refused; I changed it to `external` in my copy. `show T-05` prints 21 KB.
+
+**Decided on the way**
+1. A Unit opened again long after its review: the range starts where its card was reopened, not at the previous round's commit, because everything other Units did lies in between. Without other work in between it is the previous round's commit.
+2. While a review asks for changes, code changed outside a reopened card does not start a new round. In the other states such a change makes the review out of date.
+3. When a field has the wrong type, `check` reports only wrong types; the rest would mostly follow from them.
+4. The printed way back also removes files added to `package/` and commits, when the change was committed.
+5. Found on the way and fixed: `status` crashed while `plan.json` named a card not written yet; `${DB_PASSWORD:?}` was taken for a password; indexes and triggers now belong to their table, so changing one reopens its cards; a START or Unit number used twice is refused.
+6. `tool/` is 3,264 lines (2,997 before): `show` and the table of shapes are most of the growth.
+
+**NOT_RUN**: rehearsal and fastify on Linux, as before; Firefox and WebKit; reviews by a real second session (prepared answers); a review with both reviewers in the walk of a Unit with several cards (the toy has one card per Unit; covered by unit tests).
+
+`neg1.py` s2 and s13 need `to_done` instead of `to_review` (renamed in `tests/support.py`); s3 runs the old way back by itself, so it still shows the message twice.

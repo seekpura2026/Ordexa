@@ -2,14 +2,14 @@
 
 | 命令 | 测什么 | 要什么 | 用时 |
 |---|---|---|---|
-| `python3 tests/run.py unit` | 查漏、每一种拦人、施工的顺序、并发、超时、密钥 | Python 3.9、git | 60 秒 |
+| `python3 tests/run.py unit` | 查漏、每一种拦人、施工的顺序、并发、超时、密钥 | Python 3.9、git | 约 70 秒 |
 | `python3 tests/run.py tools` | 真的 Vitest、Playwright、axe，每种容易读错的情况 | 加上 node、pnpm、Chromium | 40 秒 |
-| `python3 tests/run.py` | 上面两样 | 同上 | 76 秒 |
-| `python3 tests/walk/walk.py --work <还不存在的目录>` | 从 `init` 走到“全部完成” | 加上 Docker | 约 5 分半 |
-| 同上，加 `--starter node-fastify-next` | 用另一套起步模板再走一遍 | 同上 | 约 7 分（同时跑着别的） |
+| `python3 tests/run.py` | 上面两样 | 同上 | 87 秒 |
+| `python3 tests/walk/walk.py --work <还不存在的目录>` | 从 `init` 走到“全部完成” | 加上 Docker | 约 6 分（三条同时跑） |
+| 同上，加 `--starter node-fastify-next` | 用另一套起步模板再走一遍 | 同上 | 约 6 分（同上） |
 | `sh tests/walk/linux/run.sh [起步模板]` | 在 Linux 容器里走到 `verify` | Docker | 约 2 分，另加第一次建镜像 |
 
-单元测试在 Linux 容器里也能跑（19 秒）：`docker run --rm --init -v "$PWD:/repo:ro" ordexa-dev-linux python3 tests/run.py unit`，镜像由 `linux/run.sh` 建。
+单元测试在 Linux 容器里也能跑（24 秒）：`docker run --rm --init -v "$PWD:/repo:ro" ordexa-dev-linux python3 tests/run.py unit`，镜像由 `linux/run.sh` 建。
 
 时间是在 10 核、16 GB 的 Mac 上量的。最多四份同时跑。单独跑一类：`python3 tests/unit/test_refusals.py Review`。
 
@@ -36,6 +36,8 @@ S-0 搭环境，S-1 做申领。第一轮终审故意提一条发现，变成 S-
 | 缺文件、断链、没归属、没覆盖、出处不对、有密钥 | `unit/test_checks.py` |
 | 包被改了、没先失败、测试变了、没通过、评审没过、没提交、复验不一致、演练失败 | `unit/test_refusals.py` |
 | 无障碍 | `tools/test_real_tools.py` 的 `AxeFlow` |
+
+`unit/test_checks.py` 的 `Shapes` 把包里每个 JSON 的每个位置换成 8 种别的类型，工具都要说“不行”，不许抛错。
 
 `tools/cases/` 是故意写坏的测试文件，不要单独去跑。
 说明和话术（`guides/`、`roles/`）还没有时，测试放占位文件代替，见 `support.py` 的 `make_skill`。
