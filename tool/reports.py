@@ -198,7 +198,10 @@ def axe_problem(test, route):
         return "没有附上 axe 的原始结果", ""
     reminder = ""
     try:
-        for page in (attachment_json(a) for a in test["attachments"] if a.get("name") == "page"):
+        pages = [attachment_json(a) for a in test["attachments"] if a.get("name") == "page"]
+        if not pages:
+            return "没有附上这一页的网址和状态码（附件 page），扫到错误页也看不出来", ""
+        for page in pages:
             if int(page.get("status") or 0) >= 400:
                 return f"扫的页面返回 {page['status']}：{page.get('url')}", ""
         for result in map(attachment_json, items):

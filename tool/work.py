@@ -6,8 +6,8 @@ import re
 import reports
 from base import Refusals, Refuse, Usage, matches, sha
 from plan import changed_files
-from runner import Recorder, clone, discard, files_with, layer_files, run_layer, scratch, start_services
-from state import State, need_task
+from runner import Recorder, clone, discard, files_with, layer_files, run_layer, scratch, start_services, turn
+from state import State, need_task, way_back
 
 EVERYTHING = [".", ":(exclude)construction"]
 WORDS = {"passed": "通过", "failed:assertion": "断言失败", "failed:error": "出错（不是断言失败）", "skipped": "被跳过或没跑到",
@@ -23,7 +23,7 @@ def ready(project):
     changed = changed_files(project.package)
     if changed:
         raise Refuse("包被改了", "包和清单对不上，又没有走 change", "、".join("package/" + c for c in changed[:8]),
-                     "不该改：git checkout HEAD -- package；真要改：" + project.command('change begin "为什么"'))
+                     f"不该改：{way_back(project)}；真要改：" + project.command('change begin "为什么"'))
     return state
 
 
@@ -69,7 +69,7 @@ def spot(recorder, layer, files):
 def not_passed(recorder, layer, files, ident, status, message, name="没通过"):
     where = spot(recorder, layer, files)
     if status == "axe":
-        return Refuse("无障碍", f"{ident} {message}", where, "改页面消除违规；没附结果或扫错页的，用 starters 里的 axe 助手，在要扫的页面和状态上调用")
+        return Refuse("无障碍", f"{ident} {message}", where, "改页面消除违规。没附结果、扫错页的，用骨架里的 axe 助手 tests/support/axe.ts，在要扫的页面和状态上调用；自己写的助手，照 package/guide/0-setup.md 的“搭骨架”把 axe 和 page 两份都附上")
     fixes = {"skipped": "去掉 skip、todo、only，让它真的跑", "flaky": "找出不稳定的原因，去掉重试，一次就要过",
              "missing": f"测试标题里要写 {ident}，并且确实被跑到", "failed:assertion": "改业务代码，让它满足断言；测试文件不要动",
              "failed:error": "先看报错：缺模块、连不上、钩子出错都要先修好"}
@@ -84,18 +84,19 @@ def broken(recorder, layer, files, report, name="没通过"):
 
 
 def pick_files(package, root_files, root, idents):
-    """每一层要跑哪些文件：{层: (行为, 文件)}。源码里找不到编号的行为单独返回。"""
-    chosen, lost, behaviors = {}, [], package.behaviors()
+    """每一层要跑哪些文件：{层: (行为, 文件)}；每条行为写在哪些文件里：{行为: 文件}。"""
+    chosen, where, behaviors = {}, {}, package.behaviors()
     for layer, spec in package.layers().items():
         mine = [i for i in idents if behaviors[i]["layer"] == layer]
         if mine:
             found = files_with(root, layer_files(root_files, spec), mine)
             chosen[layer] = (mine, sorted(found))
-            lost += [i for i in mine if not any(i in ids for ids in found.values())]
-    return chosen, lost
+            where.update(turn(found))
+    return chosen, where
 
 
-def need_files(package, lost, name):
+def need_files(package, idents, where, name):
+    lost = [i for i in idents if i not in where]
     if lost:
         b = package.behaviors()[lost[0]]
         raise Refuse(name, f"没有哪个测试文件写着 {'、'.join(lost)}", f"{b['layer']} 层：{'、'.join(package.layers()[b['layer']]['files'])}",
@@ -120,8 +121,8 @@ class Unchanged:
 def run_behaviors(project, state, label, idents, only=None):
     """跑这些行为所在的测试文件。返回 (recorder, {层: (行为, 文件, 报告)})。"""
     package = state.package
-    chosen, lost = pick_files(package, project.files(), project.root, idents)
-    need_files(package, lost, only or "没通过")
+    chosen, where = pick_files(package, project.files(), project.root, idents)
+    need_files(package, idents, where, only or "没通过")
     recorder = Recorder(project, project.new_dir("runs", label), only_layer=next(iter(chosen)) if len(chosen) == 1 else None)
     with Unchanged(project):
         start_services(recorder, package.commands())
@@ -143,8 +144,11 @@ def run_name(project, recorder):
     return recorder.folder.relative_to(project.construction).as_posix()
 
 
-def test_hashes(project, runs):
-    return {f: sha((project.root / f).read_bytes()) for _, files, _ in runs.values() for f in files}
+def seen_tests(project, runs):
+    """这次跑到的测试文件的指纹，和每条行为写在哪几个里。red、proof、done 记下它，以后拿来比。"""
+    names = sorted({f for _, files, _ in runs.values() for f in files})
+    return {"files": {f: sha((project.root / f).read_bytes()) for f in names},
+            "tests": turn({f: ids for mine, files, _ in runs.values() for f, ids in files_with(project.root, files, mine).items()})}
 
 
 def own_behaviors(task, idents, default):
@@ -266,28 +270,31 @@ def red(project, ident, idents):
                     f"测试标题里要写“{i} {behaviors[i]['title']}”，去掉 skip、only、重试"
                 problems.append(Refuse("没先失败", f"{i} 的测试没有因为断言失败，是{WORDS[status]}" + (f"：{first_lines(message)}" if message else ""), where, fix))
     finish(recorder, problems)
-    changed = project.git("diff", "--name-only", "-z", "HEAD", "--", *EVERYTHING).text.split("\0")
-    changed += project.git("ls-files", "-o", "--exclude-standard", "-z").text.split("\0")
-    touched = sorted({f for f in changed if f and matches(f, state.package.commands().get("code") or [])})
-    if touched:
-        project.remind("red 的时候业务代码也有改动（会写进评审请求）：" + "、".join(touched[:6]))
-    project.log("red", task=ident, behaviors={i: results[i][0] for i in idents}, files=test_hashes(project, runs), touched_code=touched,
+    rows = [r.split("\t") for r in project.git("diff", "--numstat", "--no-renames", "-z", "HEAD", "--", *EVERYTHING).text.split("\0") if r]
+    added = {name: int(plus) if plus.isdigit() else 0 for plus, _, name in rows}
+    for name in filter(None, project.git("ls-files", "-o", "--exclude-standard", "-z").text.split("\0")):
+        added[name] = len((project.root / name).read_bytes().splitlines())
+    touched = {f: n for f, n in sorted(added.items()) if matches(f, state.package.commands().get("code") or [])}  # 写进评审请求
+    project.log("red", task=ident, behaviors={i: results[i][0] for i in idents}, **seen_tests(project, runs), touched_code=touched,
                 base=base, commit=base, run=run_name(project, recorder))
     project.commit(f"{ident} red: {' '.join(idents)}")
     return f"{'、'.join(idents)} 都因为断言失败了，测试已提交。"
 
 
 def need_same_tests(project, state, task, idents):
-    """测试文件和最近一次 red（或 proof）时一字不差。"""
-    for name in task.test_files:
-        path = project.root / name
-        if not path.is_file() or sha(path.read_bytes()) != task.test_files[name]:
-            raise Refuse("测试变了", f"{name} 在 red 之后又改过", name, f"还原它；真要改测试，改完重新运行 {project.command('red ' + task.id + ' B-…')}（看不到失败就用 proof）")
-    chosen, lost = pick_files(state.package, project.files(), project.root, idents)
-    need_files(state.package, lost, "测试变了")
-    extra = [f for _, files in chosen.values() for f in files if f not in task.test_files]
-    if extra:
-        raise Refuse("测试变了", f"red 之后多出了带这些编号的测试文件：{'、'.join(extra)}", extra[0], "先对它运行 red")
+    """这些行为的测试文件，和最近一次认可（red、proof 或 done）时一字不差。"""
+    _, where = pick_files(state.package, project.files(), project.root, idents)
+    again = f"真要改测试，改完重新运行 {project.command('red ' + task.id + ' B-…')}（看不到失败就用 proof）"
+    for ident in idents:
+        for name in dict.fromkeys(state.where.get(ident, []) + where.get(ident, [])):
+            path = project.root / name
+            if name not in state.accepted:
+                raise Refuse("测试变了", f"red 之后多出了带 {ident} 的测试文件：{name}", name, "先对它运行 " + project.command(f"red {task.id} {ident}"))
+            if not path.is_file():
+                raise Refuse("测试变了", f"{name} 不见了，它里面有 {ident} 的测试", name, "还原它；" + again)
+            if sha(path.read_bytes()) != state.accepted[name]:
+                raise Refuse("测试变了", f"{name} 在 red 之后又改过", name, "还原它；" + again)
+    need_files(state.package, idents, where, "测试变了")
 
 
 def judge_pass(state, recorder, runs, may_fail=(), name="没通过"):
@@ -393,7 +400,7 @@ def proof(project, ident, patch_file):
     if status not in ("failed:assertion", "axe"):
         finish(recorder2, [Refuse("没先失败", f"打上补丁后，{ident} 不是断言失败，是{WORDS[status]}：{first_lines(message)}", spot(recorder2, layer, files),
                                   "测试抓不住这个毛病：改强测试，或者换一个真正弄坏这条行为的补丁")])
-    project.log("proof", task=owner, behaviors={ident: status}, files=test_hashes(project, runs), base=commit, commit=commit, run=run_name(project, recorder2))
+    project.log("proof", task=owner, behaviors={ident: status}, **seen_tests(project, runs), base=commit, commit=commit, run=run_name(project, recorder2))
     project.commit(f"{owner} proof: {ident}")
     return f"{ident}：代码弄坏时测试会失败，还原后通过。已提交。"
 
@@ -418,7 +425,6 @@ def weakened_tests(project, state, task):
 
 
 def done(project, ident, reason=None):
-    from review import drop_clones, need_review
     state = ready_to_test(project)
     task = need_task(state, ident)
     need_open(task, project)
@@ -427,7 +433,6 @@ def done(project, ident, reason=None):
     if task.refactored != project.tree():
         raise Refuse("没通过", f"{ident} 的代码在最近一次 refactor 之后又变了，或者还没跑过 refactor", "construction/log.jsonl", "先运行 " + project.command(f"refactor {ident}"))
     need_same_tests(project, state, task, list(task.behaviors))
-    need_review(project, state, ident)
     weak = weakened_tests(project, state, task)
     if weak and not reason:
         raise Refuse("测试变了", "已关任务的旧测试被改掉或删掉了 " + str(sum(len(r) for _, r in weak)) + " 行",
@@ -448,9 +453,9 @@ def done(project, ident, reason=None):
                 runs[name] = (mine, files, run_layer(recorder, name, layer, files)[0])
     problems, results = judge_pass(state, recorder, runs)
     finish(recorder, problems)
-    project.log("done", task=ident, behaviors=results, tree=project.tree(), tests_changed=reason, commit=commit, run=run_name(project, recorder))
+    every = {name: sha((project.root / name).read_bytes()) for layer in package.layers().values() for name in layer_files(project.files(), layer)}
+    project.log("done", task=ident, behaviors=results, files=every, tests=pick_files(package, list(every), project.root, expected)[1], tree=project.tree(), tests_changed=reason, commit=commit, run=run_name(project, recorder))
     project.save_records(f"{ident} done")
-    drop_clones(project, ident)
     return f"{ident} 关了。这次跑了 {len(results)} 条行为。"
 
 
@@ -487,7 +492,7 @@ def close(project, ident):
     state = ready_to_test(project)
     project.need_clean()
     package, commit = state.package, project.head()
-    for start in package.plan():
+    for start in state.plan:
         if start["id"] == ident:
             return close_start(project, state, start, commit)
         for unit in start["units"]:
@@ -497,9 +502,9 @@ def close(project, ident):
 
 
 def close_unit(project, state, unit, commit):
-    left = [t for t in unit["tasks"] if not state.tasks[t].closed]
-    if left:
-        raise Refuse("没通过", f"{unit['id']} 还有卡没关：{'、'.join(left)}", "construction/PROGRESS.md", "先关掉它们。" + project.command("next"))
+    from review import need_closed, need_review
+    need_closed(project, state, unit["id"])
+    need_review(project, state, unit["id"])
     behaviors = state.package.behaviors()
     idents = [i for i, b in behaviors.items() if b.get("journey") in (unit.get("journeys") or [])]
     if not idents:

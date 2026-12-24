@@ -15,9 +15,9 @@ import zipfile
 from pathlib import Path
 
 from base import TOOL, Project, Refusals, Refuse, Usage, sha, to_json
-from plan import Package, affected, changed_files, manifest
+from plan import TRACED, Package, affected, changed_files, manifest
 from runner import Recorder, clone, discard, free_port, project_name, scratch, tail
-from state import State, need_task
+from state import State, need_task, package_commit
 
 SKILL = TOOL.parent
 SKIP = {".git", "node_modules", "__pycache__", ".DS_Store"}
@@ -39,10 +39,10 @@ def init(root, source):
     source, root = Path(source).resolve(), Path(root).resolve()
     if not source.exists():
         raise Usage(f"资料不存在：{source}")
-    if (root / "package").exists() or (root / "sources").exists():
-        raise Usage(f"{root} 里已经有 package/ 或 sources/ 了，换一个空目录：--root <工作目录>")
     if source == root or source in root.parents:
-        raise Usage("工作目录不能放在资料目录里面，换一个地方：--root <工作目录>")
+        raise Usage("工作目录不能放在资料目录里面，换一个地方：--root <一个新的空目录>")
+    if root.exists() and (not root.is_dir() or any(p.name not in (".git", ".DS_Store") for p in root.iterdir())):
+        raise Usage(f"{root} 不是空的，不动它。换一个地方：--root <一个新的空目录>")
     target = root / "sources"
     root.mkdir(parents=True, exist_ok=True)
     if source.is_file():
@@ -56,14 +56,14 @@ def init(root, source):
     project = Project(root)
     templates = SKILL / "templates"
     for path in sorted(templates.rglob("*")) if templates.is_dir() else []:
-        if path.is_file() and path.name not in SKIP:
+        if path.is_file() and path.name not in SKIP and path.relative_to(templates).parts[0] != "each":  # each/ 是每页、每张卡的样子，留在 skill 里看
             project.write(root / "package" / path.relative_to(templates), path.read_bytes())
     project.package.mkdir(exist_ok=True)
     project.write(root / ".gitignore", "*.zip\n.DS_Store\n")
     if not (root / ".git").exists():
         project.git("init", "-q")
     project.log("init", source=source.name)
-    project.commit("出包开始")
+    project.commit("出包开始", [n for n in ("sources", "package", "construction", ".gitignore") if (root / n).is_file() or any((root / n).glob("*"))])
     return f"工作目录建好了：{root}\n下一步：{project.command('next')}"
 
 
@@ -112,6 +112,7 @@ def secrets(folder):
         data = path.read_bytes()
         text = data.decode("utf-16", "replace") if data[:2] in (b"\xff\xfe", b"\xfe\xff") else data.decode("utf-8", "replace")
         for number, line in enumerate(text.splitlines(), 1):
+            line = re.sub(r"\$\{\w+(:?\?[^}]*)?\}", "$X", line)  # 只是引用环境变量
             pair, url = SECRET_PAIR.search(line), SECRET_URL.search(line)
             if any(p.search(line) for p in SECRET_TEXT):
                 out.append((f"{name}:{number}", "像真的访问令牌或私钥"))
@@ -132,19 +133,25 @@ def copy_part(source, target, what):
         shutil.copyfile(str(path), str(target / path.name))
 
 
+def copy_starter(name, target):
+    """起步模板跟着包走，点开头的文件也带上。两份 json 包里已经有了，不带。"""
+    left_out = SKIP | {"commands.json", "deploy.json", ".next", "next-env.d.ts", "test-results", "playwright-report"}
+    shutil.copytree(str(SKILL / "starters" / name), str(target), ignore=lambda _, names: [n for n in names if n in left_out or n.endswith(".tsbuildinfo")])
+
+
 def pack(project):
     if project.building:
         raise Usage("这里已经是导出的包了。改包用 change begin / change end")
     state = State(project)
-    problems = Package(project).check(8)
-    if problems:
-        raise Refusals(problems)
+    package = Package(project)
+    if package.check(8):
+        raise Refusals(package.problems)
     from review import need_review
     need_review(project, state, "package")
-    links = [project.rel(p) for p in project.package.rglob("*") if p.is_symlink()]
+    links = [project.rel(p) for p in (*project.package.rglob("*"), *(project.root / "sources").rglob("*")) if p.is_symlink()]
     if links:
         raise Refuse("格式不对", "包里有符号链接，解压到别处会断", "、".join(links[:5]), "换成真的文件")
-    out = project.root / f"{re.sub(r'[^A-Za-z0-9._-]+', '-', project.root.name).strip('-') or 'package'}-package.zip"
+    out = project.root / (re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "-", project.root.name) + "-package.zip")
     with tempfile.TemporaryDirectory(prefix="ordexa-pack-") as folder:
         stage = Path(folder) / "stage"
         shutil.copytree(str(project.package), str(stage / "package"), ignore=lambda _, names: [n for n in names if n in SKIP])
@@ -153,8 +160,10 @@ def pack(project):
         copy_part(TOOL, stage / "package/tool", "tool/")
         copy_part(SKILL / "guides/build", stage / "package/guide", "guides/build/")
         copy_part(SKILL / "roles", stage / "package/roles", "roles/")
-        sources = {p.relative_to(project.root / "sources").as_posix(): sha(p.read_bytes()) for p in sorted((project.root / "sources").rglob("*")) if p.is_file()}
-        (stage / "package/MANIFEST.json").write_text(to_json({"files": manifest(stage / "package"), "sources": sources}), encoding="utf-8")
+        if package.commands().get("starter"):
+            copy_starter(package.commands()["starter"], stage / "package/starter")
+        shutil.copytree(str(project.root / "sources"), str(stage / "package/sources"), copy_function=shutil.copyfile, ignore=lambda _, names: [n for n in names if n in SKIP])
+        (stage / "package/MANIFEST.json").write_text(to_json({"files": manifest(stage / "package")}), encoding="utf-8")
         found = secrets(stage)
         if found:
             raise Refusals([Refuse("有密钥", why, where, "删掉它，换成说明“从哪个环境变量来”；只是例子就写成 <密码> 这样。真的泄露过的要作废重发") for where, why in found])
@@ -190,9 +199,7 @@ def change_begin(project, why):
     state = State(project)
     if state.change:
         raise Refuse("包被改了", f"已经在改包了：{state.change['why']}", "construction/log.jsonl", "先收尾：" + project.command("change end"))
-    # 清单上一次写进提交的那一刻，包和清单是一致的，拿它当“改之前”
-    base = project.git("log", "-1", "--format=%H", "--", "package/MANIFEST.json").text.strip()
-    project.log("change-begin", why=why, base=base, commit=project.head())
+    project.log("change-begin", why=why, base=package_commit(project), commit=project.head())
     return "可以改 package/ 了。改完运行 " + project.command("change end")
 
 
@@ -214,20 +221,20 @@ def change_end(project):
     project.write(project.package / "MANIFEST.json", to_json({**old, "files": manifest(project.package)}))
     project.log("change-end", why=state.change["why"], changed=changed, tasks=hit, reopened=reopened, behaviors=behaviors, commit=project.head())
     project.commit(f"change: {state.change['why']}", ["package", "construction"])
-    vague = [c for c in changed if re.search(r"\.(md|css|html)$", c) and not re.match(r"(tasks|design/pages)/", c)]
+    vague = [c for c in changed if not re.match(TRACED, c)]
     if vague:
         project.remind("这些文件改了，工具看不出影响哪张卡，自己对一下：" + "、".join(vague))
     return f"包改好了，动了 {len(changed)} 个文件。\n受影响的卡：{'、'.join(hit) or '没有'}\n重开的卡：{'、'.join(reopened) or '没有'}"
 
 
-def reopen(project, ident, why):
+def reopen(project, ident, why, tidy=False):
     from work import ready
     state = ready(project)
     if not need_task(state, ident).closed:
         raise Refuse("没通过", f"{ident} 还没关，不用重开", "construction/log.jsonl", "直接接着做：" + project.command("next"))
-    project.log("reopen", task=ident, why=why, commit=project.head())
+    project.log("reopen", task=ident, why=why, tidy=tidy, commit=project.head())
     project.save_records(f"{ident} reopen: {why}")
-    return f"{ident} 重开了。先加一条能重现它的行为：" + project.command("next")
+    return f"{ident} 重开了。" + ("行为和测试都不动，直接改代码。" if tidy else "先要有一条能重现它的失败测试。")
 
 
 # ---- 部署演练 ----
@@ -273,9 +280,9 @@ class Rehearsal:
 
     def run(self):
         project, state = self.project, self.state
-        starts = state.package.plan()
-        self.commit, before = project.head(), starts[-2] if len(starts) > 1 else None
-        self.previous = state.closes[before["id"]]["commit"] if before and before["id"] in state.closes else None
+        self.commit = project.head()
+        before = state.previous_start(project.tree())
+        self.previous = before and before["commit"]
         self.data.mkdir(parents=True, exist_ok=True)
         self.new = clone(project, self.commit, self.data / "new")
         for name in ("build", "up", "migrate", "smoke", "mark"):
@@ -291,7 +298,7 @@ class Rehearsal:
         if self.previous:
             self.upgrade(before)
         else:
-            self.notes.append("没有上一版（这是第一个 START），升级和回滚没有演练")
+            self.notes.append("没有上一版（收口过的 START 里，没有哪个的代码和现在不同），升级和回滚没有演练")
         self.step("stop")
         self.step("smoke", must_fail=True)
         self.step("down")
@@ -309,7 +316,7 @@ class Rehearsal:
             self.step("mark", **old)
             self.last = self.step("read", **old)
         else:
-            self.notes.append(f"上一版（{before['id']}）按计划没有写数据的接口：升级和回滚只验证了起得来、冒烟过，没有比数据")
+            self.notes.append(f"上一版（{before['what']}）按计划没有写数据的接口：升级和回滚只验证了起得来、冒烟过，没有比数据")
         for action, when in (("upgrade", "升级之后"), ("rollback", "回滚之后")):
             if action == "upgrade":
                 self.step("build")
@@ -323,7 +330,7 @@ class Rehearsal:
         package, done = self.state.package, []
         for start in package.plan():
             done += [t for u in start["units"] for t in u["tasks"]]
-            if start["id"] == before["id"]:
+            if start["id"] == before["what"]:
                 break
         ops, cards = package.operations(), package.tasks()
         return any(ops[o]["writes"] and ops[o]["method"] != "get" for t in done for o in cards[t]["operations"])
@@ -342,8 +349,9 @@ def rehearse(project):
     from work import ready
     state = ready(project)
     project.need_clean()
-    if not state.all_closed():
-        raise Refuse("没通过", "还有 START 没收口，先不演练", "construction/PROGRESS.md", project.command("next"))
+    trial = not state.all_closed()
+    if trial and not any(state.start_closed(s) for s in state.plan):
+        raise Refuse("没通过", "还没有 START 收口，没有东西可以演练", "construction/PROGRESS.md", project.command("next"))
     rehearsal = Rehearsal(project, state, project.new_dir("rehearse"))
     if state.package.problems:
         raise Refusals(state.package.problems)
@@ -357,6 +365,6 @@ def rehearse(project):
         rehearsal.recorder.save(commit=project.head(), previous=rehearsal.previous, notes=rehearsal.notes, problem=problem and problem.text())
     if problem:
         raise problem
-    project.log("rehearse", tree=project.tree(), commit=project.head(), previous=rehearsal.previous, notes=rehearsal.notes, run=folder.relative_to(project.construction).as_posix())
+    project.log("rehearse", trial=trial, tree=project.tree(), commit=project.head(), previous=rehearsal.previous, notes=rehearsal.notes, run=folder.relative_to(project.construction).as_posix())
     project.save_records("rehearse")
-    return f"部署演练过了，跑了 {rehearsal.count} 步，原始输出在 {project.rel(folder)}。" + "".join("\n如实列出：" + n for n in rehearsal.notes)
+    return ("这次是试演，不算数，全部 START 收口之后还要再来一次。\n" if trial else "") + f"部署演练过了，跑了 {rehearsal.count} 步，原始输出在 {project.rel(folder)}。" + "".join("\n如实列出：" + n for n in rehearsal.notes)

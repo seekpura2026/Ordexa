@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import release  # noqa: E402
 import review  # noqa: E402
+import show  # noqa: E402
 import work  # noqa: E402
 from base import TOOL, Project, Refusals, Refuse, Usage  # noqa: E402
 from state import next_step, progress  # noqa: E402
@@ -45,14 +46,15 @@ def parser():
     add("green", "测试不变，全过", task, behaviors)
     add("refactor", "整理之后再跑这张卡的全部测试", task, (["--none"], {"dest": "reason", "metavar": "理由"}))
     add("proof", "行为早就成立时，弄坏代码证明测试抓得住", (["behavior"], {"metavar": "B-…"}), (["--break"], {"dest": "patch", "required": True, "metavar": "补丁"}))
-    add("review", "写评审请求；交回后核对", (["subject"], {"metavar": "T-…|model|package"}))
+    add("review", "写评审请求；交回后核对", (["subject"], {"metavar": "U-…|model|package"}))
     add("done", "关卡", task, (["--tests-changed"], {"dest": "reason", "metavar": "理由"}))
     add("close", "收口", (["what"], {"metavar": "U-…|S-…"}))
     add("verify", "最后的全量")
     add("rehearse", "部署演练")
     add("audit", "终审")
     add("change", "改包", (["phase"], {"choices": ["begin", "end"]}), (["why"], {"nargs": "?", "metavar": "为什么"}))
-    add("reopen", "重开一张卡", task, (["why"], {"metavar": "为什么"}))
+    add("reopen", "重开一张卡", task, (["why"], {"metavar": "为什么"}), (["--tidy"], {"action": "store_true", "help": "行为没错，只改写法：不用新的失败测试"}))
+    add("show", "打印一张卡或一块业务的行为、接口、库表", (["what"], {"metavar": "T-…|U-…"}))
     add("status", "打印进度，生成 PROGRESS.md")
     return top
 
@@ -99,7 +101,9 @@ def run(project, args):
             raise Usage('写上原因：change begin "为什么"')
         return release.change_begin(project, args.why) if args.phase == "begin" else release.change_end(project)
     if name == "reopen":
-        return release.reopen(project, args.task, args.why)
+        return release.reopen(project, args.task, args.why, args.tidy)
+    if name == "show":
+        return show.show(project, args.what)
     text = progress(project)
     if project.construction.is_dir():
         project.write(project.construction / "PROGRESS.md", text)
@@ -126,7 +130,7 @@ def main(argv):
         if not project.package.is_dir():
             raise Usage(f"{project.root} 里没有 package/。出包先运行 init <资料目录> --root <工作目录>")
         text, code = run(project, args), 0
-        if args.command not in ("next", "status") and not (args.command == "check" and project.building):
+        if args.command not in ("next", "status", "show") and not (args.command == "check" and project.building):
             text += "\n\n" + next_step(project)
     except (Refuse, Refusals) as error:
         items = [error] if isinstance(error, Refuse) else error.items

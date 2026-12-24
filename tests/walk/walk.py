@@ -112,8 +112,9 @@ class Walk:
                 for name in PLAN_FILES[step]:
                     put(TOY / "package" / name, self.plan / "package" / name)
                 if step == 6:
-                    for name in ("commands.json", "deploy.json"):
-                        put(self.starter / name, self.plan / "package" / name)
+                    put(self.starter / "deploy.json", self.plan / "package/deploy.json")
+                    commands = json.loads((self.starter / "commands.json").read_text(encoding="utf-8"))
+                    (self.plan / "package/commands.json").write_text(json.dumps({"starter": self.starter.name, **commands}, ensure_ascii=False, indent=1), encoding="utf-8")
             return write
 
         for step in range(1, 5):
@@ -132,15 +133,14 @@ class Walk:
 
     # ---- 施工 ----
     def skeleton(self):
-        for path in self.starter.iterdir():
-            if path.name not in ("commands.json", "deploy.json", "README.md", "node_modules", ".next"):
-                put(path, self.root / path.name)
+        """和施工方一样，只用包里带来的骨架。"""
+        put(self.root / "package/starter", self.root)
         self.sh("pnpm install --frozen-lockfile")
 
-    def card(self, task, extra=""):
-        self.step(f"review {task}")
-        self.step(f"review {task}", [self.verdict()])
-        self.step(f"done {task}", extra=extra)
+    def unit(self, unit):
+        self.step(f"review {unit}")
+        self.step(f"review {unit}", [self.verdict()])
+        self.step(f"close {unit}")
 
     def start_0(self):
         self.step("git init")
@@ -148,8 +148,8 @@ class Walk:
         self.step("red T-01", ["t01-tests", "t01-stub"])
         self.step("green T-01", ["t01-code"])
         self.step("refactor T-01", ["t01-refactor"])
-        self.card("T-01")
-        self.step("close U-01")
+        self.step("done T-01")
+        self.unit("U-01")
         self.step("close S-0")
 
     def break_it(self):
@@ -172,12 +172,17 @@ class Walk:
         self.step("red T-02", ["t02-tests2"])
         self.step("green T-02", ["t02-code2"])
         self.step("refactor T-02", extra="--none '刚写完，没有重复'")
-        self.step("review T-02")
+        self.step("done T-02")
+        assert "createRequest" in self.sh("python3 package/tool/ordexa.py show U-02")
+        self.step("review U-02")
         finding = {"id": "F1", "level": "must", "where": "migrations/001-items.sql:4", "what": "数据库没有拦住负数库存", "repro": "update item set stock = -1", "expected": "被约束拒绝"}
-        self.step("review T-02", [self.verdict(("engineering", finding))], ok=1, says="数据库没有拦住负数库存")
+        self.step("review U-02", [self.verdict(("engineering", finding))], ok=1, says="数据库没有拦住负数库存")
+        _, command = self.next()
+        assert "reopen T-…" in command, command
+        self.sh("python3 package/tool/ordexa.py reopen T-02 'F1 数据库没有拦住负数库存' --tidy")
         self.step("refactor T-02", ["t02-fix"])
-        self.card("T-02")
-        self.step("close U-02")
+        self.step("done T-02")
+        self.unit("U-02")
         self.step("close S-1")
         self.step("verify")
 
@@ -209,8 +214,9 @@ class Walk:
         self.step("red T-03", ["t03-tests"])
         self.step("green T-03", ["t03-code"])
         self.step("refactor T-03", extra="--none '只多了一列'")
-        self.card("T-03")
-        for command in ("close U-03", "close S-2", "verify", "rehearse", "audit"):
+        self.step("done T-03")
+        self.unit("U-03")
+        for command in ("close S-2", "verify", "rehearse", "audit"):
             self.step(command)
         self.step("audit", [self.verdict()])
         text, _ = self.next()

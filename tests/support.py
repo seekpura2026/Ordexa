@@ -17,6 +17,7 @@ def make_skill(target):
     """tool/ 用真的；说明和话术还没写好时放占位文件，工具的测试不看它们的内容。不带模板。"""
     target = Path(target)
     shutil.copytree(str(REPO / "tool"), str(target / "tool"), ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(str(REPO / "starters"), str(target / "starters"), ignore=shutil.ignore_patterns("node_modules", ".next"))
     for folder, names in {"guides/build": ["0-setup", "1-task", "2-review", "3-stage", "4-release", "5-audit", "6-change"],
                           "roles": ["reviewer-product", "reviewer-engineering", "final-auditor", "package-auditor"]}.items():
         if (REPO / folder).is_dir():
@@ -157,8 +158,8 @@ class Case(unittest.TestCase):
                 result.update(change)
                 path.with_name("RESULT.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
 
-    def to_review(self, task, tests, code):
-        """走到评审之前：red、green、refactor。"""
+    def to_done(self, task, tests, code):
+        """走到关卡之前：red、green、refactor。"""
         write(self.root, tests)
         self.ordexa("red", task)
         write(self.root, code)
@@ -166,11 +167,20 @@ class Case(unittest.TestCase):
         self.ordexa("refactor", task, "--none", "很短")
 
     def card_done(self, task, tests, code, *more):
-        self.to_review(task, tests, code)
-        self.ordexa("review", task)
-        self.answer()
-        self.ordexa("review", task)
+        self.to_done(task, tests, code)
         return self.ordexa("done", task, *more)
+
+    def passed(self, subject):
+        self.ordexa("review", subject)
+        self.answer()
+        return self.ordexa("review", subject)
+
+    def unit_done(self, unit):
+        self.passed(unit)
+        return self.ordexa("close", unit)
+
+    def request(self, folder):
+        return (self.root / "construction/reviews" / folder / "REQUEST.md").read_text(encoding="utf-8")
 
     T1 = ({"tests/one.check": "B-001 库存是 5 | app.stock == 5\n"}, {"src/app.py": "stock = 5\n"})
     T2 = ({"tests/two.check": "B-002 拿走 2 剩 3 | app.take(2) == 3\nB-003 走一遍 | app.take(5) == 0\n"},
@@ -178,32 +188,51 @@ class Case(unittest.TestCase):
 
     def first_start(self):
         self.card_done("T-01", *self.T1)
-        self.ordexa("close", "U-01")
+        self.unit_done("U-01")
         self.ordexa("close", "S-0")
 
     def all_starts(self):
         self.first_start()
         self.card_two()
-        self.ordexa("close", "U-02")
+        self.unit_done("U-02")
         self.ordexa("close", "S-1")
 
     def card_two(self, *more):
-        write(self.root, {"src/app.py": "stock = 5\ndef take(n): return None\n"})
+        write(self.root, self.STUB)
         self.card_done("T-02", *self.T2, *more)
+
+    STUB = {"src/app.py": "stock = 5\ndef take(n): return None\n"}
+
+    def change(self, why, edit):
+        """走一次 change；edit 收到 package/ 的路径。"""
+        self.ordexa("change", "begin", why)
+        edit(self.root / "package")
+        return self.ordexa("change", "end")
+
+    def explain_card(self, task):
+        """只把卡的说明写清楚一点，让它重开。"""
+        def edit(package):
+            path = package / f"tasks/{task}.md"
+            path.write_text(path.read_text(encoding="utf-8") + "补一句说明。\n", encoding="utf-8")
+        return self.change("把卡的说明写清楚", edit)
 
     # ---- 现成的进度：每种只真走一次，之后复制 ----
     _saved = {}
 
     def load(self, name, files=None):
-        """fresh：考过测试工具；s0：S-0 收口了；reviewed：T-02 等着 done；all：全部 START 收口了。"""
+        """fresh：考过测试工具；s0：S-0 收口了；ready：T-02 等着 done；carded：T-02 关了，U-02 等着评审；all：全部 START 收口了。"""
         key = name + json.dumps(files or {}, sort_keys=True)
         if key not in Case._saved:
             self.build(files)
             if name == "s0":
                 self.first_start()
-            elif name == "reviewed":
+            elif name == "ready":
                 self.first_start()
-                self.make_reviewed()
+                write(self.root, self.STUB)
+                self.to_done("T-02", *self.T2)
+            elif name == "carded":
+                self.first_start()
+                self.card_two()
             elif name == "all":
                 self.all_starts()
             keep = Path(tempfile.mkdtemp(prefix="ordexa-saved-"))
@@ -212,10 +241,3 @@ class Case(unittest.TestCase):
             shutil.copytree(str(self.root), str(keep / "copy"), symlinks=True)
         else:
             shutil.copytree(str(Case._saved[key]), str(self.root), symlinks=True)
-
-    def make_reviewed(self):
-        write(self.root, {"src/app.py": "stock = 5\ndef take(n): return None\n"})
-        self.to_review("T-02", *self.T2)
-        self.ordexa("review", "T-02")
-        self.answer()
-        self.ordexa("review", "T-02")

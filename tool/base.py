@@ -254,8 +254,7 @@ class Project:
             who = []
             if not self.git("config", "user.email", check=False).text.strip():
                 who = ["-c", "user.name=ordexa", "-c", "user.email=ordexa@localhost"]
-            tail = ["--", *paths] if only else []
-            self.git(*who, "-c", "commit.gpgsign=false", "commit", "--no-verify", "-q", "-m", message, *tail)
+            self.git(*who, "-c", "commit.gpgsign=false", "commit", "--no-verify", "-q", "-m", message, "--", *paths)
         return self.head()
 
     def save_records(self, message):

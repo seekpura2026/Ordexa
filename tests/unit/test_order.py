@@ -14,6 +14,7 @@ class Order(Case):
         self.first_start()
         self.assertEqual(git(self.root, "tag").split(), ["S-0"])
         self.card_two()
+        self.assertIn("ordexa.py close U-02", self.passed("U-02"))
         self.ordexa("close", "U-02")
         self.assertIn("ordexa.py verify", self.ordexa("close", "S-1"))
         self.assertIn("ordexa.py rehearse", self.ordexa("verify"))

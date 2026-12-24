@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -109,9 +110,16 @@ class Playwright(RealTools):
         self.expect("cases/missing.spec.ts", {"B-210": "missing"}, "Cannot find module")
 
     def test_timeout_closes_the_site(self):
-        write(self.root, {"cases/hang.spec.ts": "import { test } from '@playwright/test'\ntest('B-214 卡住', async ({ page }) => { test.setTimeout(0); await page.goto('/'); await new Promise(() => {}) })\n"})
-        self.expect("cases/hang.spec.ts", {"B-214": "failed:error"}, "秒没跑完，已停掉", env={"ORDEXA_TIMEOUT": "5"})
-        port = json.loads(next(self.root.glob("construction/runs/*/record.json")).read_text(encoding="utf-8"))["commands"][0]["env"]["E2E_PORT"]
+        write(self.root, {"cases/hang.spec.ts": "import { writeFileSync } from 'node:fs'\nimport { test } from '@playwright/test'\ntest('B-214 卡住', async ({ page }) => { test.setTimeout(0); await page.goto('/'); writeFileSync('opened', 'x'); await new Promise(() => {}) })\n"})
+        for limit in (6, 45):  # 机器忙的时候网站可能还没开，时间放长再来一次
+            begin = time.monotonic()
+            report = self.layer("cases/hang.spec.ts", env={"ORDEXA_TIMEOUT": str(limit)})
+            self.assertLess(time.monotonic() - begin, limit + 20)
+            self.assertIn("秒没跑完，已停掉", "\n".join(report.problems))
+            if (self.root / "opened").exists():
+                break
+        self.assertTrue((self.root / "opened").exists(), "网站一直没开起来，等于没测")
+        port = json.loads(max(self.root.glob("construction/runs/*/record.json")).read_text(encoding="utf-8"))["commands"][0]["env"]["E2E_PORT"]
         with socket.socket() as probe:
             self.assertNotEqual(probe.connect_ex(("127.0.0.1", int(port))), 0, "网站还留在端口上")
 
@@ -145,7 +153,8 @@ test('B-005 登录后的页没有违规', async ({ page }, testInfo) => {
   %s
 })
 """
-RAW = "const result = await new AxeBuilder({ page }).analyze(); await testInfo.attach('axe', { body: JSON.stringify(%s), contentType: 'application/json' })"
+SEEN = "await testInfo.attach('page', { body: JSON.stringify({ url: page.url(), status: 200 }), contentType: 'application/json' }); "
+RAW = SEEN + "const result = await new AxeBuilder({ page }).analyze(); await testInfo.attach('axe', { body: JSON.stringify(%s), contentType: 'application/json' })"
 
 
 class AxeFlow(Case):
@@ -167,6 +176,7 @@ class AxeFlow(Case):
         helper = "await expectNoA11yViolations(page, testInfo)"
         for path, body, says in [
             ("/login", "", "没有附上 axe 的原始结果"),
+            ("/login", (RAW % "result").replace(SEEN, ""), "没有附上这一页的网址和状态码"),
             ("/", helper, "扫的不是这一页：应该是 /private"),
             ("/login", RAW % "{ ...result, passes: [] }", "axe 什么都没扫到"),
             ("/login", RAW % "{ ...result, testEngine: { name: 'mine' } }", "不是 axe-core"),
@@ -194,7 +204,7 @@ class AxeFlow(Case):
         axe = {"testEngine": {"name": "axe-core"}, "url": "http://127.0.0.1:1/private", "passes": [1], "violations": []}
         test = {"attachments": [attach("page", {"url": axe["url"], "status": 404}), attach("axe", axe)]}
         self.assertIn("返回 404", reports.axe_problem(test, "/private")[0])
-        test["attachments"].pop(0)
+        test["attachments"][0] = attach("page", {"url": axe["url"], "status": 200})
         self.assertEqual(reports.axe_problem(test, "/private"), ("", ""))
 
 

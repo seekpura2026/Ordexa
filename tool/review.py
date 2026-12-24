@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 
 from base import TOOL, Refusals, Refuse, matches, to_json
 from plan import Package
 from runner import clone, discard, environment, scratch
-from state import State, need_task
+from state import State
 
 EXAMPLE = {"role": "", "commit": "", "verdict": "pass 或 changes",
            "checked": [{"what": "查了什么", "command": "跑的命令或做的操作", "result": "看到的结果"}],
@@ -19,8 +20,9 @@ def roles_for(state, subject):
         return ["package-auditor"]
     if subject == "audit":
         return ["final-auditor"]
-    card = state.tasks[subject].card
-    return ["product", "engineering"] if card["pages"] or card["risk"] == "high" else ["engineering"]
+    cards = [state.tasks[t].card for t in state.units[subject]["tasks"]]
+    skeleton = subject in [u["id"] for u in state.plan[0]["units"]]  # S-0 只有骨架，没有业务可走
+    return ["product", "engineering"] if any(c["pages"] for c in cards) and not skeleton else ["engineering"]
 
 
 def role_file(project, role):
@@ -39,16 +41,21 @@ def review(project, subject):
             raise Refusals(problems)
         project.commit(f"送评审：{subject}", ["package", "sources", "construction"])
     else:
-        from work import need_all_green, need_open, ready_to_test
+        from work import ready_to_test
         state = ready_to_test(project)
-        if subject != "audit":
-            task = need_task(state, subject)
-            need_open(task, project)
-            need_all_green(task, project)
-            if task.refactored != project.tree():
-                raise Refuse("没通过", f"{subject} 的代码还没过 refactor，现在评了也白评", "construction/log.jsonl", "先运行 " + project.command(f"refactor {subject}"))
+        if subject not in state.units:
+            unit = next((u["id"] for u in state.units.values() if subject in u["tasks"]), None)
+            raise Refuse("断链", f"评审按块做，不单独评 {subject}" if unit else f"计划里没有 {subject}", "package/plan.json",
+                         project.command(f"review {unit}") if unit else "写计划里有的 U-…：" + "、".join(state.units))
+        need_closed(project, state, subject)
         project.need_clean()
     return ask_or_collect(project, state, subject)
+
+
+def need_closed(project, state, ident):
+    left = [t for t in state.units[ident]["tasks"] if not state.tasks[t].closed]
+    if left:
+        raise Refuse("没通过", f"{ident} 还有卡没关：{'、'.join(left)}", "construction/PROGRESS.md", "先关掉它们。" + project.command("next"))
 
 
 def ask_or_collect(project, state, subject, restart=False):
@@ -72,9 +79,13 @@ def not_yet(project, state, subject):
     current = state.reviews[subject]
     bad = [r for r in current["results"].values() if r["verdict"] != "pass"]
     where = "、".join(f"construction/{r['dir']}/RESULT.json" for r in bad)
-    fix = "改好再送一轮。不同意某条，就把理由写进同一目录的 DISPUTE.md，再运行一次 review"
+    fix = "改好再送一轮"
+    if subject in state.units:
+        fix = "归到各自的卡，重开来改：" + project.command('reopen T-… "F1 …"') + "（只改写法就加 --tidy），关掉以后再送一轮"
     if any(r["role"] in current["ruling"] for r in bad):
-        fix = "裁过了，还是要改。改好再送一轮"
+        fix = "裁过了，还是要改。" + fix
+    else:
+        fix += "。不同意某条，就把理由写进同一目录的 DISPUTE.md，再运行一次 review"
     if subject == "audit":
         fix = "把每条 must 写成新卡，先运行 " + project.command('change begin "终审的发现"') + "。不同意某条，就写 DISPUTE.md 再运行一次 audit"
     return Refuse("评审没过", f"{subject} 还有没解决的 must：{'、'.join(m for r in bad for m in r['must']) or '评审要求修改'}", where, fix)
@@ -156,22 +167,33 @@ def request(project, state, subject, role, number, head, target, folder, previou
                   f"- 最后的全量：`construction/{state.verify['run']}`；部署演练：`construction/{state.rehearse['run']}`"]
         lines += [f"  - {note}" for note in state.rehearse.get("notes") or []]
     else:
-        lines += task_lines(project, state, state.tasks[subject], head)
+        lines += unit_lines(project, state, state.units[subject], head)
     lines.append(f"- 提交：`{head}`")
     if previous:
-        since = previous["asked"]["commit"]
-        lines += ["", "## 这一轮只看改动和上轮的发现", "", f"- 改动：`git diff {since[:12]} {head[:12]}`"]
+        lines += ["", "## 这一轮只看改动和上轮的发现", ""]
+        if subject not in state.units:
+            lines.append(f"- 改动：`git diff {previous['asked']['commit'][:12]} {head[:12]}`")
         lines += [f"- 上轮结果：`{project.construction / r['dir'] / 'RESULT.json'}`" for r in previous["results"].values()]
         lines.append("- 上轮每条 must 都要重新动手确认；改动有没有带出新问题也要查")
     return "\n".join(lines) + "\n\n" + how_to(project, state, role, head, target, folder)
 
 
-def task_lines(project, state, task, head):
-    base = task.base or head
+def unit_lines(project, state, unit, head):
+    base, (work, _) = state.review_base(unit["id"]), state.work_since(unit["id"])
     changed = [f for f in project.git("diff", "--name-only", "-z", base, head, "--", ".", ":(exclude)construction").text.split("\0") if f]
-    lines = [f"- 任务卡：`package/tasks/{task.id}.md`", f"- 提交范围：`git diff {base[:12]} {head[:12]}`", "- 改了哪些文件：" + "、".join(f"`{f}`" for f in changed)]
-    if task.red_notes:
-        lines.append("- 注意：还在 red（写失败的测试）的时候，业务代码也动了：" + "、".join(f"`{f}`" for f in sorted(set(task.red_notes))) + "。看看是不是先写了代码")
+    lines = [f"- 评什么：{unit['id']}「{unit.get('title', '')}」这一块业务，旅程 {'、'.join(unit.get('journeys', [])) or '没有'}",
+             f"- 它的卡（全部行为、接口、库表用 `{project.command('show ' + unit['id'])}` 打印）："]
+    for t in sorted(unit["tasks"], key=lambda t: state.tasks[t].card["risk"] != "high"):
+        card, fresh = state.tasks[t].card, unit["id"] in state.reviews and any(e["task"] == t for e in work)
+        lines.append(f"  - `package/tasks/{t}.md` {card['title']}" + ("（risk: high，先亲手攻击它）" if card["risk"] == "high" else "") + ("（上一轮之后改过）" if fresh else ""))
+    lines += [f"- 提交范围：`git diff {base[:12]} {head[:12]}`", "- 改了哪些文件：" + ("、".join(f"`{f}`" for f in changed) or "没有")]
+    lines += [f"- 重开 {e['task']} 的原因：{e['why']}" + ("（只改写法）" if e.get("tidy") else "") for e in work if e["event"] == "reopen"]
+    lines += [f"- {e['task']} 改了旧测试，理由：{e['tests_changed']}" for e in work if e.get("tests_changed")]
+    early = Counter()
+    for e in work:
+        early.update(e.get("touched_code") or {})
+    if early:
+        lines.append("- 注意：还在 red（写失败的测试）的时候，业务代码也动了：" + "、".join(f"`{f}`（加了 {n} 行）" for f, n in sorted(early.items())) + "。几行是空的实现，很多行就是先写了代码")
     removed = []
     for name in changed:
         if is_test(state, name):
@@ -283,7 +305,7 @@ def need_review(project, state, subject):
         return
     if got == "changes":
         raise not_yet(project, state, subject)
-    what = {"none": "还没有评审", "waiting": "评审还没交回，或者交回后没有核对", "stale": "评的不是当前提交，评审之后代码又变了"}[got]
+    what = {"none": "还没有评审", "waiting": "评审还没交回，或者交回后没有核对", "stale": "还没有评过现在的内容，上一轮之后又变了"}[got]
     raise Refuse("评审没过", f"{subject} {what}", f"construction/reviews/{subject}/", "运行 " + project.command(f"review {subject}"))
 
 

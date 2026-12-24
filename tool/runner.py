@@ -48,19 +48,36 @@ def release(port):
         HELD.pop(port).close()
 
 
+def taken(port):
+    """先连一下：有人应答就是有人在用。再试着占；刚关掉的端口还在 TIME_WAIT，不算有人用。"""
+    with socket.socket() as probe:
+        if port and probe.connect_ex(("127.0.0.1", port)) == 0:
+            return True
+    with socket.socket() as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind(("127.0.0.1", port))
+        except OSError:
+            return True
+    return False
+
+
 def free_port():
-    """用完要 release。默认由系统挑；ORDEXA_PORTS=4200-4239 可以限定范围。"""
+    """用完要 release。默认由系统挑；ORDEXA_PORTS=4200-4239 可以限定范围，都忙就等一会儿。"""
     wanted = os.environ.get("ORDEXA_PORTS")
-    low, high = (int(x) for x in wanted.split("-")) if wanted else (0, 0)
-    for port in random.sample(range(low, high + 1), high - low + 1):
+    if not wanted:
         with socket.socket() as probe:
-            try:
-                probe.bind(("127.0.0.1", port))
-            except OSError:
-                continue
-            if not wanted or hold(port):
-                return probe.getsockname()[1]
-    raise Usage(f"{wanted} 里没有空闲端口")
+            probe.bind(("127.0.0.1", 0))
+            return probe.getsockname()[1]
+    low, high = (int(x) for x in wanted.split("-"))
+    end = time.monotonic() + 30
+    while True:
+        for port in random.sample(range(low, high + 1), high - low + 1):
+            if port not in HELD and not taken(port) and hold(port):
+                return port
+        if time.monotonic() > end:
+            raise Usage(f"ORDEXA_PORTS={wanted} 里等了 30 秒也没有空闲端口：关掉占着它们的程序，或者把范围放大")
+        time.sleep(0.3)
 
 
 def project_name(project):
@@ -78,9 +95,8 @@ def new_run():
 
 
 def environment(project):
-    port = free_port()
-    release(port)  # 安装、构建这些命令用不到它；真要占端口的，每层测试另外挑
-    return {"COMPOSE_PROJECT_NAME": project_name(project), "E2E_PORT": str(port), "ORDEXA_RUN": new_run()}
+    """端口一直占着，到 release 或命令结束：同时写两份评审请求时不会给出同一个。"""
+    return {"COMPOSE_PROJECT_NAME": project_name(project), "E2E_PORT": str(free_port()), "ORDEXA_RUN": new_run()}
 
 
 # ---- 一条命令 ----
@@ -157,6 +173,7 @@ class Recorder:
         self.project, self.folder, self.cwd = project, Path(folder), Path(cwd or project.root)
         self.only_layer = only_layer  # 只跑一层时，文件就叫 output.txt 和 report.json.gz
         self.env = env or environment(project)
+        release(int(self.env["E2E_PORT"]))  # 安装、构建这些命令用不到它；真要占端口的，每层测试另外挑
         self.rows = []
 
     def file(self, name, kind):
@@ -216,6 +233,15 @@ def failed_command(recorder, name, command, code, text, refusal, fix):
 def layer_files(files, layer):
     regexes = [glob_regex(p) for p in layer["files"]]
     return [f for f in files if any(r.match(f) for r in regexes)]
+
+
+def turn(found):
+    """{文件: 编号} 翻成 {编号: 文件}。"""
+    out = {}
+    for name, idents in sorted(found.items()):
+        for ident in idents:
+            out.setdefault(ident, []).append(name)
+    return out
 
 
 def files_with(root, files, idents):
