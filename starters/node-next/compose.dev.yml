@@ -1,0 +1,13 @@
+# 开发和测试用的数据库。项目名由 COMPOSE_PROJECT_NAME 给，端口由 Docker 挑一个空的。
+services:
+  db:
+    image: postgres:18-alpine
+    environment: { POSTGRES_USER: app, POSTGRES_PASSWORD: app }
+    command: ["postgres", "-c", "fsync=off", "-c", "full_page_writes=off"] # 测试数据，快要紧
+    ports: ["127.0.0.1:${DEV_DB_PORTS:-}:5432"]
+    tmpfs: ["/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "app"]
+      interval: 1s
+      timeout: 3s
+      retries: 60

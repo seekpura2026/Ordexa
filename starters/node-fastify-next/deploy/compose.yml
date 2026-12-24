@@ -1,0 +1,21 @@
+# 正式部署。用 deploy/compose.sh 调它，镜像、端口、密码都从环境变量来。
+services:
+  app:
+    image: ${APP_IMAGE:?}
+    environment:
+      DATABASE_URL: postgres://app:${DB_PASSWORD:?}@db:5432/app
+    ports: ["127.0.0.1:${APP_PORT:?}:3000"]
+    depends_on: { db: { condition: service_healthy } }
+    restart: unless-stopped
+  db:
+    image: postgres:18-alpine
+    environment: { POSTGRES_USER: app, POSTGRES_DB: app, POSTGRES_PASSWORD: "${DB_PASSWORD:?}" }
+    volumes: ["data:/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "app"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+    restart: unless-stopped
+volumes:
+  data:

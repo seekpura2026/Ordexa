@@ -1,0 +1,370 @@
+"""出包的开头和结尾、改包、重开、部署演练。"""
+from __future__ import annotations
+
+import io
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import zipfile
+from pathlib import Path
+
+from base import TOOL, Project, Refusals, Refuse, Usage, sha, to_json
+from plan import TRACED, Package, affected, changed_files, manifest
+from runner import Recorder, clone, discard, free_port, project_name, scratch, tail
+from state import State, need_task, package_commit
+
+SKILL = TOOL.parent
+SKIP = {".git", "node_modules", "__pycache__", ".DS_Store"}
+AGENTS = """# 给在这个目录里干活的 AI
+
+先读 `START.md`，然后只需要记住一条命令：
+
+```sh
+python3 package/tool/ordexa.py next
+```
+
+它会说现在在哪、做什么、读哪份说明、做完运行什么。`package/` 是施工依据，要改它只能走 `change`；`construction/` 是工具写的记录，不要手改。
+"""
+
+
+# ---- 出包 ----
+
+def init(root, source):
+    source, root = Path(source).resolve(), Path(root).resolve()
+    if not source.exists():
+        raise Usage(f"资料不存在：{source}")
+    if source == root or source in root.parents:
+        raise Usage("工作目录不能放在资料目录里面，换一个地方：--root <一个新的空目录>")
+    if root.exists() and (not root.is_dir() or any(p.name not in (".git", ".DS_Store") for p in root.iterdir())):
+        raise Usage(f"{root} 不是空的，不动它。换一个地方：--root <一个新的空目录>")
+    target = root / "sources"
+    root.mkdir(parents=True, exist_ok=True)
+    if source.is_file():
+        target.mkdir()
+        shutil.copy2(str(source), str(target / source.name))
+    else:
+        shutil.copytree(str(source), str(target), ignore=lambda _, names: [n for n in names if n in SKIP])
+    for path in target.rglob("*"):
+        if path.is_file() and not path.is_symlink():
+            path.chmod(0o444)
+    project = Project(root)
+    templates = SKILL / "templates"
+    for path in sorted(templates.rglob("*")) if templates.is_dir() else []:
+        if path.is_file() and path.name not in SKIP and path.relative_to(templates).parts[0] != "each":  # each/ 是每页、每张卡的样子，留在 skill 里看
+            project.write(root / "package" / path.relative_to(templates), path.read_bytes())
+    project.package.mkdir(exist_ok=True)
+    project.write(root / ".gitignore", "*.zip\n.DS_Store\n")
+    if not (root / ".git").exists():
+        project.git("init", "-q")
+    project.log("init", source=source.name)
+    project.commit("出包开始", [n for n in ("sources", "package", "construction", ".gitignore") if (root / n).is_file() or any((root / n).glob("*"))])
+    return f"工作目录建好了：{root}\n下一步：{project.command('next')}"
+
+
+def check(project, step=None):
+    state = State(project)
+    current = next((n for n in range(1, 9) if n not in state.steps), 8)
+    upto = 8 if project.building else step or current
+    pack = Package(project)
+    if pack.check(upto):
+        raise Refusals(pack.problems)
+    if not project.building:
+        for number in range(1, upto + 1):
+            if number not in state.steps:
+                project.log("check", step=number)
+    return f"查到第 {upto} 步，没有漏的。"
+
+
+SECRET_FILE = re.compile(r"(^|/)(\.env(\.(?!example$|sample$|template$)[^/]*)?|id_(rsa|dsa|ecdsa|ed25519)|\.npmrc|\.pgpass)$|\.(pem|key|p12|pfx|jks|keystore)$", re.I)
+SECRET_TEXT = [re.compile(p) for p in (
+    r"github_pat_[A-Za-z0-9_]{20,}", r"\bgh[pousr]_[A-Za-z0-9]{20,}", r"\bglpat-[A-Za-z0-9_-]{20,}", r"\bAKIA[0-9A-Z]{16}\b", r"\bASIA[0-9A-Z]{16}\b",
+    r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----", r"\bxox[abeoprs]-[A-Za-z0-9-]{10,}", r"\b[rs]k_live_[A-Za-z0-9]{20,}", r"\bnpm_[A-Za-z0-9]{30,}",
+    r"\bAIza[A-Za-z0-9_-]{35}", r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
+    r"(?<![A-Za-z0-9-])sk-(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{20,}")]
+SECRET_PAIR = re.compile(r"""(?ix)(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|密码|口令|密钥)["']?\s*[:=：]\s*
+                         (?:"([^"\n]{8,})"|'([^'\n]{8,})'|([^\s"'`,;，。；、)<>|]{8,}))""")
+SECRET_URL = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://([^\s:/@\"'`]+):([^\s/@\"'`]+)@([^\s/:\"'`?]+)")
+PLACEHOLDER = re.compile(r"(?i)[$<{%*]|\.\.\.|…|example|changeme|change-me|placeholder|your[-_ ]|dummy|process\.env|os\.environ|xxxx|\(|示例")
+
+
+def looks_secret(value):
+    """像真的密钥：同时有字母和数字，不是占位的写法。纯单词、变量名、类型名不算。"""
+    return not PLACEHOLDER.search(value) and re.search(r"[A-Za-z]", value) and re.search(r"\d", value) \
+        and not re.fullmatch(r"[A-Za-z_.]+\d?|\d{4}-\d\d-\d\d.*|[BDJPRSTUX]-\d+.*", value)
+
+
+def secrets(folder):
+    """[(文件:行, 哪种)]。只说位置，不把密钥本身打印出来。"""
+    out = []
+    for path in sorted(Path(folder).rglob("*")):
+        if not path.is_file() or ".git" in path.relative_to(folder).parts:
+            continue
+        name = path.relative_to(folder).as_posix()
+        if SECRET_FILE.search(name):
+            out.append((name, "这种文件本身就是放密钥的"))
+            continue
+        data = path.read_bytes()
+        text = data.decode("utf-16", "replace") if data[:2] in (b"\xff\xfe", b"\xfe\xff") else data.decode("utf-8", "replace")
+        for number, line in enumerate(text.splitlines(), 1):
+            line = re.sub(r"\$\{\w+(:?\?[^}]*)?\}", "$X", line)  # 只是引用环境变量
+            pair, url = SECRET_PAIR.search(line), SECRET_URL.search(line)
+            if any(p.search(line) for p in SECRET_TEXT):
+                out.append((f"{name}:{number}", "像真的访问令牌或私钥"))
+            elif pair and looks_secret(next(g for g in pair.groups() if g)):
+                out.append((f"{name}:{number}", "像真的密码或密钥"))
+            elif url and not PLACEHOLDER.search(url.group(2)) and url.group(1) != url.group(2) \
+                    and url.group(3) not in ("localhost", "127.0.0.1", "db", "postgres", "host.docker.internal"):
+                out.append((f"{name}:{number}", "连接地址里带着密码"))
+    return out
+
+
+def copy_part(source, target, what):
+    files = [p for p in sorted(source.glob("*")) if p.is_file() and p.name not in SKIP] if source.is_dir() else []
+    if not files:
+        raise Usage(f"skill 不完整：缺 {what}（{source}）")
+    target.mkdir(parents=True, exist_ok=True)
+    for path in files:
+        shutil.copyfile(str(path), str(target / path.name))
+
+
+def copy_starter(name, target):
+    """起步模板跟着包走，点开头的文件也带上。两份 json 包里已经有了，不带。"""
+    left_out = SKIP | {"commands.json", "deploy.json", ".next", "next-env.d.ts", "test-results", "playwright-report"}
+    shutil.copytree(str(SKILL / "starters" / name), str(target), ignore=lambda _, names: [n for n in names if n in left_out or n.endswith(".tsbuildinfo")])
+
+
+def pack(project):
+    if project.building:
+        raise Usage("这里已经是导出的包了。改包用 change begin / change end")
+    state = State(project)
+    package = Package(project)
+    if package.check(8):
+        raise Refusals(package.problems)
+    from review import need_review
+    need_review(project, state, "package")
+    links = [project.rel(p) for p in (*project.package.rglob("*"), *(project.root / "sources").rglob("*")) if p.is_symlink()]
+    if links:
+        raise Refuse("格式不对", "包里有符号链接，解压到别处会断", "、".join(links[:5]), "换成真的文件")
+    out = project.root / (re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "-", project.root.name) + "-package.zip")
+    with tempfile.TemporaryDirectory(prefix="ordexa-pack-") as folder:
+        stage = Path(folder) / "stage"
+        shutil.copytree(str(project.package), str(stage / "package"), ignore=lambda _, names: [n for n in names if n in SKIP])
+        shutil.move(str(stage / "package/START.md"), str(stage / "START.md"))
+        (stage / "AGENTS.md").write_text(AGENTS, encoding="utf-8")
+        copy_part(TOOL, stage / "package/tool", "tool/")
+        copy_part(SKILL / "guides/build", stage / "package/guide", "guides/build/")
+        copy_part(SKILL / "roles", stage / "package/roles", "roles/")
+        if package.commands().get("starter"):
+            copy_starter(package.commands()["starter"], stage / "package/starter")
+        shutil.copytree(str(project.root / "sources"), str(stage / "package/sources"), copy_function=shutil.copyfile, ignore=lambda _, names: [n for n in names if n in SKIP])
+        (stage / "package/MANIFEST.json").write_text(to_json({"files": manifest(stage / "package")}), encoding="utf-8")
+        found = secrets(stage)
+        if found:
+            raise Refusals([Refuse("有密钥", why, where, "删掉它，换成说明“从哪个环境变量来”；只是例子就写成 <密码> 这样。真的泄露过的要作废重发") for where, why in found])
+        temporary = Path(folder) / "out.zip"
+        with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
+            for path in sorted(p for p in stage.rglob("*") if p.is_file()):
+                info = zipfile.ZipInfo(path.relative_to(stage).as_posix(), (1980, 1, 1, 0, 0, 0))
+                info.compress_type, info.external_attr = zipfile.ZIP_DEFLATED, 0o644 << 16
+                archive.writestr(info, path.read_bytes())
+        recheck(temporary, Path(folder) / "again")
+        shutil.copyfile(str(temporary), str(out))
+    digest = sha(out.read_bytes())
+    project.log("pack", zip=out.name, sha256=digest, tree=project.tree(), commit=project.head())
+    project.save_records("成包")
+    return f"成包了：{out}\nsha256 {digest}\n解到空目录重查过一遍，没有漏的。"
+
+
+def recheck(archive, folder):
+    """解到空目录里，用包里自带的工具再查一遍。"""
+    with zipfile.ZipFile(archive) as stream:
+        stream.extractall(str(folder))
+    done = subprocess.run([sys.executable, str(folder / "package/tool/ordexa.py"), "check"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+    changed = changed_files(folder / "package")
+    if done.returncode != 0 or changed:
+        raise Refuse("复验不一致", "解压之后重查没过" + (f"，文件对不上：{changed[:3]}" if changed else ""), done.stdout[-1500:], "照上面说的改 package/，再成包")
+
+
+# ---- 改包和重开 ----
+
+def change_begin(project, why):
+    project.need_repo()
+    state = State(project)
+    if state.change:
+        raise Refuse("包被改了", f"已经在改包了：{state.change['why']}", "construction/log.jsonl", "先收尾：" + project.command("change end"))
+    project.log("change-begin", why=why, base=package_commit(project), commit=project.head())
+    return "可以改 package/ 了。改完运行 " + project.command("change end")
+
+
+def change_end(project):
+    state = State(project)
+    if not state.change:
+        raise Refuse("包被改了", "没有正在进行的改包", "construction/log.jsonl", "先运行 " + project.command('change begin "为什么"'))
+    pack_now = Package(project)
+    if pack_now.check(8):
+        raise Refusals(pack_now.problems)
+    changed = changed_files(project.package)
+    with tempfile.TemporaryDirectory(prefix="ordexa-old-") as folder:
+        archive = project.git("archive", "--format=tar", state.change["base"], "package").stdout
+        with tarfile.open(fileobj=io.BytesIO(archive)) as stream:
+            stream.extractall(folder)
+        hit, behaviors = affected(Package(Project(folder)), pack_now)
+    reopened = [t for t in hit if t in state.tasks and state.tasks[t].closed]
+    old = json.loads((project.package / "MANIFEST.json").read_text(encoding="utf-8"))
+    project.write(project.package / "MANIFEST.json", to_json({**old, "files": manifest(project.package)}))
+    project.log("change-end", why=state.change["why"], changed=changed, tasks=hit, reopened=reopened, behaviors=behaviors, commit=project.head())
+    project.commit(f"change: {state.change['why']}", ["package", "construction"])
+    vague = [c for c in changed if not re.match(TRACED, c)]
+    if vague:
+        project.remind("这些文件改了，工具看不出影响哪张卡，自己对一下：" + "、".join(vague))
+    return f"包改好了，动了 {len(changed)} 个文件。\n受影响的卡：{'、'.join(hit) or '没有'}\n重开的卡：{'、'.join(reopened) or '没有'}"
+
+
+def reopen(project, ident, why, tidy=False):
+    from work import ready
+    state = ready(project)
+    if not need_task(state, ident).closed:
+        raise Refuse("没通过", f"{ident} 还没关，不用重开", "construction/log.jsonl", "直接接着做：" + project.command("next"))
+    project.log("reopen", task=ident, why=why, tidy=tidy, commit=project.head())
+    project.save_records(f"{ident} reopen: {why}")
+    return f"{ident} 重开了。" + ("行为和测试都不动，直接改代码。" if tidy else "先要有一条能重现它的失败测试。")
+
+
+# ---- 部署演练 ----
+
+class Rehearsal:
+    def __init__(self, project, state, folder):
+        self.project, self.state, self.steps = project, state, state.package.deploy()
+        self.recorder = Recorder(project, folder)
+        self.name = f"{project_name(project)}-r{os.urandom(3).hex()}"
+        self.port, self.count, self.notes, self.started = str(free_port()), 0, [], False
+        self.data = scratch(project, f"rehearse-{folder.name}")
+        self.new, self.old, self.last = None, None, None
+
+    def step(self, name, where=None, here=None, must_fail=False):
+        """跑一步，返回标准输出。not_needed 的步骤跳过，理由写进报告。"""
+        command = (self.steps.get("steps") or {}).get(name)
+        if not command:
+            note = f"没有演练 {name}：{self.steps['not_needed'][name]}"
+            if note not in self.notes:
+                self.notes.append(note)
+            return None
+        values = {"name": self.name, "port": self.port, "dir": shlex.quote(str(self.data)), "here": here or self.commit, "prev": self.previous or ""}
+        for key, value in values.items():
+            command = command.replace("{" + key + "}", value)
+        self.count += 1
+        label = f"{self.count:02d}-{name}"
+        saved = self.data / "stdout.txt"
+        # 标准输出单独留一份，read 前后比的就是它
+        self.started = self.started or name == "up"
+        code, text = self.recorder.run(label, f"( {command}\n) > {shlex.quote(str(saved))}; code=$?; cat {shlex.quote(str(saved))}; exit $code", cwd=where or self.new)
+        where_text = f"{self.recorder.where(label)}，最后几行：\n{tail(text)}"
+        if must_fail and code == 0:
+            raise Refuse("演练失败", "网站已经停了，smoke 还是通过：它没有真的在看网站", where_text, "让 smoke 去访问 {port} 上的正式入口，打不开就要返回非 0")
+        if not must_fail and code != 0:
+            raise Refuse("演练失败", f"第 {self.count} 步 {name} 没成（{'超时' if code is None else f'退出码 {code}'}）：{command}", where_text, "看原始输出，改 deploy.json 用到的脚本或配置；要改 deploy.json 本身就走 change")
+        return saved.read_text(encoding="utf-8", errors="replace").strip() if saved.is_file() else ""
+
+    def same(self, when):
+        got = self.step("read")
+        if got is not None and got != self.last:
+            raise Refuse("演练失败", f"{when}，读回来的不一样", f"{self.recorder.where(f'{self.count:02d}-read')}\n    之前：{str(self.last)[:300]}\n    之后：{got[:300]}",
+                         "数据丢了就查卷和备份；只是输出里有时间之类会变的东西，就让 read 只打印不变的字段")
+
+    def run(self):
+        project, state = self.project, self.state
+        self.commit = project.head()
+        before = state.previous_start(project.tree())
+        self.previous = before and before["commit"]
+        self.data.mkdir(parents=True, exist_ok=True)
+        self.new = clone(project, self.commit, self.data / "new")
+        for name in ("build", "up", "migrate", "smoke", "mark"):
+            self.step(name)
+        self.last = self.step("read")
+        if self.last == "":
+            raise Refuse("演练失败", "mark 之后 read 什么都没打印，后面没有东西可比", self.recorder.where(f"{self.count:02d}-read"), "让 read 把 mark 写进去的对象读出来打印")
+        self.step("restart")
+        self.same("重启之后")
+        for name in ("backup", "wipe", "restore"):
+            self.step(name)
+        self.same("清空再恢复之后")
+        if self.previous:
+            self.upgrade(before)
+        else:
+            self.notes.append("没有上一版（收口过的 START 里，没有哪个的代码和现在不同），升级和回滚没有演练")
+        self.step("stop")
+        self.step("smoke", must_fail=True)
+        self.step("down")
+        self.started = False
+
+    def upgrade(self, before):
+        """用上一版从头起一套，写进数据，升上来，再退回去。"""
+        self.step("down")
+        self.old = clone(self.project, self.previous, self.data / "old")
+        old = {"where": self.old, "here": self.previous}
+        for name in ("build", "up", "migrate", "smoke"):
+            self.step(name, **old)
+        writable = self.can_write(before)
+        if writable:
+            self.step("mark", **old)
+            self.last = self.step("read", **old)
+        else:
+            self.notes.append(f"上一版（{before['what']}）按计划没有写数据的接口：升级和回滚只验证了起得来、冒烟过，没有比数据")
+        for action, when in (("upgrade", "升级之后"), ("rollback", "回滚之后")):
+            if action == "upgrade":
+                self.step("build")
+            self.step(action)
+            self.step("smoke")
+            if writable:
+                self.same(when)
+
+    def can_write(self, before):
+        """看计划里的事实：到上一个 START 为止，有没有会写表的接口。"""
+        package, done = self.state.package, []
+        for start in package.plan():
+            done += [t for u in start["units"] for t in u["tasks"]]
+            if start["id"] == before["what"]:
+                break
+        ops, cards = package.operations(), package.tasks()
+        return any(ops[o]["writes"] and ops[o]["method"] != "get" for t in done for o in cards[t]["operations"])
+
+    def clean(self):
+        """出错时也要把容器和卷收走。"""
+        if self.started:
+            try:
+                self.step("down")
+            except Refuse as error:
+                self.project.remind("收拾演练的容器没成，请手动清理名字以 " + self.name + " 开头的容器和卷：" + error.what)
+        discard(self.data)
+
+
+def rehearse(project):
+    from work import ready
+    state = ready(project)
+    project.need_clean()
+    trial = not state.all_closed()
+    if trial and not any(state.start_closed(s) for s in state.plan):
+        raise Refuse("没通过", "还没有 START 收口，没有东西可以演练", "construction/PROGRESS.md", project.command("next"))
+    rehearsal = Rehearsal(project, state, project.new_dir("rehearse"))
+    if state.package.problems:
+        raise Refusals(state.package.problems)
+    folder, problem = rehearsal.recorder.folder, None
+    try:
+        rehearsal.run()
+    except Refuse as error:
+        problem = error
+    finally:
+        rehearsal.clean()
+        rehearsal.recorder.save(commit=project.head(), previous=rehearsal.previous, notes=rehearsal.notes, problem=problem and problem.text())
+    if problem:
+        raise problem
+    project.log("rehearse", trial=trial, tree=project.tree(), commit=project.head(), previous=rehearsal.previous, notes=rehearsal.notes, run=folder.relative_to(project.construction).as_posix())
+    project.save_records("rehearse")
+    return ("这次是试演，不算数，全部 START 收口之后还要再来一次。\n" if trial else "") + f"部署演练过了，跑了 {rehearsal.count} 步，原始输出在 {project.rel(folder)}。" + "".join("\n如实列出：" + n for n in rehearsal.notes)
