@@ -69,3 +69,16 @@ Never red, kept as guards: `TestFiles.test_one_of_two_files_removed_after_red`, 
 **NOT_RUN**: rehearsal and fastify on Linux, as before; Firefox and WebKit; reviews by a real second session (prepared answers); a review with both reviewers in the walk of a Unit with several cards (the toy has one card per Unit; covered by unit tests).
 
 `neg1.py` s2 and s13 need `to_done` instead of `to_review` (renamed in `tests/support.py`); s3 runs the old way back by itself, so it still shows the message twice.
+
+# Round 2
+
+All four items of FIX-C3 are done. The tests for the tool (`open` as a known field, the reminder, the line in the request, the order in the audit request, "都", the starters' own names) were red first; the scripts of the starters were tried by hand and in the walk.
+
+- Both starters share `scripts/site.mjs` between the browser tests and `open`: build, start, stop, drop the database. So the site of the browser tests now drops its database itself too.
+- `loadDemoData` runs after the site answers and gets its address, so data can be made through the product's own interfaces.
+- `open` starts the development database itself when `DATABASE_URL` is not set.
+- Tried on both starters: Ctrl-C and SIGTERM while running and in the middle of the build, demo data that throws, a port in use. Each time nothing was left: no database, no process, port free.
+- Found on the way and fixed: on Python 3.9 `"starter": "README.md"` passed `check 6`.
+- Full test run: 77 pass, 119 s (other work running). Walks to 全部完成, both at the same time: node-next 399 s, node-fastify-next 436 s; each opens the site once after S-1.
+- NOT_RUN: Linux (tests and walk), and `open` with real demo data and accounts: the toy has no login.
+- While `open` runs, browser tests and a new build in the same copy get in its way (same port, same `.next`); it says so when it starts. The guides may want to say it too.
