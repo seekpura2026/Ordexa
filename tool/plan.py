@@ -24,7 +24,7 @@ SHAPES = {
     "explore/compare.json": [{**dict.fromkeys(("id", "found_by", "what", "class", "decided", "why"), str), "goes_to": [str]}],
     "acceptance.json": [{**dict.fromkeys(("id", "title", "layer", "journey", "page", "state", "given", "when", "then"), str), "requirements": [str], "covers": [str]}],
     "plan.json": {"starts": [{"id": str, "title": str, "goal": str, "units": [{"id": str, "title": str, "journeys": [str], "tasks": [str]}]}]},
-    "commands.json": {**dict.fromkeys(("install", "services", "check", "build", "start", "starter"), str), "code": [str],
+    "commands.json": {**dict.fromkeys(("install", "services", "check", "build", "start", "open", "starter"), str), "code": [str],
                       "test": {"*": {"run": str, "kind": str, "files": [str], "report": str}}},
     "deploy.json": {"steps": {"*": str}, "not_needed": {"*": str}},
     "design/api.json": {"openapi": str, "paths": {"*": dict.fromkeys(METHODS, OPERATION)}},
@@ -378,7 +378,7 @@ class Package:
         self.text("design/architecture.md")
         self.text("design/external.md")
         self.deploy()
-        starters, wanted = [p.name for p in sorted((TOOL.parent / "starters").glob("*/"))], self.commands().get("starter")
+        starters, wanted = [p.name for p in sorted((TOOL.parent / "starters").glob("*")) if p.is_dir()], self.commands().get("starter")
         if wanted and not self.project.building and wanted not in starters:
             self.bad("断链", f"没有 {wanted} 这个起步模板", self.where("commands.json", "starter"), f"写成 {'、'.join(starters)} 里的一个；不用现成的就去掉 starter")
         rows, tables, ops, pages = by_id(self.requirements()), self.tables(), self.operations(), self.pages()
@@ -398,6 +398,8 @@ class Package:
         for name, table in tables.items():
             if name not in touched and not table["internal"]:
                 self.bad("没归属", f"没有接口碰表 {name}", self.where("design/data.sql", name), "在用它的接口的 x-tables 里写上；确实只有内部用，就在建表语句上一行写 -- internal: 谁在用")
+        if pages and not self.commands().get("open"):
+            self.project.remind("有页面，可 commands.json 没有 open：评审和负责人没法一条命令打开系统自己用")
         layers = self.layers()
         for name in ("e2e", "a11y") if pages else ():
             if layers.get(name, {}).get("kind") != "playwright":

@@ -1,9 +1,11 @@
 {
+  "starter": "node-next",
   "install": "pnpm install --frozen-lockfile",
   "services": "[ -n \"$DATABASE_URL\" ] || docker compose -f compose.dev.yml up -d --wait",
   "check": "pnpm typecheck && pnpm lint",
   "build": "pnpm build",
   "start": "pnpm start",
+  "open": "node scripts/open.mjs",
   "code": ["app/**", "lib/**", "migrations/**", "proxy.ts"],
   "test": {
     "unit": {"run": "pnpm exec vitest run", "kind": "vitest", "files": ["tests/unit/**/*.test.ts"]},

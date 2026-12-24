@@ -20,6 +20,8 @@ class Order(Case):
         self.assertIn("ordexa.py rehearse", self.ordexa("verify"))
         self.assertIn("ordexa.py audit", self.ordexa("rehearse"))
         self.ordexa("audit")
+        request = (self.root / "construction/audit/1/REQUEST.md").read_text(encoding="utf-8")
+        self.assertIn("依次对照 `package/sources/`（负责人的原话）、`package/spec.md`、`package/acceptance.json`", request)
         self.answer()
         self.assertIn("全部完成", self.ordexa("audit"))
         self.assertEqual(git(self.root, "status", "--porcelain"), "")

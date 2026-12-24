@@ -8,9 +8,12 @@ import json
 import os
 import re
 import shutil
+import signal
+import socket
 import subprocess
 import sys
 import time
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -112,9 +115,8 @@ class Walk:
                 for name in PLAN_FILES[step]:
                     put(TOY / "package" / name, self.plan / "package" / name)
                 if step == 6:
-                    put(self.starter / "deploy.json", self.plan / "package/deploy.json")
-                    commands = json.loads((self.starter / "commands.json").read_text(encoding="utf-8"))
-                    (self.plan / "package/commands.json").write_text(json.dumps({"starter": self.starter.name, **commands}, ensure_ascii=False, indent=1), encoding="utf-8")
+                    for name in ("commands.json", "deploy.json"):
+                        put(self.starter / name, self.plan / "package" / name)
             return write
 
         for step in range(1, 5):
@@ -184,7 +186,44 @@ class Walk:
         self.step("done T-02")
         self.unit("U-02")
         self.step("close S-1")
+        self.open_site()
         self.step("verify")
+
+    def open_site(self):
+        """照评审请求里写的环境变量和命令打开网站，看一眼，按 Ctrl-C。"""
+        request = max((self.root / "construction/reviews/U-02").glob("*-engineering/REQUEST.md")).read_text(encoding="utf-8")
+        env = {**os.environ, **dict(re.findall(r"^export (\w+)=(.*)$", request, re.M))}
+        command = re.search(r"^(.*?)    # 打开系统自己用", request, re.M).group(1)
+        list_databases = """import pg from 'pg'; import { execSync } from 'node:child_process'
+            const url = process.env.DATABASE_URL ?? 'postgres://app:app@' + execSync('docker compose -f compose.dev.yml port db 5432', { encoding: 'utf8' }).trim() + '/postgres'
+            const client = new pg.Client({ connectionString: url }); await client.connect()
+            console.log((await client.query('select datname from pg_database')).rows.map((row) => row.datname).join(' ')); await client.end()"""
+
+        def databases():
+            out = subprocess.run(["node", "--input-type=module", "-e", list_databases], cwd=str(self.root), env=env, stdout=subprocess.PIPE, text=True, check=True).stdout
+            return [name for name in out.split() if name.startswith(env["ORDEXA_RUN"])]
+        started, log = time.monotonic(), self.work / "open.txt"
+        with open(log, "w", encoding="utf-8") as stream:
+            process = subprocess.Popen(command, shell=True, cwd=str(self.root), env=env, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            while "系统开着" not in log.read_text(encoding="utf-8"):
+                assert process.poll() is None and time.monotonic() - started < 120, log.read_text(encoding="utf-8")
+                time.sleep(0.2)
+            address = re.search(r"系统开着：(\S+)", log.read_text(encoding="utf-8")).group(1)
+            assert address.endswith(":" + env["E2E_PORT"]), address
+            for page in ("/", "/api/health"):
+                with urllib.request.urlopen(address + page) as answer:
+                    assert answer.status == 200
+            assert len(databases()) == 1, databases()
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGINT)  # 终端里的 Ctrl-C 会发给整组进程
+            code = process.wait(30)
+        assert code == 0, log.read_text(encoding="utf-8")
+        with socket.socket() as probe:
+            assert probe.connect_ex(("127.0.0.1", int(env["E2E_PORT"]))), "网站还留在端口上"
+        assert databases() == [], databases()
+        print(f"{time.monotonic() - self.begin:6.1f}s  +{time.monotonic() - started:5.1f}s  open：打开、访问、停掉，端口和数据库都收走了", flush=True)
 
     def add_card(self):
         """终审的发现写成新卡：T-03，放进新的 S-2。"""

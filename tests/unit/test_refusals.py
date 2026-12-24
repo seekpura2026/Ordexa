@@ -20,7 +20,8 @@ class Red(Case):
         write(self.root, self.T2[0])
         self.ordexa("red", "T-02", ok=1, says=["没先失败", "出错（不是断言失败）", "空的实现"])
         write(self.root, STUB)
-        self.ordexa("red", "T-02", says="都因为断言失败了")
+        self.ordexa("red", "T-02", says="B-002、B-003 都因为断言失败了")
+        self.ordexa("red", "T-02", "B-002", says="B-002 因为断言失败了")
 
     def test_already_true_needs_proof(self):
         self.load("s0")
@@ -397,6 +398,19 @@ class Review(Case):
         self.assertIn("T-03", lines[0])
         self.assertIn("risk: high", lines[0])
         self.assertIn("T-02", lines[1])
+
+
+    def test_request_tells_how_to_open_the_site(self):
+        import review
+        from base import Project
+        from state import State
+        commands = package_files()["commands.json"]
+        self.build({"commands.json": {**commands, "open": "node scripts/open.mjs"}}, exam=False)
+        text = review.how_to(Project(self.root), State(Project(self.root)), "product", "x", "x", "x")
+        line = "node scripts/open.mjs    # 打开系统自己用；会打印网址和账号，按 Ctrl-C 停"
+        self.assertIn(line, text)
+        self.assertLess(text.index("怎么把项目跑起来"), text.index(line))
+        self.assertLess(text.index(line), text.index("# unit 层"))
 
 
 class Gate(Case):

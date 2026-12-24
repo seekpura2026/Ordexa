@@ -139,6 +139,8 @@ def how_to(project, state, role, head, target, folder):
         env = environment(project)
         lines = ["## 怎么把项目跑起来", "", "```sh", f"cd '{target}'"] + [f"export {k}={v}" for k, v in env.items()]
         lines += [commands[k] for k in ("install", "services", "check", "build") if commands.get(k)]
+        if commands.get("open"):
+            lines.append(f"{commands['open']}    # 打开系统自己用；会打印网址和账号，按 Ctrl-C 停")
         lines += [f"{layer['run']}    # {name} 层，后面可以加文件名" for name, layer in state.package.layers().items()] + ["```", ""]
     example = dict(EXAMPLE, role=role, commit=head)
     return "\n".join(lines) + f"""
@@ -163,7 +165,7 @@ def request(project, state, subject, role, number, head, target, folder, previou
     elif subject == "package":
         lines += ["- 评什么：整个 `package/`，对照 `sources/`。问自己：一个什么都不知道的新会话，只拿这个包能不能做对"]
     elif subject == "audit":
-        lines += ["- 评什么：整个系统，对照 `package/spec.md` 和 `package/acceptance.json`",
+        lines += ["- 评什么：整个系统，依次对照 `package/sources/`（负责人的原话）、`package/spec.md`、`package/acceptance.json`",
                   f"- 最后的全量：`construction/{state.verify['run']}`；部署演练：`construction/{state.rehearse['run']}`"]
         lines += [f"  - {note}" for note in state.rehearse.get("notes") or []]
     else:

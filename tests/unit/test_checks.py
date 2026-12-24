@@ -75,6 +75,8 @@ CASES = [
     ("格式不对", set_in("deploy.json", "steps", "build", ["docker"]), "build 应该是文字"),
     ("格式不对", set_in("plan.json", "starts", 1, "units", 0, "tasks", 7), "S-1 › U-02 的 tasks 应该是数组"),
     ("格式不对", set_in("commands.json", "test", "unit", "files", "tests/*.ts"), "unit 的 files 应该是数组"),
+    ("格式不对", set_in("commands.json", "open", ["node"]), "open 应该是文字"),
+    ("断链", set_in("commands.json", "starter", "README.md"), "没有 README.md 这个起步模板"),
     ("断链", set_in("commands.json", "starter", "../tool"), "没有 ../tool 这个起步模板"),
     # 名字（表里的行）、怎么弄坏、应该看到的话
     ("缺文件", drop("spec.md"), "缺 spec.md"),
@@ -315,6 +317,26 @@ class Checks(Case):
         self.plan("check", "8", ok=1, says=["没人读的.md 还是没动过的模板", "用不上就删掉"])
         (self.root / "package/没人读的.md").unlink()
         self.plan("check", "8")
+
+    def test_pages_without_a_way_to_open_the_site(self):
+        self.planning()
+        files = full()
+        self.fill(files)
+        self.plan("check", "8", says=["提醒：", "commands.json 没有 open"])
+        files["commands.json"]["open"] = "node scripts/open.mjs"
+        self.fill(files)
+        self.assertNotIn("没有 open", self.plan("check", "8"))
+
+    def test_starters_name_themselves_and_can_be_opened(self):
+        for folder in [p for p in sorted((self.skill_folder() / "starters").iterdir()) if p.is_dir()]:
+            commands = json.loads((folder / "commands.json").read_text(encoding="utf-8"))
+            self.assertEqual(commands.get("starter"), folder.name)
+            self.assertEqual(commands.get("open"), "node scripts/open.mjs")
+            for name in ("open.mjs", "demo-data.mjs"):
+                self.assertTrue((folder / "scripts" / name).is_file(), f"{folder.name} {name}")
+
+    def skill_folder(self):
+        return make_skill(self.box / "技 能")
 
     def test_show(self):
         self.planning()

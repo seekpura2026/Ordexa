@@ -95,6 +95,7 @@ plan.json          {starts:[{id:"S-0", title, goal, units:[{id:"U-01", title, jo
   "check": "pnpm typecheck && pnpm lint",
   "build": "pnpm build",
   "start": "pnpm start",
+  "open": "node scripts/open.mjs",
   "code": ["src/**", "app/**"],
   "test": {
     "unit": {"run": "pnpm exec vitest run", "kind": "vitest", "files": ["tests/unit/**/*.test.ts"]},
@@ -106,6 +107,7 @@ plan.json          {starts:[{id:"S-0", title, goal, units:[{id:"U-01", title, jo
 ```
 
 - `starter` 可以不写。写了，`pack` 就把 skill 里那套起步模板（连同点开头的文件，不含它的 `commands.json`、`deploy.json`）放到 `package/starter/`；S-0 从那里抄骨架。没有这个名字的模板，第 6 步查漏时就拦。
+- `open` 可以不写，有页面却没写时只提醒。它给人打开系统自己用：建一个自己的库，执行迁移，放演示数据，在 `E2E_PORT`（没设就挑一个空的）上起正式构建，打印网址和每个角色一个账号；收到 Ctrl-C 或 SIGTERM 就停下网站、删掉库。评审和终审请求里写着它。
 - 层的名字由项目定；有页面就必须有 `e2e` 和 `a11y` 两层。
 - `kind`：`vitest`、`playwright` 由工具自己加报告和“不重试”的参数；别的测试工具写 `junit`，另给 `report`（报告路径）。
 - 工具把要跑的文件加在命令后面。每次跑测试前先跑 `services`（要能重复运行）。

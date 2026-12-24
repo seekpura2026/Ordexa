@@ -278,7 +278,7 @@ def red(project, ident, idents):
     project.log("red", task=ident, behaviors={i: results[i][0] for i in idents}, **seen_tests(project, runs), touched_code=touched,
                 base=base, commit=base, run=run_name(project, recorder))
     project.commit(f"{ident} red: {' '.join(idents)}")
-    return f"{'、'.join(idents)} 都因为断言失败了，测试已提交。"
+    return f"{'、'.join(idents)} {'都' if idents[1:] else ''}因为断言失败了，测试已提交。"
 
 
 def need_same_tests(project, state, task, idents):
