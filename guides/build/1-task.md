@@ -88,6 +88,8 @@ python3 package/tool/ordexa.py green T-04 B-021 B-022
 python3 package/tool/ordexa.py refactor T-04
 ```
 
+这张卡带来新角色或新对象的，把 `open` 用的演示数据补上：新角色一个账号，新对象各种状态一两条，照产品自己的办法建，不直接写库。
+
 确实没什么可整理的：`refactor T-04 --none "只加了一个接口，没有重复"`。理由要具体。
 
 做完，施工会话按话术的格式交回，不自己找人评审。

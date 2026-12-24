@@ -4,6 +4,7 @@
   "check": "pnpm typecheck && pnpm lint",
   "build": "pnpm build",
   "start": "pnpm start",
+  "open": "node scripts/open.mjs",
   "code": ["src/**", "app/**"],
   "test": {
     "unit": {"run": "pnpm exec vitest run", "kind": "vitest", "files": ["tests/unit/**/*.test.ts"]},
