@@ -1,19 +1,19 @@
 {
   "steps": {
     "build": "docker build -t {name}:{here} .",
-    "up": "sh deploy/compose.sh {name} {here} {port} up -d --wait db",
-    "migrate": "sh deploy/compose.sh {name} {here} {port} run --rm --no-deps app node scripts/migrate.mjs && sh deploy/compose.sh {name} {here} {port} up -d --wait",
-    "smoke": "sh deploy/smoke.sh {port}",
-    "mark": "sh deploy/mark.sh {port}",
-    "read": "sh deploy/read.sh {port}",
-    "restart": "sh deploy/compose.sh {name} {here} {port} restart && sh deploy/compose.sh {name} {here} {port} up -d --wait",
-    "backup": "sh deploy/compose.sh {name} {here} {port} exec -T db pg_dump -U app -Fc app > {dir}/app.dump",
-    "wipe": "sh deploy/compose.sh {name} {here} {port} down -v && sh deploy/compose.sh {name} {here} {port} up -d --wait db",
-    "restore": "sh deploy/compose.sh {name} {here} {port} exec -T db pg_restore -U app -d app --clean --if-exists --exit-on-error < {dir}/app.dump && sh deploy/compose.sh {name} {here} {port} up -d --wait",
-    "upgrade": "sh deploy/compose.sh {name} {here} {port} run --rm --no-deps app node scripts/migrate.mjs && sh deploy/compose.sh {name} {here} {port} up -d --wait",
-    "rollback": "sh deploy/compose.sh {name} {prev} {port} up -d --wait",
-    "stop": "sh deploy/compose.sh {name} {here} {port} stop app",
-    "down": "sh deploy/compose.sh {name} {here} {port} down -v --remove-orphans && docker images -q {name} | sort -u | xargs docker image rm -f"
+    "up": "sh deploy/rehearse.sh {name} {here} {port} up -d --wait db",
+    "migrate": "sh deploy/rehearse.sh {name} {here} {port} run --rm --no-deps app node scripts/migrate.mjs && sh deploy/rehearse.sh {name} {here} {port} up -d --wait",
+    "smoke": "sh deploy/smoke.sh {port} {name}",
+    "mark": "sh deploy/mark.sh {port} {name}",
+    "read": "sh deploy/read.sh {port} {name}",
+    "restart": "sh deploy/rehearse.sh {name} {here} {port} restart && sh deploy/rehearse.sh {name} {here} {port} up -d --wait",
+    "backup": "sh deploy/rehearse.sh {name} {here} {port} exec -T db pg_dump -U app -Fc app > {dir}/app.dump",
+    "wipe": "sh deploy/rehearse.sh {name} {here} {port} down -v && sh deploy/rehearse.sh {name} {here} {port} up -d --wait db",
+    "restore": "sh deploy/rehearse.sh {name} {here} {port} exec -T db pg_restore -U app -d app --clean --if-exists --exit-on-error < {dir}/app.dump && sh deploy/rehearse.sh {name} {here} {port} up -d --wait",
+    "upgrade": "sh deploy/rehearse.sh {name} {here} {port} run --rm --no-deps app node scripts/migrate.mjs && sh deploy/rehearse.sh {name} {here} {port} up -d --wait",
+    "rollback": "sh deploy/rehearse.sh {name} {prev} {port} up -d --wait",
+    "stop": "sh deploy/rehearse.sh {name} {here} {port} stop app",
+    "down": "sh deploy/rehearse.sh {name} {here} {port} down -v --remove-orphans && docker images -q {name} | sort -u | xargs docker image rm -f"
   },
   "not_needed": {}
 }

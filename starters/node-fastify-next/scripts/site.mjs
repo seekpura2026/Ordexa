@@ -1,6 +1,7 @@
-// 起完整的网站，一个或几个：自己的数据库、正式构建、正式启动；停的时候连数据库一起删。e2e-server.mjs 和 open.mjs 共用。
+// 起完整的网站，一个或几个：自己的数据库、自己的假服务（scripts/fakes/，有才起）、正式构建、正式启动；停的时候连数据库一起删。e2e-server.mjs 和 open.mjs 共用。
 import { spawn } from 'node:child_process'
 import { connect } from 'node:net'
+import { startFakes } from './fakes.mjs'
 import { createTestDatabase, dropTestDatabase, runName } from './test-db.mjs'
 
 const BUILD = ['node_modules/next/dist/bin/next', 'build']
@@ -53,7 +54,8 @@ export async function serve(suffix, ports, ready = async () => {}) {
   const running = []
   const prepare = async (site) => {
     site.databaseUrl = await createTestDatabase(suffix + site.tag)
-    site.env = { ...process.env, DATABASE_URL: site.databaseUrl, E2E_PORT: String(site.port), ORDEXA_RUN: runName + site.tag }
+    site.fakes = await startFakes({ run: runName + site.tag, siteUrl: site.url })
+    site.env = { ...process.env, ...site.fakes.env, DATABASE_URL: site.databaseUrl, E2E_PORT: String(site.port), ORDEXA_RUN: runName + site.tag }
   }
   const start = async (site) => {
     if (signal.aborted) return
@@ -71,11 +73,12 @@ export async function serve(suffix, ports, ready = async () => {}) {
     // 出错只记下来，等每一个都有了结果再往下走：不然收尾时还有库正在建
     await Promise.all(others.map((site) => prepare(site).then(() => start(site)).catch(fail)))
     await start(first)
-    if (!signal.aborted) await ready({ url: first.url, databaseUrl: first.databaseUrl }).catch(fail)
+    if (!signal.aborted) await ready({ url: first.url, databaseUrl: first.databaseUrl, fakes: first.fakes.list }).catch(fail)
     await Promise.all(running)
     if (asked) return 0
     throw failure
   } finally {
+    await Promise.all(sites.map((site) => site.fakes?.stop()))
     await dropTestDatabase(suffix).catch((error) => console.error(`数据库没删掉：${error.message}`))
   }
 }

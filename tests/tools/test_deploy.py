@@ -1,9 +1,11 @@
-"""两套网页模板的 deploy.json：健康检查没建表就回 503，部署演练也要走得通。
+"""两套网页模板的 deploy.json：健康检查没建表就回 503、登录要短信验证码，部署演练也要走得通。
 
 要 Docker（见 tests/README.md）。
 """
 import json
+import os
 import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -13,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "unit"))
 import context  # noqa: E402,F401
 from base import Project  # noqa: E402
 from release import Rehearsal  # noqa: E402
+from runner import free_port, release  # noqa: E402
 from support import Case, REPO, git, write  # noqa: E402
 
 CASES = Path(__file__).resolve().parent / "cases/deploy"
@@ -27,10 +30,13 @@ class Unready(Case):
         git(self.root, "commit", "-qm", name)
         return self.project.head()
 
-    def rehearse(self, starter, health):
+    def rehearse(self, starter, health, code=False):
         shutil.copytree(str(REPO / "starters" / starter), str(self.root), ignore=shutil.ignore_patterns("node_modules", ".next"))
-        for case in ("both", starter):
+        for case in ("both", starter, *(("code", f"code-{starter}") if code else ())):
             shutil.copytree(str(CASES / case), str(self.root), dirs_exist_ok=True)
+        if code:  # 项目自己要改的只有这一处
+            compose = (self.root / "deploy/compose.yml").read_text(encoding="utf-8")
+            write(self.root, {"deploy/compose.yml": compose.replace("    environment:\n", "    environment:\n      SMS_URL: ${SMS_URL:?}\n", 1)})
         git(self.root, "init", "-q")
         self.project = Project(self.root)
         before = self.commit("旧版")
@@ -48,15 +54,44 @@ class Unready(Case):
         finally:
             rehearsal.clean()
         self.assertEqual(rehearsal.notes, [])
-        names = [row["name"].split("-", 1)[1] for row in rehearsal.recorder.rows]
-        self.assertEqual(names, "build up migrate smoke mark read restart read backup wipe restore read down "
-                                "build up migrate smoke mark read build upgrade smoke read rollback smoke read stop smoke down".split())
+        left = [self.sh(f"docker {what} --filter {{}}={rehearsal.name}*".format(how)) for what, how in (("ps -aq", "name"), ("images -q", "reference"))]
+        self.assertEqual(left, ["", ""], "假服务的容器和镜像也要收走")
+        ran = {row["name"].split("-", 1)[1] for row in rehearsal.recorder.rows}
+        self.assertEqual(ran, set(package.deploy()["steps"]), "每一步都要真的跑过")
+
+    def sh(self, command, ok=True, **env):
+        clean = {k: v for k, v in os.environ.items() if k != "SMS_URL"}
+        done = subprocess.run(command, shell=True, cwd=str(self.root), env={**clean, **env}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.assertEqual(done.returncode == 0, ok, done.stdout)
+        return done.stdout
+
+    def for_real(self):
+        """正式部署只用 compose.sh：没给短信的地址就起不来，给了就只有它，没有假服务。"""
+        name, port = f"ordexa-dev-real-{os.getpid()}", free_port()
+        compose = f"sh deploy/compose.sh {name} v1 {port}"
+        self.addCleanup(release, port)
+        self.sh(f"docker build -q -t {name}:v1 .")
+        self.addCleanup(self.sh, f"{compose} down -v --remove-orphans && docker image rm -f {name}:v1", SMS_URL="x")
+        self.assertIn("SMS_URL", self.sh(f"{compose} up -d", ok=False))
+        self.sh(f"{compose} up -d --wait db && {compose} run --rm --no-deps app node scripts/migrate.mjs && {compose} up -d --wait", SMS_URL="https://sms.example")
+        self.assertEqual(self.sh(f"docker ps --filter label=com.docker.compose.project={name} --format '{{{{.Label \"com.docker.compose.service\"}}}}'").split(), ["app", "db"])
+        inside = self.sh(f"docker exec {name}-app-1 sh -c 'env; ls scripts'")
+        self.assertIn("SMS_URL=https://sms.example\n", inside)
+        self.assertNotIn("fakes", inside)
 
     def test_node_next(self):
         self.rehearse("node-next", "app/api/health/route.ts")
 
     def test_node_fastify_next(self):
         self.rehearse("node-fastify-next", "server/routes/notes.ts")
+
+    def test_code_node_next(self):
+        self.rehearse("node-next", "app/api/health/route.ts", code=True)
+        self.for_real()
+
+    def test_code_node_fastify_next(self):
+        self.rehearse("node-fastify-next", "server/routes/notes.ts", code=True)
+        self.for_real()
 
 
 if __name__ == "__main__":
