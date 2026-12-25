@@ -15,7 +15,8 @@ import zipfile
 import zlib
 from pathlib import Path
 
-from base import TOOL, Project, Refusals, Refuse, Usage, sha, to_json
+import lines
+from base import TOOL, Project, Refusals, Refuse, Usage, sha, to_json, write_file
 from plan import TRACED, Package, affected, changed_files, manifest
 from runner import Recorder, clone, discard, free_port, project_name, scratch, tail
 from state import State, need_task, package_commit
@@ -188,6 +189,21 @@ def copy_starter(name, target):
     shutil.copytree(str(SKILL / "starters" / name), str(target), ignore=lambda _, names: [n for n in names if starter_leaves_out(n)])
 
 
+def page_helpers(package):
+    """有页面又没用起步模板的，也带上页面检查的两个助手，exam 要他抄。几套模板里是同一份。"""
+    if package.commands().get("starter") or not package.pages():
+        return {}
+    folder = next((p for p in sorted((SKILL / "starters").glob("*/tests/support")) if (p / "page.ts").is_file()), None)
+    return {f"starter/tests/support/{name}": folder / name for name in ("page.ts", "axe.ts")} if folder else {}
+
+
+def write_lines(package, root):
+    """重新生成 package/LINES.md 和每块的派工单；旧的那些先去掉。"""
+    shutil.rmtree(str(root / "package/lines"), ignore_errors=True)
+    for name, text in lines.of(package).pages().items():
+        write_file(root, root / "package" / name, text)
+
+
 def pack(project):
     if project.building:
         raise Usage("这里已经是导出的包了。改包用 change begin / change end")
@@ -215,6 +231,10 @@ def pack(project):
         copy_part(SKILL / "roles", stage / "package/roles", "roles/")
         if package.commands().get("starter"):
             copy_starter(package.commands()["starter"], stage / "package/starter")
+        for name, source in page_helpers(package).items():
+            (stage / "package" / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(str(source), str(stage / "package" / name))
+        write_lines(package, stage)
         shutil.copytree(str(project.root / "sources"), str(stage / "package/sources"), copy_function=shutil.copyfile, ignore=lambda _, names: [n for n in names if n in SKIP])
         (stage / "package/MANIFEST.json").write_text(to_json({"after_review": later, "files": manifest(stage / "package")}), encoding="utf-8")
         found = secrets(stage)
@@ -276,11 +296,12 @@ def change_end(project):
             stream.extractall(folder)
         hit, behaviors = affected(Package(Project(folder)), pack_now)
     reopened = [t for t in hit if t in state.tasks and state.tasks[t].closed]
+    write_lines(pack_now, project.root)
     old = json.loads((project.package / "MANIFEST.json").read_text(encoding="utf-8"))
     project.write(project.package / "MANIFEST.json", to_json({**old, "files": manifest(project.package)}))
     project.log("change-end", why=state.change["why"], changed=changed, tasks=hit, reopened=reopened, behaviors=behaviors, commit=project.head())
     project.commit(f"change: {state.change['why']}", ["package", "construction"])
-    vague = [c for c in changed if not re.match(TRACED, c)]
+    vague = [c for c in changed if not re.match(TRACED + r"|LINES\.md$|lines/", c)]
     if vague:
         project.remind("这些文件改了，工具看不出影响哪张卡，自己对一下：" + "、".join(vague))
     return f"包改好了，动了 {len(changed)} 个文件。\n受影响的卡：{'、'.join(hit) or '没有'}\n重开的卡：{'、'.join(reopened) or '没有'}"

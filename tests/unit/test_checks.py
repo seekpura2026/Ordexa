@@ -129,8 +129,8 @@ CASES = [
     ("没覆盖", edit("acceptance.json", lambda d: d[4].pop("covers")), "take 没有被拒的行为"),
     ("没覆盖", edit("acceptance.json", lambda d: d[3].update(covers=["take:201"])), "list 没有成功的行为"),
     ("没覆盖", edit("acceptance.json", lambda d: d[2].pop("journey")), "旅程 J-01"),
-    ("格式不对", swap("tasks/T-02.md", "files: **\n", ""), "表头缺 files"),
-    ("格式不对", swap("tasks/T-02.md", "files: **", "files: "), "T-02 的 files 是空的"),
+    ("格式不对", swap("tasks/T-02.md", "files: src/**, tests/**\n", ""), "表头缺 files"),
+    ("格式不对", swap("tasks/T-02.md", "files: src/**, tests/**", "files: "), "T-02 的 files 是空的"),
     ("格式不对", set_in("plan.json", "handoffs", 0, "behaviors", []), "H-01）缺 behaviors"),
     ("格式不对", set_in("plan.json", "needs", 0, "until", ""), "N-01）缺 until"),
     ("格式不对", set_in("plan.json", "needs", 0, "id", "X-1"), "needs 第 1 条（X-1）的编号不对"),
@@ -303,7 +303,7 @@ class Checks(Case):
             files["tasks/T-02.md"] = re.sub(r"(?m)^files: .*$", "files: " + listed, files["tasks/T-02.md"])
             self.fill(files)
             return self.plan("check", "7")
-        quiet = "src/**, src/pages/*, src/a.py, src/[id]/x.py, tests/**, tests/unit/a.check, tests/helpers.py, public/logo.svg, docs/how.md, docs/**, lib/README.md, vite.config.ts, vitest.api.ts, package.json, compose.dev.yml, Dockerfile, .env.example, **, **/*.css"
+        quiet = "src/**, src/pages/*, src/a.py, src/[id]/x.py, tests/**, tests/unit/a.check, tests/helpers.py, public/logo.svg, docs/how.md, docs/**, lib/README.md, vite.config.ts, vitest.api.ts, package.json, compose.dev.yml, Dockerfile, .env.example, **/*.css"
         self.assertNotIn("既不算", said(quiet))
         text = said(quiet + ", server/routes/a.ts, server/routes/b.ts, server/**, lib/*.py, main.py, 前端/x y/a.ts")
         self.assertIn("也不算哪一层测试：lib/、main.py、server/、前端/x y/。里面有业务代码，就把它写进 commands.json 的 code", text)
@@ -518,7 +518,7 @@ class Checks(Case):
         handoff, need = "H-01 T-01 交给 T-02：库存数，按件算；B-002 证明接得上", "N-01 公司邮箱账号：找负责人要，最晚 T-02 之前；没给时用本机的假邮箱"
         self.assertIn(handoff, said)
         self.assertIn(need, said)
-        self.assertIn("会动的文件：**", said)
+        self.assertIn("会动的文件：src/**、tests/**", said)
         first = self.plan("show", "T-01", says=handoff)
         self.assertNotIn(need, first)
         self.plan("status", says=["## 要别人给的", need, "## 谁交给谁", handoff])

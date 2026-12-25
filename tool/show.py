@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 
+import lines
 from base import Refusals, Refuse
 from plan import Package
 from state import handoff_line, need_line
@@ -33,7 +34,23 @@ def dump(value, margin=""):
     return left + "\n" + ",\n".join(inner + r for r in rows) + "\n" + margin + right
 
 
+def show_lines(project):
+    """排班，出包、施工随时能看。"""
+    pack = Package(project)
+    if not pack.plan() or not pack.tasks():
+        raise Refuse("缺文件", "还没有计划或任务卡，排不了班", "package/plan.json、package/tasks/", "写到第 7 步再看")
+    schedule = lines.of(pack)
+    pack.handoffs(), pack.pages()
+    if pack.shapes:
+        raise Refusals(pack.shapes)
+    if lines.planned(schedule):
+        lines.advise(pack, schedule)
+    return schedule.page().rstrip()
+
+
 def show(project, ident):
+    if ident == "lines":
+        return show_lines(project)
     pack = Package(project)
     cards, behaviors, operations, tables, api = pack.tasks(), pack.behaviors(), pack.operations(), pack.tables(), pack.json("design/api.json")
     unit = next((u for _, u in pack.units() if u["id"] == ident), None)

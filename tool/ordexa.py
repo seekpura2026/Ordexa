@@ -56,7 +56,7 @@ def parser():
     add("audit", "终审")
     add("change", "改包", (["phase"], {"choices": ["begin", "end"]}), (["why"], {"nargs": "?", "metavar": "为什么"}))
     add("reopen", "重开一张卡", task, (["why"], {"metavar": "为什么"}), (["--tidy"], {"action": "store_true", "help": "行为没错，只改写法：不用新的失败测试"}))
-    add("show", "打印一张卡或一块业务的行为、接口、库表", (["what"], {"metavar": "T-…|U-…"}))
+    add("show", "打印一张卡或一块业务的行为、接口、库表；lines 是排班", (["what"], {"metavar": "T-…|U-…|lines"}))
     add("status", "打印进度，生成 PROGRESS.md")
     return top
 
