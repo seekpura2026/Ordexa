@@ -13,7 +13,8 @@ from pathlib import Path
 from unittest import mock
 
 import context  # noqa: F401
-from support import Case, REPO, card, deploy_plan, git, package_files, three_starts, write
+import work
+from support import Case, REPO, behavior, card, deploy_plan, git, package_files, three_starts, write
 
 STUB = {"src/app.py": "stock = 5\ndef take(n): return None\n"}
 MUST = {"id": "F1", "level": "must", "where": "src/app.py:2", "what": "会变负数", "repro": "take(9)", "expected": "拒绝"}
@@ -646,6 +647,15 @@ class Review(Case):
 
 
 class Gate(Case):
+    patch = Red.patch
+
+    def mended(self, task, behavior, broken):
+        """照提示改好测试以后：red 说一上来就过了，用 proof，再 refactor、done。"""
+        self.ordexa("red", task, behavior, ok=1, says=f"proof {behavior}")
+        self.ordexa("proof", behavior, "--break", self.patch(broken))
+        self.ordexa("refactor", task, "--none", "只改了测试")
+        self.ordexa("done", task)
+
     def test_dirty(self):
         self.load("ready")
         write(self.root, {"随手.txt": "x"})
@@ -673,6 +683,47 @@ class Gate(Case):
         self.ordexa("review", "U-02")
         for text in ("tests/one.check: B-001 库存是 5 | app.stock == 5", "理由：库存数以后会变"):
             self.assertIn(text, self.request("reviews/U-02/1-engineering"))
+
+    ROLES = {**package_files(), "design/api.json": {"openapi": "3.1.0", "paths": {"/api/items/{id}/take": {"post": {
+        "operationId": "takeItem", "x-requirements": ["R-001"], "x-caller": "page", "x-roles": {"主管": "全部"}, "x-tables": {"read": [], "write": []}, "responses": {"200": {}, "403": {}}}}}},
+        "acceptance.json": [behavior("B-001"), behavior("B-002", covers=["takeItem:200", "takeItem:roles"]), behavior("B-003", journey="J-01")]}
+
+    def test_roles_claimed_but_never_tried(self):
+        """covers 写了 X:roles，测试里没有拿每个角色试 X，关不了；试了就行。"""
+        self.load("s0", self.ROLES)
+        write(self.root, STUB)
+        self.to_done("T-02", *self.T2)
+        said = self.ordexa("done", "T-02", ok=1, says=["没通过", "B-002 的 takeItem", "tests/two.check", "red T-02 B-002"])
+        self.assertNotIn("tryEveryRole", said, "项目没有这个助手，就不提它")
+        write(self.root, {"tests/two.check": self.T2[0]["tests/two.check"] + "for role in roles: call(role, f'/api/items/{item}/take')\n"})
+        self.mended("T-02", "B-002", STUB)
+
+    def test_which_tests_try_every_role(self):
+        for text, good in (("await tryEveryRole(['takeItem', 'other'])", True), ('await tryEveryRole([\n  "other",\n  "takeItem", // 拿走\n])', True),
+                           ("const mine = ['takeItem']\nawait tryEveryRole(mine)", True), ("it.each(['takeItem'])('%s', (name) => tryEveryRole([name]))", True),
+                           ("await tryEveryRole(['other'])", False), ("await tryEveryRole(['takeItemBack'])", False), ("// await tryEveryRole(['takeItem'])", False),
+                           ("import { tryEveryRole } from '../support/roles'\nit('takeItem', () => {})", False), ("const at = 'http://x'; await tryEveryRole(['takeItem'])", True),
+                           ("it('takeItem'); await tryEveryRole(['other'])", False)):
+            with self.subTest(text):
+                self.assertEqual(work.tries_roles(text, "takeItem"), good)
+
+    def test_the_helper_must_name_it(self):
+        """有 tryEveryRole 的项目，光写着接口的路径不算。"""
+        files = {**self.ROLES, "commands.json": {**package_files()["commands.json"], "test": {"unit": {**package_files()["commands.json"]["test"]["unit"], "files": ["tests/**/*.check", "tests/**/*.test.ts"]}}}}
+        self.load("s0", files)
+        write(self.root, {**STUB, "tests/support/roles.ts": "export async function tryEveryRole(operations: string[]) {}\n"})
+        self.to_done("T-02", {"tests/two.test.ts": self.T2[0]["tests/two.check"] + "fetch('/api/items/1/take')\n"}, self.T2[1])
+        self.ordexa("done", "T-02", ok=1, says=["B-002 的 takeItem", "await tryEveryRole(['takeItem'])"])
+
+    def test_type_errors_stop_at_the_first_card(self):
+        """commands.json 的 check 每张卡关之前就跑，不等收口。"""
+        files = package_files()
+        files["commands.json"]["check"] = "! grep -rn TYPO tests src"
+        self.load("fresh", files)
+        self.to_done("T-01", {"tests/one.check": self.T1[0]["tests/one.check"] + "TYPO\n"}, self.T1[1])
+        self.ordexa("done", "T-01", ok=1, says=["没通过", "check 这条命令没成", "TYPO", "重新 red"])
+        write(self.root, self.T1[0])
+        self.mended("T-01", "B-001", {"src/app.py": "stock = 4\n"})
 
     def test_files_the_card_did_not_mention(self):
         """只算这张卡自己的提交；旧包没有 files，不拦也不说。"""

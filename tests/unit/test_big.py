@@ -32,7 +32,7 @@ class Whole(Case):
             write(self.root / "package", {k: v for k, v in files.items() if k.startswith(wanted)})
             said = run("check", str(step))
             for line in [x for x in said.splitlines() if x.startswith("提醒：")]:
-                self.assertRegex(line, "条需求写了|超过 10 张|先切模块|提醒：排班：", "好的样品不该有别的提醒")
+                self.assertRegex(line, "条需求写了|超过 10 张|先切模块|提醒：排班：|show roles", "好的样品不该有别的提醒")
         run("review", "model")
         self.answer()
         run("review", "model")
@@ -61,7 +61,7 @@ class Spoiled(unittest.TestCase):
             write(folder, {"sources/PRD.md": prd or self.sources["PRD.md"]})
             write(Path(folder) / "package", files)
             project = base.Project(folder)
-            return [(p.name, p.what, p.where) for p in plan.Package(project).check(8)], project.notes
+            return [(p.name, p.what, p.where) for p in plan.Package(project).check(8)], [n.replace(folder, "@") for n in project.notes]
 
     def one(self, spoil, name, what, where):
         bad, _ = self.look(spoil)
@@ -100,6 +100,37 @@ class Spoiled(unittest.TestCase):
         self.one(self.page("design/pages/P-04.md", "getForm002.note", "getForm002.remark"), "断链", "getForm002.remark：接口 getForm002 的返回里没有它，那一层有 id、note", "package/design/pages/P-04.md:15")
         self.one(self.page("design/pages/P-03.md", "`items[].owner.name`", "`items[].owner.phone`"), "断链", "items[].owner.phone：接口 listForm002", "package/design/pages/P-03.md:15")
         self.one(self.page("design/pages/P-03.md", "createForm002.note", "createForm002.why"), "断链", "接口 createForm002 的请求里没有它", "package/design/pages/P-03.md:24")
+
+    def told_in_states(self, row, details=None):
+        """P-04 加一节“状态”；details：passForm002 的 403 里 details 的写法。"""
+        def spoil(files):
+            files["design/pages/P-04.md"] += f"\n## 状态\n| 状态 | 什么时候 | 页面说什么 |\n|---|---|---|\n{row}\n"
+            if details:
+                body = {"type": "object", "properties": {"code": {"type": "string"}, "details": details}}
+                files["design/api.json"]["paths"]["/api/form_002/{id}"]["post"]["responses"]["403"] = {"description": "x", "content": {"application/json": {"schema": body}}}
+        return self.look(spoil)
+
+    def test_a_field_quoted_in_the_words_of_a_state(self):
+        """“状态”一节的原话里写全了的 操作名.路径 也对，别的字一概不认。"""
+        row, by = "| 被抢先 | 别人先批了 | “刚被王敏批准”，名字来自 `passForm002.details.handledBy` |", {"type": "object", "properties": {"handledBy": {"type": "string"}}}
+        quiet = self.look()
+        self.assertEqual(self.told_in_states(row, by), quiet)
+        bad, _ = self.told_in_states(row)
+        self.assertEqual([b[0] for b in bad], ["断链"])
+        self.assertIn("passForm002.details.handledBy：接口 passForm002 的返回里没有它", bad[0][1])
+        self.assertIn("package/design/pages/P-04.md:", bad[0][2])
+        for other in ("| 默认 | `passForm002` 成功 | `items[].nothing`、`details.nothing`、`lines[]`，看 `P-03.md`、`passForm002:403` |", "| 没连上 | navigator.onLine 是假的 | `system.md` 里的那句，等 `location.reload` |"):
+            self.assertEqual(self.told_in_states(other), quiet)
+
+    def test_details_of_a_refusal_not_spelled_out(self):
+        """报错的 details 只写了是个对象：说清是哪里没写，不列成功返回里的字段。"""
+        row = "| 被抢先 | 别人先批了 | 名字来自 `passForm002.details.handledBy` |"
+        (_, what, _), = self.told_in_states(row, {"type": "object"})[0]
+        self.assertIn("接口 passForm002 报错的返回里有 details，可没写它有哪些字段", what)
+        self.assertIn("design/api.json", what)
+        self.assertNotIn("那一层有", what)
+        (_, what, _), = self.told_in_states("| x | y | `passForm002.remark` |", {"type": "object"})[0]
+        self.assertIn("没有它，那一层有 id、note", what)
 
     def test_the_operation_drops_a_field(self):
         def spoil(files):

@@ -153,6 +153,14 @@ class Api:
                 return "shape", set()
         return ("open" if got == "open" or not good and side == "request" else "no"), names
 
+    def bare(self, name, segs):
+        """报错的返回里走到哪一层就没写字段了，比如 details 只写了 {"type": "object"}：那一层的路径。不是这么回事就是空的。"""
+        good, bad = self.response(name)
+        for cut in range(1, len(segs)):
+            if self.walk(bad, segs[:cut])[0] == "yes" and self.walk(bad, segs[:cut + 1])[0] == "open" and self.walk(good, segs[:cut])[0] != "yes":
+                return ".".join(segs[:cut]).replace(".[]", "[]")
+        return ""
+
     def wrapped(self, nodes):
         out = []
         for node in nodes:
@@ -173,7 +181,7 @@ HOW = "写成 `操作名.路径`，数组写 []，如 `getRequest.lines[].itemNa
 
 
 def body_rows(text):
-    """页面正文里要看的行：[(行号, 哪一种, 那一行, {列名: 格} 或 None)]。哪一种：fields、form、actions。"""
+    """页面正文里要看的行：[(行号, 哪一种, 那一行, {列名: 格} 或 None)]。哪一种：fields、form、actions、states。"""
     out, stack, header, fence, inside = [], [], None, False, 0
     lines = text.split("\n")
     if lines and lines[0].strip() == "---":
@@ -185,7 +193,7 @@ def body_rows(text):
         if title:
             deep, name = len(title.group(1)), title.group(2)
             stack = [x for x in stack if x[0] < deep]
-            kind = "form" if "表单" in name else "fields" if "字段" in name else "actions" if "动作" in name or "操作" in name else stack[-1][1] if stack else ""
+            kind = "form" if "表单" in name else "fields" if "字段" in name else "actions" if "动作" in name or "操作" in name else stack[-1][1] if stack and stack[-1][1] else "states" if "状态" in name else ""
             stack.append((deep, kind))
             header = None
             continue
@@ -240,6 +248,9 @@ class Fields:
             for number, kind, line, row in body_rows((self.pack.dir / self.file).read_text(encoding="utf-8-sig", errors="replace")):
                 self.spot = f"package/{self.file}:{number}"
                 self.prior = None
+                if kind == "states":
+                    self.quoted(row.values() if row else [line])
+                    continue
                 column = next((c for c in row if re.search("来自|来源|接口|提交", c)), None) if row and kind != "actions" else None
                 for name, cell in row.items() if row else [("", line)]:
                     strict = name == column and column is not None
@@ -252,6 +263,15 @@ class Fields:
             if self.known and not self.seen:
                 self.empty.append(ident)
         self.report()
+
+    def quoted(self, cells):
+        """“状态”一节的原话里带的数、名字：只认写全了的 操作名.路径，别的字不看，也不算这页写过字段。"""
+        before = self.seen
+        for token, _ in (p for cell in cells for p in pieces(cell)):
+            segs = split_path(token) if PATH.fullmatch(token) else []
+            if len(segs) > 1 and segs[0] in self.api.ops:
+                self.token(token, True, "states", False, None)
+        self.seen = before
 
     def token(self, token, quoted, kind, strict, carry):
         """看一个写法，返回后面省掉操作名时沿用的接口。"""
@@ -275,7 +295,7 @@ class Fields:
 
     def sides(self, op, segs, kind):
         """这一种地方该在哪边找：[(哪边, 结果, 有的字段)]，合适的在前。"""
-        order = {"fields": ("response", "request"), "form": ("request", "response"), "actions": ("response", "request")}[kind]
+        order = {"fields": ("response", "request"), "form": ("request", "response"), "actions": ("response", "request"), "states": ("response", "request")}[kind]
         return [(side, *self.api.ask(op, segs, side)) for side in order]
 
     def explicit(self, op, segs, token, kind):
@@ -287,17 +307,21 @@ class Fields:
         if first[1] in ("yes", "shape"):
             if first[1] == "shape":
                 self.shape.append(f"{self.spot} 的 {token}")
-        elif second[1] in ("yes", "shape") and (kind == "actions" or kind == "form" and self.api.ops[op][0] in ("get", "head")):
+        elif second[1] in ("yes", "shape") and (kind in ("actions", "states") or kind == "form" and self.api.ops[op][0] in ("get", "head")):
             pass
         elif second[1] in ("yes", "shape") and kind == "fields":
             self.unsure.append(f"{self.spot} 的 {token}（只在请求里有，返回里没有；是要填的就写到“表单”一节）")
         elif "open" in (first[1], second[1] if kind == "actions" else ""):
             self.vague.add(op)
         else:
-            where = "请求" if kind == "form" else "返回" if kind == "fields" else "返回和请求"
+            where = "请求" if kind == "form" else "返回" if kind in ("fields", "states") else "返回和请求"
             self.missing(token, op, where, segs, first[2] | (second[2] if kind == "actions" else set()))
 
     def missing(self, token, op, where, segs, names):
+        bare = "" if where == "请求" else self.api.bare(op, segs)
+        if bare:
+            self.wrong.append((f"{token}：接口 {op} 报错的返回里有 {bare}，可没写它有哪些字段，没法核对。在 design/api.json 这个接口报错的返回里，把 {bare} 的字段一个个写出来", self.spot))
+            return
         want = [s for s in segs if s != "[]"][-1]
         near = difflib.get_close_matches(want, sorted(names), 3, 0.5)
         shown = near + [n for n in sorted(names) if n not in near]
@@ -366,6 +390,13 @@ EVERYONE = {"公开", "所有人", "任何人", "全部", "全部角色", "所�
 
 def names_in(value):
     return [r.strip() for r in re.split(r"[、,，/；;]", value) if r.strip()]
+
+
+def who_may(pack):
+    """照 x-roles：({角色: 能调的接口}, 人能调的全部接口)。没登录的只能调公开的，写着“登录用户”这类的谁登录了都能调。"""
+    ops = {name: {r for key in op["roles"] for r in names_in(key)} for name, op in pack.operations().items() if op["roles"] and op["caller"] != "worker"}
+    named = list(dict.fromkeys(r for name in ops for key in pack.operations()[name]["roles"] for r in names_in(key) if r not in EVERYONE))
+    return {who: [n for n, allow in ops.items() if who in allow or allow & EVERYONE] for who in named}, ops
 
 
 def check_roles(pack):

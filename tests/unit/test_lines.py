@@ -135,8 +135,8 @@ class Schedule(unittest.TestCase):
 
     def test_one_table_through_a_third_block(self):
         """两块都写库存，可改数只调第三块交来的函数：不撞。"""
-        def told(third=("stock",), kinds=("code", "code"), sides=("T-05", "T-06"), giver="T-03"):
-            files = units(row("U-02", writes=["own_02", *(third if giver == "T-02" else ())]), row("U-03", writes=["own_03", *(third if giver == "T-03" else ())]), row("U-05", writes=["stock"], waits=["U-03"]), row("U-06", writes=["stock"], waits=["U-03"]),
+        def told(third=("stock",), kinds=("code", "code"), sides=("T-05", "T-06"), giver="T-03", held=()):
+            files = units(row("U-02", writes=["own_02", *(third if giver == "T-02" else ())]), row("U-03", writes=["own_03", *(third if giver == "T-03" else ())], reads=list(held)), row("U-05", writes=["stock"], waits=["U-03"]), row("U-06", writes=["stock"], waits=["U-03"]),
                           row("U-07", writes=["stock"]), handoffs=[{"id": f"H-{n:02}", "kind": kind, "from": giver, "to": to, "what": "adjustStock(tx, id, delta)", "behaviors": [f"B-{to[2:]}01"]} for n, (kind, to) in enumerate(zip(kinds, sides), 1)])
             for h in files["plan.json"]["handoffs"]:
                 if h["kind"] == "none":
@@ -149,6 +149,8 @@ class Schedule(unittest.TestCase):
         for wrong in (told(sides=("T-05",), kinds=("code",)), told(third=()), told(kinds=("code", "data"))):
             self.assertEqual(wrong.clash("U-05", "U-06"), "都写表 stock")
         self.assertEqual(told().clash("U-05", "U-07"), "都写表 stock", "没有交接的那块照旧撞")
+        self.assertEqual(told(third=(), held=("stock",)).clash("U-05", "U-06"), "", "第三块只交出一个写表的函数、没有接口写它：卡的 tables 里有就算归它")
+        self.assertEqual(told(third=(), held=("stock",), kinds=("code", "data")).clash("U-05", "U-06"), "都写表 stock", "交接不全的还是撞")
 
     def test_how_many_looks_past_a_plateau(self):
         got = lines.of(package(units(row("U-02"), *(row(f"U-{n}") for n in range(30, 42)))))

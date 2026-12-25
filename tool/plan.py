@@ -601,6 +601,8 @@ class Package(Parts, Surfaces):
             self.bad("格式不对", "有页面，可 commands.json 里没有用 playwright 的 e2e 层", self.where("commands.json"), "在 test 里加上 e2e")
         match.check_fields(self)
         match.check_roles(self)
+        if not self.project.building and match.who_may(self)[0]:
+            self.project.remind(f"运行 {self.project.command('show roles')}，看每个角色能调哪几个接口、不能调哪几个，和 model.md 的权限、页面的 roles 对一遍")
 
     def check_7(self):
         behaviors, tasks = self.behaviors(), self.tasks()
@@ -615,6 +617,8 @@ class Package(Parts, Surfaces):
         self.check_handoffs(tasks, behaviors)
         self.check_needs(tasks)
         self.check_code(tasks)
+        if tasks and not self.project.building:
+            self.check_risks()
         in_scope = self.in_scope()
         if len(behaviors) > max(40, 2 * len(in_scope)):
             self.project.remind(f"{len(in_scope)} 条需求写了 {len(behaviors)} 条行为，多半把同一条规则的不同数据拆成了几条：并成一条，用一个测试跑几组数据")
@@ -839,8 +843,30 @@ class Package(Parts, Surfaces):
             if not any(b.get("journey") == ident and (b.get("layer") in walks if walks else self.in_browser(b) or not pages) for b in every):
                 self.bad("没覆盖", f"旅程 {ident} {title} 没有从头走到尾的 {'、'.join(dict.fromkeys(walks)) or 'e2e'}", spot, f'加一条 "layer":"{(walks or ["e2e"])[0]}","journey":"{ident}" 的行为')
 
+    def explained(self, word):
+        """DECISIONS.md 的“做法说明”里提到了它。"""
+        part = re.search(r"^#+[^\n]*做法说明[^\n]*\n(.*?)(?=^#|\Z)", self.text("DECISIONS.md", need=False), re.M | re.S)
+        return bool(part) and word in part.group(1)
+
+    def check_risks(self):
+        """没有一张卡写 speed、写要攻的那几样，就没有人看快慢、看安全：说一声。"""
+        used = set().union(*self.risks().values())
+        how = "，或者在 DECISIONS.md 的“做法说明”写为什么不要"
+        if "speed" not in used and not self.explained("性能"):
+            self.project.remind("没有一张卡的 risk 写 speed，这份计划不会有性能评审。数据多、要算得快的，给那张卡写上" + how)
+        if not used & ATTACKED and not self.explained("安全"):
+            login = any(set(op["roles"] or {}) - {"公开"} for op in self.operations().values())
+            money = any(re.search(r"金额|付款|支付|收款|退款|收费|缴费|价格|单价|工资|余额|\d\s*元", r.get("text", "")) for r in self.requirements() if r.get("scope") == "in")
+            has = "、".join(word for word, some in (("登录", login), ("钱", money)) if some)
+            words = "、".join(r for r in RISKS if r in ATTACKED)
+            self.project.remind(f"没有一张卡的 risk 写 {words}，这份计划不会有安全评审" + (f"。可它有{has}：没有人会去攻，越权、改错钱要到上线以后才知道。现在就给做{has}的卡写上" if has else "。碰到这几样的卡要写上") + how)
+
     def check_8(self):
         start = self.text("START.md")
+        page = self.text("DECISIONS.md", need=False)
+        added = [f"\n  - {r['id']} {r.get('text', '')}" for r in self.requirements() if r.get("origin") == "added" and r.get("scope") == "in" and not mentions(page, r["id"])]
+        if added and not self.project.building:
+            self.project.remind(f"这 {len(added)} 条是我们加的，这一版要做，DECISIONS.md 里没有它们的编号。“我们加了的”那一节讲到了没有：" + "".join(added))
         late = [f"{n['id']} {n['what']}" for n in self.needs() if n["before"] == LAUNCH and n["what"] not in start and not mentions(start, n["id"])]
         if late and not self.project.building:
             self.project.remind("这几样上线之前要拿到，START.md 里没写：" + "、".join(late))

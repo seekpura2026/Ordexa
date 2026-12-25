@@ -403,7 +403,7 @@ class Checks(Case):
         self.plan("check", "7", says=["x-caller 是 external 的接口，卡的 risk 没写 outside：T-02 的 take", "DELETE 接口，卡的 risk 没写 data：T-02 的 list"])
         swap("tasks/T-02.md", "risk: none\n---\n", f"risk: outside, data\n---\n{GUARD}")(files)
         self.fill(files)
-        self.assertNotIn("risk", self.plan("check", "7"))
+        self.assertNotIn("卡的 risk 没写", self.plan("check", "7"))
 
     def test_too_many(self):
         """卡 20 条、START 10 张卡、行为是需求的 2 倍而且超过 40 条：到了门槛不说，过了才说。"""
