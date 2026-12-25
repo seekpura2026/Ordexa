@@ -103,6 +103,344 @@ test('B-404 20 万张申请，10 位主管同时打开列表，95% 在 60 毫秒
 
 要求宽、条数少的，去掉索引也不一定慢得过线；那就换成一条一条查，或者先想想条数写得对不对。
 
+## 装组件库
+
+shadcn/ui 和 Ant Design 都从两套模板的副本真装过，正式构建、正式启动，在 Chromium 里查过 CSP、axe 和页面规则；Safari、Firefox 没有试。用哪种由项目定，模板里都没放。代码块照抄就能用：上面写着文件名，测试也是直接拿这里的跑（`tests/tools/test_uilibs.py`，试过的页面在 `tests/tools/cases/uilibs/`）。
+
+先做两样，两种都要：
+
+- 把 `package/design/tokens.css` 抄成 `app/tokens.css`，每个变量都填上值。颜色只写在这里。想让焦点圈跟着主色走，就写 `--color-focus: var(--color-primary);`。
+- 随机数不用自己造：`proxy.ts` 每次请求写进请求头 `x-nonce`，`layout.tsx` 读出来传给组件库。不要往 `proxy.ts` 里加 `unsafe-inline`。
+
+### Ant Design
+
+1. 装。`@ant-design/cssinjs` 要和 `antd` 里带的同一个版本（`pnpm why @ant-design/cssinjs` 只能有一个），不是最新的；两份的话首屏没有样式。
+
+```sh
+pnpm add antd@6.7.4 @ant-design/cssinjs@2.1.2 dayjs@1.11.23
+```
+
+2. 新建两个文件。Ant Design 要拿真的颜色去算深浅，写 `var(--color-primary)` 它算不了，所以在服务器上从 `tokens.css` 读出数值传给它。
+
+`app/tokens.ts`
+
+```ts
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+
+/** app/tokens.css 第一个 :root 里每个变量的值；写成 var(--别的) 的，换成那一个的值。 */
+const own = readFileSync(path.join(process.cwd(), 'app/tokens.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').match(/:root\s*\{([^}]*)\}/)?.[1] ?? ''
+const all = new Map([...own.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map(([, name, value]) => [name!, value!.trim()]))
+
+function read(name: string): string {
+  const value = all.get(name)
+  if (!value) throw new Error(`app/tokens.css 里没有 ${name}`)
+  const other = /^var\((--[\w-]+)\)$/.exec(value)?.[1]
+  return other ? read(other) : value
+}
+/** 浅一点的字：默认的太浅，过不了对比度。 */
+const soft = `color-mix(in oklab, ${read('--color-text')} 72%, ${read('--color-surface')})`
+/** 长度换成像素数：16px、1rem 都行。 */
+const px = (name: string) => parseFloat(read(name)) * (read(name).endsWith('rem') ? 16 : 1)
+
+export const theme = {
+  cssVar: { key: 'app' }, // globals.css 里靠这个名字改手机上的大小
+  token: {
+    colorPrimary: read('--color-primary'),
+    colorLink: read('--color-primary'),
+    colorPrimaryBorder: read('--color-focus'), // 按钮的焦点圈用的是这一个
+    colorTextLightSolid: read('--color-on-primary'),
+    colorError: read('--color-danger'),
+    colorTextBase: read('--color-text'),
+    colorTextPlaceholder: soft,
+    colorTextDescription: soft,
+    colorBgBase: read('--color-surface'),
+    colorBorder: read('--color-border'),
+    borderRadius: px('--radius'),
+    fontSize: px('--text-md'),
+    fontFamily: read('--font-body'),
+  },
+  components: { DatePicker: { colorTextDisabled: soft } }, // 日历里上个月、下个月的那几天
+}
+```
+
+`app/providers.tsx`
+
+```tsx
+'use client'
+
+import { createCache, extractStyle, StyleProvider } from '@ant-design/cssinjs'
+import { App, ConfigProvider } from 'antd'
+import zhCN from 'antd/locale/zh_CN'
+import dayjs from 'dayjs'
+import 'dayjs/locale/zh-cn'
+import { useServerInsertedHTML } from 'next/navigation'
+import { useState, type ReactNode } from 'react'
+import type { theme as Theme } from './tokens'
+
+dayjs.locale('zh-cn') // 写死中文，不看浏览器是什么语言
+const picker = zhCN.DatePicker!
+// 日历上“2026年”“12月”两个按钮，库给的名字是“选择年份”“选择月份”，和看到的字对不上；去掉就念看到的字
+const chinese = { ...zhCN, DatePicker: { ...picker, lang: { ...picker.lang, yearSelect: '', monthSelect: '' } } }
+
+/** 库里有两处写 <style> 忘了带随机数：表格量滚动条、弹窗锁住后面的滚动。凡是脚本自己建的 <style>，都替它带上；混进网页内容里的照样拦。 */
+function lend(nonce: string) {
+  const create = document.createElement
+  document.createElement = function (this: Document, ...args: Parameters<typeof create>) {
+    const element = create.apply(this, args)
+    if (element instanceof HTMLStyleElement) element.nonce = nonce
+    return element
+  } as typeof create
+}
+
+export function Providers({ nonce: now, theme, children }: { nonce: string; theme: typeof Theme; children: ReactNode }) {
+  const [nonce] = useState(() => { if (typeof document !== 'undefined') lend(now); return now }) // 只用打开网页那一次的：router.refresh() 会带来新的，可浏览器只认第一个
+  const [cache] = useState(() => createCache())
+  // 服务器画好的样式跟着页面一起发，不会先露出没样式的样子
+  useServerInsertedHTML(() => {
+    const css = extractStyle(cache, { plain: true, once: true })
+    return css.includes('.data-ant-cssinjs-cache-path{content:"";}') ? null
+      : <style nonce={nonce} data-rc-order="prepend" data-rc-priority="-1000" dangerouslySetInnerHTML={{ __html: css }} />
+  })
+  return (
+    <StyleProvider cache={cache}>
+      <ConfigProvider
+        csp={{ nonce }}
+        locale={chinese}
+        button={{ autoInsertSpace: false }} // 不然两个字的按钮会变成“提 交”，按名字找不到
+        theme={theme}
+        getPopupContainer={(trigger) => trigger?.closest<HTMLElement>('.ant-modal-container, .ant-drawer-body, main') ?? document.body} // 默认挂在 body 下面，axe 会报 region
+      >
+        <App>{children}</App>
+      </ConfigProvider>
+    </StyleProvider>
+  )
+}
+```
+
+3. 换掉 `app/layout.tsx`：
+
+`app/layout.tsx`
+
+```tsx
+import type { Metadata } from 'next'
+import { headers } from 'next/headers'
+import type { ReactNode } from 'react'
+import './tokens.css'
+import './globals.css'
+import { Providers } from './providers'
+import { theme } from './tokens'
+
+export const metadata: Metadata = { title: '应用' }
+
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  const nonce = (await headers()).get('x-nonce')! // 读了请求头，每次请求都现出页面
+  return (
+    <html lang="zh-CN">
+      <body><Providers nonce={nonce} theme={theme}>{children}</Providers></body>
+    </html>
+  )
+}
+```
+
+4. 手机上按钮和输入框要够大（默认 32 高，页面规则要 40 以上，最好 44）。加在 `app/globals.css` 末尾：
+
+```css
+@media (max-width: 47.99rem) { /* .app 是 tokens.ts 里 cssVar 的 key，写三遍才盖得过库自己的 */
+  .app.app.app {
+    --ant-control-height: 44px;
+    --ant-pagination-item-size: 44px;
+    --ant-select-option-height: 44px;
+    --ant-input-padding-block: 9px;
+    --ant-date-picker-padding-block: 9px;
+  }
+  .app.app.app .ant-picker-header button, .ant-picker-now { min-width: 44px; min-height: 44px; }
+}
+```
+
+**颜色怎么接的：** `tokens.ts` 在服务器上读 `app/tokens.css`，把真数值交给 Ant Design 去算；改 `tokens.css` 以后要重新构建。页面里自己写样式，照旧用 `var(--color-primary)`。颜色写 `#1f6f43`、`rgb()`、`hsl()`，不写 `oklch()`。
+
+**会踩的坑：**
+
+- 不要用官方的 `@ant-design/nextjs-registry`（1.3.0）：它写的 `<style>` 不带随机数，会被拦，首屏先露出没样式的样子。上面的 `Providers` 就是它加上随机数。
+- 提示和确认框用 `App.useApp()` 拿到的 `message`、`modal`。直接写 `message.success()` 拿不到这里的颜色和中文。
+- 日期自己给 `format="YYYY年M月D日"`，表格里也用 `dayjs(…).format(…)`，不用 `toLocaleDateString()`：它看浏览器是什么语言。
+- 表格要横着滚（`scroll={{ x: 'max-content' }}`）时，里面要有键盘到得了的东西，比如把单号做成链接，不然 axe 报 `scrollable-region-focusable`。
+- 表格没有数据时，`locale.emptyText` 写 `<Empty description="…" />`；只写一句话，颜色太浅过不了 axe。
+- `allowClear` 的小叉只有 14×14，手机上点不到。下拉里放一项“全部”代替。
+
+### shadcn/ui
+
+1. 装。`shadcn` 只在构建时用。不要跑 `shadcn init`：它会往 `layout.tsx` 里加谷歌字体（构建时要连谷歌），再写一套自己的颜色。
+
+```sh
+pnpm add class-variance-authority@0.7.1 lucide-react@1.96.0
+pnpm add -D tailwindcss@4.3.5 @tailwindcss/postcss@4.3.5 shadcn@4.24.1 tw-animate-css@1.5.0
+```
+
+2. 新建两个文件，换掉两个：
+
+`postcss.config.mjs`
+
+```js
+export default { plugins: { '@tailwindcss/postcss': {} } }
+```
+
+`components.json`
+
+```json
+{
+  "$schema": "https://ui.shadcn.com/schema.json",
+  "style": "base-nova",
+  "rsc": true,
+  "tsx": true,
+  "tailwind": { "config": "", "css": "app/globals.css", "baseColor": "neutral", "cssVariables": true, "prefix": "" },
+  "iconLibrary": "lucide",
+  "aliases": { "components": "@/components", "utils": "@/lib/utils", "ui": "@/components/ui", "lib": "@/lib", "hooks": "@/hooks" }
+}
+```
+
+`app/globals.css`
+
+```css
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+/* 左边是 shadcn 的名字，右边从 tokens.css 来。这里不写颜色。 */
+:root {
+  --background: var(--color-surface);
+  --foreground: var(--color-text);
+  --card: var(--color-surface);
+  --card-foreground: var(--color-text);
+  --popover: var(--color-surface);
+  --popover-foreground: var(--color-text);
+  --primary: var(--color-primary);
+  --primary-foreground: var(--color-on-primary);
+  --secondary: color-mix(in oklab, var(--color-text) 6%, var(--color-surface));
+  --secondary-foreground: var(--color-text);
+  --muted: color-mix(in oklab, var(--color-text) 6%, var(--color-surface));
+  --muted-foreground: color-mix(in oklab, var(--color-text) 72%, var(--color-surface));
+  --accent: color-mix(in oklab, var(--color-primary) 12%, var(--color-surface));
+  --accent-foreground: var(--color-text);
+  --destructive: var(--color-danger);
+  --border: var(--color-border);
+  --input: var(--color-border);
+  --ring: var(--color-focus);
+}
+/* 和 tokens.css 同名的（primary、border、radius、text-sm……）以 tokens.css 为准 */
+@theme inline {
+  --font-sans: var(--font-body);
+  --font-heading: var(--font-body);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+}
+
+@layer base {
+  * { @apply border-border outline-ring/50; }
+  body { @apply bg-background text-foreground font-sans; }
+  main { padding: 2rem 1rem; }
+}
+```
+
+`app/layout.tsx`
+
+```tsx
+import type { Metadata } from 'next'
+import { headers } from 'next/headers'
+import type { ReactNode } from 'react'
+import './tokens.css'
+import './globals.css'
+import { Providers } from './providers'
+
+export const metadata: Metadata = { title: '应用' }
+
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  const nonce = (await headers()).get('x-nonce')! // 读了请求头，每次请求都现出页面
+  return (
+    <html lang="zh-CN">
+      <body><Providers nonce={nonce}>{children}</Providers></body>
+    </html>
+  )
+}
+```
+
+`app/providers.tsx`
+
+```tsx
+'use client'
+
+import { CSPProvider } from '@base-ui/react/csp-provider'
+import { useState, type ReactNode } from 'react'
+import { Toaster } from '@/components/ui/toast'
+
+export function Providers({ nonce: now, children }: { nonce: string; children: ReactNode }) {
+  const [nonce] = useState(now) // 只用打开网页那一次的：router.refresh() 会带来新的，可浏览器只认第一个
+  return <CSPProvider nonce={nonce}><Toaster>{children}</Toaster></CSPProvider>
+}
+```
+
+3. 要用哪个组件就加哪个，文件会放进 `components/ui/`，归项目自己改：
+
+```sh
+pnpm exec shadcn add --yes button calendar dialog field input popover select table toast
+perl -pi -e 's/>Close</>关闭</; s/^(\s+)Close$/$1关闭/; s/"Close toast"/"关闭"/' components/ui/dialog.tsx components/ui/toast.tsx
+```
+
+4. 手机上按钮和输入框要够大（默认 32 高，页面规则要 40 以上，最好 44）。加在 `app/globals.css` 末尾，不用去改 `components/ui/`：
+
+```css
+@media (max-width: 47.99rem) {
+  .group\/button, [data-slot=input], [data-slot=select-trigger], [data-slot=select-item] { min-width: 2.75rem; min-height: 2.75rem; }
+  [data-slot=calendar] { --cell-size: 2.75rem; }
+}
+```
+
+**颜色怎么接的：** `globals.css` 里左边是 shadcn 的名字，右边指到 `tokens.css` 的变量，浏览器自己算，两边都不写数值。`--color-primary` 这个名字 Tailwind 也有一个，指回 `--primary`；`tokens.css` 不在任何 `@layer` 里，所以以它为准。不要把 `tokens.css` 放进 `@layer`，也不要少写 `--color-primary`、`--color-border`，不然两个互相指，颜色全没了。
+
+**会踩的坑：**
+
+- 提示用 `toast`（`toast.add({ type: 'success', title: '已提交' })`），不要用 `sonner`：它一加载就写一段没有随机数的 `<style>`，会被拦。
+- 下拉写 `<SelectContent alignItemWithTrigger={false} role="dialog" aria-label="状态的选项">`。不写第一个，窗口一变宽窄它就自己关上，三种宽度查的是关着的样子；不写后两个，axe 会报 `region` 和 `aria-hidden-focus`。
+- 日期弹层写 `<PopoverContent aria-label="选日期">`，不然弹窗没有名字。
+- 日历写 `locale={zhCN}`，从 `react-day-picker/locale` 引；不写就是英文。按钮上的日期自己拼成“2026年12月25日”，不用 `toLocaleDateString()`。
+- 组件文件里还有英文，读屏会念出来，第 3 步那句 `perl` 换掉了弹窗和提示的。再加别的组件，搜一遍 `sr-only` 和 `aria-label`（`pagination` 里就有好几处）。
+- `shadcn add` 拿的是网上当天的组件，版本号管不住它。加完就提交，以后以仓库里的为准。
+
+### 版本和许可
+
+真装过的（2026-12-25）：
+
+| | 版本 | 许可 |
+|---|---|---|
+| Ant Design | antd 6.7.4、@ant-design/cssinjs 2.1.2、dayjs 1.11.23 | MIT |
+| shadcn/ui 自己写的 | tailwindcss 和 @tailwindcss/postcss 4.3.5、shadcn 4.24.1、tw-animate-css 1.5.0 | MIT |
+| | lucide-react 1.96.0 | ISC |
+| | class-variance-authority 0.7.1 | Apache-2.0 |
+| `shadcn add` 带进来的 | @base-ui/react 1.10.0、cn 0.5.2、react-day-picker 10.0.3、date-fns 4.4.0 | MIT |
+
+都可以商用，发布时留着它们的许可文字。换版本以后重跑 `test_uilibs.py`。
+
 ## 要留住的几处
 
 改了工具就读不对：
