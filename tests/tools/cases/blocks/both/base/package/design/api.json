@@ -1,0 +1,10 @@
+{"openapi": "3.1.0", "info": {"title": "办公用品申领", "version": "1"}, "paths": {
+ "/api/login": {"post": {"operationId": "login", "x-roles": {"公开": "拿账号换登录"}, "requestBody": {"content": {"application/json": {}}}, "responses": {"200": {}, "400": {}}}},
+ "/api/requests": {
+  "get": {"operationId": "listRequests", "x-roles": {"员工": "自己的", "主管": "本部门的"}, "responses": {"200": {}}},
+  "post": {"operationId": "createRequest", "x-roles": {"员工": "自己的", "主管": "自己的"}, "requestBody": {"content": {"application/json": {}}}, "responses": {"201": {}, "400": {}}}},
+ "/api/requests/{id}": {"get": {"operationId": "getRequest", "x-roles": {"员工": "自己的", "主管": "本部门的"}, "parameters": [{"name": "id", "in": "path", "schema": {"type": "string"}}], "responses": {"200": {}, "404": {}}}},
+ "/api/suppliers": {
+  "get": {"operationId": "listSuppliers", "x-roles": {"行政": "全部"}, "responses": {"200": {}}},
+  "post": {"operationId": "createSupplier", "x-roles": {"行政": "全部"}, "requestBody": {"content": {"application/json": {}}}, "responses": {"201": {}, "400": {}}}}
+}}

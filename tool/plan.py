@@ -600,7 +600,10 @@ class Package(Parts):
                 self.bad("格式不对", f"{ident} 写了 states，却没写 page，或者不在 playwright 的层里", spot, "写上是哪一页；axe 只能在浏览器里扫")
             for cover in b.get("covers") or []:
                 name, _, code = str(cover).partition(":")
-                if self.link(name, ops, "接口", spot):
+                if self.link(name, ops, "接口", spot) and code == "roles":
+                    if not ops[name]["roles"]:
+                        self.bad("断链", f"{ident} 要拿每个角色试 {name}，可它没写 x-roles", spot, f"在 design/api.json 的 {name} 写上 x-roles：谁能调、看得到哪几条")
+                elif name in ops:
                     self.link(code, ops[name]["codes"], f"接口 {name} 的返回码", spot)
 
     def in_browser(self, behavior):
@@ -779,6 +782,12 @@ class Package(Parts):
                 self.bad("没覆盖", f"接口 {name} 没有被拒的行为（它会返回 {'、'.join(refusals)}）", spot, f'加一条行为，covers 写 "{name}:{refusals[0]}"')
             if not refusals:
                 self.project.remind(f"接口 {name} 没写任何会返回的错误，真的不会失败吗")
+        untried = [name for name, op in ops.items() if op["roles"] and op["caller"] != "worker" and set(op["roles"]) != {"公开"} and f"{name}:roles" not in covered]
+        if self.project.building and untried:
+            self.project.remind(f"这些接口没有哪条行为拿每个角色试过（covers 写 {untried[0]}:roles）：{trace.listed(untried)}")
+        elif untried:
+            trace.tell(self, "没覆盖", [(f"接口 {name} 没有哪条行为拿每个角色试它", spot) for name in untried],
+                 f'每块业务一条行为，调 tryEveryRole，把这块的接口都写上，covers 写 "{untried[0]}:roles" 这样的')
         for ident, title in journeys.items():
             if not any(b.get("journey") == ident and (self.in_browser(b) or not pages) for b in every):
                 self.bad("没覆盖", f"旅程 {ident} {title} 没有从头走到尾的 e2e", spot, f'加一条 "layer":"e2e","journey":"{ident}" 的行为')

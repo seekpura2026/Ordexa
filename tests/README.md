@@ -3,8 +3,8 @@
 | 命令 | 测什么 | 要什么 | 用时 |
 |---|---|---|---|
 | `python3 tests/run.py unit` | 查漏、每一种拦人、施工的顺序、并发、超时、密钥 | Python 3.9、git | 约 200 到 320 秒 |
-| `python3 tests/run.py tools` | 真的 Vitest、Playwright、axe，每种容易读错的情况 | 加上 node、pnpm、Chromium、Docker | 约 65 到 85 秒 |
-| `python3 tests/run.py` | 上面两样 | 同上 | 约 200 秒 |
+| `python3 tests/run.py tools` | 真的 Vitest、Playwright、axe，每种容易读错的情况 | 加上 node、pnpm、Chromium、Docker | 约 6 分（和走一遍同时跑时量的） |
+| `python3 tests/run.py` | 上面两样 | 同上 | 两样的用时加起来 |
 | `python3 tests/walk/walk.py --work <还不存在的目录>` | 从 `init` 走到“全部完成” | 加上 Docker | 约 6 分 |
 | 同上，加 `--starter node-fastify-next` | 用另一套起步模板再走一遍 | 同上 | 约 6 分 |
 | `sh tests/walk/linux/run.sh [起步模板]` | 在 Linux 容器里走到 `verify` | Docker | 约 2 分，另加第一次建镜像 |
@@ -51,6 +51,8 @@ S-2 的卡里还有一条上一张卡就做成了的行为：`red` 拦下来，�
 | 页面打分：少一页、少一项、写了 6 分、两份取低的、核心页面不够分、普通页面三轮以后记账 | `unit/test_score.py` |
 | 页面没过：少状态、少宽度、别的页、有要改的却过了；截图挪到 `construction/shots/` | `tools/test_real_tools.py` 的 `AxeFlow.test_rules` |
 | 页面规则自己准不准；`checkState` | `tools/test_page_rules.py` |
+| 起步模板：两个分支各加一块，合起来不冲突、构建和测试都过；重名说清是哪两个文件；`tryEveryRole`、比迁移、量快慢，好的过、坏的因为断言失败 | `tools/test_blocks.py`，两块业务在 `tools/cases/blocks/` |
+| 每个接口有没有拿每个角色试过（`covers` 写 `…:roles`） | `unit/test_big.py` 的 `Spoiled` |
 | 无障碍；`done` 引用 `refactor` 的浏览器结果 | `tools/test_real_tools.py` 的 `AxeFlow` |
 
 `unit/test_checks.py` 的 `Shapes` 把包里每个 JSON 的每个位置换成 8 种别的类型，工具都要说“不行”，不许抛错。

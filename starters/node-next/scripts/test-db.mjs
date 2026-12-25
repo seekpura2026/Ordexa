@@ -29,15 +29,21 @@ async function admin(work) {
   }
 }
 
-/** 建库、建表，返回这个库的地址。 */
-export async function createTestDatabase(suffix) {
+/** 建一个空库，返回它的地址。 */
+export async function createEmptyDatabase(suffix) {
   const database = databaseName(suffix)
   await admin(async (client) => {
     await client.query(`drop database if exists "${database}" with (force)`)
     await client.query(`create database "${database}"`)
   })
-  await migrate(urlOf(database))
   return urlOf(database)
+}
+
+/** 建库、建表，返回这个库的地址。 */
+export async function createTestDatabase(suffix) {
+  const url = await createEmptyDatabase(suffix)
+  await migrate(url)
+  return url
 }
 
 /** 照样板库复制一份，返回地址；已经有了就直接用。 */
