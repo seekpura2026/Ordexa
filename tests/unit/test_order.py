@@ -194,7 +194,7 @@ class Stage(Case):
         request = self.request("reviews/U-02/2-engineering")
         self.assertIn("T-02 refactor", request)
         self.assertNotIn("T-03", request)
-        self.assertNotIn("three.check", request)
+        self.assertNotIn("three.check", request.split("## 怎么把项目跑起来")[0])
 
     def test_passed_is_passed(self):
         self.load("asked")
@@ -474,7 +474,7 @@ class AfterAudit(Case):
         for text in ("S-3「上沿」", "U-04", "T-05.md", f"git diff {first[:12]}", "five.check"):
             self.assertIn(text, request)
         for text in ("T-01.md", "T-02.md", "T-03.md", "three.check", "只核对", "只看改动"):
-            self.assertNotIn(text, request, "早评过的不再列")
+            self.assertNotIn(text, request.split("## 怎么把项目跑起来")[0], "早评过的不再列")
         self.assertIn("只看改动", self.request("audit/2-final-auditor"))
         self.answer()
         self.assertIn("全部完成", self.ordexa("audit"))

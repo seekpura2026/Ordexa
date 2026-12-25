@@ -867,7 +867,6 @@ sys.exit(1)
         self.assertNotIn("没有比数据", said)
         self.ordexa("close", "U-02")
         self.passed("U-02")
-        self.ordexa("close", "S-1")
         self.ordexa("verify")
         self.assertNotIn("没有比数据", self.ordexa("rehearse", ok=1, says=["mark 没成", "这一步跑的是上一版（S-0 收口时的提交，", "重开它的卡补上、再收口"]))
 
