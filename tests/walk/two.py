@@ -99,8 +99,9 @@ class Line(Walk):
 
     def four(self):
         self.step("red T-04", ["t04-tests", "t04-stub"], "B-020 B-021", says="B-021 等 U-03")
+        self.step("green T-04", ["t04-code"])
         self.step("red T-04", ["t04-page-tests"])
-        self.step("green T-04", ["t04-code", "t04-page"])
+        self.step("green T-04", ["t04-page"])
         self.step("refactor T-04", extra="--none '刚写完'")
         self.step("done T-04", says="1 条浏览器的结果引用")
 
