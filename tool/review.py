@@ -13,7 +13,7 @@ import tries
 from base import TOOL, Refusals, Refuse, matches, to_json
 from plan import ATTACKED, Package
 from runner import clone, discard, environment, scratch
-from state import State
+from state import State, waits_line
 
 EXAMPLE = {"role": "", "commit": "", "verdict": "pass 或 changes",
            "checked": [{"what": "查了什么", "command": "跑的命令或做的操作", "result": "看到的结果"}],
@@ -292,6 +292,9 @@ def request(project, state, subject, role, number, head, target, folder, job):
             lines += later_lines(project, state, head, "前面各 START 评审之后又改过的", [u for s in state.plan for u in state.unit_ids(s)])
         elif job.late:
             lines += later_lines(project, state, head, "这几块评过了，只看评审之后又改过的", job.late)
+    seams = [b for t in state.tasks.values() if t.closed for b in t.behaviors if state.waits(b)] if project.building else []
+    if seams:
+        lines += ["", f"- 接头测试 {waits_line(state, seams)}：对方还没做好，它现在红着是对的，不算问题；等对方合进来会再跑"]
     if role in ("engineering", "final-auditor") and (number == 1 or job.new):
         lines += helper_lines(project, state)
     if project.building and role in ("product", "look", "final-auditor") and state.package.pages():

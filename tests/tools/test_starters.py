@@ -60,7 +60,7 @@ class Ports(unittest.TestCase):
     def test_how_many(self):
         for wanted, cores, count in [("", 10, 4), ("", 6, 3), ("", 1, 1), ("2", 10, 2), ("6", 10, 6), ("0", 10, 1)]:
             with self.subTest((wanted, cores)), mock.patch.dict(os.environ, {"ORDEXA_WORKERS": wanted}), mock.patch("os.cpu_count", return_value=cores):
-                self.assertEqual(runner.worker_count(), count)
+                self.assertEqual(runner.worker_count(Project(REPO)), count)
 
     def test_ports_are_never_given_twice(self):
         project = Project(REPO)

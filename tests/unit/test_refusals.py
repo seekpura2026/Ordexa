@@ -558,7 +558,8 @@ class Package(Case):
         self.ordexa("change", "end", says=["受影响的卡：T-01", "重开的卡：T-01"])
         self.assertIn("red T-01", self.ordexa("next"))
         self.card_done("T-01", {"tests/one.check": "B-001 库存是 6 | app.stock == 6\n"}, {"src/app.py": "stock = 6\n"})
-        self.assertIn("red T-02", self.ordexa("next"), "重开的卡关上，S-0 仍算收口")
+        self.assertIn("ordexa.py close U-01", self.ordexa("next"), "S-0 的块重开过，要再收口一次")
+        self.assertIn("red T-02", self.ordexa("close", "U-01"), "S-0 不用再收")
 
     def test_reopen_needs_a_test_that_shows_the_problem(self):
         self.load("s0")
@@ -597,7 +598,8 @@ class Review(Case):
         write(self.root, {"src/app.py": "stock = 5\ndef take(n):\n    return max(stock - n, 0)\n"})
         for step in ("green", "refactor", "done"):
             said = self.ordexa(step, "T-02")
-        self.assertIn("第 2 轮", said)
+        self.assertIn("ordexa.py close U-02", said)
+        self.assertIn("第 2 轮", self.ordexa("close", "U-02"))
 
     def test_tidy(self):
         self.load("asked")
@@ -693,7 +695,8 @@ class Gate(Case):
         self.load("s0")
         write(self.root, STUB)
         self.to_done("T-02", {"tests/two.check": "B-002 拿走 2 剩 4 | app.take(2) == 4\nB-003 走一遍 | app.take(6) == 0\n"}, {"src/app.py": "stock = 6\ndef take(n): return stock - n\n"})
-        self.ordexa("done", "T-02", ok=1, says="B-001 断言失败")
+        self.ordexa("done", "T-02", says="这块业务的 2 条行为")
+        self.ordexa("close", "U-02", ok=1, says=["没通过", "B-001 断言失败"])  # 别的块的在收口时跑
 
     def test_clean_clone_differs(self):
         self.load("s0")

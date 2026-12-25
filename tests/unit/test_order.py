@@ -99,7 +99,8 @@ class Stage(Case):
             self.assertIn(text, request)
         self.assertNotIn("T-03", request)
         self.answer()
-        self.assertIn("ordexa.py close S-1", self.ordexa("review", "U-02", says="评审过了"))
+        self.assertIn("ordexa.py rehearse", self.ordexa("review", "U-02", says="评审过了"), "样板块收口就做第一次部署演练")
+        self.assertIn("ordexa.py close S-1", self.ordexa("rehearse"))
         self.ordexa("review", "S-1", ok=1, says=["每块都评过了，后来也没改", "close S-1"])
         self.ordexa("close", "S-1")
 
@@ -120,7 +121,8 @@ class Stage(Case):
 
     def test_goes_on_while_the_review_runs(self):
         self.load("closed")
-        said = self.ordexa("review", "U-02")
+        self.assertIn("ordexa.py rehearse", self.ordexa("review", "U-02"))
+        said = self.ordexa("rehearse")
         for text in ("ordexa.py red T-03", "U-02 在等评审", "construction/reviews/U-02/1-engineering/REQUEST.md", "review U-02"):
             self.assertIn(text, said)
         write(self.root, {**self.T3[0], "src/app.py": self.T2[1]["src/app.py"] + "limit = 0\n"})
@@ -198,6 +200,7 @@ class Stage(Case):
         self.load("asked")
         self.answer()
         self.ordexa("review", "U-02")
+        self.ordexa("rehearse")
         said = self.tidy("T-02", "名字不清楚", {"src/app.py": self.T2[1]["src/app.py"] + "# 清楚了\n"})
         self.ordexa("review", "U-02", says="已经过了")
         self.assertIn("ordexa.py review S-1", said, "块不用再评，改过的留到阶段末看")
@@ -211,7 +214,7 @@ class Stage(Case):
         self.tidy("T-02", "名字还不清楚", {"src/app.py": self.T2[1]["src/app.py"] + "# 清楚了吧\n"})
         self.assertIn("ordexa.py red T-03", self.ordexa("close", "S-1"), "阶段末也过了，改过不用再评")
         said = self.tidy("T-01", "再改一处", {"src/app.py": self.T2[1]["src/app.py"] + "# 更清楚了\n"})
-        self.assertIn("ordexa.py red T-03", said, "重开过的卡关上以后，块和 START 仍算收口")
+        self.assertIn("ordexa.py red T-03", said, "块再收口一次，START 不用")
         self.ordexa("review", "U-02", says="已经过了")
 
     def test_dispute(self):
@@ -371,8 +374,7 @@ class AfterAudit(Case):
         code = (self.root / "src/app.py").read_text(encoding="utf-8")
         write(self.root, {"src/app.py": code + "high = 0\n"})
         self.card_done("T-05", {"tests/five.check": "B-006 上沿 | app.high == 7\n"}, {"src/app.py": code + "high = 7\n"})
-        if start == "S-3":
-            self.ordexa("close", "U-04")
+        self.ordexa("close", "U-04" if start == "S-3" else "U-03")
         self.ready()
 
     def place(self, plan, start):

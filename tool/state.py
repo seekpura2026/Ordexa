@@ -9,6 +9,7 @@ from collections import OrderedDict
 import modules
 import score
 from base import TOOL, Refuse, sha
+from lines import of as lines_of_plan
 from plan import GUIDES, STEPS, Package, changed_files
 
 
@@ -28,9 +29,13 @@ class Task:
         self.reopened = ""        # 为什么重开；还没有新的红灯时非空
         self.tidy = ""            # 重开只为改写法：不用新的红灯
         self.last = {}            # 最近动它的那条日志
+        self.borrowed = OrderedDict()   # 借来的红灯：别的卡的行为 → red、green；关上就还了
+
+    def all(self):
+        return [*self.behaviors, *self.borrowed]
 
     def pending(self, *states):
-        return [b for b, s in self.behaviors.items() if s in states]
+        return [b for b, s in [*self.behaviors.items(), *self.borrowed.items()] if s in states]
 
 
 class State:
@@ -42,6 +47,10 @@ class State:
         self.plan = [{**s, "units": [{**u, "tasks": [t for t in u["tasks"] if t in self.tasks]} for u in s["units"]]} for s in self.package.plan()]
         self.starts = {s["id"]: s for s in self.plan}
         self.units = {u["id"]: u for s in self.plan for u in s["units"]}
+        self.home = {t: u for u, unit in self.units.items() for t in unit["tasks"]}
+        self.owner = {b: t for t, task in self.tasks.items() for b in task.behaviors}
+        self.givers = self.find_givers()   # 接头测试：{行为: 它要对方哪几张卡做好了才过得了}
+        self.joints = {b: list(dict.fromkeys(self.home[t] for t in cards)) for b, cards in self.givers.items()}   # 同上，说到块
         self.closes, self.reviews, self.change = {}, {}, None
         self.covered, self.looked = {}, {}   # 每块业务第一次、最近一次由哪次评审看：那条 review-asked 日志
         self.seen = set()         # (块, 哪一路)：这一路从头看过这块
@@ -55,11 +64,61 @@ class State:
         self.exam = self.verify = self.rehearse = None
         self.changed_n = 0        # 最近一次改完包
         self.steps, self.packed = set(), None
+        self.tried = False        # 样板块收口以后，部署演练过了一次
         self.last_done = None     # 最近一次关上卡的提交；合进来一路，就是合好的那个提交
         self.opened = {}          # 开着的路：{块: 主线上 line 那条日志}
         self.theirs = ""          # 在一路里最近一次合进来的主线提交
         for event in self.events:
             self.apply(event)
+
+    def find_givers(self):
+        """只要对方数据的交接（kind: data）里写的行为。S-0 和样板块人人都等，不会缺。"""
+        alone, out = {u["id"] for u in (self.plan[0]["units"] if self.plan else [])} | {self.package.sample()}, {}
+        for h in self.package.handoffs():
+            ends = [self.home.get(h[end]) for end in ("from", "to")]
+            if h.get("kind") == "data" and all(ends) and ends[0] != ends[1] and not alone & set(ends):
+                for b in h["behaviors"]:
+                    out.setdefault(b, []).extend(h[end] for end, u in zip(("from", "to"), ends) if u != self.home.get(self.owner.get(b)) and h[end] not in out[b])
+        return out
+
+    def green(self, behavior):
+        """它的测试现在应该是过的：做成过，意思也没改过。卡重开着也算。"""
+        owner = self.tasks.get(self.owner.get(behavior))
+        return bool(owner) and owner.behaviors[behavior] == "green"
+
+    def waits(self, behavior, me=""):
+        """这条接头测试还在等哪几块；不是接头测试，或者对方那几张卡都关着，就是空的。对方重开着，也要等。
+        me：正要借它当红灯的卡，由它来接上，不算在等。"""
+        if self.green(behavior):
+            return []
+        return list(dict.fromkeys(self.home[t] for t in self.givers.get(behavior, ())
+                                  if t != me and not self.tasks[t].closed and behavior not in self.tasks[t].borrowed))
+
+    def loose(self, behavior):
+        """接头测试两边有一边还没做好（没做、重开着），现在红着是对的。做成过的，就一直要过。"""
+        return behavior in self.givers and not self.green(behavior) and (bool(self.waits(behavior)) or not self.tasks[self.owner[behavior]].closed)
+
+    def guarded(self):
+        """有人守着的行为：测试先失败过，意思也没改过。它的卡关着还是重开着都一样，少一行、改松一行都要有个说法。"""
+        return {b for t in self.tasks.values() for b, s in t.behaviors.items() if s != "none"}
+
+    def unclosed(self):
+        """重开过、又都关上了，还没再收口的块。"""
+        return [u for u, unit in self.units.items() if u in self.closes and all(self.tasks[t].closed for t in unit["tasks"]) and not self.unit_closed(unit)]
+
+    def sample_left(self):
+        """样板块收口了，可还差什么才算清完；清完了是空的。没清完不开路：后面都照它抄。"""
+        sample = self.package.sample()
+        if sample in self.unclosed():
+            return "重开过，还没再收口"
+        got = self.review_state(sample, "") if sample in self.closes and self.alone(sample) else "pass"  # 旧的日志里，它跟着阶段末评过
+        if got != "pass":
+            return {"none": "还没评审", "waiting": "在等评审", "again": "改过了，要再评一轮"}.get(got, "的评审还有要改的")
+        return "" if self.tried or sample not in self.closes else "还没做第一次部署演练"
+
+    def due(self, idents):
+        """现在就该过的：去掉还在等对方的接头测试。"""
+        return [b for b in idents if not self.waits(b)]
 
     def apply(self, e):
         name, task = e["event"], self.tasks.get(e.get("task"))
@@ -68,25 +127,35 @@ class State:
             return
         if not e.get("ok"):
             return
+        if name in ("done", "close", "merge", "verify"):  # 等着的接头测试，别的命令跑到它过了，也算过
+            for b, got in (e.get("behaviors") or {}).items():
+                owner = self.tasks.get(self.owner.get(b))
+                if got == "passed" and owner and owner.closed and owner.behaviors[b] == "red":
+                    owner.behaviors[b] = "green"
         if name in WORK and task:
             task.last = e
             if name in ("red", "proof", "done"):
                 self.accepted = {**({} if name == "done" else self.accepted), **e["files"]}
                 self.where.update(e["tests"])
             if name in ("red", "proof"):
-                task.reopened = task.tidy = ""
+                if not set(e["behaviors"]) <= set(e.get("waiting") or ()):  # 在等对方的接头测试本来就红着，不算重现了问题
+                    task.reopened = task.tidy = ""
                 task.base = e.get("start", self.last_done or "") if task.base is None else task.base
                 for b in e["behaviors"]:
-                    self.failed_once.setdefault(b, []).extend([e] if name == "red" else [])
+                    if b not in (e.get("borrowed") or []):
+                        self.failed_once.setdefault(b, []).extend([e] if name == "red" else [])
             if name in ("red", "green", "proof"):
                 for b in e.get("behaviors") or {}:
                     if b in task.behaviors:
                         task.behaviors[b] = "red" if name == "red" else "green"
+                    elif b in self.owner and b in (e.get("borrowed") or task.borrowed):  # 后来被改包删掉的，不用再借
+                        task.borrowed[b] = "red" if name == "red" else "green"
                 task.refactor = None
             elif name == "refactor":
                 task.refactor = e
             elif name == "done":
                 task.closed, task.done_n, task.done_commit, task.tidy = True, e["n"], e["commit"], ""
+                task.borrowed.clear()
                 self.last_done = e["commit"]
             else:
                 self.reopen(task, "" if e.get("tidy") else e["why"])
@@ -109,6 +178,7 @@ class State:
             self.verify = e
         elif name == "rehearse":
             self.rehearse = e
+            self.tried = self.tried or self.package.sample() in self.closes
         elif name == "change-begin":
             self.change = e
         elif name == "change-end":
@@ -131,9 +201,11 @@ class State:
                 if b in t.behaviors:
                     t.behaviors[b] = "none"
                     t.refactor = None
+                t.borrowed.pop(b, None)
 
     def reopen(self, task, why):
         task.closed, task.refactor, task.reopened, task.base = False, None, why, None
+        task.borrowed.clear()
 
     def apply_review(self, e):
         """每个对象只看最近一轮。"""
@@ -252,8 +324,9 @@ class State:
         return start is not self.plan[0] and start is not self.plan[-1] and "audit" not in self.reviews and (start["id"] in self.reviews or bool(self.stage(start)[1]))
 
     def unit_closed(self, unit):
-        """收口记录在、卡都关着就算。重开过的卡关上以后不用重新收口，最后的全量会跑全部。"""
-        return unit["id"] in self.closes and all(self.tasks[t].closed for t in unit["tasks"])
+        """卡都关着，而且最后一张关上以后收过口。重开过的要再收口一次：done 只跑这一块，带坏了别的块要在那里看到。"""
+        tasks = [self.tasks[t] for t in unit["tasks"]]
+        return unit["id"] in self.closes and all(t.closed and t.done_n < self.closes[unit["id"]]["n"] for t in tasks)
 
     def start_closed(self, start):
         return start["id"] in self.closes and all(self.unit_closed(u) for u in start["units"])
@@ -311,9 +384,9 @@ class State:
         old, new = self.exam.get("helpers") or {}, self.helpers()
         return sorted(f for f in {*old, *new} if old.get(f) != new.get(f))
 
-    def begun(self, units=None):
-        """手上做到一半的卡：(start, unit, task)。重开了还没动手的不算。units：只看这几块。"""
-        rows = [(s, u, self.tasks[t]) for s in self.plan for u in s["units"] if units is None or u["id"] in units for t in u["tasks"]]
+    def begun(self, units=None, but=()):
+        """手上做到一半的卡：(start, unit, task)。重开了还没动手的不算。units：只看这几块；but：不看这几块。"""
+        rows = [(s, u, self.tasks[t]) for s in self.plan for u in s["units"] if (units is None or u["id"] in units) and u["id"] not in but for t in u["tasks"]]
         rows = [r for r in rows if not r[2].closed and r[2].last.get("event") in ("red", "green", "proof", "refactor")]
         return max(rows, key=lambda r: r[2].last["n"], default=None)
 
@@ -411,6 +484,12 @@ def next_building(project):
     cmd = project.command
     if not project.has_repo():
         return say("刚拿到包", "把这个目录建成 git 仓库，先提交收到的包", "START.md", project.first_commit())
+    if project.line:
+        from parallel import landed, main_place, unmerged
+        if project.git("rev-parse", "-q", "--verify", "MERGE_HEAD", check=False).returncode == 0:
+            return say(f"{project.line} 正在合主线的新东西，停在冲突里", f"解好它，两边的意思都留下，git add 它们：{'、'.join(unmerged(project)[:8]) or '都 add 过了'}", guide("7-lines", "在一路里"), cmd("line"))
+        if landed(project):
+            return say(f"{project.line} 已经合进主线了", "这里没有事做了。评审退回来要改的，由主线重开卡、再开这一路，会再把派工单发给你", guide("7-lines", "合进来"), f"cd '{main_place(project)}' && {cmd('next')}")
     state = State(project)
     if state.change:
         return say(f"正在改包：{state.change['why']}", "改 package/ 里的文件，改完收尾；工具会查漏、列出受影响的卡", guide("6-change", "改包"), cmd("change end"))
@@ -430,10 +509,14 @@ def next_building(project):
     waiting = [i for i in subjects if state.review_state(i, "") == "waiting"]
     back = [i for i in waiting if came_back(project, state, i)]
     also = [f"{i} 在等评审：{'、'.join(request_paths(state, i))}，交回来后运行 {cmd('review ' + i)}" for i in waiting if i not in back]
-    begun = state.begun()
+    from parallel import next_with_lines, open_lines
+    begun = state.begun(but=open_lines(project, state))  # 开着的那几块，在它们自己那边做
     if begun:
         back += [i for i in subjects if state.review_state(i, "") == "changes"]
         return next_in_task(project, state, *begun, [f"{i} 的评审交回来了，这张关了就处理" for i in back] + also)
+    found = next_with_lines(project, state, back, also)
+    if found:
+        return found
     for start in state.plan:
         found = "" if state.start_closed(start) else next_in_start(project, state, start, back, also)
         if found:
@@ -445,8 +528,10 @@ def next_building(project):
 
 def next_in_line(project, state):
     """在一路里：只看这一块的卡，做完了回主线合。"""
-    from parallel import main_place
-    ident = project.line
+    from parallel import behind, main_place
+    ident, why = project.line, behind(project, state)
+    if why:
+        return say(f"{ident} 这一路还没跟上主线：{why}", "把主线的新东西合进来，工具会记下来，再接着做", guide("7-lines", "在一路里"), project.command("line"))
     begun = state.begun((ident,))
     start, unit = next(((s, u) for s in state.plan for u in s["units"] if u["id"] == ident), (None, None))
     if not unit:
@@ -457,30 +542,42 @@ def next_in_line(project, state):
     if left:
         free = [t for t in left if all(state.tasks[d].closed for d in t.card["depends"])]
         return next_in_task(project, state, start, unit, (free or left)[0], ())
-    return say(f"{ident}「{unit.get('title', '')}」的卡都关了", f"交回主线的会话。主线在 {main_place(project, state)}，合进去在那里运行", guide("7-lines", "合进来"), project.command(f"merge {ident}"))
+    return say(f"{ident}「{unit.get('title', '')}」的卡都关了", f"交回主线的会话。主线在 {main_place(project)}，合进去在那里运行", guide("7-lines", "合进来"), project.command(f"merge {ident}"))
 
 
-def next_in_start(project, state, start, back, also):
-    """这个 START 现在能做的一件事。在等评审、或者轮到最后的全量了，就返回空。"""
+def next_in_start(project, state, start, back, also, cards=True):
+    """这个 START 现在能做的一件事。在等评审、或者轮到最后的全量了，就返回空。cards：没关的卡在主线上做；开着几路时不在这里做。"""
     cmd, ident, wait = project.command, start["id"], False
     for unit in start["units"]:
         left = [state.tasks[t] for t in unit["tasks"] if not state.tasks[t].closed]
+        if left and not cards:
+            wait = True
+            continue
         if left:
             free = [t for t in left if all(state.tasks[d].closed for d in t.card["depends"])]
             return next_in_task(project, state, start, unit, (free or left)[0], also)
         if not state.unit_closed(unit):
-            return say(f"{ident} › {unit['id']}「{unit.get('title', '')}」的卡都关了", "收口这块业务：跑它的旅程", guide("3-stage", "收口一块业务"), cmd(f"close {unit['id']}"), also)
+            again = "重开过的块也要再收口一次" if unit["id"] in state.closes else "收口这块业务"
+            return failed_before(project, state, "close", unit["id"], also) \
+                or say(f"{ident} › {unit['id']}「{unit.get('title', '')}」的卡都关了", f"{again}：跑全部非浏览器测试，加这块的页面测试和旅程", guide("3-stage", "收口一块业务"), cmd(f"close {unit['id']}"), also)
         if state.alone(unit["id"]):
             got, said = next_review(project, state, unit["id"], f"{ident} › {unit['id']}「{unit.get('title', '')}」收口了，它要马上评", back, also)
             if said:
                 return said
             wait = wait or got == "waiting"
+        if unit["id"] == state.package.sample() and any(not state.unit_closed(u) for u in state.units.values()):
+            if not state.tried:
+                return say(f"样板块 {unit['id']} 收口了", "做第一次部署演练：后面都照样板块抄，部署脚本现在就要真的跑通。评审不用等，边等边做", guide("4-release", "部署演练"), cmd("rehearse"), also)
+            if wait and lines_of_plan(state.package).count > 1:
+                return say(f"样板块 {unit['id']} 在等评审", "这份计划要开几路，后面都照样板块抄：等它的评审没有必须改的了，才开。把评审请求各交给一个新会话，等它们写出 RESULT.json", guide("2-review", "派评审"), cmd(f"review {unit['id']}"), also)
     if start is state.plan[-1] or wait:
         return ""
     now = f"{ident}「{start.get('title', '')}」的每块都收口了"
     got, said = next_review(project, state, ident, now, back, also) if state.reviewed_alone(start) else ("pass", "")
+    if got == "pass" and any(state.waits(b) for t in state.cards(state.unit_ids(start)) for b in state.tasks[t].behaviors):
+        return ""  # 接头测试还在等别的块，先做那一块
     if got == "pass":
-        return say(now, "收口这个阶段：在干净克隆里从安装开始跑全部", guide("3-stage", "收口一个阶段"), cmd(f"close {ident}"), also)
+        return failed_before(project, state, "close", ident, also) or say(now, "收口这个阶段：在干净克隆里从安装开始跑全部", guide("3-stage", "收口一个阶段"), cmd(f"close {ident}"), also)
     return said
 
 
@@ -503,6 +600,48 @@ def next_review(project, state, ident, now, back, also):
     return got, say(now, what, guide("2-review", "派评审"), cmd(f"review {ident}"), also)
 
 
+def failed_before(project, state, command, what, also):
+    """上次收口、全量没过，之后还没有动过卡：说清为什么没过，下一步重开哪张卡。没有这回事就是空的。"""
+    last = next((e for e in reversed(state.events) if e["event"] == command and (not what or what in (e.get("task"), e.get("what")))), None)
+    if not last or last.get("ok") or any(e["n"] > last["n"] for e in state.events if e.get("ok") and e["event"] in (*WORK, "change-end")):
+        return ""
+    why, run = "；".join(last.get("why") or [])[:300], project.command(f"{command} {what}".strip())
+    now, (reds, plain) = f"{what or '最后的全量'} 上次没过：{why}", red_ones(last.get("why") or [])
+    if not reds and not plain:
+        return say(now, "照上面说的解决了，再运行一次", guide("3-stage", "收口一块业务") if what else guide("4-release", "最后的全量"), run, also)
+    task = latest_done(state, what)
+    return say(now, repair(project, task, reds) + f"。跟代码没关系（比如 Docker 没开）的，修好了再运行 {run}",
+               guide("6-change", "重开一张卡"), project.command(f"reopen {task} \"带坏了 {'、'.join(reds)}\"" if reds else f'reopen {task} "带坏了没有编号的老测试" --tidy'), also)
+
+
+def red_ones(why):
+    """没过的原因里：(红了的行为, 有没有没编号的老测试红了)。"""
+    others = [r.split("别的测试红了：", 1)[1] for r in why if "别的测试红了：" in r]
+    named = [re.match(r"[^：]+：(?:接头没接上：)?(B-\d{2,}) (?!报告里找不到|被跳过)", r) for r in why]
+    found = [m.group(1) for m in named if m] + [b for r in others for b in re.findall(r"(?<![A-Za-z0-9-])B-\d{2,}", r)]
+    return list(dict.fromkeys(found))[:5], any(not re.search(r"B-\d{2,}", r) for r in others)
+
+
+def latest_done(state, what=""):
+    """最可能带坏它的卡：最近关上的；收口一块时先看这一块的。"""
+    mine = state.cards([what]) if what in state.units else state.cards(state.unit_ids(state.starts[what])) if what in state.starts else list(state.tasks)
+    return max([t for t in mine if state.tasks[t].done_n] or list(state.tasks), key=lambda t: state.tasks[t].done_n)
+
+
+def repair(project, task, reds):
+    """红了怎么修：重开带坏它的卡，拿红的那条当红灯。task：最可能是哪张。"""
+    who = f"重开带坏它的那张卡（最近关的是 {task}），不要直接改代码" if task else "重开自己的那张卡，不要直接改代码"
+    ident = task or "T-…"
+    if not reds:
+        return f"{who}。红的是没有编号的老测试，借不来当红灯：{project.command(f'reopen {ident} …')} 后面加 --tidy，改好代码，再 refactor、done"
+    return f"{who}，用 {project.command(f'red {ident} {reds[0]}')} 拿它当红灯，测试不改，改到通过"
+
+
+def red_again(task):
+    """叫人对这张卡运行 red。都先失败过了，要写上重做哪一条。"""
+    return f"red {task.id}" + ("" if task.pending("none") else f" {next(iter(task.behaviors))}" if len(task.behaviors) == 1 else " B-…")
+
+
 def next_after_starts(project, state):
     """所有的卡都关了，前面的 START 也都收口了。"""
     cmd, tree = project.command, project.tree()
@@ -514,7 +653,7 @@ def next_after_starts(project, state):
         count, owed = len([x for x in state.suggestions if not x.get("page")]), score.booked_line(state)
         also = [f"评审留下 {count} 条建议（{cmd('status')} 里有清单）：值得改的现在一次改完，其余写进 README 的“已知问题”"] if count else []
         also += [f"这几页修了两轮还有低于 3 分的，记着账：{owed}。现在一次清完，怎么改在 {cmd('status')} 里"] if owed else []
-        return say("所有的卡都关了", "最后的全量：干净克隆里安装、检查、构建、跑全部测试", guide("4-release", "最后的全量"), cmd("verify"), also)
+        return failed_before(project, state, "verify", "", also) or say("所有的卡都关了", "最后的全量：干净克隆里安装、检查、构建、跑全部测试", guide("4-release", "最后的全量"), cmd("verify"), also)
     if not state.current(state.rehearse, tree):
         return say("最后的全量过了", "演练部署：全新安装、重启、备份恢复、升级、回滚", guide("4-release", "部署演练"), cmd("rehearse"))
     if audit == "waiting":
@@ -533,17 +672,22 @@ def next_in_task(project, state, start, unit, task, also):
     def at(step):
         return f"{start['id']} › {unit['id']} › {task.id}「{task.card['title']}」 第 {step} 步，共 4 步"
 
-    red, none = task.pending("red"), task.pending("none")
+    red, none, waits = state.due(task.pending("red")), task.pending("none"), [b for b in task.pending("red") if state.waits(b)]
+    if waits:
+        also = [*also, f"接头测试 {waits_line(state, waits)}：对方没合进来以前不催它"]
     if red:
         return say(at(2), f"写业务代码，让 {'、'.join(red)} 通过。测试文件不要再动", f"{card}，" + guide("1-task", "再通过"), cmd(f"green {task.id}"), also)
     if none:
         sections = ["开始一张卡", "先失败"] if len(none) == len(task.behaviors) else ["先失败"]
         if any(behaviors[b].get("page") for b in none):
             sections.append("页面的测试")
+        for b in none:
+            if state.joints.get(b):
+                also = [*also, f"{b} 是接头测试：走 {'、'.join(state.joints[b])} 真的入口做出数据，不许拿样例顶" + ("。它还没合进来，现在失败是对的" if state.waits(b) else "")]
         first = "先写测试，标题里带编号，看到它们因为断言失败：" + "、".join(f"{b} {behaviors[b]['title']}" for b in none)
         return say(at(1), first + "。可以一次做几条，命令后面写上编号", f"{card}，" + guide("1-task", *sections), cmd(f"red {task.id}"), also)
     if task.reopened:
-        return say(at(1), f"{task.id} 重开了：{task.reopened}。先要有一条能重现它的失败测试：已有这条行为，就用同一个编号加强测试；没有，先 {cmd('change begin')} 加一条行为",
+        return say(at(1), f"{task.id} 重开了：{task.reopened}。先要有一条能重现它的失败测试：已有这条行为，就用同一个编号加强测试；别的卡的测试现在红着，直接写它的编号，借来当红灯，测试不改；都没有，先 {'在交回的话里写清楚，由主线' if project.line else cmd('change begin')} 加一条行为。红的是没有编号的老测试，或者只改写法，再运行一次 reopen，后面加 --tidy",
                    f"{card}，" + guide("6-change", "重开一张卡"), cmd(f"red {task.id} B-…"), also)
     if not task.refactor or task.refactor["tree"] != project.tree():
         if task.tidy:
@@ -555,6 +699,26 @@ def next_in_task(project, state, start, unit, task, also):
 
 
 # ---- 进度 ----
+
+def waits_line(state, idents, me=""):
+    return "、".join(f"{b} 等 {'、'.join(state.waits(b, me))}" for b in idents)
+
+
+def totals(project, state):
+    """负责人只看这一行就知道到哪了。"""
+    from parallel import open_lines
+    done = {b for t in state.tasks.values() if t.closed for b, s in t.behaviors.items() if s == "green"}
+    needs = {r["id"]: [b["id"] for b in state.package.behaviors().values() if r["id"] in (b.get("requirements") or [])] for r in state.package.in_scope()}
+    opened = open_lines(project, state)
+    waits = [f"{'、'.join(opened)} 写完"] if opened else []
+    waits += [f"{s} 的评审（{'、'.join(role for role, _ in state.pending(r))}）" for s, r in state.reviews.items() if state.pending(r)]
+    asked = [d["id"] for d in state.package.decisions(need=False) if d.get("ask") and not d.get("answer")]
+    waits += [f"负责人答复 {len(asked)} 条"] if asked else []
+    seams = [b for t in state.tasks.values() if t.closed for b in t.pending("red") if state.waits(b)]
+    waits += [f"接头测试 {waits_line(state, seams)}"] if seams else []
+    return (f"**{project.line + ' 这一路里：' if project.line else ''}卡关了 {len([t for t in state.tasks.values() if t.closed])}/{len(state.tasks)} 张"
+            f"，需求做到 {len([r for r, found in needs.items() if found and done.issuperset(found)])}/{len(needs)} 条"
+            f"，开着 {len(opened)} 路，合进 {len([u for u in state.units.values() if state.unit_closed(u)])}/{len(state.units)} 块。在等：{'；'.join(waits) or '没有'}。**")
 
 REVIEW_WORDS = {"none": "还没评审", "waiting": "等结果", "changes": "要求修改", "pass": "通过", "again": "改过了，要再评一轮"}
 
@@ -588,8 +752,8 @@ def rules_line(rules):
 
 
 def progress(project):
-    lines = ["# 进度", "", "这一页是工具生成的，不要手改。", "", "```text", next_step(project), "```", ""]
     state = State(project)
+    lines = ["# 进度", "", *([totals(project, state), ""] if project.building else []), "这一页是工具生成的，不要手改。", "", "```text", next_step(project), "```", ""]
     if project.building:
         tree = project.tree() if project.has_repo() else ""
         for start in state.plan:
@@ -598,9 +762,9 @@ def progress(project):
             for unit in start["units"]:
                 for t in unit["tasks"]:
                     task = state.tasks[t]
-                    green, total = len(task.pending("green")), len(task.behaviors)
+                    green, total, waits = list(task.behaviors.values()).count("green"), len(task.behaviors), [b for b in task.pending("red") if state.waits(b)]
                     word = "已关" if task.closed else "重开" if task.done_n else "进行中" if green or task.pending("red") else "没开始"
-                    lines.append(f"| {unit['id']} | {t} {task.card['title']} | {green}/{total} 通过 | {word} |")
+                    lines.append(f"| {unit['id']} | {t} {task.card['title']} | {green}/{total} 通过{'，' + waits_line(state, waits) if waits else ''} | {word} |")
             word = "；".join(reviewed_line(state, start, tree)) or "还没评审"
             lines += ["", f"- 收口了的块：{'、'.join(u['id'] for u in start['units'] if state.unit_closed(u)) or '没有'}", f"- 评审：{word}", ""]
         scanned = [e for e in [*state.closes.values(), state.verify] if e and e.get("axe")]

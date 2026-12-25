@@ -402,7 +402,8 @@ class AxeFlow(Case):
         self.assertIn(f"1 条浏览器的结果引用 construction/{run}", said)
         done = self.log_rows("done")[-1]
         self.assertEqual((done["browser_from"], done["behaviors"]), (run, {"B-005": "passed", "B-006": "passed"}))
-        self.assertEqual([p.name.split(".")[0] for p in (self.root / "construction" / done["run"]).glob("*report*")], ["unit"], "浏览器没有再跑")
+        ran = json.loads((self.root / "construction" / done["run"] / "record.json").read_text(encoding="utf-8"))["commands"]
+        self.assertEqual([row["name"] for row in ran if row.get("report")], ["unit"], "浏览器没有再跑")
         self.ordexa("close", "U-01")
         line = "axe 扫了 1 页 2 个状态，违规 0"
         self.ordexa("close", "S-0", says=line)

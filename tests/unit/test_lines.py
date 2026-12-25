@@ -242,6 +242,10 @@ class Rules(unittest.TestCase):
     def test_from_a_later_start(self):
         self.one(self.data(starts={"U-03": 2}), "断链", "T-03 在 S-2，比 T-04 的 S-1 还晚")
 
+    def test_the_sample_waits_for_nobody(self):
+        files = units(row("U-02", reads=["own_03"]), row("U-03"), handoffs=[{"id": "H-01", "kind": "data", "from": "T-03", "to": "T-02", "what": "数", "behaviors": ["B-0201"]}])
+        self.one(files, "断链", "样板块 U-02 要等后面的 U-03 给数据")
+
     def test_code_still_needs_depends(self):
         files = self.data()
         files["plan.json"]["handoffs"][0]["kind"] = "code"

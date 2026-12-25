@@ -2,11 +2,12 @@
 
 | 命令 | 测什么 | 要什么 | 用时 |
 |---|---|---|---|
-| `python3 tests/run.py unit` | 查漏、每一种拦人、施工的顺序、并发、超时、密钥 | Python 3.9、git | 约 200 到 320 秒 |
+| `python3 tests/run.py unit` | 查漏、每一种拦人、施工的顺序、并发、超时、密钥 | Python 3.9、git | 约 200 到 320 秒；和走一遍同时跑时约 11 分 |
 | `python3 tests/run.py tools` | 真的 Vitest、Playwright、axe，每种容易读错的情况 | 加上 node、pnpm、Chromium、Docker | 约 6 分（和走一遍同时跑时量的） |
 | `python3 tests/run.py` | 上面两样 | 同上 | 两样的用时加起来 |
 | `python3 tests/walk/walk.py --work <还不存在的目录>` | 从 `init` 走到“全部完成” | 加上 Docker | 约 6 分 |
 | 同上，加 `--starter node-fastify-next` | 用另一套起步模板再走一遍 | 同上 | 约 6 分 |
+| `python3 tests/walk/two.py --work <还不存在的目录>` | 两路同时写：样板块之后两块一起做，接头测试先等着，合进来，到“全部完成” | 同上 | 约 6 分 |
 | `sh tests/walk/linux/run.sh [起步模板]` | 在 Linux 容器里走到 `verify` | Docker | 约 2 分，另加第一次建镜像 |
 
 单元测试在 Linux 容器里也能跑（约 40 秒）：`docker run --rm --init -v "$PWD:/repo:ro" ordexa-dev-linux python3 tests/run.py unit`，镜像由 `linux/run.sh` 建。
@@ -25,9 +26,11 @@
 
 产品是“办公用品申领”，包写在 `walk/toy/package/`，每一步的代码和测试写在 `walk/toy/product/`（Fastify 不同的部分在 `product-node-fastify-next/`）。
 脚本每一步先运行 `next`，核对它指到了该去的地方，再照它打印的命令运行；评审结果由脚本预先写好。
-三个 START：S-0 搭环境，S-1 申领，S-2 记下申领人。申领页是核心页面，所以样板块的评审多一路 `look`。卡写了 `money, access`，所以又多一路 `security`。样板块一收口就送评审，在跑时先做 S-2 的卡；评审中途交回一条 must，手上的卡做完就回去改，第 2 轮只派那一路。终审四路一起，也放一条 must 走第 2 轮。两次演练的上一版都是样板块（送评审时的，或它那个 START 收口时的），已经能写数据，升级和回滚前后真的比了数据。
+三个 START：S-0 搭环境，S-1 申领，S-2 记下申领人。申领页是核心页面，所以样板块的评审多一路 `look`。卡写了 `money, access`，所以又多一路 `security`。样板块一收口就送评审，接着不等结果先做第一次部署演练，再做 S-2 的卡；评审中途交回一条 must，手上的卡做完就回去改，第 2 轮只派那一路。终审四路一起，也放一条 must 走第 2 轮。后两次演练的上一版都是样板块（送评审时的，或它那个 START 收口时的），已经能写数据，升级和回滚前后真的比了数据。
 S-2 的卡里还有一条上一张卡就做成了的行为：`red` 拦下来，用 `proof` 证明，真的把业务代码换回旧的、打上补丁各跑一次 Vitest。
 最后打印 red、green、refactor、done 各平均几秒。
+
+`two.py` 用同一个包，自己另摆一份再加一页“领用人”（代码和测试在 `walk/two/`），`plan.json` 写 `lines: 2`。两路各开一个线程照 `next` 走，做到页面那一组互相等一下再开浏览器，然后从 `record.json` 核对：两路的浏览器真的同时开着过，那时端口不同，库的名字没有撞，测试进程数平分了；要数据的那一路先合，它的接头测试等到另一路合进来才跑过。只走 Node + Next.js 那套起步模板。
 
 容器名都以 `ordexa-dev-` 开头，走完或出错都会清掉。`--work` 目录留着给人看，自己删。
 
@@ -43,7 +46,8 @@ S-2 的卡里还有一条上一张卡就做成了的行为：`red` 拦下来，�
 | 排班：两个通配撞不撞、谁等谁、开几路、现在能开哪几块、派工单写得全不全；第 7 步跟它有关的拦和提醒（设计 5.1）；大包算一次的用时 | `unit/test_lines.py`，样品由 `big.py` 的 `scheduled` 加上各种关系；写成人话的那份在 `office.py` |
 | 包被改了、没先失败、测试变了、没通过、没提交、复验不一致、演练失败 | `unit/test_refusals.py` |
 | `proof` 跑到一半真的 `kill -9`，下一条命令把业务代码放回原样 | `unit/test_refusals.py` 的 `Red`，名字里有 `killed`、`after_the_kill` |
-| 几路同时写：真的 worktree、真的同时跑，合日志、冲突、合到一半 `kill -9`、合之前对事实；手工解冲突时改的、丢的，评审请求里看得到 | `unit/test_parallel.py` |
+| 几路同时写：真的 worktree、真的同时跑，合日志、冲突、解冲突改松了当场拦、合到一半 `kill -9`、合之前对事实；接头测试两种先后、接得上和接不上；借来的红灯；进度页的总数；手工解冲突时改的、丢的，评审请求里看得到 | `unit/test_parallel.py` |
+| 几条骗得过去的路，和 `next` 原地打转的地方：等着的接头当红灯、两边都重开、手工合了没登记、旧测试少一行、重开的块再收口、开路时手上有卡做到一半 | `unit/test_loopholes.py`，一条路一个测试 |
 | 评审没过，和评审、终审、收口的顺序 | `unit/test_order.py`；评审结果的格式在 `unit/test_refusals.py` 的 `Review` |
 | `exam` 考 axe 助手和 `checkState`，十四种坏助手 | `tools/test_real_tools.py` 的 `AxeHelper` |
 | 考过以后把助手改松：跑测试的命令都拦，`next` 指到 `exam`，再考就行 | `tools/test_real_tools.py` 的 `AxeFlow`：`test_rules` 改 `page.ts`，`test_loose_axe` 改 `axe.ts` |

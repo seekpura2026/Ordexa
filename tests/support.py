@@ -101,8 +101,9 @@ def three_starts():
     return {**{k: files[k] for k in ("plan.json", "acceptance.json")}, "tasks/T-03.md": card("T-03", "B-004", "T-02"), "tasks/T-04.md": card("T-04", "B-005", "T-03")}
 
 
-def lines_package():
-    """S-0，样板块 U-02，后面三块各占一个文件，能同时做；U-06 等 U-03 的代码。"""
+def lines_package(joint=""):
+    """S-0，样板块 U-02，后面三块各占一个文件，能同时做；U-06 等 U-03 的代码。
+    joint：T-04 多一条接头测试 B-017，要这张卡写进库的数据。"""
     names = {"T-03": "three", "T-04": "four", "T-05": "five", "T-06": "six"}
     files = package_files()
     files["acceptance.json"] += [behavior(f"B-0{n}") for n in range(13, 17)]
@@ -111,6 +112,10 @@ def lines_package():
     files["plan.json"]["starts"].append({"id": "S-2", "title": "后面的", "goal": "g", "units": [{"id": "U-06", "title": "第 6 块", "journeys": [], "tasks": ["T-06"]}]})
     for n, (task, name) in enumerate(names.items(), 13):
         files[f"tasks/{task}.md"] = card(task, f"B-0{n}", "T-02, T-03" if task == "T-06" else "T-02", files=f"src/{name}.py, tests/{name}.check")
+    if joint:
+        files["acceptance.json"].append(behavior("B-017"))
+        files["tasks/T-04.md"] = files["tasks/T-04.md"].replace("behaviors: B-014", "behaviors: B-014, B-017")
+        files["plan.json"]["handoffs"] = [{"id": "H-01", "kind": "data", "from": joint, "to": "T-04", "what": "写进库的 w", "behaviors": ["B-017"]}]
     return files
 
 
@@ -245,11 +250,14 @@ class Case(unittest.TestCase):
         self.card_done("T-04", {"tests/four.check": "B-005 下限 | app.low == 1\n"}, {"src/app.py": self.T3[1]["src/app.py"] + "low = 1\n"})
 
     def tidy(self, task, why, code):
-        """重开一张卡，只改写法，再关上。"""
+        """重开一张卡，只改写法，再关上；它那块收过口的，再收口一次。"""
         self.ordexa("reopen", task, why, "--tidy")
         write(self.root, code)
         self.ordexa("refactor", task)
-        return self.ordexa("done", task)
+        said = self.ordexa("done", task)
+        plan = json.loads((self.root / "package/plan.json").read_text(encoding="utf-8"))
+        unit = next(u["id"] for s in plan["starts"] for u in s["units"] if task in u["tasks"])
+        return self.ordexa("close", unit) if any(r.get("what") == unit for r in self.log_rows("close")) else said
 
     def card_two(self, *more):
         write(self.root, self.STUB)

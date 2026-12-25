@@ -191,6 +191,7 @@ class Walk:
         self.step("review U-02")
         text, _ = self.next()
         assert "U-02 在等评审" in text and "1-engineering/REQUEST.md" in text and "1-product/REQUEST.md" in text and "1-security/REQUEST.md" in text, text
+        self.step("rehearse", says="第一次部署演练")  # 样板块收口就做，不等评审
         self.step("red T-03", ["t03-tests"], "B-013")
         finding = {"id": "F1", "level": "must", "where": "migrations/001-items.sql:4", "what": "数据库没有拦住负数库存", "repro": "update item set stock = -1", "expected": "被约束拒绝"}
         self.verdict(("engineering", finding))()
@@ -209,6 +210,7 @@ class Walk:
         self.sh("python3 package/tool/ordexa.py reopen T-02 'F1 数据库没有拦住负数库存' --tidy")
         self.step("refactor T-02", ["t02-fix"])
         self.step("done T-02")
+        self.step("close U-02")
         self.step("review U-02", says="第 2 轮")
         assert not (self.root / "construction/reviews/U-02/2-product").exists(), "product 上一轮过了，不用再看"
         self.step("close U-03")
@@ -287,6 +289,7 @@ class Walk:
         self.step("green T-03", ["t03-fix-code"])
         self.step("refactor T-03", extra="--none '只多了去空格'")
         self.step("done T-03")
+        self.step("close U-03")
         self.step("verify")
         assert "如实列出" not in self.step("rehearse"), "要真的比过数据"
         self.step("audit")
