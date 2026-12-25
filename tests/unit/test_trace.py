@@ -1,5 +1,6 @@
 """对着原文和字段查的五样：原文的去处、原文的数、字段对接口、角色两边一样、样例对表。每条规则都有过的和不过的。"""
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -135,11 +136,10 @@ class Places(Bench):
 
     def test_reminders_only(self):
         prd = "员工提申请。\n主管审批。\n\n![流程](a.png)\n"
-        bad, notes = self.check(1, {"decisions.json": [], "requirements.json": [r(1, "PRD.md:1")]}, {"PRD.md": prd, "a.png": b"\x89PNG", "旧.docx": b"PK", "app.ts": "x"})
+        bad, notes = self.check(1, {"decisions.json": [], "requirements.json": [r(1, "PRD.md:1")], "explore/background.json": [{"at": "a.png", "why": "流程和正文一样"}]}, {"PRD.md": prd, "a.png": b"\x89PNG"})
         self.assertEqual(bad, [])
         self.found("这几行没有，看看是不是漏了：PRD.md:2", notes)
         self.found("原文里有图片，图上的要求工具读不到，自己打开看一遍再登记：PRD.md:4", notes)
-        self.found(["不是文字资料", "a.png", "旧.docx", "app.ts"], notes)
 
     def test_a_title_with_nothing_below(self):
         """要求只写在标题里：只提醒，说清在哪几行。"""
@@ -169,6 +169,52 @@ class Places(Bench):
         bad, notes = self.check(1, {"decisions.json": []}, {"PRD.md": self.PRD})
         self.assertEqual(bad, [])
         self.found("还没有 requirements.json，没查原文", notes)
+
+
+class Files(Bench):
+    """资料不一定是 PRD。每个文件都要读到：登记过、有“原名.md”文字版，或写明只是背景。"""
+    PROTO = "<!doctype html><button>提交申请</button><button>再来一单</button>\n"
+    TURNED = "# 原型.html 的文字版\n\n- 提交申请：在“领东西”\n- 再来一单：在“详情/已发货”\n"
+
+    def look(self, sources, *rows, background=()):
+        """([拦的], [提醒])"""
+        shutil.rmtree(self.root / "sources", True)
+        return self.check(1, {"decisions.json": [], "requirements.json": list(rows), "explore/background.json": [{"at": at, "why": "用不上"} for at in background]}, sources)
+
+    def unread(self, sources, *rows, **more):
+        return [name for b in self.look(sources, *rows, **more)[0] if "没人读过" in b for name in b.split("｜")[2].split()]
+
+    def test_only_the_prd_was_read(self):
+        sources = {"PRD.md": "员工提申请。\n", "原型.html": self.PROTO, "物品清单.xlsx": b"PK\x03\x04\0", "发货页.png": b"\x89PNG\0", "制度.docx": b"PK\x03\x04\0", "openapi.yaml": "a: 1\nb: 2\n", "旧代码/app.ts": "x\n"}
+        one = r(1, "PRD.md:1")
+        self.assertEqual(self.unread(sources, one), sorted(f"sources/{n}" for n in sources if n != "PRD.md"))
+        self.assertEqual(self.look(sources, one, r(2, "openapi.yaml:2"), background=["原型.html", "物品清单.xlsx", "发货页.png", "制度.docx", "旧代码/"]), ([], []))
+
+    def test_only_a_prototype(self):
+        rows = [r(1, "原型.html.md:3")]
+        self.assertEqual(self.unread({"原型.html": self.PROTO}), ["sources/原型.html"])
+        bad, _ = self.look({"原型.html": self.PROTO, "原型.html.md": self.TURNED}, *rows)
+        self.assertEqual(bad, ["没去处｜这一段没有去处：“再来一单：在“详情/已发货””｜sources/原型.html.md:4"])
+        self.assertEqual(self.look({"原型.html": self.PROTO, "原型.html.md": self.TURNED}, *rows, r(2, "原型.html.md:4"))[0], [])
+
+    def test_only_a_spreadsheet(self):
+        book, turned = b"PK\x03\x04\0", "# 物品清单.xlsx 的文字版\n\n| 编号 | 名称 | 备注 |\n|---|---|---|\n| OF-0001 | A4 纸 | |\n| OF-0005 | 碳粉盒 | 只有行政部能领 |\n"
+        self.assertEqual(self.unread({"物品清单.xlsx": book}), ["sources/物品清单.xlsx"])
+        bad, _ = self.look({"物品清单.xlsx": book, "物品清单.xlsx.md": turned}, r(1, "物品清单.xlsx.md:5"))
+        self.assertEqual(bad, ["没去处｜这一段没有去处：“OF-0005 | 碳粉盒 | 只有行政部能领”｜sources/物品清单.xlsx.md:6"])
+        self.assertEqual(self.look({"物品清单.xlsx": book, "物品清单.xlsx.md": turned}, r(1, "物品清单.xlsx.md:5-6"))[0], [])
+
+    def test_what_does_not_count_as_read(self):
+        proto = {"原型.html": self.PROTO}
+        self.assertEqual(self.unread(proto, r(1, "原型.html:1")), ["sources/原型.html"], "点到一行，别的屏还是没人看")
+        self.assertEqual(self.unread({"发货页.png": b"\x89PNG\n\0\n"}, r(1, "发货页.png:1")), ["sources/发货页.png"], "图片没有行号")
+        self.assertEqual(self.unread({**proto, "原型.html.md": "# 原型\n\n"}), ["sources/原型.html"], "空的文字版")
+        self.assertEqual(self.unread({"PRD.pdf": b"%PDF\0", "PRD.md": "员工提申请。\n"}, r(1, "PRD.md:1")), ["sources/PRD.pdf"], "同名的不一定是同一份")
+
+    def test_many_become_one(self):
+        bad, _ = self.look({f"旧代码/{n}.ts": "x\n" for n in range(30)})
+        self.assertEqual(len(bad), 1)
+        self.found(["30 份资料没人读过", "共 30 份"], bad)
 
 
 # ---- 原文的数没丢 ----

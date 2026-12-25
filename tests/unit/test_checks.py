@@ -237,6 +237,20 @@ class Init(Case):
         self.init(root)
         self.assertEqual({n.split("/")[0] for n in git(root, "-c", "core.quotepath=off", "ls-tree", "-r", "--name-only", "HEAD").split()}, {".gitignore", "sources", "construction"})
 
+    def test_secrets_are_told_at_once_and_zips_are_committed(self):
+        value = "q7Lm2Xv9Rt4K"
+        write(self.box / "一夹", {"PRD.md": "会算库存\n", "旧代码/.env": f"DB_PASSWORD={value}\n", "接口.md": f"地址\npassword: {value}\n", "以前的.zip": "x"})
+        tool, root = make_skill(self.box / "技 能") / "tool/ordexa.py", self.box / "工作"
+        said = self.ordexa("init", str(self.box / "一夹"), "--root", str(root), tool=tool, says=["工作目录建好了", "sources/接口.md:2", "sources/旧代码/.env", "重新 init"])
+        self.assertNotIn(value, said)
+        self.assertIn("sources/以前的.zip", git(root, "-c", "core.quotepath=off", "ls-files"))
+        (root / "成包.zip").write_text("x")
+        self.assertNotIn("成包.zip", git(root, "-c", "core.quotepath=off", "status", "--porcelain"))
+        (self.box / "一夹/以前的.zip").unlink()
+        write(self.box / "一夹", {"旧代码/.env": "", "接口.md": "password: <密码>\n"})
+        (self.box / "一夹/旧代码/.env").unlink()
+        self.assertNotIn("密钥", self.ordexa("init", str(self.box / "一夹"), "--root", str(self.box / "又一个"), tool=tool))
+
 
 class Checks(Case):
     def test_starter_travels_with_the_package(self):

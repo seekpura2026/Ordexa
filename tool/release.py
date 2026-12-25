@@ -61,12 +61,14 @@ def init(root, source):
         if path.is_file() and path.name not in SKIP and path.relative_to(templates).parts[0] != "each":  # each/ 是每页、每张卡的样子，留在 skill 里看
             project.write(root / "package" / path.relative_to(templates), path.read_bytes())
     project.package.mkdir(exist_ok=True)
-    project.write(root / ".gitignore", "*.zip\n.DS_Store\n")
+    project.write(root / ".gitignore", "/*.zip\n.DS_Store\n")  # 只挡成包的那个；资料里的 zip 要进 git，评审才看得到
     if not (root / ".git").exists():
         project.git("init", "-q")
     project.log("init", source=source.name)
     project.commit("出包开始", [n for n in ("sources", "package", "construction", ".gitignore") if (root / n).is_file() or any((root / n).glob("*"))])
-    return f"工作目录建好了：{root}\n下一步：{project.command('next')}"
+    found = [f"  sources/{where}：{why}" for where, why in secrets(target)]
+    told = "\n".join(["资料里有像密钥的，已经进了这个工作目录和它的 git。现在就换成 <密码>、删掉这个工作目录、重新 init；不是密钥就不用管。真的密钥，提醒负责人作废重发。", *found[:20], *([f"  ……共 {len(found)} 处"] if found[20:] else [])]) + "\n" if found else ""
+    return f"工作目录建好了：{root}\n{told}下一步：{project.command('next')}"
 
 
 def check(project, step=None):

@@ -41,6 +41,7 @@ python3 package/tool/ordexa.py next
 | 产品怎么用、每条规则的数值 | `package/spec.md` |
 | 状态、权限、旅程 | `package/model.md` |
 | 每页长什么样 | `package/design/pages/`、`package/demo/index.html` |
+| 原型的图，做出来要像它（没有原型就删掉这行） | `package/design/proto/` |
 | 颜色、组件 | `package/design/system.md`、`tokens.css` |
 | 架构、库表、接口、外部服务 | `package/design/architecture.md`、`data.sql`、`api.json`、`external.md` |
 | 要做的卡、要证明的行为 | `package/plan.json`、`package/tasks/`、`package/acceptance.json` |
