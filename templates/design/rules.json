@@ -1,0 +1,38 @@
+{
+  "words": [
+    {"no": "后端", "use": "系统", "from": "默认"},
+    {"no": "前端", "use": "页面", "from": "默认"},
+    {"no": "接口报错", "use": "写清哪里不行、怎么办", "from": "默认"},
+    {"no": "联调", "use": "删掉这句", "from": "默认"},
+    {"no": "mock", "use": "删掉这句", "from": "默认"}
+  ],
+  "formats": {"date": [], "money": []},
+  "rules": [
+    {"id": "G-01", "text": "引用别的对象，显示它的名字，不显示内部编号", "check": "raw-id", "from": "默认"},
+    {"id": "G-02", "text": "状态显示给人看的说法，不露出代码里的写法", "check": "raw-enum", "from": "默认"},
+    {"id": "G-03", "text": "同一个状态，全站一个说法、一个颜色", "check": "review", "from": "默认"},
+    {"id": "G-04", "text": "日期全站只用 formats 里的写法", "check": "date-format", "from": "默认"},
+    {"id": "G-05", "text": "金额全站只用 formats 里的写法", "check": "money-format", "from": "默认"},
+    {"id": "G-06", "text": "没有值的地方全站显示同一个符号，不留空白", "check": "review", "from": "默认"},
+    {"id": "G-07", "text": "列表每一行里的动作，只在这一行现在能做时出现", "check": "review", "from": "默认"},
+    {"id": "G-08", "text": "已经结束的单子只能看，没有修改的动作", "check": "review", "from": "默认"},
+    {"id": "G-09", "text": "图片在列表里显示缩略图，点开能看大图", "check": "review", "from": "默认"},
+    {"id": "G-10", "text": "翻页、筛选、返回不整页刷新", "check": "review", "from": "默认"},
+    {"id": "G-11", "text": "从详情返回列表，筛选和页码还是离开时的", "check": "review", "from": "默认"},
+    {"id": "G-12", "text": "同一个数，在页面、导出、报表里一样", "check": "review", "from": "默认"},
+    {"id": "G-13", "text": "没有权限的入口不出现；直接打开它的网址，说清为什么看不了、找谁", "check": "review", "from": "默认"},
+    {"id": "G-14", "text": "填错时，报错写在那个字段旁边，说清哪里不对、怎么改", "check": "review", "from": "默认"},
+    {"id": "G-15", "text": "提交失败、登录过期之后，填过的内容都还在", "check": "review", "from": "默认"},
+    {"id": "G-16", "text": "换了窗口宽度，填过的内容都还在", "check": "lost-input", "from": "默认"},
+    {"id": "G-17", "text": "不能点的按钮，旁边写着原因", "check": "review", "from": "默认"},
+    {"id": "G-18", "text": "一页只有一个主要动作的按钮用主色", "check": "review", "from": "默认"},
+    {"id": "G-19", "text": "打开页面不用滚动，第一屏就看得到主内容", "check": "first-screen", "from": "默认"},
+    {"id": "G-20", "text": "列表、筛选、详情、表单、弹窗、上传、提示各只有一套组件", "check": "review", "from": "默认"},
+    {"id": "G-21", "text": "同一个入口在一页里只出现一次", "check": "review", "from": "默认"},
+    {"id": "G-22", "text": "页面上不出现 words 里禁用的词，也不出现别的开发用语", "check": "words", "from": "默认"},
+    {"id": "G-23", "text": "没有数据、加载失败、没有权限时，都写着下一步能做什么；加载中有占位", "check": "review", "from": "默认"},
+    {"id": "G-24", "text": "收不回来的动作，先写清后果，再让人确认", "check": "review", "from": "默认"},
+    {"id": "G-25", "text": "每个动作 1 秒内有看得见的回应：进行中、成了，或没成和原因", "check": "review", "from": "默认"}
+  ],
+  "except": []
+}

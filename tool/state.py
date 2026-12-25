@@ -396,6 +396,10 @@ def axe_line(axe):
     return f"axe 扫了 {axe['pages']} 页 {axe['states']} 个状态，违规 0"
 
 
+def rules_line(rules):
+    return f"页面规则查了 {rules['pages']} 页 {rules['states']} 个状态，三种宽度，要改的 0，提醒 {rules['notes']} 条"
+
+
 def progress(project):
     lines = ["# 进度", "", "这一页是工具生成的，不要手改。", "", "```text", next_step(project), "```", ""]
     state = State(project)
@@ -418,6 +422,9 @@ def progress(project):
         scanned = [e for e in [*state.closes.values(), state.verify] if e and e.get("axe")]
         if scanned:
             lines.append(f"- {axe_line(max(scanned, key=lambda e: e['n'])['axe'])}")
+        checked = [e for e in scanned if e.get("rules")]
+        if checked:
+            lines.append(f"- {rules_line(max(checked, key=lambda e: e['n'])['rules'])}")
         for title, event in (("最后的全量", state.verify), ("部署演练", state.rehearse)):
             if event:
                 lines.append(f"- {title}{'（试演）' if event.get('trial') else ''}：{event['time']}，提交 {event['commit'][:10]}，记录 construction/{event['run']}")
@@ -426,6 +433,8 @@ def progress(project):
         lines += [f"- [{'x' if n in state.steps else ' '}] {n} {title}" for n, title in STEPS.items() if n < 8]
     if state.suggestions:
         lines += ["", "## 评审的建议（不拦）", ""] + [f"- {x['id']} {x['where']}：{x['what']}（{x['from']}）" for x in state.suggestions]
+    if state.package.excepts():
+        lines += ["", "## 页面规则的例外（负责人批过，到期那天起重新拦）", ""] + [f"- {except_line(x)}" for x in state.package.excepts()]
     if state.package.needs():
         lines += ["", "## 要别人给的", ""] + [f"- {need_line(n)}" for n in state.package.needs()]
     if state.package.handoffs():
@@ -434,6 +443,10 @@ def progress(project):
     if asked:
         lines += ["", "## 等负责人答复（先按建议做）", ""] + [f"- {d['id']} {d['topic']}：现在按“{d['choice']}”做" for d in asked]
     return "\n".join(lines) + "\n"
+
+
+def except_line(x):
+    return f"{x['rule']}：{x['page']}" + (f" 的“{x['state']}”" if x.get("state") else "") + f"，到 {x['until']}。{x['why']}（{x['by']}）"
 
 
 def need_line(n):
