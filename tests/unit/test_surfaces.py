@@ -627,10 +627,11 @@ class NoPages(Case):
     def test_the_script_that_writes_the_report(self):
         """考过以后改了转报告的脚本、改了小测试，要重考。旧包照旧。"""
         files = cli()
-        files["commands.json"]["test"]["unit"]["run"] = f"{sys.executable} runner.py"
+        files["commands.json"]["test"]["unit"]["run"] = f"true report.xml && {sys.executable} runner.py"  # 命令里点了报告的名字：它每次都变，不是脚本
         self.build(files, exam=False)
         write(self.root, FOUR)
         self.ordexa("exam")
+        self.assertNotIn("改过了", self.ordexa("next"))
         self.first_start()
         write(self.root, {"runner.py": (self.root / "runner.py").read_text(encoding="utf-8") + "\n# 改松了\n"})
         self.ordexa("next", says=["转报告的脚本、小测试改过了：runner.py", "再考一次"])

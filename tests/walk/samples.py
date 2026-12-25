@@ -118,7 +118,7 @@ class Sample(Walk):
 class Cli(Sample):
     """命令行：Python 标准库，不联网。没有页面、没有接口、没有起步模板；库存存在用户目录里。"""
     name = "cli"
-    LEFT = ("部署步骤 migrate 不适用：没有数据库", "部署步骤 backup 不适用：库存在行政自己的电脑上，我们备份不了", "命令行 没有查无障碍：没人看")
+    LEFT = ("部署步骤 migrate 不适用：没有数据库", "部署步骤 backup 不适用：库存在行政自己的电脑上，我们备份不了")
 
     def go(self):
         self.planning()
