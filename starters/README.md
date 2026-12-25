@@ -73,14 +73,15 @@ export default { 'requests.remind': { every: 60, run: remindManagers } } satisfi
 // scripts/fakes/sms.mjs
 export const name = '短信'
 export const env = 'SMS_URL' // 网站从这个环境变量读短信服务的地址
+export const also = { SMS_KEY: 'test' } // 网站还要的变量，例如密钥；不要就不写
 export default ({ body }) => (body.phone.endsWith('0000') ? { status: 403, body: { error: 'blocked' } } : { body: { ok: true } })
 ```
 
-- 谁启动它：页面测试和 `open` 起网站之前自动起，把地址写进那个环境变量，网站停它也停；接口测试也一样。不用自己开，也没有端口要配。没有 `scripts/fakes/` 就什么都不多。
+- 谁启动它：页面测试和 `open` 起网站之前自动起，把地址和 `also` 里的都写进环境变量，网站停它也停；接口测试也一样。不用自己开，也没有端口要配。没有 `scripts/fakes/` 就什么都不多。
 - 它收到了什么：测试里 `import { received } from '../../scripts/fakes.mjs'`，`(await received('sms')).at(-1)?.body.code` 就是刚发的验证码；刚点完可能还没到，用 `expect.poll` 等。试用的人打开 `open` 打印的“收到的都在这里看”。
 - 一个网站、一个测试进程各有自己的一份，几路同时跑不会串；同一个进程里前后几条测试共用，所以各用各的手机号。
 - 要演超时、要回头通知网站（支付成功）、演示数据里要读验证码，看 `scripts/fakes.mjs` 和 `scripts/demo-data.mjs` 开头。
-- 部署演练也自动带上它们（`deploy.json` 走 `deploy/rehearse.sh`）。要做的只有一处：在 `deploy/compose.yml` 的 `app` 里写上地址变量，例如 `SMS_URL: ${SMS_URL:?}`，正式部署时由部署的人给真的地址，没给就起不来。冒烟、`mark`、`read` 的第二个参数是这次演练的名字，验证码这样读：`docker exec "$2-fakes-1" node rehearse-fakes.mjs received sms`，打印的和 `received('sms')` 一样。
+- 部署演练也自动带上它们（`deploy.json` 走 `deploy/rehearse.sh`）。要做的只有一处：在 `deploy/compose.yml` 的 `app` 里写上地址和密钥的变量，例如 `SMS_URL: ${SMS_URL:?}`、`SMS_KEY: ${SMS_KEY:?}`：演练时填的是假服务的，正式部署时由部署的人给真的，没给就起不来。冒烟、`mark`、`read` 的第二个参数是这次演练的名字，验证码这样读：`docker exec "$2-fakes-1" node rehearse-fakes.mjs received sms`，打印的和 `received('sms')` 一样。
 - 正式镜像、`deploy/compose.sh` 和 `deploy/compose.yml` 里都没有假服务，正式部署只用这两份。假服务的文件只用 Node 自带的东西，演练的容器里没有装依赖。
 
 ## 测试助手

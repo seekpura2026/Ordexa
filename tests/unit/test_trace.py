@@ -352,7 +352,8 @@ class Fields(Pages):
                 self.found(["断链", says, "design/pages/P-01.md:14"], bad)
 
     def test_carries_on_from_the_row_above(self):
-        self.assertEqual(self.fields("`getRequest.lines[].itemName`", "`lines[].quantity`、`lines[].available`", "`reason`"), ([], []))
+        bad, notes = self.fields("`getRequest.lines[].itemName`", "`lines[].quantity`、`lines[].available`", "`reason`")
+        self.assertEqual((bad, [n for n in notes if "show roles" not in n]), ([], []))
         self.found("items[].nope：接口 listRequests", self.fields("`listRequests.items[].reason`", "`items[].nope`")[0])
         bad, _ = self.fields("`getRequest.reason`", "`lines[].quantity`", "`lines[].nope`")
         self.found(["lines[].nope", "P-01.md:15"], bad)

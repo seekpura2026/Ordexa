@@ -87,6 +87,7 @@ def big(things=12, more=0, padding=0):
     files.update({"requirements.json": rows, "acceptance.json": behaviors, "explore/background.json": back, "design/data.sql": "\n".join(sql),
                   "design/system.md": "白底\n\n## 2. 招牌\n样品：货架", "design/tokens.css": ":root{}", "design/rules.json": {"words": [], "formats": {"date": ["YYYY-MM-DD"], "money": []}, "rules": [], "except": []}, "demo/index.html": "<h1>x</h1>"})
     files["design/api.json"]["paths"] = paths
+    files["DECISIONS.md"] = "没有要定的\n\n## 做法说明\n样品：不做性能评审，也不做安全评审。\n"
     return {"PRD.md": "\n".join(lines) + "\n"}, files
 
 

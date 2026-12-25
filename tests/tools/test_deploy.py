@@ -36,7 +36,7 @@ class Unready(Case):
             shutil.copytree(str(CASES / case), str(self.root), dirs_exist_ok=True)
         if code:  # 项目自己要改的只有这一处
             compose = (self.root / "deploy/compose.yml").read_text(encoding="utf-8")
-            write(self.root, {"deploy/compose.yml": compose.replace("    environment:\n", "    environment:\n      SMS_URL: ${SMS_URL:?}\n", 1)})
+            write(self.root, {"deploy/compose.yml": compose.replace("    environment:\n", "    environment:\n      SMS_URL: ${SMS_URL:?}\n      SMS_KEY: ${SMS_KEY:?}\n", 1)})
         git(self.root, "init", "-q")
         self.project = Project(self.root)
         before = self.commit("旧版")
@@ -60,23 +60,26 @@ class Unready(Case):
         self.assertEqual(ran, set(package.deploy()["steps"]), "每一步都要真的跑过")
 
     def sh(self, command, ok=True, **env):
-        clean = {k: v for k, v in os.environ.items() if k != "SMS_URL"}
+        clean = {k: v for k, v in os.environ.items() if k not in ("SMS_URL", "SMS_KEY")}
         done = subprocess.run(command, shell=True, cwd=str(self.root), env={**clean, **env}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.assertEqual(done.returncode == 0, ok, done.stdout)
         return done.stdout
 
     def for_real(self):
-        """正式部署只用 compose.sh：没给短信的地址就起不来，给了就只有它，没有假服务。"""
+        """正式部署只用 compose.sh：没给短信的地址、密钥就起不来，给了就只有给的，没有假服务的。"""
         name, port = f"ordexa-dev-real-{os.getpid()}", free_port()
         compose = f"sh deploy/compose.sh {name} v1 {port}"
         self.addCleanup(release, port)
         self.sh(f"docker build -q -t {name}:v1 .")
-        self.addCleanup(self.sh, f"{compose} down -v --remove-orphans && docker image rm -f {name}:v1", SMS_URL="x")
-        self.assertIn("SMS_URL", self.sh(f"{compose} up -d", ok=False))
-        self.sh(f"{compose} up -d --wait db && {compose} run --rm --no-deps app node scripts/migrate.mjs && {compose} up -d --wait", SMS_URL="https://sms.example")
+        self.addCleanup(self.sh, f"{compose} down -v --remove-orphans && docker image rm -f {name}:v1", SMS_URL="x", SMS_KEY="x")
+        self.assertIn("SMS_URL", self.sh(f"{compose} up -d", ok=False, SMS_KEY="real"))
+        self.assertIn("SMS_KEY", self.sh(f"{compose} up -d", ok=False, SMS_URL="https://sms.example"))
+        self.sh(f"{compose} up -d --wait db && {compose} run --rm --no-deps app node scripts/migrate.mjs && {compose} up -d --wait", SMS_URL="https://sms.example", SMS_KEY="real")
         self.assertEqual(self.sh(f"docker ps --filter label=com.docker.compose.project={name} --format '{{{{.Label \"com.docker.compose.service\"}}}}'").split(), ["app", "db"])
         inside = self.sh(f"docker exec {name}-app-1 sh -c 'env; ls scripts'")
         self.assertIn("SMS_URL=https://sms.example\n", inside)
+        self.assertIn("SMS_KEY=real\n", inside)
+        self.assertNotIn("it's a test", inside)
         self.assertNotIn("fakes", inside)
 
     def test_node_next(self):
