@@ -1,0 +1,11 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>动作要横着滚才看得见</title>
+<style>body{margin:0;font:15px/1.5 system-ui,sans-serif;color:#222}*{box-sizing:border-box}main{padding:16px;display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}h2,p{margin:0}h2{font-size:16px}button,input,select{font:inherit;min-width:44px;min-height:44px}table{border-collapse:collapse}th,td{padding:6px 8px;text-align:left}.f{overflow-x:auto;max-width:700px}td,th{white-space:nowrap}.w{min-width:1400px;width:100%}</style>
+<main data-main>
+<div class="f" id="users" data-note="scrolled-actions"><table class="w"><thead><tr><th>姓名</th><th>部门</th><th>操作</th></tr></thead><tbody><tr><td>张三</td><td>行政中心</td><td><button>编辑</button> <button>停用</button></td></tr><tr><td>李四</td><td>仓库</td><td><button>编辑</button> <button>启用</button></td></tr></tbody></table></div>
+<div class="f" id="links" data-note="scrolled-actions"><table class="w"><thead><tr><th>用品</th><th>规格</th><th>申领单</th></tr></thead><tbody><tr><td>笔</td><td>黑</td><td><a href="#1">春季补货</a></td></tr><tr><td>纸</td><td>A4</td><td><a href="#2">年底盘点</a></td></tr><tr><td>夹</td><td>大</td><td><a href="#3">会议用品</a></td></tr></tbody></table></div>
+<div class="f" id="fields" data-note="scrolled-actions"><table class="w"><tbody><tr><td>签字笔</td><td>黑色，十二支一盒，外面有塑封</td><td>放在三楼仓库左手第二排架子上</td><td>给三楼会议室，和上次那批一起送</td><td><input aria-label="发放数量"></td></tr></tbody></table></div>
+<div class="f" id="moved" data-note="scrolled-actions"><table class="w"><tbody><tr><td>签字笔</td><td>黑色</td><td><button>删除</button></td></tr></tbody></table></div>
+<div class="f" id="divs" data-note="scrolled-actions"><div class="row" style="display:flex"><span style="flex:0 0 300px">签字笔</span><span style="flex:0 0 500px">十二支一盒，外面有塑封</span><span style="flex:0 0 160px"><button>编辑</button></span></div></div>
+<div class="f" id="bar" data-note="scrolled-actions" style="display:flex;gap:8px;max-width:300px"><button style="flex:0 0 120px">刷新</button><button style="flex:0 0 120px">导出表格</button><button style="flex:0 0 120px">打印标签</button></div>
+<script>document.getElementById('moved').scrollLeft=9999</script>
+</main></html>

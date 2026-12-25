@@ -1,0 +1,13 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>能滚、动作也看得见</title>
+<style>body{margin:0;font:15px/1.5 system-ui,sans-serif;color:#222}*{box-sizing:border-box}main{padding:16px;display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}h2,p{margin:0}h2{font-size:16px}button,input,select{font:inherit;min-width:44px;min-height:44px}table{border-collapse:collapse}th,td{padding:6px 8px;text-align:left}.f{overflow-x:auto;max-width:700px}td,th{white-space:nowrap}.w{min-width:1400px;width:100%}.end{position:sticky;right:0;background:#fff}.row{display:flex;gap:8px;overflow-x:auto;max-width:340px}.row>*{flex:0 0 auto}.card{width:240px;border:1px solid #ccc;padding:8px}.slides>*{flex:0 0 300px;scroll-snap-align:start}</style>
+<main data-main>
+<div class="f"><table class="w"><thead><tr><th>姓名</th><th>部门</th><th class="end">操作</th></tr></thead><tbody><tr><td>张三</td><td>行政中心</td><td class="end"><button>编辑</button></td></tr></tbody></table></div>
+<div class="f"><table class="w"><thead><tr><th>操作</th><th>姓名</th><th><button>按部门排序</button></th></tr></thead><tbody><tr><td><button>编辑</button></td><td>张三</td><td>行政中心</td></tr></tbody></table></div>
+<div class="f"><table style="width:100%"><tbody><tr><td>张三</td><td><button>编辑</button></td></tr></tbody></table></div>
+<div class="row" role="tablist"><button role="tab" aria-selected="true">全部申领单</button><button role="tab">待审批的</button><button role="tab">已经批准的</button><button role="tab">已经驳回的</button><button role="tab">已经发货的</button></div>
+<div class="row"><button aria-pressed="true">全部用品</button><button>书写工具</button><button>纸张本册</button><button>装订用品</button><button>会议用品</button><button>清洁用品</button></div>
+<div class="row"><div class="card"><h2>待审批</h2>签字笔，给三楼会议室<br><button>批准</button></div><div class="card"><h2>已批准</h2>打印纸，年底盘点用<br><button>发货</button></div><div class="card"><h2>已发货</h2>白板笔，和上次一起<br><button>签收</button></div></div>
+<div class="row slides" style="scroll-snap-type:x mandatory"><a href="#1">申领规定更新了</a><a href="#2">年底盘点</a><a href="#3">新到的白板笔</a></div>
+<div class="f" style="max-width:300px"><pre>curl https://example.com/api/requests --header "Accept: application/json" <button>复制</button></pre></div>
+<div class="f"><table class="w"><tbody><tr><td>张三</td><td>行政中心</td><td><button style="visibility:hidden">编辑</button></td></tr></tbody></table></div>
+</main></html>
