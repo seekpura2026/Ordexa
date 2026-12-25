@@ -80,7 +80,8 @@ export default ({ body }) => (body.phone.endsWith('0000') ? { status: 403, body:
 - 它收到了什么：测试里 `import { received } from '../../scripts/fakes.mjs'`，`(await received('sms')).at(-1)?.body.code` 就是刚发的验证码；刚点完可能还没到，用 `expect.poll` 等。试用的人打开 `open` 打印的“收到的都在这里看”。
 - 一个网站、一个测试进程各有自己的一份，几路同时跑不会串；同一个进程里前后几条测试共用，所以各用各的手机号。
 - 要演超时、要回头通知网站（支付成功）、演示数据里要读验证码，看 `scripts/fakes.mjs` 和 `scripts/demo-data.mjs` 开头。
-- 假服务不进正式镜像。部署演练里的冒烟要用到它时，要自己另起。
+- 部署演练也自动带上它们（`deploy.json` 走 `deploy/rehearse.sh`）。要做的只有一处：在 `deploy/compose.yml` 的 `app` 里写上地址变量，例如 `SMS_URL: ${SMS_URL:?}`，正式部署时由部署的人给真的地址，没给就起不来。冒烟、`mark`、`read` 的第二个参数是这次演练的名字，验证码这样读：`docker exec "$2-fakes-1" node rehearse-fakes.mjs received sms`，打印的和 `received('sms')` 一样。
+- 正式镜像、`deploy/compose.sh` 和 `deploy/compose.yml` 里都没有假服务，正式部署只用这两份。假服务的文件只用 Node 自带的东西，演练的容器里没有装依赖。
 
 ## 测试助手
 

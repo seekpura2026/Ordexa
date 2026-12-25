@@ -8,7 +8,7 @@
 // request 是 { at, method, path, headers, body, raw }，body 是 JSON 就已经解开。received 是这个网站到现在发给它的，这一次的在最后。
 // 要演拒绝就看号码、金额回别的 status；要演超时就等久一点再返回。支付要回头通知的，用 siteUrl 去调（接口测试里没有网站，是空的）。
 //
-// 谁启动：site.mjs（浏览器测试和 open）、tests/support/worker-database.ts（接口测试）。一个网站、一个测试进程各有自己的一份，不会串。
+// 谁启动：site.mjs（浏览器测试和 open）、tests/support/worker-database.ts（接口测试）、deploy/rehearse.sh（部署演练）。一个网站、一个测试进程各有自己的一份，不会串。
 // 看收到了什么：测试里 await received('sms')，名字是文件名；人打开 open 打印的地址。
 import { readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -19,8 +19,9 @@ const folder = new URL('./fakes/', import.meta.url)
 /** 网站和测试不在一个进程，地址写在这里传过去。 */
 const noteOf = (run) => path.join(tmpdir(), `ordexa-fakes-${run}.json`)
 
-/** 都开起来。env 交给网站；list 是 [{ file, name, url }]。没有 scripts/fakes/ 就什么都不做。run：别的进程要来看，就写网站的 ORDEXA_RUN。 */
-export async function startFakes({ run, siteUrl } = {}) {
+/** 都开起来。env 交给网站；list 是 [{ file, name, env, url }]。没有 scripts/fakes/ 就什么都不做。
+ *  run：别的进程要来看，就写网站的 ORDEXA_RUN。first：在演练的容器里跑，端口从它往后排，别的容器连得到。 */
+export async function startFakes({ run, siteUrl, first } = {}) {
   const files = (await readdir(folder).catch((error) => { if (error.code === 'ENOENT') return []; throw error })).filter((file) => file.endsWith('.mjs')).sort()
   const env = {}, list = [], servers = []
   const stop = async () => {
@@ -33,11 +34,11 @@ export async function startFakes({ run, siteUrl } = {}) {
       if (!name || !variable || typeof answer !== 'function') throw new Error(`假服务：scripts/fakes/${file} 要写 name、env，再 export default 一个函数`)
       if (variable in env) throw new Error(`假服务：scripts/fakes/${file} 的 env 写了 ${variable}，另一个假服务已经用了`)
       const server = serverOf(file, answer, siteUrl)
-      await new Promise((resolve, reject) => server.on('error', reject).listen(0, '127.0.0.1', resolve)) // 端口由系统给，几路同时跑不会撞
-      server.unref()
+      await new Promise((resolve, reject) => server.on('error', reject).listen(first ? first + servers.length : 0, first ? '0.0.0.0' : '127.0.0.1', resolve)) // 平常端口由系统给，几路同时跑不会撞
+      if (!first) server.unref()
       servers.push(server)
       env[variable] = `http://127.0.0.1:${server.address().port}`
-      list.push({ file: file.replace(/\.mjs$/, ''), name, url: env[variable] })
+      list.push({ file: file.replace(/\.mjs$/, ''), name, env: variable, url: env[variable] })
     }
     if (list.length) env.ORDEXA_FAKES = JSON.stringify(Object.fromEntries(list.map(({ file, url }) => [file, url])))
     if (run && list.length) await writeFile(noteOf(run), env.ORDEXA_FAKES)
