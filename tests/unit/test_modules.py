@@ -9,6 +9,7 @@ from pathlib import Path
 
 import context  # noqa: F401
 import base
+import named
 import plan
 from big import MODULES, big, by_module
 from support import REPO, Case, make_skill, package_files, write
@@ -104,6 +105,7 @@ class Whole(Case):
         self.run_tool("review", "package")
 
     def unpacked(self):
+        will = named.packed(plan.Package(base.Project(self.root)))
         self.run_tool("pack", says="成包了")
         archive, = self.root.glob("*.zip")
         with zipfile.ZipFile(archive) as stream:
@@ -111,6 +113,7 @@ class Whole(Case):
         package = self.box / "包/package"
         self.assertEqual(sorted(p.name for p in (package / "design").iterdir() if p.name.startswith(("api", "data"))), ["api.json", "data.sql"])
         self.assertTrue((package / "acceptance/01.json").is_file())
+        self.assertEqual(will, {p.relative_to(package).as_posix() for p in package.rglob("*") if p.is_file()}, "查漏时算的和成包真放的要一样")
         api = json.loads((package / "design/api.json").read_text(encoding="utf-8"))
         self.assertEqual(api["paths"]["/api/form_003"]["get"]["x-module"], "03")
         self.assertNotIn("00.json", json.dumps(api))
@@ -404,6 +407,65 @@ class Shapes(Look):
                             pack.check(8)
                             pack.merged()
                 write(Path(folder) / "package", {name: files[name]})
+
+
+class Named(Look):
+    """写着 package/… 的文件，照成包以后的样子要真有。"""
+
+    def say(self, line, name="tasks/T-02003.md"):
+        def spoil(files):
+            files[name] += line + "\n"
+        return spoil, f"package/{name}:{FILES[name].count(chr(10)) + 1}"
+
+    def test_the_pieces_are_gone_after_packing(self):
+        for word in ("design/api/03.json", "design/data/03.sql", "design/api/"):
+            spoil, where = self.say(f"- `package/{word}` 的几个接口")
+            self.one(spoil, "断链", f"package/{word.rstrip('/')} 成包以后没有", where)
+
+    def test_every_kind_of_text_is_read(self):
+        for name in ("design/pages/P-01001.md", "spec/03.md", "model/02.md"):
+            files = copy.deepcopy(FILES)
+            files[name] += "\n见 package/design/no.md。\n"
+            bad, _ = self.look(files=files)
+            self.assertEqual([(b[0], b[1], b[2].rsplit(":", 1)[0]) for b in bad], [("断链", "package/design/no.md 成包以后没有", f"package/{name}")])
+
+    def test_missing_ones(self):
+        for word in ("tasks/T-0999.md", "spec.md", "START.md", "guide/9-none.md", "sources/别的.md", "design/pages/首页.md", "design/nothing", "examples/*.csv", "design/pages/P-88.md", "guides/plan/7-tasks.md"):
+            spoil, where = self.say(f"先读 `package/{word}` 第 2 节")
+            self.one(spoil, "断链", f"package/{word} 成包以后没有", where)
+
+    def test_bold(self):
+        spoil, where = self.say("读 **package/spec/03.md** 和 **package/spec/08.md**")
+        self.one(spoil, "断链", "package/spec/08.md 成包以后没有", where)
+
+    def test_what_is_really_there(self):
+        lines = ["`package/spec/03.md` 第 4 节；package/model/00.md里的状态表，package/design/api.json。", "package/design/data.sql:12-30、[页面](package/design/pages/P-02003.md#字段)", "`package/tool/ordexa.py`、`package/guide/1-task.md`、`package/roles/final-auditor.md`、`package/MANIFEST.json`",
+                 "`package/sources/PRD.md:12`、package/sources/附件 一（新）.md 第 3 段", "package/design/pages/里每一页，package/design/pages/、`package/`，package/examples/*.json", "package/spec/01.md/02.md，package/tasks/T-02003，./package/spec/00.md",
+                 "package/tasks/T-xx.md、package/spec/<模块>.md、package/tasks/T-….md、package/design/api/{模块}.json"]
+        spoil, _ = self.say("\n".join(lines))
+        self.assertEqual(self.look(spoil, sources={**SOURCES, "附件 一（新）.md": "# 附件\n"})[0], [])
+
+    def test_what_is_not_looked_at(self):
+        spoil, _ = self.say("P-99.md、design/api/03.json、新建 `src/orders/new.ts`、`src/package/none.ts`、`packages/none.ts`、https://x.cn/package/none.md、subpackage/none.md、@x/package/none.md")
+        self.assertEqual(self.look(spoil)[0], [])
+
+    def test_the_starter_goes_along(self):
+        def spoil(files):
+            files["commands.json"]["starter"] = "node-next"
+            files["tasks/T-0001.md"] += "抄 `package/starter/package.json`、`package/starter/tests/support/axe.ts`\n"
+        self.assertEqual(self.look(spoil)[0], [])
+
+        def left(files):
+            files["commands.json"]["starter"] = "node-next"
+            files["tasks/T-0001.md"] += "抄 `package/starter/deploy.json`\n"
+        self.one(left, "断链", "package/starter/deploy.json 成包以后没有", "package/tasks/T-0001.md:")
+
+    def test_the_builder_looks_at_the_folder(self):
+        files = {**package_files(), "guide/1-task.md": "x"}
+        files["tasks/T-02.md"] += "`package/guide/1-task.md`、`package/sources/PRD.md`、`package/plan.json`\n"
+        self.assertEqual(self.look(files=files, sources={"PRD.md": "库存不能是负数\n"}, building=True)[0], [])
+        files["tasks/T-02.md"] += "`package/guide/2-review.md`\n"
+        self.one(None, "断链", "package/guide/2-review.md 成包以后没有", "package/tasks/T-02.md:", files=files, sources={"PRD.md": "库存不能是负数\n"}, building=True)
 
 
 class NextInASmallPackage(Case):

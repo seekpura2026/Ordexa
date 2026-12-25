@@ -179,10 +179,13 @@ def copy_part(source, target, what):
         shutil.copyfile(str(path), str(target / path.name))
 
 
+def starter_leaves_out(name):
+    return name in SKIP | {"commands.json", "deploy.json", ".next", "next-env.d.ts", "test-results", "playwright-report"} or name.endswith(".tsbuildinfo")
+
+
 def copy_starter(name, target):
     """起步模板跟着包走，点开头的文件也带上。两份 json 包里已经有了，不带。"""
-    left_out = SKIP | {"commands.json", "deploy.json", ".next", "next-env.d.ts", "test-results", "playwright-report"}
-    shutil.copytree(str(SKILL / "starters" / name), str(target), ignore=lambda _, names: [n for n in names if n in left_out or n.endswith(".tsbuildinfo")])
+    shutil.copytree(str(SKILL / "starters" / name), str(target), ignore=lambda _, names: [n for n in names if starter_leaves_out(n)])
 
 
 def pack(project):
