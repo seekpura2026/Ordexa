@@ -7,7 +7,7 @@ pages: P-03
 operations: getRequest, listPending, approveRequest, rejectRequest
 tables: request, request_line, stock, stock_move
 behaviors: B-021, B-022, B-023, B-024, B-025, B-029, B-030
-files: src/requests/approve.ts, app/requests/[id]/**, src/demo/requests.ts, tests/api/approve.test.ts, tests/e2e/request-detail.spec.ts
+files: lib/requests/approve.ts, app/requests/[id]/**, scripts/demo/requests.mjs, tests/api/approve.test.ts, tests/e2e/request-detail.spec.ts
 risk: money, access
 ---
 
@@ -20,11 +20,12 @@ risk: money, access
 - `package/spec.md` 第 4 节“批准申请”
 - `package/model.md` 第 2 节“申请”的状态表，第 4 节第 1、2 行
 - `package/design/pages/P-03.md` 全部
-- `package/design/architecture.md` 第 5、6 节
+- `package/design/architecture.md` 第 5、6 节；“共用的”里 `reserveStock`、`ReasonDialog` 两行，直接用
+- `package/design/system.md` 的“组件”；照着写的样板页 `app/items/[id]/page.tsx`
 
 ## 要改的文件
-- 新建 `src/requests/approve.ts`、`app/requests/[id]/approve-dialog.tsx`
-- 改 `app/requests/[id]/page.tsx`；演示数据 `src/demo/requests.ts`，加一张待审批、一张库存不够的
+- 新建 `lib/requests/approve.ts`、`app/requests/[id]/approve-dialog.tsx`
+- 改 `app/requests/[id]/page.tsx`；演示数据 `scripts/demo/requests.mjs`，加一张待审批、一张库存不够的
 - 测试 `tests/api/approve.test.ts`、`tests/e2e/request-detail.spec.ts`
 
 ## 做的顺序

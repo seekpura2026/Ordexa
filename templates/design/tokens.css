@@ -1,5 +1,6 @@
 :root {
-  /* 颜色按用途命名。注释里写算出来的对比度。
+  /* 用了组件库，就改成那套库认得的变量名（shadcn/ui 是 --background、--primary、--destructive、--ring），不另起一套；
+     起步模板 electron、weapp-native 认下面这些名字，不改。一个颜色只有一个意思。注释里写算出来的对比度。
      例子：--color-text: #1d2521;  在 --color-surface 上 15.6:1 */
   --color-surface: ;
   --color-text: ;
@@ -18,6 +19,8 @@
   --space-2: ;
   --space-4: ;
 
+  --control-height: ;        /* 电脑 32 到 36px */
+  --control-height-touch: ;  /* 手机 44px */
   --radius: ;
   --shadow-overlay: ;
   --duration: ;

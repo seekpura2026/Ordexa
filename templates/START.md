@@ -3,8 +3,9 @@
 这是一份施工包。照着它，从空目录做到能部署的系统。你不需要别的背景。
 
 **产品**：〔一两句话：谁用，做成什么事〕
-**技术**：〔框架、数据库、版本〕
-**本机要有**：git、Python 3.9 以上、〔Node 版本、包管理器、Docker、Playwright 浏览器〕
+**从哪进来用**：〔`surfaces.json` 里每个面一句：谁，怎么打开〕
+**技术**：〔框架、组件库、数据库、版本；没有的不写〕
+**本机要有**：git、Python 3.9 以上、〔用得到的：Node 版本、包管理器、Docker、Playwright 浏览器〕
 
 ## 开始，或接着做
 
@@ -38,6 +39,7 @@ python3 package/tool/ordexa.py next
 | 要找 | 看 |
 |---|---|
 | 负责人的原话 | `package/sources/` |
+| 谁从哪进来用、在哪几种宽度看、哪些没跑 | `package/surfaces.json` |
 | 产品怎么用、每条规则的数值 | `package/spec.md` |
 | 状态、权限、旅程 | `package/model.md` |
 | 每页长什么样 | `package/design/pages/`、`package/demo/index.html` |
