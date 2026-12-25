@@ -40,7 +40,7 @@
 
 ## 第 1 步：分章登记
 
-1. 列出全部文件和标题，不读正文：`wc -m sources/*`、`grep -n '^#' sources/*.md`。没有标题的，按编号、分隔线或每 3 万字切。Word、PDF 先转成文字，存进 `<资料目录>` 再 `init`。
+1. 列出全部文件和标题，不读正文：`wc -m sources/*.md`、`grep -n '^#' sources/*.md`。没有标题的，按编号、分隔线或每 3 万字切。读不了的先照 `1-sources.md` 转成文字，存进 `sources/`。
 2. 写章表 `construction/reading/chapters.md`，一行一章：章号、文件、起止行、字数。章从 `01` 编到 `99`，**首尾相接，每一行都有人**；附录、表格、“其他说明”、`request.md` 也是章。
 
    ```markdown
