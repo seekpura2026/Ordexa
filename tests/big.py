@@ -85,7 +85,7 @@ def big(things=12, more=0, padding=0):
     nodded(files)
     files["commands.json"]["test"]["unit"]["exam"] = "tests/four.exam"
     files.update({"requirements.json": rows, "acceptance.json": behaviors, "explore/background.json": back, "design/data.sql": "\n".join(sql),
-                  "design/system.md": "白底", "design/tokens.css": ":root{}", "design/rules.json": {"words": [], "formats": {"date": ["YYYY-MM-DD"], "money": []}, "rules": [], "except": []}, "demo/index.html": "<h1>x</h1>"})
+                  "design/system.md": "白底\n\n## 2. 招牌\n样品：货架", "design/tokens.css": ":root{}", "design/rules.json": {"words": [], "formats": {"date": ["YYYY-MM-DD"], "money": []}, "rules": [], "except": []}, "demo/index.html": "<h1>x</h1>"})
     files["design/api.json"]["paths"] = paths
     return {"PRD.md": "\n".join(lines) + "\n"}, files
 

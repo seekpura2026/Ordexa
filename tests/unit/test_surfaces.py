@@ -3,6 +3,7 @@
 import copy
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -11,11 +12,12 @@ from types import SimpleNamespace
 
 import context  # noqa: F401
 import base
+import lines
 import plan
 import release
 import state
 import tries
-from support import REPO, RUNNER, Case, behavior, card, deploy_plan, face, make_skill, nodded, package_files, write
+from support import REPO, RUNNER, Case, behavior, card, deploy_plan, face, make_skill, nodded, package_files, three_starts, write
 
 HELPER = "export async function checkState() {}\n"
 AXE = "export async function expectNoA11yViolations() {}\n"
@@ -311,6 +313,62 @@ class Looks(unittest.TestCase):
         self.assertEqual(self.look(two())[2].unanswered(), [])
         self.assertEqual(self.look(nodded(cli(), answer=""))[2].unanswered(), [], "没有给人看的面，不等")
 
+    def test_sample_pages(self):
+        """给人看的面都要有样板页、能打开的网页和“招牌”，照原型的也要。每页每种宽度一张定稿图，一次说全缺哪几张。"""
+        def lose(*names):
+            def spoil(files):
+                for name in names:
+                    del files[name]
+            return spoil
+        self.refused(lose("design/look/P-02-320.png", "design/look/P-02-430.png"), "面 weapp「面 weapp」的样板页不够：缺 P-02-320.png、P-02-430.png", upto=5)
+        self.refused(lose("design/look/P-01-390.png", "design/look/P-01-1280.png"), "面 admin", "还差 1 页，每页 390、1280 宽各一张", upto=5)
+        self.refused(lose("design/look/index.html"), "design/look/ 里没有能打开的网页", upto=5)
+        for text in ("白底", "## 2. 招牌\n\n<!-- 例子 -->\n\n## 3. 导航\n左边", (REPO / "templates/design/system.md").read_text(encoding="utf-8")):
+            self.refused(lambda f: f.update({"design/system.md": text}), "没有写“招牌”这一节", upto=5)
+        files = two()
+        files["design/system.md"] = "## 2. 招牌\n### 后台\n货架\n## 3. 导航\n"
+        files["surfaces.json"][0]["sizes"] = [390, 1280, "900x640@2"]
+        files["design/look/shelf.woff2"] = "字体"
+        bad, notes, _ = self.look(files, upto=5)
+        self.assertEqual(bad, [], "一个面写一小节也算；放大到 200% 的不要定稿图")
+        self.assertTrue([n for n in notes if "没有 LICENSES.md" in n] and [n for n in notes if "没参与的人还没把样板用过一遍" in n], notes)
+        self.assertFalse([n for n in self.look({**files, "design/look/LICENSES.md": "OFL"}, upto=5)[1] if "LICENSES" in n])
+        four = two()
+        for n in (3, 4, 5):
+            four[f"design/pages/P-0{n}.md"] = four["design/pages/P-01.md"].replace("P-01", f"P-0{n}").replace("route: /", f"route: /{n}")
+        self.refused(lambda f: None, "面 admin", "还差 2 页", files=four, upto=5)
+        for name in ("P-03-390", "P-03-1280", "P-04-390"):
+            four[f"design/look/{name}.png"] = "样品"
+        self.refused(lambda f: None, "面 admin「面 admin」的样板页不够：缺 P-04-1280.png（", files=four, upto=5)
+        four["design/look/P-04-1280.png"] = "样品"
+        self.assertEqual(self.look(four, upto=5)[0], [], "四页里做三页就够")
+        self.assertEqual(self.look(lose("design/look/index.html")(files) or files, building=True, upto=5)[0], [], "施工时不查")
+
+    def test_helpers_of_a_face_in_a_folder(self):
+        """派工单里页面助手的路径，带上这一层 in 的目录。"""
+        self.assertIn("调用 `checkState`（`tests/support/page.ts`、`weapp/tests/support/page.ts`）", lines.of(self.look(two())[2]).sheet("U-02"))
+
+    def test_a_template_sentence_left_in(self):
+        """改了一半、还留着模板那句〔……〕的，不算写了；自己写的〔〕不碍事。"""
+        left = "〔谁，在哪、拿什么用〕"
+        self.assertIn(left, (REPO / "templates/surfaces.json").read_text(encoding="utf-8"))
+        self.refused(self.surface(0, who="店员，" + left), "面 admin 缺 who", upto=1)
+        files = two()
+        files["surfaces.json"][0].update(title="后台〔店里〕", who="店员〔早班、晚班〕")
+        self.assertEqual(self.look(files)[0], [])
+
+    def test_two_layers_on_the_same_files(self):
+        """两层 playwright 盖到同一批文件、尺寸又不同：后台的测试会照手机的尺寸再跑一遍。"""
+        def split(admin):
+            files = two()
+            files["commands.json"]["test"]["phone"] = {"run": "x", "kind": "playwright", "files": [admin]}
+            files["surfaces.json"][1]["first"] = "phone"
+            files["surfaces.json"][1]["walk"] = "phone"
+            files["acceptance.json"][2]["layer"] = "phone"
+            return files
+        self.refused(lambda f: None, "test.e2e 和 test.phone 的 files 盖到同一批文件", "分到不重叠的目录", files=split("tests/e2e/phone/**/*.page"), upto=6)
+        self.assertEqual(self.look(split("tests/phone/**/*.page"), upto=6)[0], [])
+
     def test_needed_only_before_going_live(self):
         """before 写“上线”：不挡任何一张卡，START.md 和给负责人的话里要有。"""
         files = two()
@@ -575,7 +633,38 @@ class Builds(Case):
         self.ordexa("done", "T-02")
         self.ordexa("close", "U-02")
         self.ordexa("review", "U-02")
-        self.assertIn("P-02 不在手机上用，这一项看最窄时还好不好用", self.request("reviews/U-02/1-product"))
+        text = self.request("reviews/U-02/1-product")
+        self.assertIn("P-02 不在手机上用，这一项看最窄时还好不好用", text)
+        self.assertIn("- 对着看的图：P-01 定稿图 `package/design/look/P-01-1280.png`、`package/design/look/P-01-390.png`；P-02 定稿图", text)
+        # 照抄单子上小程序那一层的命令：只跑它自己的文件，尺寸也是它的
+        line = next(x for x in text.splitlines() if "# weapp 层；只跑几个文件，就把 $(…) 换成文件名" in x)
+        done = subprocess.run(["sh", "-c", line.replace(sys.executable + " ../fake_playwright.py", 'echo "$ORDEXA_SIZES"')], cwd=str(self.root), stdout=subprocess.PIPE, text=True)
+        self.assertEqual(done.stdout, "640,900x640,900x640@2 tests/e2e/a.page\n")
+
+    def test_pages_and_a_command_in_one_block(self):
+        """后台加命令行：产品审的请求里也写命令行从哪进来、看帮助和报错。没走到它的那一轮不写。"""
+        files = two()
+        files["surfaces.json"].append(face("cli", "unit", "敲", keeps="不存", title="命令行", enter="supplies --help", first="unit"))
+        files["acceptance.json"].append(behavior("B-004", journey="J-01"))
+        files["tasks/T-02.md"] = files["tasks/T-02.md"].replace("B-002, B-003", "B-002, B-003, B-004")
+        self.put(files)
+        pack = plan.Package(base.Project(self.root))
+        cards = pack.tasks()
+        self.assertEqual([[r["id"] for r in pack.typed([cards[t]])[1]] for t in ("T-01", "T-02")], [["cli"], ["cli"]])
+        self.assertEqual(pack.typed([{**cards["T-02"], "behaviors": ["B-002"]}]), (True, []))
+        self.ordexa("exam")
+        self.first_start()
+        write(self.root, {"src/app.py": "stock = 5\npage = 0\n", "tests/e2e/a.page": self.WEB, "weapp/tests/e2e/a.page": self.APP, "tests/cli.check": "B-004 敲得出来 | app.page == 1\n"})
+        self.ordexa("red", "T-02")
+        write(self.root, {"src/app.py": "stock = 5\npage = 1\n", "weapp/src/app.py": "page = 1\n"})
+        self.ordexa("green", "T-02")
+        self.ordexa("refactor", "T-02", "--none", "短")
+        self.ordexa("done", "T-02")
+        self.ordexa("close", "U-02")
+        self.ordexa("review", "U-02")
+        text = self.request("reviews/U-02/1-product")
+        self.assertIn("这几个面没有页面，另外看：在一个干净地方，只看帮助、README、文档，照着从头用一次。从哪进来：命令行：supplies --help", text)
+        self.assertNotIn("这里没有页面", text)
 
 
 class NoPages(Case):
@@ -599,6 +688,16 @@ class NoPages(Case):
         text = self.request("reviews/U-02/1-product")
         for part in ("这里没有页面，话术里说用浏览器的，换成这样", "从哪进来：命令行：supplies --help"):
             self.assertIn(part, text)
+        text = self.request("reviews/U-02/1-engineering")
+        self.assertIn("这几条红灯是工具靠字认的，请看一眼是不是真停在断言上：\n  - B-001 不相等\n  - B-002 不相等\n", text)
+        self.assertNotIn("靠字认的", self.request("reviews/U-02/1-product"))
+
+    def test_no_pytest(self):
+        """Python 的 junit 层没写 exam，又没有 pytest：直接说加 exam，不叫人先装 pytest。"""
+        files = package_files()
+        files["commands.json"]["test"]["unit"].update(run="sh -c \"echo No module named pytest; exit 1\"", files=["tests/test_*.py"])
+        self.build(files, exam=False)
+        self.ordexa("exam", ok=1, says=["unit 层没写 exam", "没有 pytest", "package/commands.json 的 test.unit 里加 exam"])
 
     def test_four_that_were_never_run(self):
         """小测试只在注释里提了一句、会失败的没报出来、命令把退出码吞了，都不算考过。"""
@@ -627,12 +726,19 @@ class NoPages(Case):
     def test_the_script_that_writes_the_report(self):
         """考过以后改了转报告的脚本、改了小测试，要重考。旧包照旧。"""
         files = cli()
-        files["commands.json"]["test"]["unit"]["run"] = f"true report.xml && {sys.executable} runner.py"  # 命令里点了报告的名字：它每次都变，不是脚本
+        files["commands.json"]["test"]["unit"]["run"] = f"date +%s%N > raw.json; true report.xml && {sys.executable} runner.py"  # 命令里点了报告、中间结果的名字：它们每次都变，git 忽略了，不是脚本
         self.build(files, exam=False)
-        write(self.root, FOUR)
+        write(self.root, {**FOUR, ".gitignore": "report.xml\nraw.json\n"})
         self.ordexa("exam")
         self.assertNotIn("改过了", self.ordexa("next"))
-        self.first_start()
+        write(self.root, self.T1[0])
+        self.ordexa("red", "T-01", says=["看一眼是不是真停在断言上", "\n  B-001：不相等"])
+        write(self.root, self.T1[1])
+        self.ordexa("green", "T-01")
+        self.ordexa("refactor", "T-01", "--none", "很短")
+        self.ordexa("done", "T-01")
+        self.ordexa("close", "U-01")
+        self.ordexa("close", "S-0")
         write(self.root, {"runner.py": (self.root / "runner.py").read_text(encoding="utf-8") + "\n# 改松了\n"})
         self.ordexa("next", says=["转报告的脚本、小测试改过了：runner.py", "再考一次"])
         self.ordexa("red", "T-02", ok=1, says=["转报告的脚本、小测试改过了，再考一次", "runner.py"])
@@ -718,7 +824,7 @@ class NoPages(Case):
     def test_old_version_could_already_write(self):
         """按计划上一版已经有写数据的接口，mark 在旧版上没成：演练不过，不能说一句“没有比数据”就放行。"""
         files = self.deploys(mark=f"grep -q take {self.APP}/site && echo pen-3 >> {self.APP}/data")
-        files["design/api.json"] = {"openapi": "3.1.0", "paths": {"/works": {"post": {"operationId": "addWork", "x-requirements": [], "x-tables": {"read": [], "write": ["works"]}, "x-roles": {"公开": "都行"}, "x-caller": "external", "responses": {"201": {}}}}}}
+        files["design/api.json"] = self.WRITES
         files["design/data.sql"] = "create table works (id int);\n"
         files["tasks/T-01.md"] = card("T-01", "B-001", operations="addWork", tables="works")
         self.build(files, exam=False)
@@ -726,7 +832,7 @@ class NoPages(Case):
         self.ordexa("exam")
         self.first_start()
         self.card_two()
-        self.assertNotIn("没有比数据", self.ordexa("rehearse", ok=1, says="mark"))
+        self.assertNotIn("没有比数据", self.ordexa("rehearse", ok=1, says=["mark 没成", "这一步跑的是上一版（S-0 收口时的提交，", "重开它的卡补上、再收口"]))
 
     def test_old_version_has_its_own_smoke(self):
         """退回去以后跑旧版自己那份冒烟；没有接口、写了 mark 的，升级和退回也比数据。"""
@@ -734,8 +840,8 @@ class NoPages(Case):
         self.assertNotIn("没有比数据", said)
         folder = max((self.root / "construction/rehearse").iterdir(), key=lambda p: int(p.name))
         order = [p.name.split(".")[0].split("-")[1] for p in sorted(folder.glob("*output.txt"))]
-        self.assertEqual(order, ("build up migrate smoke mark read restart read backup wipe restore read down "
-                                 "build up migrate smoke mark read build upgrade smoke read rollback smoke read stop smoke down").split())
+        self.assertEqual(order, ("build up migrate smoke read mark read restart read backup wipe read restore read stop smoke down "
+                                 "build up migrate smoke read mark read build upgrade smoke read rollback smoke read stop down").split())
 
     BACK = f"sh -c 'git show {{prev}}:src/app.py > {APP}/site'"
 
@@ -744,23 +850,52 @@ class NoPages(Case):
         self.rehearse(self.deploys(smoke=f"sh deploy/smoke.sh {self.APP}", read=f"sh deploy/read.sh {self.APP}", rollback=self.BACK))
 
     def test_stop_that_does_nothing(self):
-        """最后装着的是旧版：停了以后拿旧版的冒烟看，stop 什么都不做就露馅。"""
-        self.rehearse(self.deploys(smoke=f"sh deploy/smoke.sh {self.APP}", rollback=self.BACK, stop="true"), "已经 stop 了，smoke 还是通过", ok=1)
+        """停了以后冒烟还过：两种可能都说。"""
+        self.rehearse(self.deploys(smoke=f"sh deploy/smoke.sh {self.APP}", rollback=self.BACK, stop="true"), "已经 stop 了，smoke 还是通过：stop 没真的停掉，或者 smoke 没在看装上的那一份", ok=1)
 
     def test_nothing_to_compare(self):
-        """计划说旧版会写数据，读出来却是空的，就是没过；没有 read，如实说没比。"""
-        def old(plan, steps=("mark", "read"), got=""):
-            one = release.Rehearsal.__new__(release.Rehearsal)
-            one.steps, one.last, one.count, one.recorder = {"steps": dict.fromkeys(steps, "x")}, None, 7, SimpleNamespace(where=lambda label: label)
-            one.can_write, one.step = lambda before: plan, lambda name, **_: got if name in steps else None
-            return one.mark_old({"what": "S-0"}, {})
-        with self.assertRaises(base.Refuse) as caught:
-            old(True)
-        self.assertIn("旧版写进去的读不出来", caught.exception.text())
-        self.assertEqual(old(True, got="pen-3"), (True, ""))
-        self.assertEqual(old(None), (False, "写进去的读不出来（read 什么都没打印）"))
-        self.assertEqual(old(True, ("mark",)), (False, "没有写 read 的命令"))
-        self.assertEqual(old(False), (False, "按计划没有写数据的接口"))
+        """那时已经会写数据的，写不进、读不出就是没过；还不会的，照实说是哪一步没成。"""
+        def one(can, *reads, mark=""):
+            notes, reads = [], iter(reads)
+            r = release.Rehearsal.__new__(release.Rehearsal)
+            r.steps, r.count, r.on, r.notes, r.recorder = {"steps": {"mark": "x", "read": "x"}}, 7, {}, notes, SimpleNamespace(where=lambda label: label)
+            r.can_write, r.step = lambda commit: can, lambda name, **_: mark if name == "mark" else next(reads)
+            r.mark("上一版（S-0）", "c0")
+            return r.last, "".join(notes)
+        self.assertEqual(one(True, None, "pen-3"), ("pen-3", ""), "写之前读不出来不算错")
+        for reads, why in ((("[]", "[]"), "mark 之后 read 和之前一样，mark 没写进去"), (("", ""), "read 什么都没打印"), ((None, None), "mark 成了，可 read 读不出来")):
+            with self.assertRaises(base.Refuse) as caught:
+                one(True, *reads)
+            self.assertIn(why, caught.exception.text())
+            last, note = one(False, *reads)
+            self.assertIsNone(last)
+            self.assertIn("上一版（S-0）没有比数据：", note)
+            self.assertIn(why, note)
+        self.assertEqual(one(False, "[]", mark=None), (None, "上一版（S-0）没有比数据：mark 没成"))
+
+    def test_wipe_that_clears_nothing(self):
+        """清空清错了地方、恢复什么都没做：前后读回来一样，也不能算过。"""
+        self.rehearse(self.deploys(wipe=f"rm -f {self.APP}/dat", restore="echo 恢复好了"), "wipe 之后还读得到原来那条", ok=1)
+
+    WRITES = {"openapi": "3.1.0", "paths": {"/works": {"post": {"operationId": "addWork", "x-requirements": [], "x-tables": {"read": [], "write": ["works"]}, "x-roles": {"公开": "都行"}, "x-caller": "external", "responses": {"201": {}}}}}}
+
+    def test_no_write_interface_yet(self):
+        """样板块只能查、写接口在后一个 START：第一次演练照实说没比，算过。后面的卡做完了，上一版还是那一块送评审时的提交，照样不拿它当会写的。"""
+        mark = f"grep -q limit {self.APP}/site && echo pen-3 >> {self.APP}/data"
+        more = three_starts()
+        files = {**self.deploys(mark=mark), **more, "design/api.json": self.WRITES, "design/data.sql": "create table works (id int);\n", "tasks/T-03.md": card("T-03", "B-004", "T-02", operations="addWork", tables="works")}
+        self.build(files, exam=False)
+        write(self.root, FOUR)
+        self.ordexa("exam")
+        self.two_starts()
+        self.ordexa("review", "U-02")
+        self.ordexa("rehearse", says=["这一版没有比数据：mark 没成", "上一版（S-0）没有比数据：mark 没成"])
+        self.answer()
+        self.ordexa("review", "U-02")
+        self.ordexa("close", "S-1")
+        self.card_three()
+        said = self.ordexa("rehearse", says="上一版（S-1）没有比数据：mark 没成")
+        self.assertNotIn("这一版没有比数据", said)
 
     def test_data_lost_on_upgrade(self):
         self.build(self.deploys(upgrade=f"cp src/app.py {self.APP}/site && rm {self.APP}/data && touch {self.APP}/data"), exam=False)
@@ -771,20 +906,17 @@ class NoPages(Case):
 
     def test_old_version_that_cannot_store_yet(self):
         """上一版还不会存东西：如实说没有比数据，不算演练失败。"""
-        self.rehearse(self.deploys(mark=f"grep -q take {self.APP}/site && echo pen-3 >> {self.APP}/data"), "上一版（S-0）还写不进东西（mark 没成）：升级和回滚只验证了起得来、冒烟过，没有比数据")
+        self.rehearse(self.deploys(mark=f"grep -q take {self.APP}/site && echo pen-3 >> {self.APP}/data"), "上一版（S-0）没有比数据：mark 没成")
 
     def test_only_what_really_ran(self):
-        """旧包也一样：一步都没跑，不能说演练过了；没跑升级、没冒烟，不说起得来、冒烟过。"""
+        """旧包也一样：一步都没跑，不能说演练过了；没跑的、没比的都写明。"""
         plan = deploy_plan()
         self.load("all", {"deploy.json": {"steps": {}, "not_needed": dict.fromkeys(plan["steps"], "托管平台自己管")}})
         self.ordexa("rehearse", ok=1, says=["每一步都写了不需要，什么都没跑", "change"])
-        for lost, wanted in ((("upgrade", "rollback"), "没有写数据的接口：没有比数据"), (("smoke",), "升级和回滚只看了命令没报错，没有冒烟，没有比数据"), (("rollback",), "升级只验证了起得来、冒烟过，没有比数据")):
-            with self.subTest(lost):
-                shutil.rmtree(self.root)
-                lost = (*lost, "mark", "read")
-                steps = {k: v for k, v in plan["steps"].items() if k not in lost}
-                self.load("all", {"deploy.json": {"steps": steps, "not_needed": dict.fromkeys(lost, "平台自己管")}})
-                self.ordexa("rehearse", says=wanted)
+        shutil.rmtree(self.root)
+        lost = ("smoke", "rollback", "mark", "read")
+        self.load("all", {"deploy.json": {"steps": {k: v for k, v in plan["steps"].items() if k not in lost}, "not_needed": dict.fromkeys(lost, "平台自己管")}})
+        self.ordexa("rehearse", says=["没有演练 smoke：平台自己管", "没有演练 rollback", "上一版（S-0）没有比数据：deploy.json 写着不需要 mark、read"])
 
 
 class Speed(Case):

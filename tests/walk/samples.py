@@ -19,7 +19,7 @@ from walk import REPO, Walk, put  # noqa: E402
 from support import make_skill  # noqa: E402
 
 STARTER = REPO / "starters/node-next"
-STEPS = {1: ["surfaces.json", "decisions.json", "requirements.json", "explore/background.json"], 2: ["explore"], 3: ["spec.md", "DECISIONS.md"], 4: ["model.md"], 5: ["design/pages", "design/system.md", "design/tokens.css", "design/rules.json", "demo"],
+STEPS = {1: ["surfaces.json", "decisions.json", "requirements.json", "explore/background.json"], 2: ["explore"], 3: ["spec.md", "DECISIONS.md"], 4: ["model.md"], 5: ["design/pages", "design/system.md", "design/look", "design/tokens.css", "design/rules.json", "demo"],
          6: ["design/architecture.md", "design/external.md", "design/api.json", "design/data.sql", "commands.json", "deploy.json"], 7: ["acceptance.json", "tasks", "plan.json", "examples"], 8: ["START.md"]}
 LIMIT = 300  # 机器忙的时候 works 要 100 秒上下
 
@@ -57,6 +57,7 @@ class Sample(Walk):
         missing = [x for x in self.LEFT if f"- {x}" not in said[-1].splitlines()]
         assert len(said) == 2 and not missing, f"查到第 8 步没列出：{missing}\n{said[-1]}"
         self.step("review package", [self.verdict()])
+        self.style_seen()
         self.step("pack")
         archive, = self.plan.glob("*.zip")
         self.root = self.work / "施工"
@@ -126,7 +127,7 @@ class Cli(Sample):
         self.build()
         self.audit("engineering", "product")
         # 上一版只有骨架，还不会存东西：如实说，不算演练失败
-        assert "还写不进东西（mark 没成）：升级和回滚只验证了起得来、冒烟过，没有比数据" in self.rehearsed, self.rehearsed
+        assert "上一版（S-0）没有比数据：mark 没成" in self.rehearsed, self.rehearsed
         assert self.steps_run().count("smoke") == 5, self.steps_run()
 
     def first_review(self):

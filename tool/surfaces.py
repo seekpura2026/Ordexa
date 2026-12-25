@@ -5,7 +5,8 @@ import json
 import re
 from collections import namedtuple
 
-from base import matches
+import globs
+from base import TOOL, matches
 from trace import listed
 
 NAME = "surfaces.json"
@@ -13,6 +14,7 @@ USED = ("看", "敲", "调")
 WEB = ("390", "768", "1280")   # 没写尺寸时用的三种
 PICTURES = (".png", ".jpg", ".jpeg", ".webp")
 NOD = "还差负责人对样板页的一句话"
+NO_STYLE = "没参与的人还没把样板用过一遍：没有 construction/style/review.md"
 PHONE = 480                    # 不超过它的才算手机
 WORDS = ("小程序", "桌面", "安装包", "命令行", "App", "SDK", "开放接口")
 KEPT = ("mark", "read", "restart", "backup", "wipe", "restore")   # 有一个面存东西就都要
@@ -46,9 +48,10 @@ def narrowest(sizes):
 
 
 def written(value):
-    """真的写了：不是空的，也不是模板里的〔……〕原话。"""
-    text = str(value or "").strip()
-    return bool(text) and not (text.startswith("〔") and text.endswith("〕"))
+    """真的写了：不是空的，也没留着模板里那句〔……〕。"""
+    text, form = str(value or "").strip(), TOOL.parent / "templates" / NAME
+    left = [x for x in re.findall(r"〔[^〕]*〕", form.read_text(encoding="utf-8")) if len(x) > 8] if form.is_file() else []
+    return bool(text) and not (text.startswith("〔") and text.endswith("〕")) and not any(x in text for x in left)
 
 
 class Surfaces:
@@ -218,6 +221,8 @@ class Surfaces:
                 self.bad("断链", f"{ident} 的 surface 写的是“{said}”，没有这个面" if said else f"有 {len(rows)} 个面，{ident} 没写归哪一个", self.where(f"design/pages/{ident}.md"), f"表头写 surface: {'、'.join(r['id'] for r in rows)} 里的一个")
 
         self.check_nod()
+        if self.seen_faces() and not self.project.building:
+            self.check_look()
 
     def seen_faces(self):
         return [r for r in self.surfaces() if r.get("used") == "看"]
@@ -228,9 +233,20 @@ class Surfaces:
 
     def lacks_nod(self):
         """给人看、又没有原型的面：样子要负责人点头。照原型的，look 这么写，design/proto/ 里还要真有它的图。"""
-        shots = [p.name for p in (self.dir / "design/proto").rglob("*") if p.suffix.lower() in PICTURES]
         return [r for r in self.seen_faces() if self.has_surfaces() and not (
-            str(r.get("look") or "").startswith("照原型") and any(re.match(re.escape(p) + r"(?!\d)", n) for p in self.pages() if self.surface_of(p) is r for n in shots))]
+            str(r.get("look") or "").startswith("照原型") and any(self.pictures("design/proto", p) for p in self.pages() if self.surface_of(p) is r))]
+
+    def pictures(self, folder, page):
+        """这一页在那个目录里的图，文件名以页面编号开头。"""
+        return sorted(p.relative_to(self.dir).as_posix() for p in (self.dir / folder).rglob("*") if p.suffix.lower() in PICTURES and re.match(re.escape(page) + r"(?!\d)", p.name))
+
+    def typed(self, cards):
+        """这几张卡碰没碰给人看的页，和要看的敲、调的面。一页都没碰，就是全部；碰了，只算它们的行为走到的。"""
+        rows, known = [r for r in self.surfaces() if r.get("used") != "看"], self.behaviors()
+        if not set(self.seen_pages()) & {p for c in cards for p in c["pages"]}:
+            return False, rows
+        mine = [known[b] for c in cards for b in c["behaviors"] if b in known]
+        return True, [r for r in rows if any(self.surface_of(b["page"]) is r if b.get("page") else b["layer"] == r.get("walk") for b in mine)]
 
     def unanswered(self):
         """还没有负责人一句话的那几条；都有原型、没有给人看的面，就不等。"""
@@ -240,7 +256,44 @@ class Surfaces:
         rows = self.lacks_nod() if not self.project.building and not self.nods() else []
         if rows:
             self.bad("没归属", f"面 {'、'.join(r['id'] for r in rows)} 是给人看的，又没有原型：样板页要请负责人点头，decisions.json 里没有这条", "package/decisions.json",
-                     '加一条，topic 以“样板页”开头（“样板页：用哪一版”），"ask": true；他回的话写进 answer。照原型做的不用：look 以“照原型”开头，图放进 design/proto/，文件名以页面编号开头（P-01-默认-1280.png）')
+                     '加一条，topic 以“样板页”开头（“样板页：用哪个主意”），"ask": true；他回的话写进 answer。照原型做的不用：look 以“照原型”开头，图放进 design/proto/，文件名以页面编号开头（P-01-默认-1280.png）')
+
+    # ---- 长相：样板页、招牌 ----
+    def style_seen(self):
+        path = self.project.construction / "style/review.md"
+        return path.is_file() and bool(path.read_bytes().strip())
+
+    def check_look(self):
+        """给人看的面都要有样板页，有原型的也要。写得好不好不归工具。"""
+        look, spot = [p for p in (self.dir / "design/look").rglob("*") if p.is_file()], "package/design/look/"
+        names, ends = {p.name for p in look}, {p.suffix.lower() for p in look}
+        for row in self.seen_faces():
+            pages = [p for p in self.pages() if self.surface_of(p) is row]
+            widths = [s.name for s in map(size_of, row.get("sizes") or map(int, WEB)) if s and not s.zoomed]
+            lost = {p: [f"{p}-{w}.png" for w in widths if f"{p}-{w}.png" not in names] for p in pages}
+            need = sorted((p for p in pages if len(lost[p]) < len(widths)), key=lambda p: len(lost[p]))[:min(3, len(pages))]
+            files, more = [f for p in need for f in lost[p]], min(3, len(pages)) - len(need)
+            if files or more:
+                self.bad("缺文件", f"面 {row['id']}「{row.get('title', '')}」的样板页不够：" + "，".join(filter(None, (f"缺 {'、'.join(files)}" if files else "", f"还差 {more} 页，每页 {'、'.join(widths)} 宽各一张" if more else ""))), spot,
+                         "至少三页，不到三页的有几页做几页；每页每种宽度一张定稿图，叫 P-03-1280.png")
+        if ".html" not in ends:
+            self.bad("缺文件", "design/look/ 里没有能打开的网页", spot, "样板页的代码放进来，至少一个 .html，双击能开")
+        if ends & {".woff", ".woff2", ".ttf", ".otf", ".jpg", ".jpeg", ".webp", ".avif"} and "LICENSES.md" not in names:
+            self.project.remind("package/design/look/ 里有字体或照片，没有 LICENSES.md：写上每样的网址和许可")
+        if not self.has_mark():
+            self.bad("缺文件", "design/system.md 没有写“招牌”这一节", self.where("design/system.md"), "写上这个系统里别处找不到的那一样东西：在哪几页、什么样子、不许出现在哪")
+        if not self.style_seen():
+            self.project.remind(NO_STYLE + "。成包之前要有")
+
+    def has_mark(self):
+        """“招牌”那一节写了模板以外的话。几个面的，一个面写一小节，也算在里面。"""
+        def rows(text):
+            text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+            head = re.search(r"^(#+)[ \t]*(?:[\d.、]+[ \t]*)?招牌.*$", text, re.M)
+            return [x.strip() for x in re.split(rf"^#{{1,{len(head.group(1))}}}[ \t]", text[head.end():], flags=re.M)[0].splitlines() if x.strip()] if head else []
+        form = TOOL.parent / "templates/design/system.md"
+        given = rows(form.read_text(encoding="utf-8")) if form.is_file() else []
+        return any(x not in given for x in rows(self.text("design/system.md", need=False)))
 
     def surfaces_6(self):
         layers, groups = self.layers(), {}
@@ -263,6 +316,11 @@ class Surfaces:
             for x in row.get("not_run") or []:
                 if not written(x.get("what")) or not written(x.get("needs")):
                     self.bad("格式不对", f"面 {ident} 的 not_run 有一条没写全 what 和 needs", spot, "what 写没跑什么，needs 写 plan.json 里要负责人给的那条的编号 N-…")
+        shown = [n for n in layers if self.by_browser(n)]
+        for one, two in [(a, b) for i, a in enumerate(shown) for b in shown[i + 1:] if self.sizes_for(a) != self.sizes_for(b)]:
+            both = [(x, y) for x in layers[one]["files"] for y in layers[two]["files"] if globs.overlap(x, y)]
+            if both:
+                self.bad("格式不对", f"test.{one} 和 test.{two} 的 files 盖到同一批文件（{both[0][0]} 和 {both[0][1]}），尺寸却不一样：同一个测试会照两组尺寸各跑一遍", self.where("commands.json", two), f"分到不重叠的目录，比如 tests/{one}/** 和 tests/{two}/**")
         for walk, mine in groups.items():
             if walk in layers and len({tuple(sorted(sizes)) for _, sizes in mine}) > 1:
                 self.bad("格式不对", f"{'、'.join(i for i, _ in mine)} 都在 {walk} 层走，sizes 却不一样：" + "；".join(f"{i} 是 {'、'.join(s)}" for i, s in mine), self.where(NAME), "一层只有一组尺寸：写成一样的，或者在 commands.json 里分成两层，各写各的 walk")

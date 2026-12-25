@@ -392,9 +392,9 @@ class State:
         return out
 
     def turners(self):
-        """JUnit 层里自己写的那几份的指纹：run 命令里点名的仓库文件（转报告的脚本），和四个小测试。每次跑出来的报告不算。旧包不看。"""
+        """JUnit 层里自己写的那几份的指纹：run 命令里点名的仓库文件（转报告的脚本），和四个小测试。git 忽略的不算：那是每次跑出来的。旧包不看。"""
         layers = self.package.layers().values() if self.package.has_surfaces() else ()
-        out, root, made = {}, self.project.root, {os.path.normpath(os.path.join(x.get("in", ""), x.get("report") or "")) for x in layers}
+        out, root, kept = {}, self.project.root, {*self.project.files()} if layers else ()
         for layer in layers:
             if layer["kind"] == "junit":
                 try:
@@ -402,7 +402,7 @@ class State:
                 except ValueError:
                     words = layer["run"].split()
                 names = [layer.get("exam", ""), *(os.path.normpath(os.path.join(layer.get("in", ""), w)) for w in words)]
-                out.update({n: sha((root / n).read_bytes()) for n in names if n and n not in made and not n.startswith(("/", "..", "package/")) and (root / n).is_file()})
+                out.update({n: sha((root / n).read_bytes()) for n in names if n in kept and not n.startswith("package/")})
         return out
 
     def examined(self):

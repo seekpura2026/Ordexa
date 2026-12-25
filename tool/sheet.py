@@ -133,9 +133,10 @@ def rounds(lines, unit, cards):
     out += ["", f"{RUN} refactor {first}   # 整理完再跑一遍", f"{RUN} done {first}", "```", "",
             "每一轮先 `red` 后 `green`。没把握的（算法、锁、外部服务）可以单独先做一小组。每一步工具自己提交，不用你提交。拿不准下一步，就运行 `next`。"]
     if paged:
+        helpers = dict.fromkeys("/".join(filter(None, (pack.layers().get(pack.surface_of(p).get("walk"), {}).get("in"), "tests/support/page.ts"))) for p in shown)
         out += ["", f"**有页面的卡（{'、'.join(paged)}）分两轮：先接口和规则，再页面。页面那一轮当场做完，不留到收口，也不留给别人。**", "",
                 "- 先写浏览器测试（E2E），看着它失败，再写页面。",
-                *([f"- 测试走到 `states` 里的每一个状态，断言看到了它，就在原地调用 `checkState`（`tests/support/page.ts`）。它一次做完三件：扫 axe；在 {pack.told_sizes(dict.fromkeys(shown))}查页面规则；各截一张图。",
+                *([f"- 测试走到 `states` 里的每一个状态，断言看到了它，就在原地调用 `checkState`（{joined([f'`{x}`' for x in helpers])}）。它一次做完三件：扫 axe；在 {pack.told_sizes(dict.fromkeys(shown))}查页面规则；各截一张图。",
                 "- 有一个状态没调用它，或者它报了要改的，`green` 和 `refactor` 都不过。改页面，不改助手。",
                     "- `green` 以后打开 `construction/shots/` 里这几页的截图，自己看一遍好不好看、好不好用。"] if shown else ["- 测试要走到 `states` 里的每一个状态，并断言看到了它。"])]
     return out
@@ -211,7 +212,7 @@ def shared(pack, unit):
     def mine(line):
         row = cells(line)
         users = line if column is None or column >= len(row) else row[column]
-        return mentions(users, unit) or re.search(r"全部|所有|都用|[每各]一?块", users)
+        return mentions(users, unit) or re.search(r"全部|所有|都用|[每各]一?块", users) or not re.search(r"U-\d", users)  # 写的不是编号，认不出归谁的照样印
     rows = [line for line in table[2:] if mine(line)]
     return ["- 这几样已经有了，照用，不另写一份：", "", *table[:2], *rows, ""] if rows else []
 

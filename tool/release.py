@@ -19,7 +19,7 @@ import lines
 from base import TOOL, Project, Refusals, Refuse, Usage, sha, to_json, write_file
 from plan import TRACED, Package, affected, changed_files, manifest
 from runner import Recorder, clone, discard, free_port, project_name, scratch, tail
-from surfaces import NOD
+from surfaces import NOD, NO_STYLE
 from state import State, need_task, package_commit, progress
 
 SKILL = TOOL.parent
@@ -225,12 +225,16 @@ def pack(project):
     waits = package.unanswered()
     if waits:
         raise Refuse("没答复", NOD, "、".join(package.where("decisions.json", d["id"]) for d in waits), "把样板页发给负责人，说明只差这一句；他回了，原话写进这条决定的 answer，要改的改完再 check")
+    if package.has_surfaces() and package.seen_faces() and not package.style_seen():
+        raise Refuse("缺文件", NO_STYLE, "construction/style/review.md", "派一个没参与的新会话，照 roles/reviewer-look.md 的“看样板”用一遍，结果写到这里；它说的 must 改完")
     from review import need_review
     need_review(project, state, "package")
     later = after_review(project, state.reviews["package"]["asked"]["commit"])
     links = [project.rel(p) for p in (*project.package.rglob("*"), *(project.root / "sources").rglob("*")) if p.is_symlink()]
     if links:
         raise Refuse("格式不对", "包里有符号链接，解压到别处会断", "、".join(links[:5]), "换成真的文件")
+    if (project.package / "sources").exists():
+        raise Refuse("格式不对", "package/sources/ 里自己放了东西：它是成包时照 sources/ 自动放的", "package/sources/", "把里面的内容移到工作目录的 sources/，再删掉 package/sources/")
     out = project.root / (re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "-", project.root.name) + "-package.zip")
     with tempfile.TemporaryDirectory(prefix="ordexa-pack-") as folder:
         stage = Path(folder) / "stage"
@@ -348,10 +352,10 @@ class Rehearsal:
         self.data = scratch(project, f"rehearse-{folder.name}")
         self.new, self.old, self.last = None, None, None
         self.previous, self.previous_name = None, None
-        self.on = {}   # 现在装着的是哪一版：空的是这一版；旧版是它的目录和提交，看它、读它都用它自己的
+        self.on = {}   # 现在装着的是哪一版：空的是这一版；旧版是它的目录和提交
 
-    def step(self, name, where=None, here=None, must_fail=False):
-        """跑一步，返回标准输出。not_needed 的步骤跳过，理由写进报告。"""
+    def step(self, name, where=None, here=None, want=True):
+        """跑一步，返回标准输出。not_needed 的步骤跳过，理由写进报告。want：True 要成，False 要不成，None 成不成都行；没成的返回 None。"""
         command = (self.steps.get("steps") or {}).get(name)
         if not command:
             note = f"没有演练 {name}：{self.steps['not_needed'][name]}"
@@ -368,15 +372,18 @@ class Rehearsal:
         self.started = self.started or name == "up"
         code, text = self.recorder.run(label, f"( {command}\n) > {shlex.quote(str(saved))}; code=$?; cat {shlex.quote(str(saved))}; exit $code", cwd=where or self.new)
         where_text = f"{self.recorder.where(label)}，最后几行：\n{tail(text)}"
-        if must_fail and code == 0:
-            raise Refuse("演练失败", "已经 stop 了，smoke 还是通过：它没有真的在看装上的那一份", where_text, "让 smoke 真的去用装上的那一份，用不了就返回非 0：网站访问 {port} 上的正式入口，命令行和库调装好的那个")
-        if not must_fail and code != 0:
-            raise Refuse("演练失败", f"第 {self.count} 步 {name} 没成（{'超时' if code is None else f'退出码 {code}'}）：{command}", where_text, "看原始输出，改 deploy.json 用到的脚本或配置；要改 deploy.json 本身就走 change")
-        return saved.read_text(encoding="utf-8", errors="replace").strip() if saved.is_file() else ""
+        if want is False and code == 0:
+            raise Refuse("演练失败", "已经 stop 了，smoke 还是通过：stop 没真的停掉，或者 smoke 没在看装上的那一份", where_text,
+                         "先看进程、端口、装上的文件还在不在：还在就改 stop。都没了，就让 smoke 真的去用装上的那一份，用不了就返回非 0：网站访问 {port} 上的正式入口，命令行和库调装好的那个")
+        if want and code != 0:
+            old = f"。这一步跑的是上一版（{self.previous_name}，{self.previous[:12]}）里的脚本" if where and where == self.old else ""
+            raise Refuse("演练失败", f"第 {self.count} 步 {name} 没成（{'超时' if code is None else f'退出码 {code}'}）：{command}{old}", where_text, "看原始输出，改 deploy.json 用到的脚本或配置；要改 deploy.json 本身就走 change"
+                         + ("。旧提交改不了：那一版缺文件的，重开它的卡补上、再收口" if old else ""))
+        return saved.read_text(encoding="utf-8", errors="replace").strip() if code == 0 and saved.is_file() else None
 
     def same(self, when):
-        got = self.step("read", **self.on)
-        if got is not None and got != self.last:
+        got = self.step("read", **self.on) if self.last else self.last
+        if got != self.last:
             raise Refuse("演练失败", f"{when}，读回来的不一样", f"{self.recorder.where(f'{self.count:02d}-read')}\n    之前：{str(self.last)[:300]}\n    之后：{got[:300]}",
                          "数据丢了就查卷和备份；只是输出里有时间之类会变的东西，就让 read 只打印不变的字段")
 
@@ -389,89 +396,64 @@ class Rehearsal:
         self.previous, self.previous_name = before and before["commit"], before and before["name"]
         self.data.mkdir(parents=True, exist_ok=True)
         self.new = clone(project, self.commit, self.data / "new")
-        for name in ("build", "up", "migrate", "smoke", "mark"):
+        for name in ("build", "up", "migrate", "smoke"):
             self.step(name)
-        self.last = self.step("read")
-        if self.last == "":
-            raise Refuse("演练失败", "mark 之后 read 什么都没打印，后面没有东西可比", self.recorder.where(f"{self.count:02d}-read"), "让 read 把 mark 写进去的对象读出来打印")
+        self.mark("这一版", self.commit, final=state.all_closed())
         self.step("restart")
         self.same("重启之后")
-        for name in ("backup", "wipe", "restore"):
-            self.step(name)
+        self.step("backup")
+        if self.step("wipe") is not None and self.last and self.step("read", want=None) == self.last:
+            raise Refuse("演练失败", "wipe 之后还读得到原来那条：没有真的清掉，恢复读得回来也证明不了备份是好的", self.recorder.where(f"{self.count:02d}-read"), "看 wipe 清的是不是 mark 写进去的那个地方")
+        self.step("restore")
         self.same("清空再恢复之后")
+        self.step("stop")
+        self.step("smoke", want=False)
+        self.step("down")
         if self.previous:
             self.upgrade(before)
         else:
             self.notes.append("没有上一版（收口过、送评审过的 START 里，没有哪个的代码和现在不同），升级和回滚没有演练")
-        self.step("stop")
-        try:
-            self.step("smoke", must_fail=True, **self.on)
-        except Refuse:
-            if not self.on:
-                raise
-            # 是没停掉，还是旧版那份冒烟本来就不看东西（改不了它了）：拿这一版再装、再停一次就知道
-            self.on = {}
-            for name in ("down", "up", "migrate", "smoke", "stop"):
-                self.step(name)
-            self.step("smoke", must_fail=True)
-            self.notes.append("上一版自己那份冒烟停了以后还是通过，它没有真的在看装上的那一份；换成这一版的又装了一次、停了一次，停得掉")
-        self.step("down")
         self.started = False
 
     def upgrade(self, before):
-        """用上一版从头起一套，写进数据，升上来，再退回去。"""
-        self.step("down")
+        """用上一版从头起一套，写进数据，升上来，再退回去。退回去的是旧版，看它、读它都用它自己的脚本。"""
         self.old = clone(self.project, self.previous, self.data / "old")
-        old = {"where": self.old, "here": self.previous}
+        self.on = old = {"where": self.old, "here": self.previous}
         for name in ("build", "up", "migrate", "smoke"):
             self.step(name, **old)
-        self.on = old
-        writable, why = self.mark_old(before, old)
-        if not writable:
-            self.notes.append(f"上一版（{before['what']}）{why}：{self.only_looked()}没有比数据")
+        self.mark(f"上一版（{before['what']}）", self.previous)
+        self.step("build")
         for action, when in (("upgrade", "升级之后"), ("rollback", "回滚之后")):
-            if action == "upgrade":
-                self.step("build")
             if self.step(action) is not None:
                 self.on = old if action == "rollback" else {}
-            self.step("smoke", **self.on)  # 退回去的是旧版，用它自己那份冒烟：新版的会去找它没有的功能
-            if writable:
-                self.same(when)
+            self.step("smoke", **self.on)
+            self.same(when)
+        for name in ("stop", "down"):
+            self.step(name)
 
-    def mark_old(self, before, old):
-        """在上一版里写进一条，升级和退回以后拿它比。返回 (写成了没有, 没写成是为什么)。"""
-        plan, lost = self.can_write(before), [n for n in ("mark", "read") if not (self.steps.get("steps") or {}).get(n)]
-        if plan is False or not plan and lost:
-            return False, "按计划没有写数据的接口"
-        if lost:
-            return False, f"没有写 {'、'.join(lost)} 的命令"
-        try:
-            self.step("mark", **old)
-            self.last = self.step("read", **old)
-        except Refuse:
-            if plan:
-                raise
-            return False, "还写不进东西（mark 没成）"
-        if plan and not self.last:
-            raise Refuse("演练失败", "旧版写进去的读不出来：read 什么都没打印，升级和退回以后没有东西可比", self.recorder.where(f"{self.count:02d}-read"), "计划里这一版已经会写数据：看 mark 在旧版上真的写进去了没有，read 要打印出它")
-        return bool(self.last), "" if self.last else "写进去的读不出来（read 什么都没打印）"
+    def mark(self, whose, commit, final=False):
+        """写进一条，以后每次读回来都和 self.last 比。那时已经有写数据的接口的，一定要写得进、读得出；没有的试一下，不成就写明为什么没有比。
+        final：全部做完以后的那次，deploy.json 写了 mark 就要成。"""
+        must, self.last = final or self.can_write(commit), None
+        before = self.step("read", want=None, **self.on)
+        why = "" if self.step("mark", want=must or None, **self.on) is not None else "mark 没成"
+        if not all((self.steps.get("steps") or {}).get(n) for n in ("mark", "read")):
+            why = "deploy.json 写着不需要 mark、read"
+        elif not why:
+            got = self.step("read", want=must or None, **self.on)
+            why = "mark 成了，可 read 读不出来" if got is None else "mark 之后 read 什么都没打印" if not got else "mark 之后 read 和之前一样，mark 没写进去" if got == before else ""
+            if why and must:
+                raise Refuse("演练失败", f"{whose}：{why}，后面没有东西可比", self.recorder.where(f"{self.count:02d}-read"), "看 mark 是不是真的写进去了：接口拒了它也要返回非 0（curl 加 -f）；read 要把写进去的那条打印出来")
+            self.last = None if why else got
+        if why:
+            self.notes.append(f"{whose}没有比数据：{why}")
 
-    def only_looked(self):
-        """升级和回滚里真跑过什么，就说什么。"""
-        steps = self.steps.get("steps") or {}
-        did = "和".join(word for word, name in (("升级", "upgrade"), ("回滚", "rollback")) if steps.get(name))
-        return f"{did}只验证了起得来、冒烟过，" if did and steps.get("smoke") else f"{did}只看了命令没报错，没有冒烟，" if did else ""
-
-    def can_write(self, before):
-        """看计划里的事实：到上一个 START 为止，有没有会写表的接口。整个项目都没有这种接口，计划说不出来，是 None：写了 mark 就试。"""
-        package, done = self.state.package, []
-        for start in package.plan():
-            done += [t for u in start["units"] for t in u["tasks"]]
-            if start["id"] == before["what"]:
-                break
-        ops, cards = package.operations(), package.tasks()
-        writes = {o for o, op in ops.items() if op["writes"] and op["method"] != "get"}
-        return any(o in writes for t in done for o in cards[t]["operations"]) if writes else None
+    def can_write(self, commit):
+        """看事实：那个提交的日志里已经 done 的卡，它们的接口有没有会写表的。"""
+        rows = self.project.git("show", f"{commit}:construction/log.jsonl", check=False).text.splitlines()
+        done = {e.get("task") for e in map(json.loads, rows) if e["event"] == "done" and e.get("ok")}
+        ops, cards = self.state.package.operations(), self.state.package.tasks()
+        return any(ops[o]["writes"] and ops[o]["method"] != "get" for t in done if t in cards for o in cards[t]["operations"] if o in ops)
 
     def clean(self):
         """出错时也要把容器和卷收走。"""

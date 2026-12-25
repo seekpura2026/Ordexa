@@ -287,6 +287,7 @@ class Checks(Case):
         self.tool = self.skill / "tool/ordexa.py"
         self.plan = lambda *a, **k: self.ordexa("--root", str(self.root), *a, tool=self.tool, **k)
         self.plan("init", str(self.box / "资 料"))
+        write(self.root, {"construction/style/review.md": "样品：看过样板了"})
 
     def test_every_gap(self):
         self.planning()
@@ -524,6 +525,14 @@ class Checks(Case):
         self.assertEqual(list(self.root.glob("*.zip")), [])
         self.packed(nodded(files))
         self.assertNotIn("样板页的一句话", self.plan("next"))
+        seen = self.root / "construction/style/review.md"
+        seen.unlink()
+        self.assertIn("没参与的人还没把样板用过一遍", self.plan("check", "8"))
+        self.plan("pack", ok=1, says=["没参与的人还没把样板用过一遍", "看样板"])
+        write(self.root, {"construction/style/review.md": "样品：看过样板了", "package/sources/request.md": "负责人后来的话"})
+        self.plan("pack", ok=1, says=["package/sources/ 里自己放了东西", "移到工作目录的 sources/"])
+        shutil.rmtree(self.root / "package/sources")
+        self.packed(files)
         self.plan("pack", says="成包了")
 
     def test_commits_work_when_git_does_not_know_who(self):

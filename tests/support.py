@@ -105,6 +105,20 @@ def nodded(files, **more):
     where = next((n for n in ("decisions/00.json", "decisions.json") if n in files), "decisions.json")
     row = {"id": "D-99", "topic": "样板页：用哪一版", "status": "proposed", "choice": "第一版", "source": [], "reason": "一屏看得全", "alternative": "第二版", "ask": True, "answer": "就用第一版", **more}
     files[where] = [d for d in files.get(where) or [] if d["id"] != "D-99"] + [row]
+    return looked(files)
+
+
+def looked(files):
+    """样品：给人看的面要有的样板页、定稿图和“招牌”。只为过查漏，图是假的。"""
+    faces = [r for r in files.get("surfaces.json") or [] if r["used"] == "看"]
+    for row in faces:
+        mine = [n.rsplit("/", 1)[1][:-3] for n in files if n.startswith("design/pages/") and (not faces[1:] or f"surface: {row['id']}\n" in files[n])]
+        for page in sorted(mine)[:3]:
+            files.update({f"design/look/{page}-{str(size).split('x')[0]}.png": "样品" for size in row.get("sizes") or (390, 768, 1280) if "@" not in str(size)})
+    if faces:
+        files["design/look/index.html"] = "<!-- 样品 --><h1>样板页</h1>"
+        if "招牌" not in files.get("design/system.md", ""):
+            files["design/system.md"] = files.get("design/system.md", "白底") + "\n\n## 2. 招牌\n样品：货架，P-01 用\n"
     return files
 
 

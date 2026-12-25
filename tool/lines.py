@@ -185,7 +185,7 @@ class Lines:
             elif hit:
                 held[u] = f"和{'开着的' if hit in opened else '先开的'} {hit} {self.told(u, hit)}"
             elif len(opened) + len(good) >= limit:
-                held[u] = f"最多同时 {limit} 路，满了"
+                held[u] = f"最多同时 {limit} 路，满了" if len(opened) >= limit else f"最多同时 {limit} 路，还没开满，这次先开 {'、'.join(good)}，它排在后面"
             else:
                 good.append(u)
         return good, held

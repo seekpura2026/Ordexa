@@ -58,6 +58,7 @@ class Whole(Case):
         self.tool = make_skill(self.box / "技 能") / "tool/ordexa.py"
         shutil.copytree(str(REPO / "templates"), str(self.box / "技 能/templates"))
         self.run_tool("init", str(self.box / "资 料"))
+        write(self.root, {"construction/style/review.md": "样品：看过样板了"})
         package = self.root / "package"
         for stem in SPLIT:  # 0-modules.md 里的那几句 mv
             (package / stem).mkdir(parents=True, exist_ok=True)
@@ -77,7 +78,7 @@ class Whole(Case):
         self.assertIn("`package/model/`", self.request("reviews/model/1-package-auditor"))
         self.answer()
         self.run_tool("review", "model")
-        self.turn(5, ["design/system.md", "design/tokens.css", "demo/"], ["design/pages/"])
+        self.turn(5, ["design/system.md", "design/tokens.css", "demo/"], ["design/pages/", "design/look/"])
         self.turn(6, ["design/architecture.md", "design/external.md", "commands.json", "deploy.json", "design/api/00.json", "design/data/00.sql"], ["design/api/", "design/data/"])
         self.turn(7, ["plan.json"], ["acceptance/", "tasks/", "examples/"])
         self.put("START.md")
@@ -192,6 +193,14 @@ class Folders(Look):
             self.assertEqual(len(found), 1, bad)
             for place in places:
                 self.assertIn("package/" + place, found[0][2])
+
+    def test_a_module_that_was_not_written(self):
+        """modules.json 里列了的模块，规格、模型缺哪个就报哪个。"""
+        self.one(lambda files: files.pop("model/02.md"), "缺文件", "还缺 package/model/02.md", upto=4)
+        def two(files):
+            del files["spec/01.md"]
+            del files["spec/03.md"]
+        self.one(two, "缺文件", "还缺 package/spec/01.md、package/spec/03.md", upto=3)
 
     def test_the_old_troubles_point_into_the_folder(self):
         def field(files):

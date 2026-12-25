@@ -133,42 +133,43 @@ def read_playwright(path, port=None):
 
 # ---- JUnit ----
 
-# 程序没起来、崩了、连不上、引不进来：测试没走到断言。只看第一行话，断言里提到这些字的不算
-CRASHED = re.compile(r"\bcrash(?:ed|es)?\b|unable to (?:launch|start|connect)|(?:failed|could not|couldn.t|cannot|can.t) (?:to )?(?:launch|start|connect|import|be launched)|connection (?:refused|reset|closed)|lost connection|"
-                     r"is not running|not installed|ImportError|ModuleNotFoundError|No module named|没连上|连不上|起不来|崩了|崩溃", re.I)
-# 找不到要看的控件：界面还没做出来，算该有的失败
-NOT_FOUND = re.compile(r"NoMatchingView|(?:selenium|appium|espresso)[\w.]*\.NoSuchElement|ElementNotFound|ElementNotVisible|no (?:matching )?(?:elements?|views?|nodes?|widgets?)(?: \w+)? (?:found|match)|(?:unable to|could not|cannot|can.t) (?:find|locate) (?:an? |the )?(?:\w+ )?(?:element|view|node|widget|component)|(?:element|view|widget)\b.{0,80} not found|找不到(?:控件|元素)", re.I)
-
-# 异常的名字：type 里写的类名；第一行话开头的，带 . 或 :: 的要后面是冒号或到头，免得把“main_test.go:9:”当成名字
-TYPE = re.compile(r"\s*((?:[A-Za-z_]\w*(?:::|[.\\]))+\w+|[A-Z][a-z]\w*[A-Z]\w*|\w*(?:Error|Exception|Failed))\s*$")
-THROWN = re.compile(r"\s*([\w.:]*(?:Error|Exception)\b|(?:[A-Za-z_]\w*(?:::|\.))+(?:[A-Z]\w*|timeout|gaierror|herror|error)(?=:\s|:?\s*(?:\n|$))|(?:SystemExit|KeyboardInterrupt|GeneratorExit|Stop(?:Async)?Iteration|\w+ExceptionGroup|Failed)(?=:\s|:?\s*(?:\n|$)))")
-ASSERTS = re.compile(r"assert|expect|equal|compar|^Xunit\.Sdk\.|(?:^|\.)Failed$", re.I)
-QUOTED = re.compile(r"(?<!\w)'[^'\n]*'(?!\w)|\"[^\"\n]*\"|“[^”\n]*”")
+# <failure> 是不是真停在断言上，靠认字，认不全：认不准的也收，由 red 把原话印出来给人看
+# 异常名：type 里写的，和第一行话开头的。. :: \ $ + 都是分隔，只看最后一段
+NAME = re.compile(r"\s*([\w.:\\$+]*\w)(?=\s*:\s|\s*$)")
+ASSERTS = re.compile(r"(?:^|[.:\\$+])(?:\w*(?:Assert|Expectation|MultipleFailures|TestFailed)\w*|ComparisonFailure)$|^org\.mockito\.exceptions\.verification\.|^Xunit\.Sdk\.(?!TestTimeout)", re.I)
+# 找不到要看的控件：界面还没做出来，算该有的失败。标准库取空列表也叫 NoSuchElementException，那是崩了
+NOT_FOUND = re.compile(r"(?:selenium|webdriver|appium|espresso)\W.*(?:NoSuchElement|ElementNot|NoMatchingView|Timeout)\w*$|(?:^|\W)(?:UiObjectNotFound|NoMatchingView|TestingLibraryElement)\w+$", re.I)
+# 第一行话：这样开头的是断言；没有异常名又提到这些的，是没跑起来、连不上、超时
+SAID = re.compile(r"(?:Error: *|Failed: *)?(?:assert|expect|XCTAssert|XCTFail|Failed asserting|DID NOT RAISE|Test Failed: No )", re.I)
+STOPPED = re.compile(r"^(?:failed: )?caught error|^panic:|^(?:OneTime)?SetUp\s*:|time(?:d )?-?out|超时|\bcrash(?:ed|es)?\b|(?:unable|failed|could not|cannot) (?:to )?(?:launch|start|connect)|connection (?:refused|reset|closed)|is not running|" + NOT_READY.pattern, re.I)
 
 
-def not_found(text):
-    """找不到要看的控件。标准库取空列表的 NoSuchElementException 不是，那是代码崩了。"""
-    return bool(NOT_FOUND.search(text)) and not re.match(r"\s*(?:(?:java|kotlin)\.[\w.]*)?NoSuchElementException\b", text)
+def first_line(text):
+    """失败的第一行原话。Go 的报告里先是一句 Failed 和几行 === RUN，跳过它们。"""
+    rows = [x.strip() for x in text.splitlines() if x.strip()]
+    return next((x for x in rows if not re.match(r"Failed$|=== |--- FAIL", x)), rows[0] if rows else "")
+
+
+def junit_failure(kind, text):
+    first = first_line(text)
+    names = [m.group(1) for m in (NAME.match(kind), NAME.match(first)) if m]
+    if SAID.match(first) or any(ASSERTS.search(n) or NOT_FOUND.search(n) for n in names):
+        return "failed:assertion"
+    return "failed:error" if any(re.search(r"(?:Error|Exception)$", n, re.I) for n in names) or STOPPED.search(kind) or STOPPED.search(first) else "failed:assertion"
 
 
 def junit_status(case):
     # GoogleTest 关掉的测试没有 skipped，只写在属性上
     if case.find("skipped") is not None or case.get("status") in ("notrun", "disabled", "skipped") or case.get("result") in ("suppressed", "skipped"):
         return "skipped", ""
-    error, failure = case.find("error"), case.find("failure")
-    if error is not None:
-        text = f"{error.get('type') or ''} {error.get('message') or ''} {error.text or ''}"
-        return ("failed:assertion" if not_found(error.get("type") or "") and not CRASHED.search(error.get("message") or "") else "failed:error"), text
-    if failure is None:
-        return ("flaky" if case.find("flakyFailure") is not None or case.find("rerunFailure") is not None else "passed"), ""
-    text = f"{failure.get('message') or ''}\n{failure.text or ''}"
-    name = TYPE.match(failure.get("type") or "") or THROWN.match(text)
-    first = f"{failure.get('type') or ''} {next((x for x in text.splitlines() if x.strip()), '')}".strip()
-    if name and ASSERTS.search(name.group(1)) or re.match(r"(?:Error: *)?(?:assert\b|expect\b|XCTAssert|XCTFail|Expectation failed)", first, re.I):
-        is_assertion = True
-    else:
-        is_assertion = not CRASHED.search(QUOTED.sub("", first)) and (not name or not_found(first))
-    return ("failed:assertion" if is_assertion and not NOT_READY.search(text) else "failed:error"), text
+    bad = next((x for x in map(case.find, ("error", "failure")) if x is not None), None)
+    if bad is None:
+        return ("flaky" if any(case.find(x) is not None for x in ("flakyFailure", "flakyError", "rerunFailure", "rerunError")) else "passed"), ""
+    kind, text = bad.get("type") or "", plain(f"{bad.get('message') or ''}\n{bad.text or ''}")
+    if bad.tag == "failure":
+        return junit_failure(kind, text), text if text.strip() else kind
+    # Maven、PHPUnit 把找不到控件也写成 <error>
+    return "failed:assertion" if NOT_FOUND.search(kind) else "failed:error", f"{kind} {text}"
 
 
 def uncollected(case):

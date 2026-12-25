@@ -94,11 +94,15 @@ import d from './data.json'\nimport x from 'node:fs'\nimport y from './没有'\n
         def event(states, rows):
             return {"ok": True, "rules": {"checked": [["P-01", s] for s in states], "rows": [{"page": "P-01", "state": s, "rule": r, "count": 2, "what": f"b：{r}"} for s, r in rows]}}
         project = SimpleNamespace(construction=Path("/主仓库/construction"))
-        package = SimpleNamespace(browser_pages=lambda: {"P-01": {}}, told_sizes=lambda pages: "390 一种宽度")
+        package = SimpleNamespace(browser_pages=lambda: {"P-01": {}}, told_sizes=lambda pages: "390 一种宽度", pictures=lambda folder, page: drawn.get((folder, page), []))
+        drawn = {("design/look", "P-01"): ["design/look/P-01-390.png"], ("design/proto", "P-01"): ["design/proto/P-01-默认.png"], ("design/proto", "P-02"): ["design/proto/P-02-默认.png"]}
         seen = SimpleNamespace(package=package, events=[event(["默认", "空"], [("默认", "touch"), ("空", "touch"), ("默认", "disabled")]), {"ok": True}, event(["默认"], [("默认", "touch")])])
         lines = review.page_lines(project, seen, {"P-01"})
         self.assertIn("/主仓库/construction/shots/<页面编号>/<状态>-<角色>-<宽度>.jpg", "\n".join(lines).replace("`", ""))
         self.assertEqual([x for x in lines if x.startswith("  - ")], ["  - P-01 [touch] 空 2 处、默认 2 处。例如 b：touch"])
+        self.assertIn("- 对着看的图：P-01 定稿图 `package/design/look/P-01-390.png`", lines)
+        self.assertIn("- 对着看的图：P-02 原型 `package/design/proto/P-02-默认.png`", review.page_lines(project, seen, {"P-02"}), "没有定稿图的，写原型那张")
+        self.assertNotIn("对着看的图", "\n".join(review.page_lines(project, seen, {"P-03"})), "都没有就不写")
         self.assertIn("也没有提醒", "\n".join(review.page_lines(project, seen, {"P-02"})))
         seen.events.append(event(["出错"], [("出错", "server-error")]))
         lines = review.page_lines(project, seen, {"P-01"})
@@ -133,17 +137,33 @@ import d from './data.json'\nimport x from 'node:fs'\nimport y from './没有'\n
             '<failure message="App crashed in 提交按钮"/>': "failed:error", '<failure message="Unable to launch app com.example.shop"/>': "failed:error",
             '<failure message="Failed to connect to 127.0.0.1:7001"/>': "failed:error", '<failure message="ConnectionRefusedError: [Errno 61] Connection refused"/>': "failed:error",
             '<failure message="ImportError: cannot import name take"/>': "failed:error", '<error type="NoSuchElementException" message="App crashed"/>': "failed:error",
-            # 认得出异常名的就是出错，不管它叫不叫 Error
-            **{f'<failure message="{said}"/>': "failed:error" for said in ("requests.exceptions.ConnectTimeout: x", "requests.exceptions.ReadTimeout: x", "httpx.ReadTimeout: timed out", "http.client.RemoteDisconnected: Remote end closed connection", "socket.timeout: timed out", "socket.gaierror: [Errno 8] nodename nor servname provided", "SystemExit: 2", "StopIteration",
-                                                                               "subprocess.TimeoutExpired: Command 'x' timed out after 1 seconds", "tests.test_take.OutOfStock: 3", "Pay::ApiError: 502", "Application com.x is not running")},
-            **{f'<failure type="{name}" message="x"/>': "failed:error" for name in ("Pay::ApiError", "Net::ReadTimeout", "Errno::ENOENT", "JSON::ParserError", "OutOfStock", "App\\Stock\\Empty")},
+            # 异常名只看最后一段：以 Error、Exception 结尾的是出错；没有异常名的看第一行，写着超时、崩了、连不上的也是
+            **{f'<failure message="{said}"/>': "failed:error" for said in ("requests.exceptions.ConnectTimeout: x", "requests.exceptions.ReadTimeout: x", "httpx.ReadTimeout: timed out", "socket.timeout: timed out", "socket.gaierror: [Errno 8] nodename nor servname provided",
+                                                                               "subprocess.TimeoutExpired: Command 'x' timed out after 1 seconds", "Pay::ApiError: 502", "Application com.x is not running", "Test exceeded Timeout value of 1000ms", "Test execution timed out after 50 milliseconds",
+                                                                               "SetUp : System.NullReferenceException : Object reference not set", "Failed: Timeout (&gt;1.0s) from pytest-timeout.", "Caught error: Error Domain=NSURLErrorDomain &quot;Could not connect to the server.&quot;",
+                                                                               "failed: caught error: &quot;Could not connect to the server.&quot;")},
+            **{f'<failure type="{name}" message="x"/>': "failed:error" for name in ("Pay::ApiError", "Net::ReadTimeout", "JSON::ParserError", "com.shop.PayClient$GatewayException", "com.shop.compare.PriceClientException", "Shop.Pay+GatewayException", "Xunit.Sdk.TestTimeoutException")},
+            '<failure message="Failed" type="">=== RUN   TestTake&#10;--- FAIL: TestTake (0.00s)&#10;panic: index out of range [recovered]</failure>': "failed:error",
+            '<failure message="Failed" type="">    stock_test.go:12: dial tcp 127.0.0.1:8080: connect: connection refused</failure>': "failed:error",
+            # 认不准的也收，red 会把原话印出来
+            **{f'<failure type="{name}" message="x"/>': "failed:assertion" for name in ("Refused", "com.shop.StockService$OutOfStock", "Errno::ENOENT")},
+            # 断言一类的名字，和自己写的话正好像个名字的
+            **{f'<failure type="{name}" message="x"/>': "failed:assertion" for name in ("org.mockito.exceptions.verification.WantedButNotInvoked", "org.opentest4j.MultipleFailuresError", "org.junit.ComparisonFailure")},
+            **{f'<failure message="{said}&#10;  Expected: 3&#10;  But was: 4"/>': "failed:assertion" for said in ("Order.Total", "Stock.Take: 应该剩 3", "打印机没连上时要说一声")},
+            # 找不到控件，不管用什么隔开；PHPUnit 把它写成 error
+            **{f'<{tag} type="{name}" message="x"/>': "failed:assertion" for tag, name in (("failure", "Selenium::WebDriver::Error::NoSuchElementError"), ("error", "Facebook\\WebDriver\\Exception\\NoSuchElementException"), ("failure", "androidx.test.uiautomator.UiObjectNotFoundException"),
+                                                                                              ("failure", "org.openqa.selenium.TimeoutException"), ("failure", "TestingLibraryElementError"))},
+            '<error type="org.openqa.selenium.WebDriverException" message="x"/>': "failed:error",
+            # 认出是断言的，不再翻后面的源码和对比
+            '<failure message="AssertionError: assert \'SyntaxError\' in \'ok\'">def test_x():&#10;    # ECONNRESET 时要重连&#10;    assert "SyntaxError" in out</failure>': "failed:assertion",
+            '<failure message="Expected values to be strictly equal:&#10;&#10;\'ok\' !== \'ECONNREFUSED\'"/>': "failed:assertion",
             # 标准库取空列表也叫这个名字，那是代码崩了，不是找不到控件
             '<failure type="java.util.NoSuchElementException" message="No value present"/>': "failed:error", '<error type="java.util.NoSuchElementException" message="x"/>': "failed:error",
             '<failure message="NoSuchElementException: Collection contains no element matching the predicate."/>': "failed:error",
             '<failure message="selenium.common.exceptions.NoSuchElementException: Message: no such element"/>': "failed:assertion",
             # 断言里提到没连上、没装上，还是断言失败
             **{f'<failure message="{said}"/>': "failed:assertion" for said in ("XCTAssertEqual failed: (&quot;没连上&quot;) is not equal to (&quot;已连上&quot;)", "XCTAssertTrue failed - 打印机没连上时要说一声", "Expectation failed: (status → &quot;is not running&quot;) == &quot;running&quot;",
-                                                                                  "状态应该是“已连上”，实际是“没连上”", "Failed: DID NOT RAISE x", "main_test.go:9: want 3, got 4", "order.total: want 3, got 4", "Value of: Take(1)")},
+                                                                                  "状态应该是“已连上”，实际是“没连上”", "Failed: DID NOT RAISE TimeoutError", "main_test.go:9: want 3, got 4", "order.total: want 3, got 4", "Value of: Take(1)")},
             '<failure type="RSpec::Expectations::ExpectationNotMetError" message="expected 3"/>': "failed:assertion", '<failure type="Xunit.Sdk.TrueException" message="x"/>': "failed:assertion", '<failure type="REQUIRE" message="x"/>': "failed:assertion",
             # 要对的两边正好是“没连上”这种字
             '<failure type="RSpec::Expectations::ExpectationNotMetError" message="&#10;expected: &quot;Connection refused&quot;&#10;     got: &quot;ok&quot;"/>': "failed:assertion",
@@ -152,7 +172,7 @@ import d from './data.json'\nimport x from 'node:fs'\nimport y from './没有'\n
             '<failure message="Failed asserting that \'已连上\' is identical to \'没连上\'."/>': "failed:assertion",
             '<failure message="XCTAssertEqual failed: (&quot;ok&quot;) is not equal to (&quot;Connection refused&quot;)"/>': "failed:assertion",
             '<failure message="Expectation failed: (printer.said → &quot;ok&quot;) == &quot;Connection refused&quot;"/>': "failed:assertion",
-            '<error message="fixture failed"/>': "failed:error", "<skipped/>": "skipped", "<flakyFailure/>": "flaky", "": "passed"}
+            '<error message="fixture failed"/>': "failed:error", "<skipped/>": "skipped", "<flakyFailure/>": "flaky", "<flakyError/>": "flaky", "<rerunError/>": "flaky", "": "passed"}
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "r.xml"
             for inside, wanted in cases.items():

@@ -444,6 +444,9 @@ def exam(project):
             report, code = run_layer(recorder, name, layer, [target], state.package.sizes_for(name))
         finally:
             path.unlink()
+        if layer["kind"] == "junit" and re.search("No module named '?pytest", recorder.said(name)):
+            problems.append(Refuse("没通过", f"{name} 层没写 exam，工具放了 pytest 写法的小测试，可这里没有 pytest", spot(recorder, name, [target]), f"不是用 pytest 跑的：在 package/commands.json 的 test.{name} 里加 exam，写一个文件，里面是会过、会失败、跳过、崩掉四个小测试（" + project.command('change begin "加 exam"') + "）。是用 pytest 跑的，把它装上"))
+            continue
         if report.problems and not report.tests:
             problems += broken(recorder, name, [target], report)
             continue
@@ -508,13 +511,15 @@ def red(project, ident, idents):
                     f"测试标题里要写“{i} {behaviors[i]['title']}”，去掉 skip、only、重试"
                 problems.append(Refuse("没先失败", f"{i} 的测试没有因为断言失败，是{WORDS[status]}" + (f"：{first_lines(message)}" if message else ""), where, fix))
     finish(recorder, problems)
-    cases = {}
-    for mine, _, report in runs.values():
+    cases, said = {}, {}
+    for layer, (mine, _, report) in runs.items():
         for i in mine:
             tests = report.of(i)
             cases[i] = {"failed": len([t for t in tests if t["status"] != "passed"]), "of": len(tests), "passed": [t["title"] for t in tests if t["status"] == "passed"]}
             if cases[i]["passed"]:
                 project.remind(f"{i} 的 {len(tests)} 个情形里有 {len(cases[i]['passed'])} 个一上来就过了，看它们测没测到东西：" + "、".join(cases[i]["passed"]))
+            if results[i][0] == "failed:assertion" and state.package.layers()[layer]["kind"] == "junit":
+                said[i] = cases[i]["said"] = reports.one_line(reports.first_line(results[i][1]))
     rows = [r.split("\t") for r in project.git("diff", "--numstat", "--no-renames", "-z", "HEAD", "--", *EVERYTHING).text.split("\0") if r]
     added = {name: int(plus) if plus.isdigit() else 0 for plus, _, name in rows}
     for name in filter(None, project.git("ls-files", "-o", "--exclude-standard", "-z").text.split("\0")):
@@ -529,7 +534,8 @@ def red(project, ident, idents):
     waits = waiting_row(state, idents, ident).get("waiting")
     return (f"{'、'.join(borrowed)} 借来当 {ident} 的红灯了：测试不动，把它做绿才算完。" if borrowed else "") \
         + (f"{'、'.join(i for i in idents if i not in borrowed)} {'都' if idents[1:] else ''}因为断言失败了，测试已提交。" if len(idents) > len(borrowed) else "") \
-        + (f"{waits_line(state, waits)}：对方没合进来以前不催它。" if waits else "")
+        + (f"{waits_line(state, waits)}：对方没合进来以前不催它。" if waits else "") \
+        + ("\n工具靠字认的，看一眼是不是真停在断言上：" + "".join(f"\n  {i}：{x}" for i, x in said.items()) if said else "")
 
 
 def waiting_row(state, idents, me=""):

@@ -6,6 +6,7 @@ import re
 import shlex
 from collections import Counter
 
+import globs
 import modules
 import score
 import settled
@@ -232,7 +233,7 @@ def how_to(project, state, role, head, target, folder, job=None):
         lines += [commands[k] for k in ("install", "services", "check", "build") if commands.get(k)]
         if commands.get("open"):
             lines.append(f"{commands['open']}    # 打开系统自己用；会打印网址和账号，按 Ctrl-C 停")
-        lines += [f"{how_to_run(state.package, name, layer)}    # {name} 层，后面可以加文件名" for name, layer in state.package.layers().items()] + ["```", ""]
+        lines += [f"{how_to_run(state.package, name, layer)}    # {name} 层；只跑几个文件，就把 $(…) 换成文件名" for name, layer in state.package.layers().items()] + ["```", ""]
     example = dict(EXAMPLE, role=role, commit=head)
     if job and job.items:
         example["checked"] = [{**EXAMPLE["checked"][0], "covers": list(job.items)[:1]}]
@@ -255,10 +256,11 @@ def how_to(project, state, role, head, target, folder, job=None):
 
 
 def how_to_run(package, name, layer):
-    """评审自己跑一层测试：写了 in 的进那个目录，尺寸也给上。用括号包着，几行接着跑也各在各的目录。"""
+    """评审自己跑一层测试：写了 in 的进那个目录，尺寸和这一层自己的文件也给上。用括号包着，几行接着跑也各在各的目录。"""
     sizes = package.sizes_for(name) if layer["kind"] == "playwright" else ""
     ready = ([f"cd {shlex.quote(layer['in'])}"] if layer.get("in") else []) + ([f"export ORDEXA_SIZES={sizes}"] if sizes else [])
-    return f"({' && '.join([*ready, layer['run']])})" if ready else layer["run"]
+    mine = " ".join(shlex.quote(":(top,glob)" + one) for f in layer["files"] for one in globs.spread(f) or [f])
+    return f"({' && '.join([*ready, layer['run']])} $(git ls-files -co --exclude-standard {mine}))"
 
 
 def request(project, state, subject, role, number, head, target, folder, job):
@@ -283,10 +285,11 @@ def request(project, state, subject, role, number, head, target, folder, job):
         lines += ["- 评什么：把整个系统再攻一次。每块各自攻过了，专找几块合起来才有的洞：这一块放进来的，到那一块成了钱、权限或数据", f"- 提交范围：`git diff {first_commit(project)[:12]} {head[:12]}`，从收到包到现在的全部"]
     else:
         lines += [f"- 评什么：{names(state, [*job.new, *job.late, *(u for u in job.walked if u not in (*job.new, *job.late))]) or (names(state, [subject]) if number > 1 else '后来的改动')}"]
-    if role == "product" and project.building and state.package.has_surfaces() and not set(state.package.seen_pages()) & {
-            p for t in (state.tasks if subject == "audit" else state.cards(job.new or state.reviews[subject]["asked"]["units"])) for p in state.tasks[t].card["pages"]}:
-        ways = "；".join(f"{r.get('title') or r['id']}：{r.get('enter', '')}" for r in state.package.surfaces() if r.get("used") != "看")
-        lines += [f"- 这里没有页面，话术里说用浏览器的，换成这样：在一个干净地方，只看帮助、README、文档，照着从头用一次。从哪进来：{ways}", "- 帮助说得清吗，每种报错的原话看完知不知道下一步，文档照抄能不能成"]
+    if role == "product" and project.building and state.package.has_surfaces():
+        paged, faces = state.package.typed([state.tasks[t].card for t in (state.tasks if subject == "audit" else state.cards(job.new or state.reviews[subject]["asked"]["units"]))])
+        how = "这几个面没有页面，另外看：" if paged else "这里没有页面，话术里说用浏览器的，换成这样："
+        ways = "；".join(f"{r.get('title') or r['id']}：{r.get('enter', '')}" for r in faces)
+        lines += [f"- {how}在一个干净地方，只看帮助、README、文档，照着从头用一次。从哪进来：{ways}", "- 帮助说得清吗，每种报错的原话看完知不知道下一步，文档照抄能不能成"] if faces else []
     if subject == "audit":
         lines += [f"- 最后的全量：`construction/{state.verify['run']}`；部署演练：`construction/{state.rehearse['run']}`" + (f"（上一版：{state.rehearse['previous_name']}）" if state.rehearse.get("previous_name") else "")]
         lines += [f"  - {note}" for note in state.rehearse.get("notes") or []]
@@ -308,6 +311,9 @@ def request(project, state, subject, role, number, head, target, folder, job):
         lines += ["", f"- 接头测试 {waits_line(state, seams)}：对方还没做好，它现在红着是对的，不算问题；等对方合进来会再跑"]
     if role in ("engineering", "final-auditor") and (number == 1 or job.new):
         lines += helper_lines(project, state)
+    if project.building and role == "engineering" and (number == 1 or job.new):
+        said = {b: c["said"] for t in state.cards([*job.new, *job.late]) for e in state.work_of(t) if e["event"] == "red" for b, c in (e.get("cases") or {}).items() if c.get("said")}
+        lines += ["", "- 这几条红灯是工具靠字认的，请看一眼是不是真停在断言上："] + [f"  - {b} {x}" for b, x in said.items()] if said else []
     if project.building and role in ("product", "look", "final-auditor") and state.package.browser_pages():
         mine = [t for t in state.tasks if subject == "audit"] or state.cards(state.reviews[subject]["asked"]["units"] if number > 1 else [*job.new, *job.late, *job.walked])
         lines += page_lines(project, state, set(job.pages) if role == "look" else {p for t in mine for p in state.tasks[t].card["pages"]})
@@ -367,6 +373,8 @@ def page_lines(project, state, pages):
              "- 要改的都改完了。下面是只提醒、没有拦的，对着截图看哪些该改：" if merged else "- 要改的都改完了，也没有提醒"]
     if down:
         lines[4:4] = ["- 这几个状态是按服务出错扫的，测试里写明了。逐个看截图，应该是设计里的出错页，说清出了什么事、接下来怎么办；是框架自带的那张就写 must：", *down]
+    drawn = {page: (word, found) for page in sorted(pages) for word, folder in (("原型", "design/proto"), ("定稿图", "design/look")) if (found := state.package.pictures(folder, page))}
+    lines[4:4] = ["- 对着看的图：" + "；".join(f"{page} {word} " + "、".join(f"`package/{f}`" for f in found[:6]) + (f" 等 {len(found)} 张" if found[6:] else "") for page, (word, found) in drawn.items())] if drawn else []
     lines += [f"  - {page} [{rule}] " + "、".join(f"{r['state']} {r['count']} 处" for r in rows) + f"。例如 {rows[0]['what']}" for (page, rule), rows in list(merged.items())[:30]]
     return lines + ([f"  - 还有 {len(merged) - 30} 行"] if len(merged) > 30 else [])
 

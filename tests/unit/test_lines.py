@@ -168,7 +168,7 @@ class Schedule(unittest.TestCase):
         self.assertEqual(good, ["U-03", "U-07", "U-05"], "后面拖着最长一串的先开，同样长照计划的先后")
         self.assertEqual(held["U-04"], "等 U-03 的代码合进来")
         self.assertIn("和先开的 U-05 都要动", held["U-06"])
-        self.assertEqual(held["U-08"], "最多同时 3 路，满了")
+        self.assertEqual(held["U-08"], "最多同时 3 路，还没开满，这次先开 U-03、U-07、U-05，它排在后面")
         good, held = got.startable({"U-01", "U-02", "U-03"}, ["U-05", "U-07"])
         self.assertEqual(good, ["U-04"])
         self.assertIn("和开着的 U-05 都要动", held["U-06"])
@@ -338,11 +338,13 @@ class Sheets(unittest.TestCase):
         """architecture.md 的“共用的”那张表：这一块要用的几行原样印出来。"""
         head = "| 什么 | 签名和文件 | 哪张卡做 | 哪几块用 | 最容易弄错 |\n|---|---|---|---|---|\n"
         mine, others, every = "| 占用库存 | `lib/reserve.ts`：`reserve(tx \\| db)` | T-02 | U-03 申领 | 同一个事务 |", "| 弹窗 | `app/dialog.tsx` | T-03 | U-04 | 关掉再打开 |", "| 写日志 | `lib/log.ts` | T-01 | 每一块 | 只加不改 |"
+        named = "| 查快递 | `lib/ship.ts` | T-02 | 发货、退回、盘点 | 查不到要说 |"
         files = units(row("U-02"), row("U-03"), row("U-04"), lines=2)
         for title in ("### 共用的", "### 2.1 共用的"):
             files["design/architecture.md"] = f"# 架构\n\n{title}\n先读这张表。\n\n{head}<!-- 例子\n| 例子 | x | T-03 | U-03 | x |\n-->\n{mine}\n{others}\n{every}\n\n## 3. 别的\n"
+            files["design/architecture.md"] = files["design/architecture.md"].replace(every, f"{every}\n{named}")
             text = lines.of(package(files)).sheet("U-03")
-            self.assertIn(f"{head}{mine}\n{every}\n\n", text)
+            self.assertIn(f"{head}{mine}\n{every}\n{named}\n\n", text, "写的是块名、认不出归谁的，照样印")
             self.assertNotIn(others, text)
             self.assertNotIn("| 例子 |", text)
         self.assertIn("该共用的：是什么，在哪个文件，还有谁会用到", text)
@@ -402,6 +404,7 @@ class Packed(Case):
         write(self.box / "资 料", BIG)
         self.tool = make_skill(self.box / "技 能") / "tool/ordexa.py"
         self.run_tool("init", str(self.box / "资 料"))
+        write(self.root, {"construction/style/review.md": "样品：看过样板了"})
         self.run_tool("show", "lines", ok=1, says="还没有计划或任务卡")
         write(self.root / "package", SCHEDULED)
         write(self.root / "package", {"LINES.md": "手写的", "lines/U-99.md": "旧的"})

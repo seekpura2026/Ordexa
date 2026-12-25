@@ -164,6 +164,6 @@ def office():
     nodded(files)
     files["commands.json"]["test"]["unit"]["exam"] = "tests/four.exam"
     files["commands.json"].update(open="x", code=["src/**", "app/**"])
-    files.update({"requirements.json": rows, "acceptance.json": behaviors, "design/system.md": "白底", "design/tokens.css": ":root{}", "design/api.json": {"openapi": "3.1.0", "paths": paths, "components": {"schemas": schemas}},
+    files.update({"requirements.json": rows, "acceptance.json": behaviors, "design/system.md": "白底\n\n## 2. 招牌\n样品：货架", "design/tokens.css": ":root{}", "design/api.json": {"openapi": "3.1.0", "paths": paths, "components": {"schemas": schemas}},
                   "design/rules.json": {"words": [], "formats": {"date": ["YYYY-MM-DD"], "money": ["¥0.00"]}, "rules": [], "except": []}, "demo/index.html": "<h1>x</h1>"})
     return {"PRD.md": "\n".join(prd) + "\n"}, files

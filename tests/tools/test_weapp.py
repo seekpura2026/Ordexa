@@ -349,13 +349,13 @@ class Rehearse(Case):
         print("\n" + self.ordexa("rehearse", says=["试演", "上一版：S-0"]))
         said = self.outputs()
         order = [name.split("-")[1] for name in sorted(said)]
-        self.assertEqual(order, "build up smoke mark read restart read read down build up smoke mark read build upgrade smoke read rollback smoke read stop smoke down".split())
-        self.assertEqual({said[key].strip() for key in said if key.endswith("read")}, {"以后送到 二楼行政部"})
+        self.assertEqual(order, "build up smoke read mark read restart read read stop smoke down build up smoke read mark read build upgrade smoke read rollback smoke read stop down".split())
+        self.assertEqual({said[key].strip() for key, after in zip(sorted(said), order[1:]) if key.endswith("read") and after != "mark"}, {"以后送到 二楼行政部"})
         self.assertIn("没跑：真正的上传、提审、发布", said["02-up"])
         smokes = [said[key] for key in sorted(said) if key.endswith("smoke")]
-        self.assertEqual(["本月领了" in text for text in smokes], [True, False, True, False, False])
-        self.assertEqual(["这个月领了" in text for text in smokes], [False, True, False, True, False])
-        self.assertIn("ERR_CONNECTION_REFUSED", smokes[-1])
+        self.assertEqual(["本月领了" in text for text in smokes], [True, False, False, True, False])
+        self.assertEqual(["这个月领了" in text for text in smokes], [False, False, True, False, True])
+        self.assertIn("ERR_CONNECTION_REFUSED", smokes[1])
         self.nothing_left()
 
     def test_lost(self):
