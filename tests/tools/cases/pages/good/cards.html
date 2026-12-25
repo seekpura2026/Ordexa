@@ -1,0 +1,10 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>我的申请</title><style>
+*{box-sizing:border-box}body{margin:0;font:16px/1.6 system-ui,"PingFang SC",sans-serif;color:#1b1f24;background:#fff}
+button,.btn,input,select,textarea{font:inherit;min-height:44px;min-width:44px;padding:0 14px;border:1px solid #6b7280;border-radius:6px;background:#fff;color:#1b1f24}
+.primary{background:#0b57d0;color:#fff;border-color:#0b57d0}textarea{padding:10px}h1{font-size:24px;margin:12px 0}h2{font-size:18px}
+a{color:#0b57d0}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:10px;border-bottom:1px solid #d0d5dd;white-space:nowrap}
+.wrap{max-width:960px;margin:0 auto;padding:0 16px}nav a{display:inline-flex;align-items:center;min-height:44px;padding:0 12px}.card{border:1px solid #d0d5dd;border-radius:8px;padding:12px;margin:10px 0;min-height:96px}@media(hover:hover) and (min-width:600px){.card button{opacity:0;transition:opacity .15s}.card:hover button,.card:focus-within button{opacity:1}}</style></head><body>
+<header class="wrap"><h1>我的申请</h1></header><main class="wrap" data-main><div id="list"></div><p id="more" role="status">正在加载更多</p></main>
+<script>const total=+(new URLSearchParams(location.search).get('total')||200);let from=0,busy=false,done=false,calls=0;
+async function load(){if(busy||done)return;busy=true;calls++;const rows=await(await fetch(`/api/list?from=${from}&total=${total}`)).json();list.insertAdjacentHTML('beforeend',rows.map(r=>`<article class="card"><h2>${r.no} ${r.what}</h2><p>${r.who}，${r.n} 件</p><button type="button">看 ${r.no}</button></article>`).join(''));from+=rows.length;busy=false;if(rows.length<20||from>=total){done=true;more.textContent=`一共 ${from} 张，都在这里了`}else if(more.getBoundingClientRect().top<innerHeight+100)load()}
+new IntersectionObserver(r=>{if(r[0].isIntersecting)load()},{rootMargin:'100px'}).observe(more);window.probeExtra=()=>({calls,cards:list.children.length});list.onclick=e=>{if(e.target.matches('button'))e.target.textContent='打开了'}</script></body></html>

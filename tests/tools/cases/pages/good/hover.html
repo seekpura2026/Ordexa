@@ -1,0 +1,9 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>客户</title><style>
+*{box-sizing:border-box}body{margin:0;font:16px/1.6 system-ui,"PingFang SC",sans-serif;color:#1b1f24;background:#fff}
+button,.btn,input,select,textarea{font:inherit;min-height:44px;min-width:44px;padding:0 14px;border:1px solid #6b7280;border-radius:6px;background:#fff;color:#1b1f24}
+.primary{background:#0b57d0;color:#fff;border-color:#0b57d0}textarea{padding:10px}h1{font-size:24px;margin:12px 0}h2{font-size:18px}
+a{color:#0b57d0}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:10px;border-bottom:1px solid #d0d5dd;white-space:nowrap}
+.wrap{max-width:960px;margin:0 auto;padding:0 16px}nav a{display:inline-flex;align-items:center;min-height:44px;padding:0 12px}
+/* 行里的动作，鼠标移上去或键盘走到才浮出来；手机上一直在 */
+td{height:56px}@media(hover:hover) and (min-width:600px){td button{opacity:0;transition:opacity .15s}tr:hover button,tr:focus-within button{opacity:1}}</style></head><body><main class="wrap" data-main><h1>客户</h1><div tabindex="0" role="region" aria-label="客户表" id="s"><table><thead><tr><th scope="col">客户</th><th scope="col">手机</th><th scope="col">动作</th></tr></thead><tbody id="b"></tbody></table></div><p id="msg" role="status"></p></main>
+<script>const N=+(new URLSearchParams(location.search).get('n')||150);b.innerHTML=Array.from({length:N},(_,i)=>`<tr><td>${['王芳','李强','赵敏','陈静'][i%4]} ${i+1}</td><td>138****${1000+i}</td><td><button type="button" aria-label="改 ${i+1}">改</button></td></tr>`).join('');b.onclick=e=>{if(e.target.matches('button'))msg.textContent='在改 '+e.target.getAttribute('aria-label').slice(2)}</script></body></html>

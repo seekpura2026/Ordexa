@@ -1,0 +1,7 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>申领单</title><style>
+*{box-sizing:border-box}body{margin:0;font:16px/1.6 system-ui,"PingFang SC",sans-serif;color:#1b1f24;background:#fff}
+button,.btn,input,select,textarea{font:inherit;min-height:44px;min-width:44px;padding:0 14px;border:1px solid #6b7280;border-radius:6px;background:#fff;color:#1b1f24}
+.primary{background:#0b57d0;color:#fff;border-color:#0b57d0}textarea{padding:10px}h1{font-size:24px;margin:12px 0}h2{font-size:18px}
+a{color:#0b57d0}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:10px;border-bottom:1px solid #d0d5dd;white-space:nowrap}
+.wrap{max-width:960px;margin:0 auto;padding:0 16px}nav a{display:inline-flex;align-items:center;min-height:44px;padding:0 12px}dialog{width:min(520px,82vw);max-height:480px;padding:0 20px 20px;border:1px solid #6b7280;border-radius:10px;overflow-y:auto}</style></head><body><main class="wrap" data-main><h1>申领单</h1><button type="button" id="o">看这一张</button></main><dialog id="d" aria-labelledby="t" tabindex="0"><h2 id="t">SQ-1006</h2><div id="x"></div><p id="who">批准人：undefined</p><button type="button" id="c">关上</button></dialog>
+<script>x.innerHTML=Array.from({length:16},(_,i)=>`<p>第 ${i+1} 种：复印纸 ${i+1} 包</p>`).join('');o.onclick=()=>{d.showModal();d.scrollTop=0};c.onclick=()=>d.close()</script></body></html>
