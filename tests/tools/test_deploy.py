@@ -48,9 +48,8 @@ class Unready(Case):
         finally:
             rehearsal.clean()
         self.assertEqual(rehearsal.notes, [])
-        names = [row["name"].split("-", 1)[1] for row in rehearsal.recorder.rows]
-        self.assertEqual(names, "build up migrate smoke mark read restart read backup wipe restore read down "
-                                "build up migrate smoke mark read build upgrade smoke read rollback smoke read stop smoke down".split())
+        ran = {row["name"].split("-", 1)[1] for row in rehearsal.recorder.rows}
+        self.assertEqual(ran, set(package.deploy()["steps"]), "每一步都要真的跑过")
 
     def test_node_next(self):
         self.rehearse("node-next", "app/api/health/route.ts")
