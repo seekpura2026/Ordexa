@@ -9,6 +9,7 @@ from datetime import date
 
 import match
 import modules
+import named
 import trace
 from base import Project, Refuse, TOOL, matches, mentions
 from parts import Parts
@@ -511,6 +512,7 @@ class Package(Parts):
                                   "tables": ("表", tables), "behaviors": ("行为", behaviors)})
         self.check_coverage(in_scope, behaviors, pages, ops, journeys)
         match.check_examples(self)
+        named.check(self)
 
     def check_behaviors(self, behaviors, rows, pages, ops, journeys, layers):
         for ident, b in behaviors.items():

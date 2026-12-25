@@ -39,6 +39,7 @@ S-2 的卡里还有一条上一张卡就做成了的行为：`red` 拦下来，�
 | 没去处；对着原文和字段查的五样（设计 3.7） | `unit/test_trace.py`，每条规则都有过的和不过的 |
 | 大样品从第 1 步到成包，再逐样弄坏；三十万字、三百个接口查一遍的用时 | `unit/test_big.py`，样品由 `big.py` 生成 |
 | 大包：同名目录、模块表、`next` 说轮到谁、整包评审三份、成包时合成一份（设计 3.6）；同样大小的包按模块分开再量一次 | `unit/test_modules.py`，样品由 `big.py` 的 `by_module` 拆出来 |
+| 卡、页面、规格、模型里写着 `package/…` 的文件，成包以后要真有 | `unit/test_modules.py` 的 `Named`；`Whole` 核对算出来的名单和真的 zip 一样 |
 | 包被改了、没先失败、测试变了、没通过、没提交、复验不一致、演练失败 | `unit/test_refusals.py` |
 | `proof` 跑到一半真的 `kill -9`，下一条命令把业务代码放回原样 | `unit/test_refusals.py` 的 `Red`，名字里有 `killed`、`after_the_kill` |
 | 评审没过，和评审、终审、收口的顺序 | `unit/test_order.py`；评审结果的格式在 `unit/test_refusals.py` 的 `Review` |
