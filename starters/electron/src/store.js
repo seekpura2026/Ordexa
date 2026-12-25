@@ -29,13 +29,14 @@ function upgrade(db, file, steps) {
   const now = Number(db.prepare('PRAGMA user_version').get()?.user_version) % 1000
   if (now >= steps.length) return
   if (now) fs.copyFileSync(file, `${file}.v${now}.bak`) // 先留一份旧的
+  let n = now
   try {
     db.exec('BEGIN EXCLUSIVE')
-    for (const step of steps.slice(now)) db.exec(step.sql)
+    for (; n < steps.length; n++) db.exec(steps[n]?.sql ?? '')
     db.exec(`PRAGMA user_version = ${(steps.findLastIndex((step) => step.breaks) + 1) * 1000 + steps.length}; COMMIT`)
   } catch (error) {
     if (db.isTransaction) db.exec('ROLLBACK')
-    throw new Refusal('UPGRADE_FAILED', { cause: error })
+    throw new Refusal('UPGRADE_FAILED', `第 ${n + 1} 步没做成，${error}`)
   }
 }
 

@@ -2,7 +2,6 @@
 // 没有证书也打得完；有了证书只设环境变量，这个文件不用改（见 README 的“签名”）。
 const env = process.env
 const apple = !!(env.CSC_LINK || env.CSC_NAME) // 苹果的 Developer ID 证书
-const notarize = !!(env.APPLE_API_KEY || env.APPLE_ID || env.APPLE_KEYCHAIN_PROFILE)
 
 /** @type {import('electron-builder').Configuration} */
 export default {
@@ -13,7 +12,7 @@ export default {
   mac: {
     target: [{ target: 'dmg', arch: ['arm64', 'x64'] }],
     category: 'public.app-category.business',
-    ...(apple ? { notarize } : { identity: null }),
+    ...(apple ? {} : { identity: null }), // 签了名，再设 APPLE_API_KEY 那三个，它自己去公证
   },
   win: { target: [{ target: 'nsis', arch: ['x64'] }], ...(env.AZURE_SIGN ? { azureSignOptions: JSON.parse(env.AZURE_SIGN) } : {}) },
   nsis: { oneClick: true, perMachine: false }, // 每个人装自己的，不要管理员

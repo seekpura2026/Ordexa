@@ -2,8 +2,8 @@
 // 参数在这里再查一次：页面查过的不算数。不行就 throw new Refusal('错误码')，页面拿到 { error }，成了拿到 { data }。
 
 export class Refusal extends Error {
-  /** @param {string} code @param {ErrorOptions} [options] */
-  constructor(code, options) { super(code, options); this.code = code }
+  /** why 只进日志，页面看到的是错误码。 @param {string} code @param {string} [why] */
+  constructor(code, why) { super(why ? `${code}：${why}` : code); this.code = code }
 }
 
 /** @typedef {{ store: import('./store.js').Store, save: (name: string, text: string) => Promise<string> }} Context */

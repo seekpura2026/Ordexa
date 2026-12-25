@@ -32,6 +32,8 @@ test('只用键盘走得完：填、交、勾上，焦点不丢', async ({ page 
   await type('Space')
   await expect(page.getByLabel('领到了')).toBeChecked()
   await expect(page.getByLabel('领到了')).toBeFocused()
+  await page.reload() // 勾上了不等于存上了
+  await expect(page.getByLabel('领到了')).toBeChecked()
 })
 
 test('正开着被强行结束，再打开，写过的还在', async ({ open }) => {

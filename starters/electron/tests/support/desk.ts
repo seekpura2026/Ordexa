@@ -38,9 +38,11 @@ export const test = base.extend<{ data: string; open: () => Promise<Desk>; desk:
       watch(desk.page)
       return desk
     })
-    const last = all.at(-1)
-    if (last && !last.page.isClosed() && info.status !== info.expectedStatus) await info.attach('failed', { body: await last.page.screenshot(), contentType: 'image/png' }).catch(() => {})
+    const last = all.at(-1)?.page
+    const errors = last && !last.isClosed() ? (await last.pageErrors({ filter: 'all' })).map(String) : []
+    if (last && !last.isClosed() && info.status !== info.expectedStatus) await info.attach('failed', { body: await last.screenshot(), contentType: 'image/png' })
     for (const desk of all) await desk.kill().catch(() => {})
+    expect(errors, '页面自己报了错').toEqual([])
   },
   desk: async ({ open }, use) => { await use(await open()) },
   page: async ({ desk }, use) => { await use(desk.page) },
