@@ -300,7 +300,7 @@ class Checks(Case):
 
     def test_only_looks_as_far_as_the_step(self):
         self.planning()
-        self.plan("check", ok=1, says="缺 decisions.json")
+        self.plan("check", ok=1, says="缺 surfaces.json")
         write(self.root / "package", {"decisions.json": []})
         self.plan("check", ok=1, says=["缺 surfaces.json", "谁从哪进来用它"])
         write(self.root / "package", {"surfaces.json": [{k: v for k, v in face().items() if k in ("id", "title", "used", "who", "enter")}]})
@@ -449,7 +449,7 @@ class Checks(Case):
 
     def test_pack(self):
         self.planning()
-        self.plan("pack", ok=1, says="缺 decisions.json")
+        self.plan("pack", ok=1, says="缺 surfaces.json")
         self.fill(full())
         self.plan("pack", ok=1, says=["评审没过", "还没有评审"])
         files = full()

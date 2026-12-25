@@ -1,0 +1,19 @@
+{
+ "install": "pnpm install --frozen-lockfile --prefer-offline",
+ "check": "node --check scripts/serve.mjs",
+ "build": "node scripts/build.mjs",
+ "start": "node scripts/serve.mjs dist 8080",
+ "open": "node scripts/build.mjs && node scripts/serve.mjs dist $E2E_PORT",
+ "code": [
+  "site/**"
+ ],
+ "test": {
+  "e2e": {
+   "run": "pnpm exec playwright test",
+   "kind": "playwright",
+   "files": [
+    "tests/e2e/*.spec.ts"
+   ]
+  }
+ }
+}

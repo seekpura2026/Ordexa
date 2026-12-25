@@ -1,0 +1,20 @@
+{
+ "steps": {
+  "build": "node scripts/build.mjs",
+  "up": "sh scripts/put.sh {dir} {here} && node scripts/on.mjs {dir} {port}",
+  "smoke": "node scripts/smoke.mjs http://127.0.0.1:{port}",
+  "upgrade": "sh scripts/put.sh {dir} {here}",
+  "rollback": "ln -sfn versions/{prev} {dir}/now",
+  "stop": "sh scripts/off.sh {dir}",
+  "down": "sh scripts/off.sh {dir}; rm -rf {dir}/versions {dir}/now {dir}/pid"
+ },
+ "not_needed": {
+  "migrate": "不存东西，内容都在 git 里",
+  "mark": "不存东西，内容都在 git 里",
+  "read": "不存东西，内容都在 git 里",
+  "restart": "不存东西，内容都在 git 里",
+  "backup": "不存东西，内容都在 git 里",
+  "wipe": "不存东西，内容都在 git 里",
+  "restore": "不存东西，内容都在 git 里"
+ }
+}

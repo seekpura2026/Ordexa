@@ -709,6 +709,34 @@ class NoLines(Several):
         self.ordexa("next", says=["red T-03", "U-02 在等评审"])
 
 
+class SlowLayer(Several):
+    saved = "lines-slow"
+
+    def files(self):
+        """B-013 是量快慢的，放在平时不跑的那种层。"""
+        files = lines_package()
+        files["commands.json"]["test"]["unit"]["files"] = [f"tests/{n}.check" for n in ("one", "two", "four", "five", "six")]
+        files["commands.json"]["test"]["slow"] = {**files["commands.json"]["test"]["unit"], "files": ["tests/three.check"], "when": "stage"}
+        next(b for b in files["acceptance.json"] if b["id"] == "B-013")["layer"] = "slow"
+        return files
+
+    def test_merge_leaves_it_for_the_stage(self):
+        """合并的时候不跑量快慢的层；阶段收口最后单独跑。"""
+        def ran(what):
+            folder = sorted((self.root / "construction/runs").glob(f"*{what}*"))[-1]
+            return [r["name"] for r in json.loads((folder / "record.json").read_text(encoding="utf-8"))["commands"] if r["name"] in ("unit", "slow")]
+        self.ordexa("line", "U-03")
+        self.walk("U-03")
+        self.ordexa("merge", "U-03", says="U-03 合进主线了")
+        self.assertEqual(ran("U-03-merge"), ["unit"])
+        for unit in ("U-04", "U-05"):
+            self.walk_here(unit)
+            self.ordexa("close", unit)
+        self.passed("S-1")
+        self.ordexa("close", "S-1")
+        self.assertEqual(ran("S-1-close"), ["unit", "slow"])
+
+
 class Watched(Several):
     """U-03 有动钱的卡：合进来就单独评，评过了那份代码就收走。"""
     saved = "watched"

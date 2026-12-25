@@ -346,7 +346,7 @@ class Rehearse(Case):
         self.begin()
         self.later("这个月领了", "本月领了")
         self.card_two()
-        print("\n" + self.ordexa("rehearse", says=["试演", "上一版（S-0）"]))
+        print("\n" + self.ordexa("rehearse", says=["试演", "上一版：S-0"]))
         said = self.outputs()
         order = [name.split("-")[1] for name in sorted(said)]
         self.assertEqual(order, "build up smoke mark read restart read read down build up smoke mark read build upgrade smoke read rollback smoke read stop smoke down".split())

@@ -283,12 +283,12 @@ class State:
     def work_of(self, task):
         return [e for e in self.events if e["event"] in WORK and e.get("ok") and e.get("task") == task]
 
-    def phone(self, cards=None):
-        """这几张卡（不写就是全部）里，测试替手机答的：{行为: [答了什么]}，看最近一次真跑的。"""
+    def evidence(self, kind, cards=None):
+        """这几张卡（不写就是全部）的测试自己交代的：{行为: [原话]}，看最近一次真跑的。kind：phone 是替手机答的，speed 是量到的数。"""
         out = {}
         for e in self.events:
             if e.get("ok") and e["event"] in ("refactor", "close", "verify"):
-                out.update({b: (e.get("phone") or {}).get(b) for b in e.get("behaviors") or {}})
+                out.update({b: (e.get(kind) or {}).get(b) for b in e.get("behaviors") or {}})
         return {b: said for b, said in out.items() if said and b in self.owner and (cards is None or self.owner[b] in cards)}
 
     # ---- 哪块由哪次评审看 ----
@@ -670,7 +670,7 @@ def next_after_starts(project, state):
         return say("等终审", "把每份请求各交给一个新会话，可以同时跑，等它们写出 RESULT.json：" + "、".join(request_paths(state, "audit")), guide("5-audit", "派终审"), cmd("audit"))
     if audit == "pass":
         owed = score.booked_line(state)
-        phone = state.phone()
+        phone = state.evidence("phone")
         return say("全部完成" + (f"。有 {len(phone)} 条测试是替手机答的，不是手机真答的：{'、'.join(phone)}" if phone else "") + "".join(f"。没跑：{x}" for x in state.package.not_run()), "写交付说明，把 construction/PROGRESS.md 和它一起交出去" + ("，没跑的一条一条写进去" if state.package.not_run() else ""), guide("4-release", "交付说明"), cmd("status"),
                    [f"这几页还有低于 3 分的，没清的写进 README 的“已知问题”：{owed}"] if owed else [])
     return say("部署演练过了", "写出终审请求", guide("5-audit", "派终审"), cmd("audit"))
@@ -792,6 +792,8 @@ def progress(project):
             if event:
                 lines.append(f"- {title}{'（试演）' if event.get('trial') else ''}：{event['time']}，提交 {event['commit'][:10]}，记录 construction/{event['run']}")
                 lines += [f"  - {x}" for x in event.get("notes") or []]
+        speed = state.evidence("speed")
+        lines += ["", "## 量到的快慢", ""] + [f"- {b} {'；'.join(said)}" for b, said in speed.items()] if speed else []
     else:
         lines += [f"- [{'x' if n in state.steps else ' '}] {n} {title}" for n, title in STEPS.items() if n < 8]
     if state.package.not_run():

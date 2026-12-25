@@ -1,0 +1,5 @@
+[
+ {"id": "R-001", "text": "首页一屏一张海报，滚到哪张哪张浮现", "source": ["PRD.md:5"], "origin": "written", "scope": "in"},
+ {"id": "R-002", "text": "点一张，看大图和说明，能回首页", "source": ["PRD.md:6"], "origin": "written", "scope": "in"},
+ {"id": "R-003", "text": "网址写错了，说没有这一页，能回首页", "source": ["PRD.md:7"], "origin": "written", "scope": "in"}
+]

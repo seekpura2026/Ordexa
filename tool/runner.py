@@ -344,7 +344,7 @@ def run_layer(recorder, name, layer, files, sizes=""):
     with tempfile.TemporaryDirectory(prefix="ordexa-report-") as folder:
         report_file = Path(folder) / ("report.xml" if kind == "junit" else "report.json")
         # 每一层都用新端口和新名字
-        workers = worker_count(recorder.project)
+        workers = 1 if layer.get("when") == "stage" else worker_count(recorder.project)  # 量快慢的一条一条来，不互相抢机器
         env = {**site_ports(workers if kind == "playwright" else 1), "ORDEXA_RUN": new_run(), "ORDEXA_WORKERS": str(workers), **({"ORDEXA_SIZES": sizes} if sizes else {})}
         if kind == "vitest":
             extra = f" --reporter=json --outputFile={shlex.quote(str(report_file))} --retry=0"

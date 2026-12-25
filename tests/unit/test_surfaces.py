@@ -12,7 +12,7 @@ import context  # noqa: F401
 import base
 import plan
 import release
-from support import REPO, Case, behavior, card, deploy_plan, face, make_skill, package_files, write
+from support import REPO, RUNNER, Case, behavior, card, deploy_plan, face, make_skill, package_files, write
 
 HELPER = "export async function checkState() {}\n"
 AXE = "export async function expectNoA11yViolations() {}\n"
@@ -479,6 +479,71 @@ class NoPages(Case):
                 steps = {k: v for k, v in plan["steps"].items() if k not in lost}
                 self.load("all", {"deploy.json": {"steps": steps, "not_needed": dict.fromkeys(lost, "平台自己管")}})
                 self.ordexa("rehearse", says=wanted)
+
+
+class Speed(Case):
+    """when: stage 的层量快慢：平时只有它自己那张卡跑；阶段收口、最后全量时，等别的都跑完，单独跑。"""
+
+    def slow(self, ms="80 毫秒"):
+        files = cli()
+        run = 'import os\nos.makedirs("slow", exist_ok=True)' + RUNNER.replace("report.xml", "slow/report.xml").replace('"<testcase name=%s>%s</testcase>" % (', f'"<testcase name=%s><properties><property name=\\"speed\\" value=\\"5 万条里查：{ms}\\"/></properties>%s</testcase>" % (')
+        files["commands.json"]["test"]["slow"] = {"run": f"{sys.executable} slow.py", "kind": "junit", "report": "slow/report.xml", "files": ["slow/*.check"], "exam": "tests/four.exam", "when": "stage"}
+        files["commands.json"]["test"] = {k: files["commands.json"]["test"][k] for k in ("slow", "unit")}  # 写在前面也最后跑
+        files["acceptance.json"].append(behavior("B-004", layer="slow"))
+        files["tasks/T-02.md"] = card("T-02", "B-002, B-003, B-004", "T-01", files="src/**, tests/**, slow/**", risk="speed").rstrip("\n") + "\n## 要防什么\n- 灌 5 万条，一个人查，200 毫秒以内\n"
+        self.build(files, exam=False)
+        write(self.root, {**FOUR, "slow.py": run})
+
+    def ran(self, what):
+        """这一次跑了哪几层，照先后。"""
+        folder = sorted((self.root / "construction").glob(what))[-1]
+        return [r["name"] for r in json.loads((folder / "record.json").read_text(encoding="utf-8"))["commands"] if r["name"] in ("unit", "slow")]
+
+    def test_runs_last_and_alone(self):
+        self.slow()
+        self.ordexa("exam")
+        self.first_start()
+        write(self.root, {**self.STUB, **self.T2[0], "slow/find.check": "B-004 查得快 | app.take(1) == 4\n"})
+        self.ordexa("red", "T-02")
+        write(self.root, self.T2[1])
+        self.ordexa("green", "T-02")
+        self.assertIn("slow", self.ran("runs/*-T-02-green"))
+        self.ordexa("refactor", "T-02", "--none", "短")
+        self.ordexa("done", "T-02", says="1 条量快慢的结果引用")
+        self.assertEqual(self.ran("runs/*-T-02-done"), ["unit"])
+        self.ordexa("close", "U-02", says="量快慢的 1 条没跑，等 S-1 收口时单独跑")
+        self.assertEqual(self.ran("runs/*-U-02-close"), ["unit"])
+        self.assertIn("B-004 5 万条里查：80 毫秒", self.ordexa("status"))
+        self.passed("U-02")
+        self.ordexa("verify")
+        self.assertEqual(self.ran("verify/*"), ["unit", "slow"])
+        self.assertEqual(self.log_rows("verify")[-1]["speed"], {"B-004": ["5 万条里查：80 毫秒"]})
+        self.ordexa("rehearse")
+
+    def test_performance_reviewer_sees_the_numbers(self):
+        self.slow()
+        self.ordexa("exam")
+        self.first_start()
+        write(self.root, {**self.STUB})
+        self.card_done("T-02", {**self.T2[0], "slow/find.check": "B-004 查得快 | app.take(1) == 4\n"}, self.T2[1])
+        self.ordexa("close", "U-02")
+        self.passed("U-02")
+        self.ordexa("verify")
+        self.ordexa("rehearse")
+        self.ordexa("audit")
+        for role in ("performance", "final-auditor"):
+            text = self.request(f"audit/1-{role}")
+            self.assertIn("测试量到的数，自己再量一遍，别照抄", text)
+            self.assertIn("B-004 5 万条里查：80 毫秒", text)
+
+    def test_wrong_word(self):
+        files = cli()
+        files["commands.json"]["test"]["unit"]["when"] = "night"
+        with tempfile.TemporaryDirectory() as folder:
+            write(Path(folder), {"sources/PRD.md": "会算库存\n"})
+            write(Path(folder) / "package", files)
+            said = [p.text() for p in plan.Package(base.Project(folder)).check(8)]
+        self.assertTrue(any("when 写的是“night”" in t and '量快慢的写 "stage"' in t for t in said), said)
 
 
 if __name__ == "__main__":

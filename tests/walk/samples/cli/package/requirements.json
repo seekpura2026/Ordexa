@@ -1,0 +1,5 @@
+[
+ {"id": "R-001", "text": "记一样用品的数量，再记就改成新的数", "source": ["PRD.md:5"], "origin": "written", "scope": "in"},
+ {"id": "R-002", "text": "看还有多少，一行一样，按名字排", "source": ["PRD.md:6"], "origin": "written", "scope": "in"},
+ {"id": "R-003", "text": "拿走几个，不够就拒绝，数不变", "source": ["PRD.md:7"], "origin": "written", "scope": "in"}
+]

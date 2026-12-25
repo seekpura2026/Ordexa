@@ -1,0 +1,46 @@
+{
+ "starts": [
+  {
+   "id": "S-0",
+   "title": "骨架",
+   "goal": "装得上、报得出版本",
+   "units": [
+    {
+     "id": "U-01",
+     "title": "骨架",
+     "journeys": [],
+     "tasks": [
+      "T-01"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "S-1",
+   "title": "点单",
+   "goal": "能用",
+   "units": [
+    {
+     "id": "U-02",
+     "title": "点单",
+     "journeys": [
+      "J-01",
+      "J-02"
+     ],
+     "tasks": [
+      "T-02"
+     ]
+    }
+   ]
+  }
+ ],
+ "needs": [
+  {
+   "id": "N-01",
+   "what": "小程序 AppID",
+   "who": "负责人",
+   "before": "T-02",
+   "until": "用测试号"
+  }
+ ]
+}

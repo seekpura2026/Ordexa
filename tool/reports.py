@@ -27,9 +27,9 @@ class Report:
         self.tests = []     # {title, status, message, attachments}
         self.problems = []  # 不属于任何一条测试的错误：找不到模块、网站起不来……
 
-    def add(self, title, status, message="", attachments=(), phone=()):
-        """phone：这条测试替手机答了什么。"""
-        self.tests.append({"title": title, "status": status, "message": message.strip()[:1500], "attachments": list(attachments), "phone": list(phone)})
+    def add(self, title, status, message="", attachments=(), phone=(), speed=()):
+        """phone：这条测试替手机答了什么。speed：它量到的数，一句话。"""
+        self.tests.append({"title": title, "status": status, "message": message.strip()[:1500], "attachments": list(attachments), "phone": list(phone), "speed": list(speed)})
 
     def of(self, ident):
         return [t for t in self.tests if mentions(t["title"], ident)]
@@ -73,7 +73,8 @@ def read_vitest(path):
         for test in tests:
             title = " › ".join([*(test.get("ancestorTitles") or []), test.get("title") or ""])
             status, message = vitest_status(test)
-            report.add(title, status, message)
+            speed = (test.get("meta") or {}).get("speed") or {}
+            report.add(title, status, message, speed=[str(speed["said"])[:300]] if speed.get("said") else [])
         if suite.get("status") == "failed" and not any(t.get("status") == "failed" for t in tests):
             report.problems.append(plain(suite.get("message")).strip() or "这个测试文件没能跑起来：" + str(suite.get("name")))
     return report
@@ -175,7 +176,7 @@ def read_junit(path):
             report.problems.append(uncollected(case))
             continue
         status, message = junit_status(case)
-        report.add(f"{case.get('classname') or ''} › {case.get('name') or ''}", status, message)
+        report.add(f"{case.get('classname') or ''} › {case.get('name') or ''}", status, message, speed=[p.get("value")[:300] for p in case.iter("property") if p.get("name") == "speed" and p.get("value")])
     return report
 
 

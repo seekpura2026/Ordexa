@@ -1,0 +1,6 @@
+[
+ {"id": "B-001", "title": "首页看得到作品的名字", "requirements": ["R-001"], "layer": "e2e", "given": "刚装好", "when": "打开首页", "then": "看到“海报作品”", "page": "P-01"},
+ {"id": "B-002", "title": "滚到哪张哪张浮现", "requirements": ["R-001"], "layer": "e2e", "given": "两张海报", "when": "从首页滚下去", "then": "第二张浮现出来", "page": "P-01", "states": ["默认"]},
+ {"id": "B-003", "title": "网址写错了说没有这一页", "requirements": ["R-003"], "layer": "e2e", "given": "首页打得开", "when": "打开一个没有的网址", "then": "服务器回 404，页面说没有这一页，能回首页", "page": "P-03", "states": ["没有这一页"]},
+ {"id": "B-004", "title": "从首页看到一张海报再回来", "requirements": ["R-002"], "layer": "e2e", "given": "两张海报", "when": "照 J-01 走", "then": "看到说明，又回到首页", "page": "P-02", "states": ["默认"], "journey": "J-01"}
+]

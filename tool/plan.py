@@ -47,7 +47,7 @@ SHAPES = {
                   "needs": [dict.fromkeys(("id", "what", "who", "before", "until"), str)]},
     SURFACES: [{**dict.fromkeys(("id", "title", "used", "who", "enter", "first", "walk", "a11y", "look", "keeps", "ship"), str), "sizes": [None], "not_run": [{"what": str, "needs": str}]}],
     "commands.json": {**dict.fromkeys(("install", "services", "check", "build", "start", "open"), str), "starter": None, "code": [str],
-                      "test": {"*": {**dict.fromkeys(("run", "kind", "report", "in", "exam"), str), "files": [str]}}},
+                      "test": {"*": {**dict.fromkeys(("run", "kind", "report", "in", "exam", "when"), str), "files": [str]}}},
     "deploy.json": {"steps": {"*": str}, "not_needed": {"*": str}},
     "design/rules.json": {"words": [dict.fromkeys(("no", "use", "from"), str)], "formats": {"date": [str], "money": [str]},
                           "rules": [dict.fromkeys(("id", "text", "check", "from"), str)], "except": [dict.fromkeys(("rule", "page", "state", "why", "by", "until"), str)]},
@@ -368,6 +368,8 @@ class Package(Parts, Surfaces):
             else:
                 self.bad("格式不对", f"test.{name} 写得不全", spot, "要有 run、kind（vitest、playwright、junit）、files；junit 还要 report")
                 continue
+            if layer.get("when") not in (None, "stage"):
+                self.bad("格式不对", f"test.{name} 的 when 写的是“{layer['when']}”", spot, '量快慢的写 "stage"：平时只有它自己那张卡跑，阶段收口和最后全量时单独跑；别的层去掉 when')
             place = layer.get("in", "")
             if place and (place != place.strip("/") or ".." in place.split("/") or not all(f.startswith(place + "/") for f in layer["files"])):
                 self.bad("格式不对", f"test.{name} 在 {place} 里跑，files 却不都在它下面：{'、'.join(layer['files'])}", spot, f"in 写仓库里的目录，前后不带 /；files 从仓库根写起，比如 {place.strip('/')}/tests/**；report 从 in 那个目录写起")
@@ -376,6 +378,10 @@ class Package(Parts, Surfaces):
 
     def layers(self):
         return self.commands()["test"]
+
+    def staged(self, behavior):
+        """这条行为在不在量快慢的那种层：平时只有它自己那张卡跑，阶段收口和最后全量时单独跑。"""
+        return self.layers().get(self.behaviors().get(behavior, {}).get("layer"), {}).get("when") == "stage"
 
     def starters(self):
         """从哪几套模板起步：{放到哪个子目录: 哪一套}，"." 是根目录；没用就是空的。"""
@@ -468,6 +474,7 @@ class Package(Parts, Surfaces):
     def check_1(self):
         if not self.project.building and not any((self.project.root / "sources").glob("*")):
             self.bad("缺文件", "sources/ 里没有资料", "sources/", "把 PRD 等原始资料放进去")
+        self.not_template("decisions.json")  # 没有要定的就删掉它；没动过的不算
         self.check_sources(self.decisions(need=False), "decisions.json", lambda r: r.get("status") in ("written", "conflict"))
         trace.check(self)
 

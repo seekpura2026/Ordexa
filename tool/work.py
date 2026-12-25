@@ -214,10 +214,13 @@ def rules_count(package, runs):
             "rows": [{"page": p, "state": s, "rule": r, "count": len(found), "what": next(iter(found.values()))} for (p, s, r), found in rows.items()]}
 
 
-def phone_row(runs):
-    """哪几条行为的测试是替手机答的，答了什么：扫码、付款这些，浏览器里只能由测试说。没有就不写。"""
-    found = {i: list(dict.fromkeys(x for t in report.of(i) for x in t["phone"])) for mine, _, report in runs.values() for i in mine}
-    return {"phone": {i: said for i, said in found.items() if said}} if any(found.values()) else {}
+def evidence(runs):
+    """测试自己交代的，写进日志。phone：替手机答了什么，扫码、付款这些浏览器里只能由测试说；speed：量到的数。没有就不写。"""
+    out = {}
+    for kind in ("phone", "speed"):
+        found = {i: list(dict.fromkeys(x for t in report.of(i) for x in t[kind])) for mine, _, report in runs.values() for i in mine}
+        out.update({kind: {i: said for i, said in found.items() if said}} if any(found.values()) else {})
+    return out
 
 
 def results_of(package, runs):
@@ -607,7 +610,7 @@ def refactor(project, ident, reason=None):
     problems, results = judge_pass(state, recorder, runs)
     finish(recorder, problems)
     rules = rules_count(state.package, runs)
-    project.log("refactor", task=ident, behaviors=results, rules=rules, **phone_row(runs), tree=project.tree(), none=reason, commit=commit, run=run_name(project, recorder))
+    project.log("refactor", task=ident, behaviors=results, rules=rules, **evidence(runs), tree=project.tree(), none=reason, commit=commit, run=run_name(project, recorder))
     project.commit(f"{ident} refactor" + (f": 没有整理，{reason}" if reason else ""))
     return f"{ident} 的全部测试都过，已提交。" + (rules_line(rules) + "。" if rules else "")
 
@@ -848,11 +851,12 @@ def done(project, ident, reason=None):
     package, commit = state.package, project.head()
     # 只跑这块业务的：全部的在收口时跑，合并时从安装开始跑
     unit = [b for t in state.units[state.home[ident]]["tasks"] if state.tasks[t].closed for b in state.tasks[t].behaviors]
-    mine = [b for b in dict.fromkeys([*state.due(unit), *due]) if not in_browser(package, b)]
+    mine = [b for b in dict.fromkeys([*state.due(unit), *due]) if not in_browser(package, b) and not package.staged(b)]
     recorder, runs = run_behaviors(project, state, f"{ident}-done", mine)
     problems, results = judge_pass(state, recorder, runs)
-    # 浏览器测试不重跑：代码和刚才那次 refactor 一字不差，那次跑过这张卡的全部测试
-    browser = {b: task.refactor["behaviors"][b] for b in due if in_browser(package, b)}
+    # 浏览器的、量快慢的不重跑：代码和刚才那次 refactor 一字不差，那次跑过这张卡的全部测试
+    browser = {b: task.refactor["behaviors"][b] for b in due if in_browser(package, b) or package.staged(b)}
+    kinds = "、".join(word for word, some in (("浏览器", any(in_browser(package, b) for b in browser)), ("量快慢", any(package.staged(b) for b in browser))) if some)
     finish(recorder, problems)
     extra = extra_files(project, task)
     if extra:
@@ -860,7 +864,7 @@ def done(project, ident, reason=None):
     project.log("done", task=ident, behaviors={**results, **browser}, browser_from=task.refactor["run"] if browser else None, extra_files=extra, **waiting_row(state, task.behaviors), **every_test(project, package, [*closed_behaviors(state), *task.behaviors]),
                 tree=project.tree(), tests_changed=reason, weakened=[f"{n}: {line}" for n, rows in weak for line in rows], commit=commit, run=run_name(project, recorder))
     project.save_records(f"{ident} done")
-    return f"{ident} 关了。这次跑了这块业务的 {len(results)} 条行为" + (f"，另外 {len(browser)} 条浏览器的结果引用 construction/{task.refactor['run']}。" if browser else "。")
+    return f"{ident} 关了。这次跑了这块业务的 {len(results)} 条行为" + (f"，另外 {len(browser)} 条{kinds}的结果引用 construction/{task.refactor['run']}。" if browser else "。")
 
 
 # ---- 收口和最后的全量 ----
@@ -868,9 +872,11 @@ def done(project, ident, reason=None):
 def full_run(project, state, folder, expected, main=None, name="复验不一致", what=""):
     """干净克隆里：安装、起服务、检查、构建、全部测试。返回 (recorder, 结果, axe, 页面规则)。
 
+    量快慢的层放最后，等别的都跑完，一条一条来；合并的时候不跑它。
     合并的时候 project 自己就是那份干净克隆，直接在里面跑；main 是主线，容器和截图用它的。what：收口哪个 START。"""
-    refusal, main = name, main or project
+    refusal, merging, main = name, main is not None, main or project
     package, commands = state.package, state.package.commands()
+    layers = sorted(((n, x) for n, x in package.layers().items() if not merging or x.get("when") != "stage"), key=lambda row: row[1].get("when") == "stage")
     target = clone(project, project.head(), scratch(project, f"full-{folder.parent.name}-{folder.name}")) if main is project else project.root
     recorder = Recorder(project, folder, cwd=target, env=environment(main, lending=False))
     try:
@@ -879,7 +885,7 @@ def full_run(project, state, folder, expected, main=None, name="复验不一致"
                 recorder.must(name, commands[name], refusal, "干净克隆里没有你机器上的现成东西：把缺的文件提交，把缺的步骤写进命令")
         tracked = [f for f in project.git("ls-files", "-z", cwd=target).text.split("\0") if f]
         runs = {}
-        for name, layer in package.layers().items():
+        for name, layer in layers:
             mine = [b for b in expected if package.behaviors()[b]["layer"] == name]
             files = layer_files(tracked, layer)
             if files or mine:
@@ -892,8 +898,8 @@ def full_run(project, state, folder, expected, main=None, name="复验不一致"
                 project.remind(f"{name} 层有 {len(quiet)} 条测试被跳过：{quiet[0]}")
         axe = axe_count(package, results)
         rules = None if problems else rules_count(package, runs)
-        recorder.phone = phone_row(runs)
-        finish(recorder, problems, commit=project.head(), behaviors=results, axe=axe, rules=rules, **recorder.phone)
+        recorder.evidence = evidence(runs)
+        finish(recorder, problems, commit=project.head(), behaviors=results, axe=axe, rules=rules, **recorder.evidence)
         return recorder, results, axe, rules
     finally:
         if main is project:
@@ -923,14 +929,14 @@ def close_unit(project, state, unit, commit):
     left = [t for t in unit["tasks"] if not state.tasks[t].closed]
     if left:
         raise Refuse("没通过", f"{unit['id']} 还有卡没关：{'、'.join(left)}", "construction/PROGRESS.md", "先关掉它们。" + project.command("next"))
-    package, closed = state.package, state.due(closed_behaviors(state))
+    package, closed = state.package, [b for b in state.due(closed_behaviors(state)) if not state.package.staged(b)]  # 量快慢的等阶段收口再跑
     own = {b for t in unit["tasks"] for b in state.tasks[t].behaviors}
     pages = [b for b in closed if in_browser(package, b)
              and (b in own or package.behaviors()[b].get("journey") in (unit.get("journeys") or []) or unit["id"] in state.joints.get(b, ()))]
     recorder, runs = Recorder(project, project.new_dir("runs", f"{unit['id']}-close")), {}
     with Unchanged(project):
         start_services(recorder, package.commands())
-        for name, layer in package.layers().items():
+        for name, layer in ((n, x) for n, x in package.layers().items() if x.get("when") != "stage"):
             mine = [b for b in (pages if layer["kind"] == "playwright" else closed) if package.behaviors()[b]["layer"] == name]
             files = layer_files(project.files(), layer)
             files = sorted(files_with(project.root, files, mine)) if layer["kind"] == "playwright" else files
@@ -939,9 +945,10 @@ def close_unit(project, state, unit, commit):
     save_shots(project, package, runs)
     problems, results = judge_pass(state, recorder, runs, closing=unit["id"])
     finish(recorder, problems)
-    project.log("close", what=unit["id"], behaviors=results, **phone_row(runs), commit=commit, run=run_name(project, recorder))
+    project.log("close", what=unit["id"], behaviors=results, **evidence(runs), commit=commit, run=run_name(project, recorder))
     project.save_records(f"{unit['id']} close")
-    return f"{unit['id']} 收口了：全部非浏览器测试，和这块的页面测试、旅程，{len(results)} 条行为全过。"
+    slow = [b for b in own if package.staged(b)]
+    return f"{unit['id']} 收口了：全部非浏览器测试，和这块的页面测试、旅程，{len(results)} 条行为全过。" + (f"量快慢的 {len(slow)} 条没跑，等 {state.start_of(unit['id'])['id']} 收口时单独跑。" if slow else "")
 
 
 def need_units(project, state, start):
@@ -967,7 +974,7 @@ def close_start(project, state, start, commit):
     expected = state.due(closed_behaviors(state))
     recorder, results, axe, rules = full_run(project, state, project.new_dir("runs", f"{start['id']}-close"), expected, what=start["id"])
     tag = free_tag(project, start["id"])
-    project.log("close", what=start["id"], behaviors=results, axe=axe, rules=rules, **recorder.phone, tag=tag, commit=commit, run=run_name(project, recorder))
+    project.log("close", what=start["id"], behaviors=results, axe=axe, rules=rules, **recorder.evidence, tag=tag, commit=commit, run=run_name(project, recorder))
     project.save_records(f"{start['id']} close")
     project.git("tag", tag)
     from parallel import sweep
@@ -1000,7 +1007,7 @@ def verify(project):
     tag = "" if state.start_closed(last) else free_tag(project, last["id"])
     if tag:
         project.log("close", what=last["id"], by="verify", tag=tag, commit=commit, run=run_name(project, recorder))
-    project.log("verify", behaviors=results, axe=axe, rules=rules, **recorder.phone, tree=project.tree(), commit=commit, run=run_name(project, recorder))
+    project.log("verify", behaviors=results, axe=axe, rules=rules, **recorder.evidence, tree=project.tree(), commit=commit, run=run_name(project, recorder))
     project.save_records("verify")
     if tag:
         project.git("tag", tag)

@@ -1,0 +1,29 @@
+{
+ "install": "true",
+ "check": "python3 -m compileall -q app",
+ "build": "sh scripts/build.sh dist",
+ "start": "python3 app --help",
+ "code": [
+  "app/**"
+ ],
+ "test": {
+  "unit": {
+   "run": "python3 tests/junit.py reports/unit.xml",
+   "kind": "junit",
+   "report": "reports/unit.xml",
+   "files": [
+    "tests/unit/*.py"
+   ],
+   "exam": "tests/exam/four.py"
+  },
+  "cli": {
+   "run": "python3 tests/junit.py reports/cli.xml",
+   "kind": "junit",
+   "report": "reports/cli.xml",
+   "files": [
+    "tests/cli/*.py"
+   ],
+   "exam": "tests/exam/four.py"
+  }
+ }
+}

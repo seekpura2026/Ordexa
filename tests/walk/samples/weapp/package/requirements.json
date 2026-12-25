@@ -1,0 +1,4 @@
+[
+ {"id": "R-001", "text": "顾客扫码打开点单页，不用登录就能看菜", "source": ["PRD.md:5"], "origin": "written", "scope": "in"},
+ {"id": "R-002", "text": "店员在后台看到新来的单子", "source": ["PRD.md:6"], "origin": "written", "scope": "in"}
+]

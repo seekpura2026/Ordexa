@@ -102,6 +102,16 @@ import d from './data.json'\nimport x from 'node:fs'\nimport y from './没有'\n
         lines = review.page_lines(project, seen, {"P-01"})
         self.assertEqual((len([x for x in lines if x.startswith("  - ")]), lines[-1]), (31, "  - 还有 11 行"))
 
+    def test_what_a_test_measured(self):
+        """量到的数：Vitest 从 meta.speed.said 拿，别的语言从 JUnit 里名叫 speed 的 property 拿。"""
+        said = "5 万条里查：80 毫秒，要 200 以内"
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "r"
+            for kind, text in (("vitest", json.dumps({"testResults": [{"name": "a", "status": "passed", "assertionResults": [{"fullName": "B-001 查", "status": "passed", "meta": {"speed": {"said": said}}}, {"fullName": "B-002 看", "status": "passed", "meta": {}}]}]})),
+                               ("junit", f'<testsuite><testcase name="B-001 查"><properties><property name="speed" value="{said}"/></properties></testcase><testcase name="B-002 看"/></testsuite>')):
+                path.write_text(text, encoding="utf-8")
+                self.assertEqual([t["speed"] for t in reports.read(kind, path).tests], [[said], []], kind)
+
     def test_junit(self):
         cases = {
             '<failure type="AssertionError" message="1 != 2"/>': "failed:assertion", '<failure message="AssertionError: assert 1 == 2">x</failure>': "failed:assertion",
