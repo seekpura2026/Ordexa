@@ -12,7 +12,7 @@ import base
 import named
 import plan
 from big import MODULES, big, by_module
-from support import REPO, Case, face, make_skill, package_files, write
+from support import REPO, Case, faced, make_skill, package_files, write
 
 SOURCES, SMALL = big()
 FILES = by_module(SMALL)
@@ -131,7 +131,7 @@ class Look(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             home = Path(folder) / ("package" if building else "") / "sources"
             write(home, sources)
-            write(Path(folder) / "package", files if building else {"surfaces.json": [face("cli", "unit", "敲")], **files})
+            write(Path(folder) / "package", files if building else faced(files))
             if building:
                 write(Path(folder) / "package", {"MANIFEST.json": {"files": {}}})
                 write(folder, {"START.md": "开始"})

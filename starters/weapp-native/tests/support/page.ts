@@ -5,15 +5,21 @@ import { expect, test as base, type Page, type TestInfo } from '@playwright/test
 import { expectNoA11yViolations } from './axe'
 
 // 页面测试用这里的 test 和 expect：从打开页面起就记着控制台报错和失败的请求。
-// 走到一个状态、断言看到了它，就调用 checkState，一次扫 axe、在三种宽度各查一遍规则、各截一张图。
+// 走到一个状态、断言看到了它，就调用 checkState，一次扫 axe、在几种尺寸各查一遍规则、各截一张图。
 
-// 哪几种宽度：ORDEXA_SIZES=375,320,430 可以改。高度照常见的设备配。
-const TALL: Record<number, number> = { 320: 568, 375: 667, 390: 844, 430: 932, 768: 1024, 1280: 800 }
-const SIZES = (process.env.ORDEXA_SIZES || '375,320,430').split(',').map(Number).map((width) => ({ width, height: TALL[width] ?? Math.round(width * (width < 600 ? 2.1 : 0.7)) }))
-if (SIZES.some((one) => !(one.width >= 200))) throw new Error(`ORDEXA_SIZES=${process.env.ORDEXA_SIZES} 读不懂：写成 375,320,430 这样`)
-const NARROW = Math.min(...SIZES.map((one) => one.width))
+/** 查哪几种尺寸：ORDEXA_SIZES，工具照 package/surfaces.json 给；没给就用 playwright.config.ts 里写的，那里也没写就是网页的三种。
+ *  写成 390 或 900x640，用逗号隔开；放大到 200% 在后面加 @2，页面能用的宽和高就各剩一半。name 是附件里的名字：390、900@2。 */
+const SIZES = (process.env.ORDEXA_SIZES || '390,768,1280').split(',').map((text) => {
+  const [, width, height, zoom = '1'] = /^(\d+)(?:x(\d+))?(?:@(\d(?:\.\d+)?))?$/.exec(text.trim()) ?? []
+  if (!Number(width)) throw new Error(`ORDEXA_SIZES 里的 ${text} 看不懂，写成 390、900x640 或 900x640@2`)
+  const wide = Number(width), usual: Record<number, number> = { 320: 568, 375: 667, 390: 844, 430: 932, 768: 1024, 1280: 800 }
+  const tall = Number(height) || (usual[wide] ?? Math.round(wide * (wide < 600 ? 2.1 : 0.7)))
+  return { name: Number(zoom) === 1 ? String(wide) : `${wide}@${zoom}`, zoomed: Number(zoom) !== 1, view: { width: Math.floor(wide / Number(zoom)), height: Math.floor(tall / Number(zoom)) } }
+})
+const narrow = SIZES.reduce((a, b) => (b.view.width < a.view.width ? b : a))
+const plain = SIZES.filter((size) => !size.zoomed).map((size) => size.view.width) // 主内容在不在第一屏，只在最窄和最宽的看
 
-type Finding = { rule: string; width?: number; element: string; text: string; why: string; count: number }
+type Finding = { rule: string; width?: number | string; element: string; text: string; why: string; count: number }
 type Result = { stop: Finding[]; note: Finding[] }
 type Failed = { what: string; url: string; duringAxe: boolean }
 type Log = { console: Failed[]; requests: Failed[]; inAxe: boolean }
@@ -49,6 +55,8 @@ export { expect }
 
 const read = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8') : '')
 const pathOf = (url: string) => { try { return new URL(url).pathname } catch { return url } }
+/** 网址里 # 后面的那一段：route 写成 /#/settings 的，拿它对。 */
+const hashOf = (url: string) => { const text = url.split('#')[1]?.split('?')[0] ?? ''; return text.startsWith('/') ? text : `/${text}` }
 
 /** 网址是哪一页：照 package/design/pages/P-xx.md 表头里的 route 对，[id]、:id 都认；写死的比带参数的优先。 */
 function pageId(root: string, url: string) {
@@ -56,11 +64,12 @@ function pageId(root: string, url: string) {
   const pages = (existsSync(folder) ? readdirSync(folder) : []).filter((name) => name.endsWith('.md')).map((name) => {
     const text = read(path.join(folder, name))
     const field = (key: string) => new RegExp(`^${key}:\\s*(.*?)\\s*$`, 'm').exec(text)?.[1] ?? ''
-    const parts = field('route').split('?')[0]!.split('/').filter(Boolean)
+    const hash = field('route').includes('#')
+    const parts = field('route').split('#').at(hash ? 1 : 0)!.split('?')[0]!.split('/').filter(Boolean)
     const pattern = parts.map((part) => /^\[\[\.\.\..+\]\]$/.test(part) ? '(?:/.*)?' : /^\[\.\.\..+\]$/.test(part) ? '/.+' : /^(\[.+\]|:.+|\{.+\})$/.test(part) ? '/[^/]+' : '/' + part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('')
-    return { id: field('id'), route: field('route'), loose: parts.filter((part) => /^[[:{]/.test(part)).length, pattern: new RegExp(`^${pattern}/?$`) }
+    return { id: field('id'), route: field('route'), hash, loose: parts.filter((part) => /^[[:{]/.test(part)).length, pattern: new RegExp(`^${pattern}/?$`) }
   })
-  return pages.filter((one) => one.route && one.pattern.test(pathOf(url))).sort((a, b) => a.loose - b.loose)[0]?.id
+  return pages.filter((one) => one.route && one.pattern.test(one.hash ? hashOf(url) : pathOf(url))).sort((a, b) => Number(b.hash) - Number(a.hash) || a.loose - b.loose)[0]?.id
 }
 
 /** 等换过宽度的页面停下来：没有动画在跑，也不再改内容。最多等 1 秒，一直在动的页面照样查。 */
@@ -74,6 +83,19 @@ const settle = (page: Page) => page.evaluate(async () => {
   do await new Promise((resolve) => setTimeout(resolve, 30))
   while (Date.now() < until && (Date.now() - last < 90 || moving()))
   watcher.disconnect()
+})
+
+/** 从头滚到底，再回到原来的地方：滚到才浮现的内容、滚到才下载的图，这样才看得见、查得到。最多 40 屏。
+ *  弹窗、菜单开着时不滚，滚了它们会收起来。 */
+const sweep = (page: Page) => page.evaluate(async () => {
+  const open = [...document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog], [role=menu], [role=listbox], [popover]')].some((el) => el.checkVisibility({ visibilityProperty: true }))
+  if (open || document.documentElement.scrollHeight <= innerHeight + 1) return
+  const [x, y] = [scrollX, scrollY]
+  const go = (left: number, top: number) => { scrollTo({ left, top, behavior: 'instant' }); return new Promise((resolve) => setTimeout(resolve, 60)) }
+  for (let screen = 0; screen < 40 && screen * innerHeight < document.documentElement.scrollHeight; screen += 1) await go(0, screen * innerHeight)
+  const until = Date.now() + 1000
+  while (Date.now() < until && [...document.images].some((image) => !image.complete)) await new Promise((resolve) => setTimeout(resolve, 30))
+  await go(x, y)
 })
 
 /** 看得见的输入框里现在填着什么。密码也只在内存里比，不写进附件。 */
@@ -90,13 +112,19 @@ const filled = (page: Page) => page.evaluate(() => {
 })
 
 /** 换宽度之前填过的，现在同名的框还在，却都不是那个值了，就是丢了。整个框不在了，可能是收进了抽屉，不算。 */
-function lost(before: Awaited<ReturnType<typeof filled>>, now: typeof before, width: number): Finding[] {
+function lost(before: Awaited<ReturnType<typeof filled>>, now: typeof before, width: string): Finding[] {
   return before.filter((one) => one.value && one.value !== 'false').flatMap((one) => {
     const same = now.filter((other) => other.name === one.name && other.kind === one.kind)
     const gone = same.length > 0 && same.every((other) => (one.kind === 'text' ? other.value === '' : other.value !== one.value))
     return gone ? [{ rule: 'lost-input', width, element: one.name, text: '', why: '换了宽度，填过的内容没了：手机和桌面要用同一份数据', count: 1 }] : []
   })
 }
+
+/** 自定义导航栏的页面，哪些被胶囊、刘海挡住。小程序的浏览器替身才有 preview；别的页面没有它，不查。 */
+const covered = (page: Page, width: number) => page.evaluate((w) => (globalThis as unknown as { preview?: { covered?(width: number): Finding[] } }).preview?.covered?.(w) ?? [], width)
+
+/** 打开这一页时服务器回的状态码。 */
+const statusOf = (page: Page) => page.evaluate(() => (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.responseStatus ?? 0)
 
 /** '409 /api/requests'：状态码和路径，不看问号后面；路径里的 * 代表一段。断掉的请求写 '断了 /api/x'。 */
 function declared(fails: string[], one: Failed) {
@@ -106,9 +134,6 @@ function declared(fails: string[], one: Failed) {
     return one.what.startsWith(status) && status !== '' && new RegExp(`^${pattern}$`).test(pathOf(one.url))
   })
 }
-
-/** 自定义导航栏的页面，哪些被胶囊、刘海挡住。由 preview/covered.js 查；不是替身开的页面（exam 用的）没有它，不查。 */
-const covered = (page: Page, width: number) => page.evaluate((w) => (globalThis as unknown as { preview?: { covered(width: number): Finding[] } }).preview?.covered(w) ?? [], width)
 
 const today = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-') }
 
@@ -130,7 +155,7 @@ function forgive(result: Result, excepts: Except[], id: string | undefined, stat
 
 /** 一条一行；同一个元素在几种宽度下的同一个毛病合成一行。 */
 function tell(findings: Finding[]) {
-  const rows = new Map<string, Finding & { widths: number[] }>()
+  const rows = new Map<string, Finding & { widths: (number | string)[] }>()
   for (const one of findings) {
     const key = [one.rule, one.element, one.width ? '' : one.text, one.why.replace(/\d+/g, '0')].join('|')
     const seen = rows.get(key)
@@ -142,23 +167,23 @@ function tell(findings: Finding[]) {
 
 /**
  * 走到一个状态、断言看到了它，就在原地调用。state 和 acceptance.json 里这条行为的 states 一字不差。
- * role：现在是谁在看。fails：这个状态本来就该失败的请求，例如 ['409 /api/requests']。
- * 附件：rules（三种宽度各查到什么）和 shot-375、shot-320、shot-430。查完把窗口宽度还原。
+ * role：现在是谁在看。fails：这个状态本来就该失败的请求，例如 ['409 /api/requests']；本来就是 404、403 的页，写页面自己的 ['404 /works/no-such']。
+ * 附件：rules（每种尺寸各查到什么）和 shot-390 这样的截图，一种尺寸一张。查完把窗口宽度还原。
  */
 export async function checkState(page: Page, testInfo: TestInfo, state: string, { role = '', fails = [] }: { role?: string; fails?: string[] } = {}) {
   const log = logs.get(page)
   if (!log) throw new Error(`“${state}”：这个页面没有被记着，控制台报错和失败的请求会漏掉。测试文件里改成 import { test, expect, checkState } from '../support/page'；自己开的第二个页面，打开网址之前先调用 watch(page)`)
-  if (testInfo.timeout) testInfo.setTimeout(testInfo.timeout + 15_000) // 每查一个状态要几秒，不占测试自己的时间
+  if (testInfo.timeout) testInfo.setTimeout(testInfo.timeout + 25_000) // 每查一个状态要几秒，不占测试自己的时间
 
   let root = testInfo.config.configFile ? path.dirname(testInfo.config.configFile) : process.cwd()
-  while (!existsSync(path.join(root, 'package/tool')) && root !== path.dirname(root)) root = path.dirname(root) // 放在 weapp/ 里时，包在上一层
+  while (!existsSync(path.join(root, 'package/tool')) && root !== path.dirname(root)) root = path.dirname(root) // 放在 weapp/ 这样的子目录里时，包在上一层
   const source = read(path.join(root, 'package/tool/page_rules.js'))
   if (!source) throw new Error('找不到 package/tool/page_rules.js：它随包一起来，把 package/ 放回项目根目录')
   let rules: Rules = {}
   try { rules = JSON.parse(read(path.join(root, 'package/design/rules.json')) || '{}') as Rules } catch (error) { throw new Error(`package/design/rules.json 读不出来：${(error as Error).message}`) }
   const { words = [], formats = {}, except = [] } = rules
   const id = pageId(root, page.url())
-  const check = (width: number) => page.evaluate(`(${source}\n)(${JSON.stringify({ width, words, formats })})`) as Promise<Result>
+  const check = (width: number) => page.evaluate(`(${source}\n)(${JSON.stringify({ width, words, formats, ends: plain.length ? [Math.min(...plain), Math.max(...plain)] : [] })})`) as Promise<Result>
 
   const usual = page.viewportSize() ?? (await page.evaluate(() => ({ width: innerWidth, height: innerHeight })))
   const scroll = await page.evaluate(() => [scrollX, scrollY] as const)
@@ -167,10 +192,14 @@ export async function checkState(page: Page, testInfo: TestInfo, state: string, 
   const broken: unknown[] = [] // axe 不过也接着查完，一次全说出来
   const scan = async () => {
     log.inAxe = true
-    try { await expectNoA11yViolations(page, testInfo, state) } catch (error) { broken.push(error) }
+    try { await expectNoA11yViolations(page, testInfo, state, { expected: !!ownFail }) } catch (error) { broken.push(error) }
     log.inAxe = false
   }
 
+  const status = await statusOf(page)
+  const ownFail = status >= 400 ? declared(fails, { what: String(status), url: page.url(), duringAxe: false }) : undefined // 本来就该是 404 的页
+  await settle(page)
+  await sweep(page)
   await settle(page)
   const before = await filled(page)
   // 焦点只在原来的宽度算数：我们来回换宽度，可能会把它弄丢
@@ -178,31 +207,34 @@ export async function checkState(page: Page, testInfo: TestInfo, state: string, 
   try {
     await scan()
     for (const size of SIZES) {
-      await page.setViewportSize(size)
+      await page.setViewportSize(size.view)
       await settle(page)
-      const result = await check(size.width)
+      await sweep(page)
+      await settle(page)
+      const result = await check(size.view.width)
+      for (const one of [...result.stop, ...result.note]) one.width = size.name
       if (!focusLost) {
         result.note.push(...result.stop.filter((one) => one.rule === 'dialog-focus').map((one) => ({ ...one, why: `${one.why}（换宽度之后才这样）` })))
         result.stop = result.stop.filter((one) => one.rule !== 'dialog-focus')
       }
-      result.stop.push(...lost(before, await filled(page), size.width))
-      result.stop.push(...await covered(page, size.width))
-      widths[size.width] = forgive(result, except, id, state)
-      if (size.width === NARROW && usual.width !== NARROW) await scan() // 手机上才出现的菜单按钮，只有这时扫得到
-      await testInfo.attach(`shot-${size.width}`, { body: await shot(page, size.width), contentType: 'image/jpeg' })
+      result.stop.push(...lost(before, await filled(page), size.name))
+      result.stop.push(...(await covered(page, size.view.width)).map((one) => ({ ...one, width: size.name })))
+      widths[size.name] = forgive(result, except, id, state)
+      if (size === narrow && usual.width !== size.view.width) await scan() // 最窄时才出现的菜单按钮，只有这时扫得到
+      await testInfo.attach(`shot-${size.name}`, { body: await shot(page, size.view.width), contentType: 'image/jpeg' })
     }
   } finally {
     await page.setViewportSize(usual)
     await settle(page)
     await page.evaluate(([x, y]) => scrollTo(x, y), scroll)
   }
-  const back = lost(before, await filled(page), usual.width)
+  const back = lost(before, await filled(page), String(usual.width))
   if (!Object.values(widths).some((one) => one.stop.some((f) => f.rule === 'lost-input'))) whole.stop.push(...back)
 
   // 从上一次 checkState 到现在记下的
   const requests = log.requests.splice(0).filter((one) => pathOf(one.url) !== '/favicon.ico')
   const errors = log.console.splice(0).filter((one) => !(one.what.startsWith('Failed to load resource') && (requests.some((r) => r.url === one.url) || pathOf(one.url) === '/favicon.ico')))
-  const used = new Set(requests.map((one) => declared(fails, one)))
+  const used = new Set([ownFail, ...requests.map((one) => declared(fails, one))])
   const failed = requests.filter((one) => !declared(fails, one))
   // axe 自己会去取外站的样式表，它引起的报错不算页面的
   for (const one of failed) (one.duringAxe ? whole.note : whole.stop).push({ rule: 'requests', element: pathOf(one.url), text: '', why: `请求失败 ${one.what}；本来就该失败的，写进 fails: ['${one.what.slice(0, one.what.startsWith('断') ? 2 : 3)} ${pathOf(one.url)}']`, count: 1 })

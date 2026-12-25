@@ -170,7 +170,7 @@ def page_of(package, test, rules):
     for ident, b in package.behaviors().items():
         page = package.pages().get(b.get("page"))
         if page and rules.get("state") in (b.get("states") or []) and reports.mentions(test["title"], ident) \
-                and reports.route_regex(page["route"]).fullmatch(reports.urlsplit(str(rules.get("url") or "")).path or "/"):
+                and reports.on_route(page["route"], str(rules.get("url") or "")):
             return b["page"]
     return str(rules.get("page") or "别的页")
 
@@ -212,6 +212,12 @@ def rules_count(package, runs):
     counts = {len(package.sizes(package.behaviors()[i]["layer"])) for mine, _, _ in runs.values() for i in mine if package.in_browser(package.behaviors()[i])}
     return {"pages": len({p for p, _ in checked}), "states": len(checked), "widths": counts.pop() if len(counts) == 1 else 0, "stop": 0, "notes": len(notes), "checked": sorted(map(list, checked)),
             "rows": [{"page": p, "state": s, "rule": r, "count": len(found), "what": next(iter(found.values()))} for (p, s, r), found in rows.items()]}
+
+
+def phone_row(runs):
+    """哪几条行为的测试是替手机答的，答了什么：扫码、付款这些，浏览器里只能由测试说。没有就不写。"""
+    found = {i: list(dict.fromkeys(x for t in report.of(i) for x in t["phone"])) for mine, _, report in runs.values() for i in mine}
+    return {"phone": {i: said for i, said in found.items() if said}} if any(found.values()) else {}
 
 
 def results_of(package, runs):
@@ -601,7 +607,7 @@ def refactor(project, ident, reason=None):
     problems, results = judge_pass(state, recorder, runs)
     finish(recorder, problems)
     rules = rules_count(state.package, runs)
-    project.log("refactor", task=ident, behaviors=results, rules=rules, tree=project.tree(), none=reason, commit=commit, run=run_name(project, recorder))
+    project.log("refactor", task=ident, behaviors=results, rules=rules, **phone_row(runs), tree=project.tree(), none=reason, commit=commit, run=run_name(project, recorder))
     project.commit(f"{ident} refactor" + (f": 没有整理，{reason}" if reason else ""))
     return f"{ident} 的全部测试都过，已提交。" + (rules_line(rules) + "。" if rules else "")
 
@@ -886,7 +892,8 @@ def full_run(project, state, folder, expected, main=None, name="复验不一致"
                 project.remind(f"{name} 层有 {len(quiet)} 条测试被跳过：{quiet[0]}")
         axe = axe_count(package, results)
         rules = None if problems else rules_count(package, runs)
-        finish(recorder, problems, commit=project.head(), behaviors=results, axe=axe, rules=rules)
+        recorder.phone = phone_row(runs)
+        finish(recorder, problems, commit=project.head(), behaviors=results, axe=axe, rules=rules, **recorder.phone)
         return recorder, results, axe, rules
     finally:
         if main is project:
@@ -932,7 +939,7 @@ def close_unit(project, state, unit, commit):
     save_shots(project, package, runs)
     problems, results = judge_pass(state, recorder, runs, closing=unit["id"])
     finish(recorder, problems)
-    project.log("close", what=unit["id"], behaviors=results, commit=commit, run=run_name(project, recorder))
+    project.log("close", what=unit["id"], behaviors=results, **phone_row(runs), commit=commit, run=run_name(project, recorder))
     project.save_records(f"{unit['id']} close")
     return f"{unit['id']} 收口了：全部非浏览器测试，和这块的页面测试、旅程，{len(results)} 条行为全过。"
 
@@ -960,7 +967,7 @@ def close_start(project, state, start, commit):
     expected = state.due(closed_behaviors(state))
     recorder, results, axe, rules = full_run(project, state, project.new_dir("runs", f"{start['id']}-close"), expected, what=start["id"])
     tag = free_tag(project, start["id"])
-    project.log("close", what=start["id"], behaviors=results, axe=axe, rules=rules, tag=tag, commit=commit, run=run_name(project, recorder))
+    project.log("close", what=start["id"], behaviors=results, axe=axe, rules=rules, **recorder.phone, tag=tag, commit=commit, run=run_name(project, recorder))
     project.save_records(f"{start['id']} close")
     project.git("tag", tag)
     from parallel import sweep
@@ -993,7 +1000,7 @@ def verify(project):
     tag = "" if state.start_closed(last) else free_tag(project, last["id"])
     if tag:
         project.log("close", what=last["id"], by="verify", tag=tag, commit=commit, run=run_name(project, recorder))
-    project.log("verify", behaviors=results, axe=axe, rules=rules, tree=project.tree(), commit=commit, run=run_name(project, recorder))
+    project.log("verify", behaviors=results, axe=axe, rules=rules, **recorder.phone, tree=project.tree(), commit=commit, run=run_name(project, recorder))
     project.save_records("verify")
     if tag:
         project.git("tag", tag)

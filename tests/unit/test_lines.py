@@ -18,7 +18,7 @@ import plan
 from big import big, by_module, scheduled
 from globs import overlap
 from office import office
-from support import Case, behavior, card, face, make_skill, package_files, write
+from support import Case, behavior, card, faced, make_skill, package_files, write
 
 BIG, FILES = big()
 SCHEDULED = scheduled(by_module(FILES))
@@ -28,7 +28,7 @@ def package(files, sources=None, building=False):
     folder = tempfile.mkdtemp()
     atexit.register(shutil.rmtree, folder, ignore_errors=True)
     write(Path(folder) / ("package" if building else "."), {"sources/" + k: v for k, v in (sources or {"PRD.md": "库存不能是负数\n"}).items()})
-    write(Path(folder) / "package", files if building else {"surfaces.json": [face("cli", "unit", "敲")], **files})
+    write(Path(folder) / "package", files if building else faced(files))
     if building:
         write(folder, {"package/MANIFEST.json": {"files": {}}, "START.md": "开始"})
     return plan.Package(base.Project(folder))

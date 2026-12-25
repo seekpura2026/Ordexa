@@ -1,5 +1,6 @@
 """各种测试共用：拼出一份完整的 skill。"""
 import atexit
+import copy
 import json
 import os
 import re
@@ -97,6 +98,14 @@ def face(ident="web", walk="e2e", used="看", **more):
     """一个写全了六件事的面。"""
     return {"id": ident, "title": f"面 {ident}", "used": used, "who": "员工", "enter": "打开首页", "first": "unit", "walk": walk, "a11y": "axe" if used == "看" else "没人看",
             "look": "几种宽度的截图", "keeps": "全在库里", "ship": "十四步", **more}
+
+
+def faced(files, *rows):
+    """出包时要写的那两样：有哪几个面（没给就是一个命令行），单元测试那一层自己的小测试在哪。"""
+    commands = copy.deepcopy(files.get("commands.json"))
+    if isinstance(commands, dict) and "unit" in (commands.get("test") or {}):
+        commands["test"]["unit"].setdefault("exam", "tests/four.exam")
+    return {"surfaces.json": list(rows) or [face("cli", "unit", "敲")], **files, **({"commands.json": commands} if commands else {})}
 
 
 def three_starts():

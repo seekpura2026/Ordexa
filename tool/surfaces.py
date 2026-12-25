@@ -125,6 +125,10 @@ class Surfaces:
             self.bad("格式不对", f"部署步骤 {'、'.join(lost)} 写了不需要，可面 {stores[0]['id']} 存着东西：{stores[0]['keeps']}", spot,
                      f"在 steps 里写命令：写进一条（mark）、读出来（read），重启、备份、清空、恢复以后都还在。真的什么都不存，就把 {NAME} 的 keeps 写成以“不存”开头")
 
+        writes = [n for n, op in self.operations().items() if op["writes"] and op["method"] != "get"]
+        if writes and "mark" in free and not (stores and lost):
+            self.bad("格式不对", f"部署步骤 mark 写了不需要，可接口 {writes[0]} 会写表", spot, "在 steps 里写命令：mark 从正式入口写进一条，read 把它读出来打印，升级和退回以后就比它")
+
     def lacks(self, row, fields, step):
         missing = [f for f in fields if not row.get(f) or not str(row[f]).strip()]
         if missing:

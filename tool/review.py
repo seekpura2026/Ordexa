@@ -310,6 +310,9 @@ def request(project, state, subject, role, number, head, target, folder, job):
     if project.building and role in ("product", "look", "final-auditor") and state.package.browser_pages():
         mine = [t for t in state.tasks if subject == "audit"] or state.cards(state.reviews[subject]["asked"]["units"] if number > 1 else [*job.new, *job.late, *job.walked])
         lines += page_lines(project, state, set(job.pages) if role == "look" else {p for t in mine for p in state.tasks[t].card["pages"]})
+    phone = state.phone(None if subject == "audit" else state.cards(state.reviews[subject]["asked"]["units"] if number > 1 else [*job.new, *job.late, *job.walked])) if project.building else {}
+    if phone:
+        lines += ["", "- 这几条测试里，手机是测试替它答的，只说明代码接住了这个回答，不说明手机真的这样答：" + "；".join(f"{b} {'，'.join(said)}" for b, said in phone.items())]
     lines += job_lines(project, state, subject, number, job, role, folder, again=not job.new and number > 1)
     return "\n".join(lines) + "\n\n" + how_to(project, state, role, head, target, folder, job)
 

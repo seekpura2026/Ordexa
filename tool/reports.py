@@ -19,13 +19,17 @@ SHOT = re.compile(r"shot-(\d+(?:@[\d.]+)?)")
 NOT_READY = re.compile(r"net::ERR_|NS_ERROR_|ECONNREFUSED|ECONNRESET|Cannot find (module|package)|SyntaxError", re.I)
 
 
+PHONE = "测试替手机答的"   # 小程序模板的 phone() 记在 annotations 里的类型
+
+
 class Report:
     def __init__(self):
         self.tests = []     # {title, status, message, attachments}
         self.problems = []  # 不属于任何一条测试的错误：找不到模块、网站起不来……
 
-    def add(self, title, status, message="", attachments=()):
-        self.tests.append({"title": title, "status": status, "message": message.strip()[:1500], "attachments": list(attachments)})
+    def add(self, title, status, message="", attachments=(), phone=()):
+        """phone：这条测试替手机答了什么。"""
+        self.tests.append({"title": title, "status": status, "message": message.strip()[:1500], "attachments": list(attachments), "phone": list(phone)})
 
     def of(self, ident):
         return [t for t in self.tests if mentions(t["title"], ident)]
@@ -116,7 +120,8 @@ def read_playwright(path, port=None):
         for spec in suite.get("specs") or []:
             for test in spec.get("tests") or []:
                 status, message, attachments = playwright_status(test)
-                report.add(" › ".join([*titles, spec.get("title") or ""]), status, message, attachments)
+                notes = [a for x in (test, *(test.get("results") or [])[-1:]) for a in x.get("annotations") or [] if a.get("type") == PHONE]
+                report.add(" › ".join([*titles, spec.get("title") or ""]), status, message, attachments, dict.fromkeys(str(a.get("description") or "")[:200] for a in notes))
         for child in suite.get("suites") or []:
             walk(child, [*titles, child.get("title") or ""])
 
@@ -230,6 +235,15 @@ def route_regex(route):
     return re.compile(out + "/?")
 
 
+def on_route(route, url):
+    """这个网址是不是这一页。route 里带 # 的，拿 # 后面的比。"""
+    if "#" in route:
+        route, path = route.split("#", 1)[1], "/" + str(url).partition("#")[2].split("?")[0].lstrip("/")
+    else:
+        path = urlsplit(str(url)).path or "/"
+    return route_regex(route).fullmatch(path) is not None
+
+
 def attachment(item):
     return base64.b64decode(item["body"]) if item.get("body") else Path(item["path"]).read_bytes()
 
@@ -286,8 +300,8 @@ def axe_problem(tests, states, route):
             if not any(p.get("state") == state for p in found["page"]):
                 return f"状态“{state}”没有附上这一页的网址和状态码（附件 page），扫到错误页也看不出来", ""
         for page in found["page"]:
-            if int(page.get("status") or 0) >= 400:
-                return f"状态“{page.get('state')}”扫的页面返回 {page.get('status')}：{page.get('url')}", ""
+            if int(page.get("status") or 0) >= 400 and not page.get("expected"):
+                return f"状态“{page.get('state')}”扫的页面返回 {page.get('status')}：{page.get('url')}。本来就该这样的页，在 checkState 的 fails 里写明页面自己的这个请求", ""
         unsure = []
         for result in found["axe"]:
             name = f"状态“{result.get('state')}”"
@@ -295,7 +309,7 @@ def axe_problem(tests, states, route):
                 return f"{name}附上的不是 axe-core 的结果", ""
             url = str(result.get("url") or "")
             # 同一个测试还可能替别的行为扫别的页，那几份只查有没有违规
-            if result.get("state") in states and route and not route_regex(route).fullmatch(urlsplit(url).path or "/"):
+            if result.get("state") in states and route and not on_route(route, url):
                 return f"{name}扫的不是这一页：应该是 {route}，实际是 {url}", ""
             if not result.get("passes"):
                 return f"{name}axe 什么都没扫到（passes 是 0）", ""
@@ -325,7 +339,7 @@ def rules_problem(tests, states, route, wanted):
         for one in found:
             name, url, widths = f"状态“{one.get('state')}”", str(one.get("url") or ""), one["widths"]
             # 同一个测试还可能替别的行为查别的页，那几份只看有没有要改的
-            if one.get("state") in states and route and not route_regex(route).fullmatch(urlsplit(url).path or "/"):
+            if one.get("state") in states and route and not on_route(route, url):
                 return f"{name}查的不是这一页：应该是 {route}，实际是 {url}"
             lost = [w for w in wanted if w not in widths]
             if lost:

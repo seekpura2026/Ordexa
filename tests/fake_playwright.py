@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """冒充 Playwright：读几行一条的小测试，写出它那种 JSON 报告，附上 axe、page、rules 和截图。不开浏览器。
 
-一行一条：标题 | 断言（Python，能用 app 这个模块） | 网址 状态1,状态2 | 页面返回的状态码（不写就是 200）
+一行一条：标题 | 断言（Python，能用 app 这个模块） | 网址 状态1,状态2 | 页面返回的状态码（不写就是 200；本来就该这样的写 404 声明过） | 测试替手机答的
 宽度读 ORDEXA_SIZES。考试文件里写的是 TypeScript：认出那几条小测试，照好的工具该有的结果写，顺便看它引的助手在不在。
 """
 import base64
@@ -22,17 +22,17 @@ def attach(name, value):
     return {"name": name, "contentType": "application/json", "body": base64.b64encode(data).decode()}
 
 
-def seen(state, url, code=200, stop=(), violations=()):
+def seen(state, url, code="200", stop=(), violations=()):
     """checkState 走一次附上的东西。"""
-    return [attach("page", {"state": state, "url": url, "status": code}),
+    return [attach("page", {"state": state, "url": url, "status": int(code.split()[0]), **({"expected": True} if " " in code else {})}),
             attach("axe", {"state": state, "url": url, "testEngine": {"name": "axe-core"}, "passes": [{"id": "x"}], "violations": list(violations), "incomplete": []}),
             *(attach("shot-" + s, b"jpeg") for s in SIZES),
             attach("rules", {"state": state, "url": url, "widths": {s: {"stop": list(stop), "note": []} for s in SIZES}, "stop": [], "note": []})]
 
 
-def spec(title, status, message="", attachments=(), tries=1):
+def spec(title, status, message="", attachments=(), tries=1, phone=""):
     result = {"status": status, "errors": [{"message": message}] if message else [], "attachments": list(attachments)}
-    return {"title": title, "tests": [{"expectedStatus": "skipped" if status == "skipped" else "passed", "status": "flaky" if tries > 1 else "", "results": [result] * tries}]}
+    return {"title": title, "tests": [{"expectedStatus": "skipped" if status == "skipped" else "passed", "status": "flaky" if tries > 1 else "", "annotations": [{"type": "测试替手机答的", "description": phone}] if phone else [], "results": [result] * tries}]}
 
 
 WRONG = "Error: expect(received).toBe(expected)\n\nExpected: true"
@@ -60,15 +60,15 @@ def run(path):
     for line in text.splitlines():
         if "|" not in line:
             continue
-        title, code, where, answer = ([x.strip() for x in line.split("|")] + ["", ""])[:4]
+        title, code, where, answer, phone = ([x.strip() for x in line.split("|")] + ["", "", ""])[:5]
         url, _, states = where.partition(" ")
-        shots = [a for s in states.split(",") if s for a in seen(s, SITE + url, int(answer or 200))]
+        shots = [a for s in states.split(",") if s for a in seen(s, SITE + url, answer or "200")]
         try:
             import app
             ok, why = bool(eval(code, {"app": app, "os": os, "sizes": SIZES})), WRONG
         except Exception as error:
             ok, why = False, f"{type(error).__name__}: {error}"
-        out.append(spec(title, "passed" if ok else "failed", "" if ok else why, shots))
+        out.append(spec(title, "passed" if ok else "failed", "" if ok else why, shots, phone=phone))
     return out, []
 
 

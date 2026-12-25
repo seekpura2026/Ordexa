@@ -161,6 +161,7 @@ def office():
     files["DECISIONS.md"] = "# 给负责人\n## 要您给的\n- 现在用的供应商名单\n"
     files["commands.json"]["test"]["e2e"] = {"run": "x", "kind": "playwright", "files": ["tests/**/*.spec.ts"]}
     files["surfaces.json"] = [face()]
+    files["commands.json"]["test"]["unit"]["exam"] = "tests/four.exam"
     files["commands.json"].update(open="x", code=["src/**", "app/**"])
     files.update({"requirements.json": rows, "acceptance.json": behaviors, "design/system.md": "白底", "design/tokens.css": ":root{}", "design/api.json": {"openapi": "3.1.0", "paths": paths, "components": {"schemas": schemas}},
                   "design/rules.json": {"words": [], "formats": {"date": ["YYYY-MM-DD"], "money": ["¥0.00"]}, "rules": [], "except": []}, "demo/index.html": "<h1>x</h1>"})

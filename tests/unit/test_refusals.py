@@ -737,7 +737,7 @@ class Rehearse(Case):
         self.assertEqual([p.name for p in self.box.iterdir() if p.name.startswith("ordexa-dev")], [], "失败后也要收拾干净")
         self.fix("restore")
         self.ordexa("verify")
-        self.ordexa("rehearse", says="没有写数据的接口")
+        self.assertNotIn("没有比数据", self.ordexa("rehearse"), "写了 mark 的，升级和退回也比")
 
     def test_smoke_passes_after_stop(self):
         self.with_script("smoke", "true\n")
@@ -752,18 +752,18 @@ class Rehearse(Case):
         self.first_start()
         self.ordexa("rehearse", says=["试演", "没有上一版"])
         self.card_two()
-        self.ordexa("rehearse", says=["试演", "上一版（S-0）"])
+        self.ordexa("rehearse", says=["试演", "上一版：S-0"])
         self.ordexa("close", "U-02")
         self.passed("U-02")
         self.assertIn("ordexa.py rehearse", self.ordexa("verify"), "试演不算数")
-        self.assertNotIn("试演", self.ordexa("rehearse", says="上一版（S-0）"))
+        self.assertNotIn("试演", self.ordexa("rehearse", says="上一版：S-0"))
 
     def test_previous_is_not_the_last_start(self):
         """最后一个 START 收口后又改过：上一版还是它前面那个，不是它自己。"""
         self.load("all")
         self.tidy("T-02", "名字不清楚", {"src/app.py": self.T2[1]["src/app.py"] + "# 清楚了\n"})
         self.ordexa("verify")
-        self.ordexa("rehearse", says=["上一版（S-0）", "上一版：S-0 收口时的提交"])
+        self.ordexa("rehearse", says="上一版：S-0 收口时的提交")
 
 
 class Ports(unittest.TestCase):

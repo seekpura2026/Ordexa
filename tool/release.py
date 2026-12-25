@@ -83,7 +83,7 @@ def check(project, step=None):
             if number not in state.steps:
                 project.log("check", step=number)
     text = f"查到第 {upto} 步，没有漏的。"
-    asked = [d for d in pack.decisions() if d.get("ask") and not d.get("answer")] if upto == 1 else []
+    asked = [d for d in pack.decisions(need=False) if d.get("ask") and not d.get("answer")] if upto == 1 else []
     left = pack.left_out() if upto == 8 else []
     if left:
         text += f"\n没做的检查 {len(left)} 样，DECISIONS.md 的“这个包没有做的检查”里要一条不少：" + "".join(f"\n- {said}" for _, said in left)
@@ -407,19 +407,30 @@ class Rehearsal:
         old = {"where": self.old, "here": self.previous}
         for name in ("build", "up", "migrate", "smoke"):
             self.step(name, **old)
-        writable = self.can_write(before)
-        if writable:
-            self.step("mark", **old)
-            self.last = self.step("read", **old)
-        else:
-            self.notes.append(f"上一版（{before['what']}）按计划没有写数据的接口：{self.only_looked()}没有比数据")
+        writable, why = self.mark_old(before, old)
+        if not writable:
+            self.notes.append(f"上一版（{before['what']}）{why}：{self.only_looked()}没有比数据")
         for action, when in (("upgrade", "升级之后"), ("rollback", "回滚之后")):
             if action == "upgrade":
                 self.step("build")
             self.step(action)
-            self.step("smoke")
+            self.step("smoke", **(old if action == "rollback" else {}))  # 退回去的是旧版，用它自己那份冒烟：新版的会去找它没有的功能
             if writable:
                 self.same(when)
+
+    def mark_old(self, before, old):
+        """在上一版里写进一条，升级和退回以后拿它比。返回 (写成了没有, 没写成是为什么)。"""
+        plan = self.can_write(before)
+        if plan is False or not (self.steps.get("steps") or {}).get("mark"):
+            return bool(plan), "按计划没有写数据的接口"
+        try:
+            self.step("mark", **old)
+            self.last = self.step("read", **old)
+        except Refuse:
+            if plan:
+                raise
+            return False, "还写不进东西（mark 没成）"
+        return bool(plan or self.last), "写进去的读不出来（read 什么都没打印）"
 
     def only_looked(self):
         """升级和回滚里真跑过什么，就说什么。"""
@@ -428,14 +439,15 @@ class Rehearsal:
         return f"{did}只验证了起得来、冒烟过，" if did and steps.get("smoke") else f"{did}只看了命令没报错，没有冒烟，" if did else ""
 
     def can_write(self, before):
-        """看计划里的事实：到上一个 START 为止，有没有会写表的接口。"""
+        """看计划里的事实：到上一个 START 为止，有没有会写表的接口。整个项目都没有这种接口，计划说不出来，是 None：写了 mark 就试。"""
         package, done = self.state.package, []
         for start in package.plan():
             done += [t for u in start["units"] for t in u["tasks"]]
             if start["id"] == before["what"]:
                 break
         ops, cards = package.operations(), package.tasks()
-        return any(ops[o]["writes"] and ops[o]["method"] != "get" for t in done for o in cards[t]["operations"])
+        writes = {o for o, op in ops.items() if op["writes"] and op["method"] != "get"}
+        return any(o in writes for t in done for o in cards[t]["operations"]) if writes else None
 
     def clean(self):
         """出错时也要把容器和卷收走。"""

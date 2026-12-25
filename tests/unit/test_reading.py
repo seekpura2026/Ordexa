@@ -1,4 +1,6 @@
 """读报告和认文件的小规则。"""
+import base64
+import json
 import re
 import tempfile
 import unittest
@@ -33,6 +35,30 @@ class Reading(unittest.TestCase):
         for route, path, good in [("/", "/", True), ("/", "/x", False), ("/orders/[id]", "/orders/7", True), ("/orders/:id", "/orders/7/", True), ("/orders/[id]", "/orders", False),
                                   ("/docs/[...slug]", "/docs/a/b", True), ("/docs/[[...slug]]", "/docs", True), ("/items?tab=1", "/items", True)]:
             self.assertEqual(bool(reports.route_regex(route).fullmatch(path)), good, (route, path))
+
+    def test_routes_after_the_hash(self):
+        """route 里带 # 的，拿 # 后面的比：页面在 # 后面换，前面那段每页都一样。"""
+        for route, url, good in [("/#/settings", "http://x/app/index.html#/settings?tab=1", True), ("/#/settings", "http://x/#/orders", False), ("/#/orders/[id]", "file:///a/b.html#/orders/7", True),
+                                 ("/#/", "http://x/", True), ("/#/settings", "http://x/settings", False), ("/settings", "http://x/settings#top", True)]:
+            self.assertEqual(reports.on_route(route, url), good, (route, url))
+
+    def test_a_page_that_is_meant_to_be_404(self):
+        """正当的 404 页：fails 里声明了页面自己那个请求的，放行，照样看 axe 查出什么；没声明的照旧拦。"""
+        def look(violations=(), **more):
+            page, axe = ({"name": name, "body": base64.b64encode(json.dumps({"state": "不存在", "url": "http://x/works/9", **rest}).encode()).decode()}
+                         for name, rest in (("page", {"status": 404, **more}), ("axe", {"testEngine": {"name": "axe-core"}, "passes": [1], "violations": list(violations)})))
+            return reports.axe_problem([{"title": "x", "attachments": [page, axe]}], ["不存在"], "/works/[id]")[0]
+        self.assertEqual(look(expected=True), "")
+        self.assertIn("无障碍违规", look([{"id": "image-alt", "help": "x", "nodes": [1]}], expected=True))
+        self.assertIn("返回 404", look())
+        self.assertIn("checkState 的 fails", look())
+
+    def test_what_the_test_said_for_the_phone(self):
+        spec = {"title": "B-012 扫柜子", "tests": [{"annotations": [{"type": "测试替手机答的", "description": "scanCode CABINET-7"}, {"type": "issue", "description": "x"}], "results": [{"status": "passed", "annotations": [{"type": "测试替手机答的", "description": "scanCode CABINET-7"}]}]}]}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "r.json"
+            path.write_text(json.dumps({"suites": [{"title": "a", "specs": [spec]}]}), encoding="utf-8")
+            self.assertEqual(reports.read("playwright", path).tests[0]["phone"], ["scanCode CABINET-7"])
 
     def test_numbers(self):
         for title, good in [("B-012 拒绝", True), ("组 › B-012", True), ("B-0123", False), ("SUB-012", False), ("[B-012]", True), ("测试B-012，", True)]:

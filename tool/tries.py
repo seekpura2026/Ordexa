@@ -21,7 +21,8 @@ def listed(state, subject, role, new, walked, whole=False):
         for page in pages:
             for who in package.pages()[page]["roles"]:
                 roles.setdefault(who, []).append(page)
-        rows += [f"用“{who}”登录一遍，从首页自己找路，走到 {'、'.join(at)}" for who, at in roles.items()]
+        how = "用“{}”登录一遍，从首页自己找路" if package.logs_in() else "当一回“{}”，从入口进来，不用登录，自己找路"
+        rows += [f"{how.format(who)}，走到 {'、'.join(at)}" for who, at in roles.items()]
         titles = package.journeys()
         rows += [f"旅程 {j}「{titles.get(j, '')}」从头走到终态，每一步换成该做的角色" for j in dict.fromkeys(j for u in walked if u in state.units for j in state.units[u].get("journeys") or [])]
     if role == "security":

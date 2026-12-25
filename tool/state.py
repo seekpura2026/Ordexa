@@ -283,6 +283,14 @@ class State:
     def work_of(self, task):
         return [e for e in self.events if e["event"] in WORK and e.get("ok") and e.get("task") == task]
 
+    def phone(self, cards=None):
+        """这几张卡（不写就是全部）里，测试替手机答的：{行为: [答了什么]}，看最近一次真跑的。"""
+        out = {}
+        for e in self.events:
+            if e.get("ok") and e["event"] in ("refactor", "close", "verify"):
+                out.update({b: (e.get("phone") or {}).get(b) for b in e.get("behaviors") or {}})
+        return {b: said for b, said in out.items() if said and b in self.owner and (cards is None or self.owner[b] in cards)}
+
     # ---- 哪块由哪次评审看 ----
     def with_skeleton(self, units):
         """S-0 不单独评，算在样板块头上；没有样板块评过它，就跟第一个送评审的一起看。"""
@@ -662,7 +670,8 @@ def next_after_starts(project, state):
         return say("等终审", "把每份请求各交给一个新会话，可以同时跑，等它们写出 RESULT.json：" + "、".join(request_paths(state, "audit")), guide("5-audit", "派终审"), cmd("audit"))
     if audit == "pass":
         owed = score.booked_line(state)
-        return say("全部完成" + "".join(f"。没跑：{x}" for x in state.package.not_run()), "写交付说明，把 construction/PROGRESS.md 和它一起交出去" + ("，没跑的一条一条写进去" if state.package.not_run() else ""), guide("4-release", "交付说明"), cmd("status"),
+        phone = state.phone()
+        return say("全部完成" + (f"。有 {len(phone)} 条测试是替手机答的，不是手机真答的：{'、'.join(phone)}" if phone else "") + "".join(f"。没跑：{x}" for x in state.package.not_run()), "写交付说明，把 construction/PROGRESS.md 和它一起交出去" + ("，没跑的一条一条写进去" if state.package.not_run() else ""), guide("4-release", "交付说明"), cmd("status"),
                    [f"这几页还有低于 3 分的，没清的写进 README 的“已知问题”：{owed}"] if owed else [])
     return say("部署演练过了", "写出终审请求", guide("5-audit", "派终审"), cmd("audit"))
 

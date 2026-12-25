@@ -85,7 +85,7 @@ await phone(page, 'chooseMedia', { tempFiles: [{ tempFilePath: file('tests/files
 
 ## 测试
 
-- `tests/unit/` 用 Vitest 测纯函数；`tests/e2e/` 用 Playwright，`test`、`expect`、`checkState` 从 `tests/support/page.ts` 来，每个状态查 375、320、430 三种宽度。要换就设 `ORDEXA_SIZES=375,320`。
+- `tests/unit/` 用 Vitest 测纯函数；`tests/e2e/` 用 Playwright，`test`、`expect`、`checkState` 从 `tests/support/page.ts` 来，每个状态查 375、320、430 三种宽度。要换就改 `package/surfaces.json` 里这个面的 `sizes`，工具照它给 `ORDEXA_SIZES`；没有给时用 `playwright.config.ts` 里写的。
 - 一个测试进程一个端口、一份数据（`E2E_PORTS`）。`/api` 转给谁，看 `preview/backend.mjs` 开头：上一层是后端项目就自动构建、启动它，连真的库。
 - 后端是别人的、测试时调不到，才写 `tests/fake-api.mjs`。用了它，交付时写明“没有连真后端”。
 
@@ -104,7 +104,7 @@ await phone(page, 'chooseMedia', { tempFiles: [{ tempFilePath: file('tests/files
   "code": ["weapp/miniprogram/**"],
   "test": {
     "weapp-unit": {"run": "weapp/node_modules/.bin/vitest run --root weapp", "kind": "vitest", "files": ["weapp/tests/unit/**/*.test.ts"]},
-    "weapp": {"run": "weapp/node_modules/.bin/playwright test -c weapp", "kind": "playwright", "files": ["weapp/tests/e2e/**/*.spec.ts"], "widths": [375, 320, 430]}
+    "weapp": {"run": "weapp/node_modules/.bin/playwright test -c weapp", "kind": "playwright", "files": ["weapp/tests/e2e/**/*.spec.ts"]}
   }
 }
 ```
@@ -117,8 +117,15 @@ await phone(page, 'chooseMedia', { tempFiles: [{ tempFilePath: file('tests/files
 后端是别人的、或者没有后端，`deploy.json` 就用这里这份，步骤都在 `scripts/rehearse.mjs`。演练的是装得上、停得掉、升得了、退得回：`up` 用编译好的那份在 `{port}` 上开浏览器替身；“手机”是 `{dir}` 里一份浏览器的用户目录，`wx.setStorage` 存的都在里面，换版本不动它；`smoke` 用这只手机打开首页，看到有字的 `data-main` 才算过，停掉以后它必须失败。
 
 - 手机里存东西的（草稿、送货地址、登录），写 `scripts/stored.mjs`：`export async function mark(page)` 从页面写一样，`export async function read(page)` 从页面读出来返回一句话，没存过返回空的。`deploy.json` 里把 `mark`、`read` 从 `not_needed` 挪到 `steps`：`"mark": "node scripts/rehearse.mjs mark {dir} {port}"`，`read` 一样。例子在 skill 的 `tests/tools/cases/weapp/hero/scripts/stored.mjs`。
-- `upgrade`、`rollback` 自己在换版本前后各读一遍，不一样就不过。新版改了存的名字或样子，要认得旧的；退回去时旧版也要读得了新版存过的。
-- **没跑的**：真正的上传、提审、发布，要负责人给账号，照下面的清单做。微信里旧版本换新版本、用户手机里存的还在不在，也只有真机才知道。
+- `deploy.json` 写了 `mark`、`read`，`rehearse` 就在换版本前后各读一遍，不一样就不过。新版改了存的名字或样子，要认得旧的；退回去时旧版也要读得了新版存过的。
+- **没跑的**：真正的上传、提审、发布，要负责人给账号，照下面的清单做。微信里旧版本换新版本、用户手机里存的还在不在，也只有真机才知道。写进 `package/surfaces.json` 这个面的 `not_run`，工具会一路带到最后一句话：
+
+```json
+{"id": "weapp", "title": "顾客小程序", "used": "看", "who": "顾客，微信里扫码进来", "enter": "扫码打开首页，不登录能看",
+ "first": "unit", "walk": "e2e", "sizes": [375, 320, 430], "a11y": "axe", "look": "三种宽度的截图",
+ "keeps": "不存在我们这里，送货地址在顾客手机里", "ship": "官方编译、量包大小；换版本以后手机里存的还在",
+ "not_run": [{"what": "真正的上传、提审、发布", "needs": "N-01"}, {"what": "真机里走一遍主旅程", "needs": "N-01"}]}
+```
 
 ## 上线清单
 

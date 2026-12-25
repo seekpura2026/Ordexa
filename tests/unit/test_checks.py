@@ -11,7 +11,7 @@ from pathlib import Path
 
 import context  # noqa: F401
 from release import secrets
-from support import face, GUARD, REPO, Case, behavior, card, git, make_skill, package_files, three_starts, write
+from support import face, faced, GUARD, REPO, Case, behavior, card, git, make_skill, package_files, three_starts, write
 
 
 def full():
@@ -40,8 +40,7 @@ def full():
                                             {"id": "G-03", "text": "一个说法", "check": "review", "from": "默认"}],
                                   "except": [{"rule": "touch", "page": "P-01", "state": "默认", "why": "老设备", "by": "负责人 12-24：“先这样”", "until": "2999-01-31"}]}
     files["commands.json"]["test"]["e2e"] = {"run": "x", "kind": "playwright", "files": ["tests/e2e/*.spec.ts"]}
-    files["surfaces.json"] = [face()]
-    return files
+    return faced(files, face())
 
 
 def edit(name, change):

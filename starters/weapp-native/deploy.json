@@ -10,7 +10,7 @@
     "down": "node scripts/rehearse.mjs down {dir}"
   },
   "not_needed": {
-    "migrate": "没有库。演练用的是浏览器替身：真正的上传、提审、发布没跑，要负责人给 AppID 和上传密钥",
+    "migrate": "没有库",
     "mark": "骨架在手机里什么都不存。存了东西就写 scripts/stored.mjs，把 mark、read 挪到 steps",
     "read": "同 mark",
     "backup": "手机里存的我们拿不到，备份不了；丢不得的要存在后端",

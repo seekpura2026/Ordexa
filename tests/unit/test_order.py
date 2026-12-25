@@ -346,7 +346,7 @@ class AfterAudit(Case):
         self.card_four()
         self.assertIn("ordexa.py verify", self.ordexa("close", "U-04"))
         self.ordexa("verify", says="S-3 也收口了")
-        self.ordexa("rehearse", says="上一版（S-2）")
+        self.ordexa("rehearse", says="上一版：S-2")
         self.ordexa("audit", says="第 2 轮")
         self.assertEqual(self.round(2), ["2-engineering", "2-final-auditor"])
         self.assertIn("T-04", self.request("audit/2-final-auditor"))

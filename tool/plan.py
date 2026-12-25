@@ -111,6 +111,12 @@ def bullets(text, title):
     return [x for x in out if x]
 
 
+def only_alive(op):
+    """只回答好不好的接口：GET，不收参数，不碰表。健康检查就是这样，没有什么可攻的。"""
+    raw = json.loads(op["raw"])
+    return op["method"] == "get" and not (op["reads"] or op["writes"] or "{" in op["route"] or raw.get("parameters") or raw.get("requestBody"))
+
+
 def by_id(rows):
     return {r["id"]: r for r in rows if isinstance(r, dict) and r.get("id")}
 
@@ -301,14 +307,25 @@ class Package(Parts, Surfaces):
         now = "now" if unit == sample or "security" in roles else "stage"
         return {role: "stage" if role == "performance" or (role == "look" and unit != sample) else now for role in roles}
 
+    def logs_in(self):
+        """这个项目有没有登录。有接口就看 x-roles 里有没有“公开”以外的角色；没有接口，看哪个面的 enter 说要登录。"""
+        ops = self.operations().values()
+        if not self.has_surfaces() or any(op["roles"] is None or set(op["roles"]) - {"公开"} for op in ops):
+            return True
+        return not ops and any(re.search(r"(?<!不)(?<!不用)(?<!不需要)(?<!无需)(?<!免)登录", r.get("enter", "")) for r in self.surfaces())
+
     def journeys(self):
         return self.read_journeys()
+
+    def api(self):
+        """没有接口就不用写 api.json。"""
+        return self.json("design/api.json") if self.has("design/api.json") else {}
 
     def operations(self):
         if "operations" in self._read:
             return self._read["operations"]
-        out, api = {}, self.json("design/api.json")
-        if not api.get("openapi", "").startswith("3.1") and self.text("design/api.json"):
+        out, api = {}, self.api()
+        if self.has("design/api.json") and not api.get("openapi", "").startswith("3.1") and self.text("design/api.json"):
             self.bad("格式不对", f"openapi 写的是 {api.get('openapi')!r}", self.where("design/api.json"), "写成 3.1.0")
         for route, item in api.get("paths", {}).items():
             for method in [m for m in METHODS if m in item]:
@@ -451,7 +468,7 @@ class Package(Parts, Surfaces):
     def check_1(self):
         if not self.project.building and not any((self.project.root / "sources").glob("*")):
             self.bad("缺文件", "sources/ 里没有资料", "sources/", "把 PRD 等原始资料放进去")
-        self.check_sources(self.decisions(), "decisions.json", lambda r: r.get("status") in ("written", "conflict"))
+        self.check_sources(self.decisions(need=False), "decisions.json", lambda r: r.get("status") in ("written", "conflict"))
         trace.check(self)
 
     def check_2(self):
@@ -462,7 +479,7 @@ class Package(Parts, Surfaces):
     def check_3(self):
         self.text("spec.md")
         self.text("DECISIONS.md")
-        rows, decisions = by_id(self.requirements()), by_id(self.decisions())
+        rows, decisions = by_id(self.requirements()), by_id(self.decisions(need=False))
         self.check_sources(rows.values(), "requirements.json", lambda r: r.get("origin") == "written")
         for row in self.compare():
             spot = self.where("explore/compare.json", row["id"])
@@ -660,7 +677,7 @@ class Package(Parts, Surfaces):
             self.project.remind("没写会动哪些文件（表头的 files）：" + "、".join(bare))
 
         risks, ops = self.risks(), self.operations()
-        for word, why, touched in (("outside", "x-caller 是 external 的接口", lambda op: op["caller"] == "external"), ("data", "DELETE 接口", lambda op: op["method"] == "delete")):
+        for word, why, touched in (("outside", "x-caller 是 external 的接口", lambda op: op["caller"] == "external" and not only_alive(op)), ("data", "DELETE 接口", lambda op: op["method"] == "delete")):
             lost = [f"{t} 的 {name}" for t, card in tasks.items() if word not in risks[t] for name in card["operations"] if name in ops and touched(ops[name])]
             if lost:
                 self.project.remind(f"{why}，卡的 risk 没写 {word}：" + "、".join(lost))

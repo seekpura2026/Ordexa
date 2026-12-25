@@ -47,6 +47,9 @@ class PageRules(RealTools):
         """滚到才浮现的内容：每种宽度先从头滚到底再回来，毛病查得到。"""
         self.passes("tests/pages/scroll.spec.ts", 2)
 
+    def test_meant_to_be_404_and_hash_routes(self):
+        self.passes("tests/pages/meant.spec.ts", 2)
+
     def test_failure_reads_as_an_assertion(self):
         self.kind = "playwright"
         report = self.expect("tests/pages/told.spec.ts", {"B-401": "failed:assertion"})
@@ -56,7 +59,7 @@ class PageRules(RealTools):
         """每套模板的 page.ts、axe.ts 是同一份：尺寸从 ORDEXA_SIZES 读，默认的写在各自的 playwright.config.ts 里，package/ 自己往上找。"""
         for name in ("page.ts", "axe.ts"):
             found = {p.parts[-4]: p.read_bytes() for p in (REPO / "starters").glob(f"*/tests/support/{name}")}
-            self.assertGreaterEqual(len(found), 3)
+            self.assertEqual(len(found), 4)
             self.assertEqual({n for n, data in found.items() if data != found["node-next"]}, set())
 
     def test_sizes_and_place(self):

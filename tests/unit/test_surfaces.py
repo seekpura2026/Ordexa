@@ -182,6 +182,61 @@ class Looks(unittest.TestCase):
         self.assertEqual(pack.reviewers("U-02"), {"product": "now", "engineering": "now"})
         self.assertEqual(self.look(package_files(), building=True)[2].reviewers("U-02"), {"engineering": "now"})
 
+    def test_no_interfaces_no_tables(self):
+        """没有接口就不要 api.json，没有表就不要 data.sql，样例的文件名也不必是表名；有就照旧查。"""
+        files = cli()
+        del files["design/api.json"]
+        files["examples/works.json"] = [{"title": "一张海报"}]
+        self.assertEqual(self.look(files)[0], [])
+        files["design/api.json"] = "{}"
+        self.refused(lambda f: None, "openapi 写的是 None", files=files)
+        files["design/api.json"] = {"openapi": "3.1.0", "paths": {"/works": {"get": {"operationId": "listWorks", "x-requirements": [], "x-tables": {"read": ["works"], "write": []}, "x-caller": "external", "responses": {"200": {}}}}}}
+        self.refused(lambda f: None, "没有 works 这张表", files=files)
+
+    def test_pages_without_interfaces(self):
+        files = two()
+        for name in ("design/api.json", "design/data.sql"):
+            files.pop(name, None)
+        self.assertEqual(self.look(files)[0], [])
+
+    def test_nothing_for_the_owner_to_decide(self):
+        """没有要定的：照“用不上就删掉”删掉 decisions.json，不再说缺文件，不用编一条出来。"""
+        files = cli()
+        files.pop("decisions.json", None)
+        self.assertEqual(self.look(files)[0], [])
+
+    def health(self, **more):
+        def spoil(files):
+            files["design/api.json"] = {"openapi": "3.1.0", "paths": {"/api/health": {"get": {"operationId": "getHealth", "x-requirements": [], "x-tables": {"read": [], "write": []}, "x-roles": {"公开": "通不通"}, "x-caller": "external",
+                                                                                              "responses": {"200": {}}, **more}}}}
+            files["tasks/T-01.md"] = card("T-01", "B-001", operations="getHealth")
+            files["acceptance.json"][0]["covers"] = ["getHealth:200"]
+        files = cli()
+        spoil(files)
+        bad, notes, _ = self.look(files)
+        self.assertEqual(bad, [])
+        return [n for n in notes if "没写 outside" in n]
+
+    def test_health_check_is_not_outside(self):
+        self.assertEqual(self.health(), [])
+        self.assertTrue(self.health(parameters=[{"name": "echo", "in": "query"}]))
+        self.assertTrue(self.health(**{"x-caller": "external", "requestBody": {"content": {}}}))
+
+    def test_nobody_logs_in(self):
+        """没有登录的项目，不让评审“用某某登录”。"""
+        self.assertFalse(self.look(cli())[2].logs_in())
+        for enter, wanted in (("打开网址，不登录能看", False), ("打开网址，用店员账号登录", True)):
+            files = cli()
+            files["surfaces.json"][0]["enter"] = enter
+            self.assertEqual(self.look(files)[2].logs_in(), wanted, enter)
+        self.assertTrue(self.look(package_files(), building=True)[2].logs_in(), "旧包照旧")
+
+    def test_mark_when_something_is_written(self):
+        files = cli()
+        self.free("mark")(files)
+        files["design/api.json"] = {"openapi": "3.1.0", "paths": {"/works": {"post": {"operationId": "addWork", "x-requirements": [], "x-tables": {"read": [], "write": ["works"]}, "x-caller": "external", "responses": {"201": {}}}}}}
+        self.refused(lambda f: None, "部署步骤 mark 写了不需要，可接口 addWork 会写表", files=files)
+
     def test_layers_the_tool_cannot_examine(self):
         def put(path):
             return lambda f: f["commands.json"]["test"]["unit"].update(exam=path)
@@ -276,6 +331,35 @@ class Builds(Case):
         self.ordexa("audit", says=["全部完成。" + waits])
         self.ordexa("status", says="- " + waits)
 
+    def test_said_for_the_phone(self):
+        """测试替手机答的：评审请求里看得出是哪几条，最后一句话也带着。正当的 404 页声明过就过。"""
+        self.put()
+        self.ordexa("exam")
+        self.first_start()
+        web, app = self.WEB.strip() + " | 404\n", self.APP.strip() + " | | scanCode CABINET-7\n"
+        write(self.root, {"src/app.py": "stock = 5\npage = 0\n", "tests/e2e/a.page": web, "weapp/tests/e2e/a.page": app})
+        self.ordexa("red", "T-02")
+        write(self.root, {"src/app.py": "stock = 5\npage = 1\n", "weapp/src/app.py": "page = 1\n"})
+        self.ordexa("green", "T-02", ok=1, says=["返回 404", "checkState 的 fails 里写明"])
+        write(self.root, {"tests/e2e/a.page": web.replace("404", "404 声明过")})
+        write(self.root, {"src/app.py": "stock = 5\npage = 0\n"})
+        self.ordexa("red", "T-02", "B-002")
+        write(self.root, {"src/app.py": "stock = 5\npage = 1\n"})
+        self.ordexa("green", "T-02")
+        self.ordexa("refactor", "T-02", "--none", "短")
+        self.ordexa("done", "T-02")
+        self.ordexa("close", "U-02")
+        self.ordexa("review", "U-02")
+        self.assertIn("手机是测试替它答的，只说明代码接住了这个回答，不说明手机真的这样答：B-003 scanCode CABINET-7", self.request("reviews/U-02/1-product"))
+        self.assertIn("当一回“员工”，从入口进来，不用登录，自己找路，走到 P-01、P-02", (self.root / "construction/reviews/U-02/1-product/CHECKLIST.md").read_text(encoding="utf-8"))
+        self.answer()
+        self.ordexa("review", "U-02")
+        self.ordexa("verify")
+        self.ordexa("rehearse")
+        self.ordexa("audit")
+        self.answer()
+        self.ordexa("audit", says="有 1 条测试是替手机答的，不是手机真答的：B-003")
+
     def test_a_size_that_was_not_looked_at(self):
         """测试助手少查了包里写的宽度：不过，说得出少了哪几种。"""
         self.put()
@@ -345,6 +429,44 @@ class NoPages(Case):
         said = self.ordexa("red", "T-02", ok=1, says=["没有写出报告", "tests/two.check，没有报告"])
         self.assertNotIn("report.json.gz", said)
 
+    def deploys(self, **steps):
+        """部署脚本里写死这一版会什么：旧版没有新功能。"""
+        plan = deploy_plan()
+        plan["steps"].update(steps)
+        return {**cli("配置存在用户目录里"), "deploy.json": plan}
+
+    def rehearse(self, files, *says):
+        self.build(files, exam=False)
+        write(self.root, {**FOUR, "deploy/smoke.sh": "test -f $1/site\n"})
+        self.ordexa("exam")
+        self.first_start()
+        # 新版的冒烟多查一样旧版没有的
+        write(self.root, {"deploy/smoke.sh": "test -f $1/site && grep -q take $1/site\n"})
+        self.card_two()
+        return self.ordexa("rehearse", says=["试演", *says])
+
+    APP = "$HOME/{name}"
+
+    def test_old_version_has_its_own_smoke(self):
+        """退回去以后跑旧版自己那份冒烟；没有接口、写了 mark 的，升级和退回也比数据。"""
+        said = self.rehearse(self.deploys(smoke=f"sh deploy/smoke.sh {self.APP}", rollback=f"sh -c 'git show {{prev}}:src/app.py > {self.APP}/site'"))
+        self.assertNotIn("没有比数据", said)
+        folder = max((self.root / "construction/rehearse").iterdir(), key=lambda p: int(p.name))
+        order = [p.name.split(".")[0].split("-")[1] for p in sorted(folder.glob("*output.txt"))]
+        self.assertEqual(order, ("build up migrate smoke mark read restart read backup wipe restore read down "
+                                 "build up migrate smoke mark read build upgrade smoke read rollback smoke read stop smoke down").split())
+
+    def test_data_lost_on_upgrade(self):
+        self.build(self.deploys(upgrade=f"cp src/app.py {self.APP}/site && rm {self.APP}/data && touch {self.APP}/data"), exam=False)
+        write(self.root, FOUR)
+        self.ordexa("exam")
+        self.two_starts()
+        self.ordexa("rehearse", ok=1, says=["升级之后，读回来的不一样", "之前：pen-3"])
+
+    def test_old_version_that_cannot_store_yet(self):
+        """上一版还不会存东西：如实说没有比数据，不算演练失败。"""
+        self.rehearse(self.deploys(mark=f"grep -q take {self.APP}/site && echo pen-3 >> {self.APP}/data"), "上一版（S-0）还写不进东西（mark 没成）：升级和回滚只验证了起得来、冒烟过，没有比数据")
+
     def test_only_what_really_ran(self):
         """旧包也一样：一步都没跑，不能说演练过了；没跑升级、没冒烟，不说起得来、冒烟过。"""
         plan = deploy_plan()
@@ -353,6 +475,7 @@ class NoPages(Case):
         for lost, wanted in ((("upgrade", "rollback"), "没有写数据的接口：没有比数据"), (("smoke",), "升级和回滚只看了命令没报错，没有冒烟，没有比数据"), (("rollback",), "升级只验证了起得来、冒烟过，没有比数据")):
             with self.subTest(lost):
                 shutil.rmtree(self.root)
+                lost = (*lost, "mark", "read")
                 steps = {k: v for k, v in plan["steps"].items() if k not in lost}
                 self.load("all", {"deploy.json": {"steps": steps, "not_needed": dict.fromkeys(lost, "平台自己管")}})
                 self.ordexa("rehearse", says=wanted)
