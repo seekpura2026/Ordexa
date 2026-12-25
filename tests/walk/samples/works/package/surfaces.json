@@ -1,3 +1,3 @@
 [
- {"id": "site", "title": "作品展示", "used": "看", "who": "谁都能看，手机上多", "enter": "打开网址", "first": "e2e", "walk": "e2e", "sizes": [390, 768, 1280], "a11y": "axe", "look": "三种宽度的截图", "keeps": "不存东西，内容都在 git 里", "ship": "一个目录，换过去就是新版"}
+ {"id": "site", "title": "作品展示", "used": "看", "who": "谁都能看，手机上多", "enter": "打开网址", "first": "e2e", "walk": "e2e", "sizes": [390, 768, 1280], "a11y": "axe", "look": "三种宽度的截图", "keeps": "不存，内容都在 git 里", "ship": "一个目录，换过去就是新版"}
 ]

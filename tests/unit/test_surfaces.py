@@ -169,7 +169,7 @@ class Looks(unittest.TestCase):
     def test_steps_nobody_can_skip(self):
         """十四步全写不需要：拦。存东西的，备份那几步也不能不要；migrate 可以。"""
         self.refused(self.free(), "部署步骤 build、up、smoke、upgrade、rollback、stop、down 写了不需要，可哪种项目都要", "在 steps 里写命令")
-        self.refused(self.free(), "mark、read、restart、backup、wipe、restore 写了不需要，可面 admin 存着东西：订单在库里", "以“不存”开头")
+        self.refused(self.free(), "mark、read、restart、backup、wipe、restore 写了不需要，可面 admin 存着东西：订单在库里", "存在用户自己那里")
         self.refused(self.free("backup"), "部署步骤 backup 写了不需要，可面 admin 存着东西")
         files = cli()
         self.free("migrate", "mark", "read", "restart", "backup", "wipe", "restore")(files)
@@ -233,11 +233,41 @@ class Looks(unittest.TestCase):
         self.assertEqual(list(tries.listed(state, "U-02", "product", [], ["U-02"]).values()),
                          ["当一回“员工”，照“打开网址，用 warehouse 账号登录”进来，自己找路，走到 P-01", "当一回“员工”，照“扫码打开首页，不登录能看”进来，自己找路，走到 P-02"])
 
+    def test_what_is_kept_and_where(self):
+        """keeps 三种写法：不存；存在用户自己那里；其余的都算存着东西。"""
+        own, kept = ("backup", "wipe", "restore"), ("mark", "read", "restart", "backup", "wipe", "restore")
+        def with_free(keeps, *names):
+            files = cli(keeps)
+            self.free(*names)(files)
+            return files
+        for keeps in ("不存", "不存。", "不存，订单都在别人的系统里", "不存（深浅色只记在浏览器里，丢了不要紧）"):
+            self.assertEqual(self.look(with_free(keeps, *kept))[0], [], keeps)
+        for keeps in ("不存在本机，全部数据在服务端的 PostgreSQL 里", "不存密码，别的全在 SQLite", "不存在我们这里，送货地址在顾客手机里"):
+            self.refused(lambda f: None, "backup、wipe、restore 写了不需要，可面 cli 存着东西", files=with_free(keeps, *own))
+        theirs = "存在用户自己那里：送货地址在顾客手机里"
+        self.assertEqual(self.look(with_free(theirs, *own))[0], [])
+        self.refused(lambda f: None, "mark、read、restart 写了不需要，可面 cli 的东西存在用户自己那里", files=with_free(theirs, *kept))
+
+    def test_mark_and_read_go_together(self):
+        for one, other in (("mark", "read"), ("read", "mark")):
+            files = cli("不存")
+            self.free(one)(files)
+            self.refused(lambda f: None, f"部署步骤 {other} 写了命令，{one} 却写不需要", "一起", files=files)
+
+    def test_our_own_tables_are_kept(self):
+        """自己的接口写表，就是存东西，不管 keeps 怎么写；点名是哪个接口。"""
+        for keeps in ("不存", "存在用户自己那里：草稿"):
+            for lost in (("backup",), ("mark", "read")):
+                files = cli(keeps)
+                self.free(*lost)(files)
+                files["design/api.json"] = {"openapi": "3.1.0", "paths": {"/works": {"post": {"operationId": "addWork", "x-requirements": [], "x-tables": {"read": [], "write": ["works"]}, "x-caller": "external", "responses": {"201": {}}}}}}
+                self.refused(lambda f: None, f"部署步骤 {'、'.join(lost)} 写了不需要，可接口 addWork 会写表", files=files)
+
     def test_mark_when_something_is_written(self):
         files = cli()
-        self.free("mark")(files)
+        self.free("mark", "read")(files)
         files["design/api.json"] = {"openapi": "3.1.0", "paths": {"/works": {"post": {"operationId": "addWork", "x-requirements": [], "x-tables": {"read": [], "write": ["works"]}, "x-caller": "external", "responses": {"201": {}}}}}}
-        self.refused(lambda f: None, "部署步骤 mark 写了不需要，可接口 addWork 会写表", files=files)
+        self.refused(lambda f: None, "部署步骤 mark、read 写了不需要，可接口 addWork 会写表", files=files)
 
     def test_layers_the_tool_cannot_examine(self):
         def put(path):

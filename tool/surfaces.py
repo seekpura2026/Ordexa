@@ -13,6 +13,8 @@ WEB = ("390", "768", "1280")   # 没写尺寸时用的三种
 PHONE = 480                    # 不超过它的才算手机
 WORDS = ("小程序", "桌面", "安装包", "命令行", "App", "SDK", "开放接口")
 KEPT = ("mark", "read", "restart", "backup", "wipe", "restore")   # 有一个面存东西就都要
+NOTHING = re.compile(r"不存(?!\w)")  # 后面是标点或到头。“不存在本机，都在服务端”不是它
+THEIRS = "存在用户自己那里"      # 手机、浏览器、他的电脑：我们备份不了，换版本不能弄丢
 FREE = (*KEPT, "migrate")      # 部署步骤里，照事实可以写不需要的；别的任何项目都要
 
 Size = namedtuple("Size", "text name width zoomed")   # 写的原文、截图和报告里的名字、页面真正有多宽、放大过没有
@@ -120,14 +122,23 @@ class Surfaces:
         if always:
             self.bad("格式不对", f"部署步骤 {'、'.join(always)} 写了不需要，可哪种项目都要", spot,
                      "在 steps 里写命令：build 打出成品，up 在干净地方装上，smoke 真用一次，stop、down 停掉、卸掉，upgrade、rollback 换一版再换回来。命令行、库、静态页也这样；真发布没条件做，写进 surfaces.json 的 not_run")
-        stores, lost = [r for r in self.surfaces() if r.get("keeps") and not r["keeps"].startswith("不存")], [n for n in free if n in KEPT]
-        if stores and lost:
-            self.bad("格式不对", f"部署步骤 {'、'.join(lost)} 写了不需要，可面 {stores[0]['id']} 存着东西：{stores[0]['keeps']}", spot,
-                     f"在 steps 里写命令：写进一条（mark）、读出来（read），重启、备份、清空、恢复以后都还在。真的什么都不存，就把 {NAME} 的 keeps 写成以“不存”开头")
-
-        writes = [n for n, op in self.operations().items() if op["writes"] and op["method"] != "get"]
-        if writes and "mark" in free and not (stores and lost):
-            self.bad("格式不对", f"部署步骤 mark 写了不需要，可接口 {writes[0]} 会写表", spot, "在 steps 里写命令：mark 从正式入口写进一条，read 把它读出来打印，升级和退回以后就比它")
+        if ("mark" in free) != ("read" in free):
+            one, other = ("mark", "read") if "mark" in free else ("read", "mark")
+            self.bad("格式不对", f"部署步骤 {other} 写了命令，{one} 却写不需要：只有一半，比不了数据", spot, "两样一起写命令：mark 从正式入口写进一条，read 把它读出来打印；真的什么都不存，两样一起写不需要")
+        writes = next((n for n, op in self.operations().items() if op["writes"] and op["method"] != "get"), "")
+        needs = [(KEPT, f"接口 {writes} 会写表")] if writes else []
+        for row in self.surfaces():
+            keeps = row.get("keeps", "").strip()
+            if keeps.startswith(THEIRS):
+                needs.append((KEPT[:3], f"面 {row['id']} 的东西存在用户自己那里：{keeps}"))
+            elif keeps and not NOTHING.match(keeps):
+                needs.append((KEPT, f"面 {row['id']} 存着东西：{keeps}"))
+        for steps, why in needs:
+            lost = [n for n in free if n in steps]
+            if lost:
+                self.bad("格式不对", f"部署步骤 {'、'.join(lost)} 写了不需要，可{why}", spot,
+                         "在 steps 里写命令：写进一条（mark）、读出来（read），重启、备份、清空、恢复以后都还在。" + ("" if writes else f"存在用户的手机、浏览器、电脑里的，{NAME} 的 keeps 以“{THEIRS}”开头，备份那三步可以不要；什么都不存、或者丢了不要紧的，写“不存”，后面用标点隔开"))
+                break
 
     def lacks(self, row, fields, step):
         missing = [f for f in fields if not row.get(f) or not str(row[f]).strip()]
