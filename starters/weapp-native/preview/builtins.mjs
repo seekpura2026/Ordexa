@@ -51,10 +51,14 @@ export const builtins = {
     wxss: ':host{display:block;position:relative;height:150px;overflow:hidden}.s{display:flex;width:100%;height:100%}.d{position:absolute;left:0;right:0;bottom:10px;display:flex;justify-content:center;gap:8px;pointer-events:none}',
     props: { indicatorDots: Boolean, indicatorColor: [String, 'rgba(0,0,0,.3)'], indicatorActiveColor: [String, '#000000'], autoplay: Boolean, current: Number, interval: [Number, 5000], duration: [Number, 500], circular: Boolean, vertical: Boolean, easingFunction: String },
   },
+  canvas: { // 画的东西读屏读不到：要写 aria-label；纯装饰的写 aria-hidden="true"
+    role: 'img', wxml: '<canvas class="i"></canvas>', wxss: ':host{display:block;width:300px;height:150px}.i{display:block;width:100%;height:100%}',
+    props: { type: String, canvasId: String, disableScroll: Boolean }, events: ['error'],
+  },
   'swiper-item': { wxml: slot, wxss: ':host{display:block;flex:0 0 100%;width:100%;height:100%;overflow:hidden}', props: { itemId: String } },
 }
 
-const ARIA = ['Role', 'Label', 'Hidden', 'Disabled', 'Checked', 'Selected', 'Expanded', 'Live', 'Modal', 'Valuenow', 'Valuemin', 'Valuemax', 'Valuetext', 'Labelledby', 'Describedby', 'Haspopup', 'Required']
+const ARIA = ['Role', 'Label', 'Hidden', 'Disabled', 'Checked', 'Selected', 'Expanded', 'Live', 'Modal', 'Valuenow', 'Valuemin', 'Valuemax', 'Valuetext', 'Labelledby', 'Describedby', 'Haspopup', 'Required', 'Level']
 const COMMON = { hidden: Boolean, hoverClass: String, hoverStayTime: Number, hoverStartTime: Number, hoverStopPropagation: Boolean }
 const BUBBLES = ['tap', 'longpress', 'longtap', 'touchstart', 'touchmove', 'touchend', 'touchcancel', 'transitionend', 'animationstart', 'animationiteration', 'animationend']
 

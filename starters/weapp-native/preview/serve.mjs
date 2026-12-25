@@ -19,7 +19,7 @@ if (stdin.isSocket() || stdin.isFIFO()) {
   process.stdin.on('end', () => stopper.abort()).resume()
 }
 
-const TYPES = { '.js': 'text/javascript', '.html': 'text/html; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml' }
+const TYPES = { '.js': 'text/javascript', '.html': 'text/html; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.wav': 'audio/wav' }
 function page(q, s) {
   const { pathname } = new URL(q.url, 'http://x'), name = decodeURIComponent(pathname)
   const file = path.extname(name) ? [out, assets].map((dir) => path.join(dir, name)).find((f) => (f.startsWith(out + path.sep) || f.startsWith(assets + path.sep)) && fs.existsSync(f)) : path.join(out, 'index.html')
@@ -36,7 +36,7 @@ try {
   if (!stopper.signal.aborted) {
     // 第一个最后开：它能访问时全部都好了
     for (const n of ports.map((_, i) => i).reverse()) await new Promise((done, fail) => {
-      http.createServer((q, s) => (q.url.startsWith('/api/') ? behind.handlers[n](q, s) : page(q, s))).on('error', fail).listen(ports[n], '127.0.0.1', done)
+      http.createServer((q, s) => (q.url.startsWith('/api/') || q.headers['x-preview'] ? behind.handlers[n](q, s) : page(q, s))).on('error', fail).listen(ports[n], '127.0.0.1', done)
     })
     console.log(`浏览器替身开着（不是微信）：${ports.map((port) => `http://127.0.0.1:${port}`).join(' ')}；接口：${behind.what}`)
     if (opening) console.log('按 Ctrl-C 停。')

@@ -1,9 +1,40 @@
 // wx 接口在浏览器里的替身。没写的一调就停，说出是哪个，不返回假的成功。
 import { hosts, info } from 'preview-config'
 import { stop } from './behave.js'
+import { audio } from './audio.js'
+import { loaded } from './canvas.js'
 import { modal, sheet, toast } from './panel.js'
 
-const BAR = 20, NAV = 44
+// 打开时窗口高 800 以上的，当它是有刘海的手机。开了以后再换宽度不变：手机也不会变
+export const BAR = innerHeight >= 800 ? 59 : 20
+const NAV = 44
+document.documentElement.style.setProperty('--bar', `${BAR}px`)
+/** 页面从屏幕多高的地方开始：自定义导航栏的从最上面。 */
+export const under = () => (document.body.classList.contains('custom') ? 0 : BAR + NAV)
+/** 震动、放声音，浏览器里看不出来：记下来，测试用 page.evaluate(() => preview.did) 看。 */
+export const did = []
+const note = (name, more) => did.push({ name, ...more })
+
+/** 自己的字。https 网址或 Data URL；不写 global 的只在当前页面算数。https://developers.weixin.qq.com/miniprogram/dev/api/ui/font/wx.loadFontFace.html */
+export const pageFonts = new WeakMap()
+const loadFontFace = (o) => answer(o, async () => {
+  const bad = (why) => { throw { errMsg: `loadFontFace:fail ${why}`, status: 'error' } }
+  const source = /^\s*(?:url\(\s*)?["']?(.*?)["']?\s*\)?\s*$/s.exec(o.source)[1], page = globalThis.getCurrentPages().at(-1)
+  if (!o.global && !page) bad('还没有页面，在 app.ts 里调要写 global: true')
+  let from = source, more
+  if (!source.startsWith('data:')) {
+    const url = URL.parse(source) ?? bad('网址读不懂'), mine = hosts.includes(url.origin)
+    if (url.protocol !== 'https:' && !mine) bad('要 https 网址，不能是包里的路径')
+    if (mine) [from, more] = [url.pathname + url.search, { headers: { 'x-preview': '1' } }]
+  }
+  const reply = await fetch(from, more).catch((e) => bad(e.message))
+  if (!reply.ok) bad(`状态码 ${reply.status}`)
+  const face = new FontFace(o.family, await reply.arrayBuffer(), { style: o.desc?.style ?? 'normal', weight: o.desc?.weight ?? 'normal' })
+  await face.load().catch(() => bad('不是认得的字体文件'))
+  document.fonts.add(face); loaded.add(face)
+  if (!o.global) pageFonts.set(page, [...(pageFonts.get(page) ?? []), face])
+  return { status: 'loaded', errMsg: 'loadFontFace:ok' }
+})
 /** 照微信的规矩回话：给了回调就走回调，没给就是 Promise。 */
 function answer(o, work) {
   const told = o?.success || o?.fail || o?.complete
@@ -47,7 +78,7 @@ function request(o) {
 const real = {
   // 这台手机
   getAccountInfoSync: () => ({ miniProgram: { appId: 'touristappid', envVersion: 'develop', version: '' } }),
-  getWindowInfo: () => ({ pixelRatio: devicePixelRatio, screenWidth: innerWidth, screenHeight: innerHeight, windowWidth: innerWidth, windowHeight: innerHeight - BAR - NAV, statusBarHeight: BAR, safeArea: { left: 0, right: innerWidth, top: BAR, bottom: innerHeight - 34, width: innerWidth, height: innerHeight - BAR - 34 } }),
+  getWindowInfo: () => ({ pixelRatio: devicePixelRatio, screenWidth: innerWidth, screenHeight: innerHeight, windowWidth: innerWidth, windowHeight: innerHeight - under(), statusBarHeight: BAR, safeArea: { left: 0, right: innerWidth, top: BAR, bottom: innerHeight - 34, width: innerWidth, height: innerHeight - BAR - 34 } }),
   getAppBaseInfo: () => ({ SDKVersion: info.lib, language: 'zh_CN', theme: 'light', version: '8.0.60', host: { env: 'WeChat' } }),
   getDeviceInfo: () => ({ platform: 'ios', system: 'iOS 18.0', brand: 'preview', model: 'preview' }),
   getSystemInfoSync: () => ({ ...real.getWindowInfo(), ...real.getAppBaseInfo(), ...real.getDeviceInfo() }),
@@ -69,11 +100,15 @@ const real = {
   hideLoading: (o) => { document.querySelector('#toast')?.remove(); return ok('hideLoading')(o) },
   showModal: (o) => answer(o, () => modal(o)),
   showActionSheet: (o) => answer(o, () => sheet(o)),
+  vibrateShort: (o) => { note('vibrateShort', { type: o?.type }); return ok('vibrateShort')(o) },
+  vibrateLong: (o) => { note('vibrateLong'); return ok('vibrateLong')(o) },
+  createInnerAudioContext: () => audio(note),
+  loadFontFace,
   hideKeyboard: (o) => { document.activeElement?.blur(); return ok('hideKeyboard')(o) },
   // 页面
   setNavigationBarTitle: (o) => { document.querySelector('#nav-title').textContent = o.title; document.title = o.title; return ok('setNavigationBarTitle')(o) },
   setNavigationBarColor: (o) => { Object.assign(document.querySelector('#bar').style, { color: o.frontColor, background: o.backgroundColor }); return ok('setNavigationBarColor')(o) },
-  pageScrollTo: (o) => { scrollTo(0, o.selector ? document.querySelector('.page-box:not([hidden])').querySelector(`[id$="${CSS.escape(o.selector.replace(/^#/, ''))}"]`).getBoundingClientRect().top + scrollY - BAR - NAV : o.scrollTop); return ok('pageScrollTo')(o) },
+  pageScrollTo: (o) => { scrollTo(0, o.selector ? document.querySelector('.page-box:not([hidden])').querySelector(`[id$="${CSS.escape(o.selector.replace(/^#/, ''))}"]`).getBoundingClientRect().top + scrollY - under() : o.scrollTop); return ok('pageScrollTo')(o) },
   stopPullDownRefresh: ok('stopPullDownRefresh'),
   // 登录：code 只能用一次，拿去让自己的后端换 openid。这里给的是假的，微信不认；后端测试时要把请求发给一个假的 code2Session。
   // https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/login.html

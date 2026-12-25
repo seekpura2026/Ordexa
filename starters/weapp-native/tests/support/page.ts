@@ -107,6 +107,9 @@ function declared(fails: string[], one: Failed) {
   })
 }
 
+/** 自定义导航栏的页面，哪些被胶囊、刘海挡住。由 preview/covered.js 查；不是替身开的页面（exam 用的）没有它，不查。 */
+const covered = (page: Page, width: number) => page.evaluate((w) => (globalThis as unknown as { preview?: { covered(width: number): Finding[] } }).preview?.covered(w) ?? [], width)
+
 const today = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-') }
 
 /** 负责人批过的例外：没到期的，从 stop 挪到 note；到期了、写得不全的，不算数，并说一句。 */
@@ -183,6 +186,7 @@ export async function checkState(page: Page, testInfo: TestInfo, state: string, 
         result.stop = result.stop.filter((one) => one.rule !== 'dialog-focus')
       }
       result.stop.push(...lost(before, await filled(page), size.width))
+      result.stop.push(...await covered(page, size.width))
       widths[size.width] = forgive(result, except, id, state)
       if (size.width === NARROW && usual.width !== NARROW) await scan() // 手机上才出现的菜单按钮，只有这时扫得到
       await testInfo.attach(`shot-${size.width}`, { body: await shot(page, size.width), contentType: 'image/jpeg' })

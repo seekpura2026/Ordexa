@@ -7,9 +7,10 @@ const part = (el, name = 'i') => el?.querySelector(`:scope > [class$="--${name}"
 /** 停下来报名字。先写一行控制台报错：页面自己把错误接住了，checkState 也看得到。 */
 export function stop(what) {
   const said = `浏览器替身没有${what}：在 preview/ 里补一个，或者这个状态只能在开发者工具、真机里看`
-  console.error(said)
-  throw new Error(said)
+  refuse(said)
 }
+/** 写得不对、微信里会出事的，也这样停。 */
+export function refuse(said) { console.error(said); throw new Error(said) }
 
 /** 表单收得到的东西：浏览器元素上记着叫什么、现在的值、怎么清空。虚拟节点（virtualHost）自己没有元素，记在它的第一个孩子上。 */
 export const field = (me, value, reset) => { (host(me) ?? me._$.getShadowRoot().childNodes[0].getBackendElement()).previewField = { name: () => me.data.name, value, reset } }
@@ -92,6 +93,13 @@ const behave = {
         if (control.type === 'checkbox') control.click()
         else control.focus()
       })
+    },
+  },
+  canvas: {
+    attached() {
+      const el = part(host(this)), { type, disableScroll } = this.data
+      if (type !== '2d') stop(type ? ` <canvas type="${type}">` : '不写 type 的旧 <canvas>（微信也不再维护，写 type="2d"）')
+      if (disableScroll) el.style.touchAction = 'none'
     },
   },
   form: {

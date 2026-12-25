@@ -24,6 +24,7 @@ BLOCKS = Path(__file__).resolve().parent / "cases/blocks"
 JUNK = shutil.ignore_patterns("node_modules", ".preview", "dist", "miniprogram_npm", "test-results")
 LAYERS = json.loads((STARTER / "commands.json").read_text(encoding="utf-8"))["test"]
 E2E = ["tests/e2e/requests.spec.ts", "tests/e2e/stand-in.spec.ts"]
+HERO = ["tests/e2e/hero.spec.ts", "tests/e2e/notch.spec.ts"]
 
 
 class Weapp(test_starters.Starter):
@@ -143,8 +144,8 @@ class Alone(Weapp):
         self.assertEqual((mine / "axe.ts").read_bytes(), (web / "axe.ts").read_bytes())
         ours, theirs = ((folder / "page.ts").read_text(encoding="utf-8").splitlines() for folder in (mine, web))
         only = [line for line in ours if line not in theirs]
-        self.assertEqual(len(only), 9, only)
-        self.assertTrue(all(re.search(r"SIZES|TALL|NARROW|ORDEXA_SIZES|shot-375|root", line) for line in only), only)
+        self.assertEqual(len(only), 12, only)
+        self.assertTrue(all(re.search(r"SIZES|TALL|NARROW|ORDEXA_SIZES|shot-375|root|covered|自定义导航栏", line) for line in only), only)
         self.assertEqual(len([line for line in theirs if line not in ours]), 4)
 
 
@@ -206,6 +207,42 @@ class Broken(Weapp):
                 for part in says:
                     self.assertIn(part, found[ident]["message"])
                 print("\n页面测试：" + found[ident]["message"][:400])
+
+
+class Designed(Weapp):
+    """有设计的页面：满屏的头部、画布、自己的字、动效。用办公用品申领的首屏（cases/weapp/hero）。"""
+
+    def test_hero(self):
+        """类型、官方编译、页面测试都过；字和页面一起在主包里，不到 100 KB。"""
+        self.alone("hero")
+        self.run_in("pnpm check")
+        said = self.run_in("node scripts/compile.cjs", says="官方编译过了")
+        size = int(re.search(r"主包 (\d+) KB", said).group(1))
+        print(f"\n首屏那个小程序：主包 {size} KB")
+        self.assertLess(size, 100)
+        report, code, _ = self.weapp_layer("e2e", *HERO)
+        self.assertEqual((self.statuses(report), code, report.problems), ({f"B-05{n}": "passed" for n in range(4)}, 0, []), report.tests)
+
+    def test_broken(self):
+        """画布不写替代文字、标题钻到胶囊和刘海底下、画布太大、画布用了只写在 wxss 里的字：都红，说得出是什么。"""
+        self.alone("hero")
+        page, chain = "miniprogram/pages/hero/index", "miniprogram/utils/chain.ts"
+        for name, old, new, says in [
+            (f"{page}.wxml", ' aria-label="{{said}}"', "", ["role-img-alt: #chain"]),
+            (f"{page}.wxml", "height: {{tall}}px; padding-right: {{right}}px", "height: {{tall}}px; justify-content: flex-end", ["[capsule] 320、375、430 宽 view.bar“办公用品”：被胶囊挡住了：照 wx.getMenuButtonBoundingClientRect() 让开"]),
+            (f"{page}.wxml", "padding-top: {{top}}px", "", ["[capsule] 320、375、430 宽 view.bar“办公用品”：被刘海、状态栏挡住了：照 wx.getWindowInfo().statusBarHeight 让开"]),
+            (chain, "const scale = Math.min(wx.getWindowInfo().pixelRatio, MOST / Math.max(look.width, look.height))", "const scale = 2 * wx.getWindowInfo().pixelRatio + MOST * 0", ["[console]", "微信最大 1365"]),
+            (chain, "22px Huangyou", "22px Figures", ["[console]", "画布里用了 Figures", "要用 wx.loadFontFace 装的字"]),
+        ]:
+            with self.subTest(says):
+                back = self.swap(name, old, new)
+                report, _, _ = self.weapp_layer("e2e", HERO[1])
+                back()
+                [found] = report.tests
+                self.assertEqual(found["status"], "failed:assertion", report.tests or report.problems)
+                for part in says:
+                    self.assertIn(part, found["message"])
+                print("\n页面测试：" + found["message"][:300])
 
 
 class Backend(Weapp):

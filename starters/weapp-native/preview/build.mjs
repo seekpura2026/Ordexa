@@ -104,7 +104,7 @@ export async function build() {
       { test: /\.wxml$/, use: wxml }, { test: /\.wxs$/, use: [wxs, here('wxs.cjs')] },
       { test: /\.wxss$/, use: [{ loader: 'css-loader', options: { sourceMap: false, url: false, import: false, exportType: 'string' } }, wxss, { loader: here('inline-import.cjs'), options: { root: code } }] },
     ] },
-    plugins: [new Plugin({ path: code, resourceFilePattern: /\.(jpe?g|png|gif|svg|webp)$/, defaultEntry: paths[0], tagNamePrefix: 'wx-', customBootstrap: true })],
+    plugins: [new Plugin({ path: code, resourceFilePattern: /\.(jpe?g|png|gif|svg|webp|mp3|m4a|wav)$/, defaultEntry: paths[0], tagNamePrefix: 'wx-', customBootstrap: true })],
   }, (e, s) => e ? fail(e) : done(s)))
   if (stats.hasErrors()) throw new Error(stats.toString({ all: false, errors: true }))
   fs.copyFileSync(here('index.html'), path.join(out, 'index.html'))

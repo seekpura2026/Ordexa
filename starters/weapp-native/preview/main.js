@@ -1,6 +1,8 @@
 // 浏览器里的壳：导航栏、胶囊、底部栏、页面栈、页面生命周期。
 import { glassEasel } from 'glass-easel-miniprogram-adapter'
-import { answerWith, install } from './wx.js'
+import { BAR, answerWith, did, install, pageFonts, under } from './wx.js'
+import { teach } from './canvas.js'
+import { covered } from './covered.js'
 import { field, stop } from './behave.js'
 import { pages, tabs, home } from 'preview-config' // pages：{路径: {title, custom, reach}}
 
@@ -21,6 +23,16 @@ for (const kind of ['Component', 'Behavior']) {
     }) }) }), { trait: make.trait })
   } })
 }
+// 手指在哪：微信写在 e.touches、e.changedTouches 上，适配器放在别处。画布上的是离画布左上角多远的 x、y
+// https://developers.weixin.qq.com/miniprogram/dev/framework/view/wxml/event.html
+for (const name of ['touches', 'changedTouches']) Object.defineProperty(glassEasel.Event.prototype, name, { get() {
+  const from = this.getOriginalEvent()
+  return [...from?.[name] ?? []].map(({ identifier, clientX, clientY, pageX, pageY, target }) => {
+    if (target.localName !== 'canvas') return { identifier, clientX, clientY: clientY - under(), pageX, pageY: pageY - under() }
+    const at = target.getBoundingClientRect()
+    return { identifier, x: clientX - at.left, y: clientY - at.top }
+  })
+} })
 globalThis.getRegExp = (text, flags) => new RegExp(text, flags)
 globalThis.getDate = (...a) => new Date(...a)
 
@@ -45,9 +57,10 @@ function split(url) {
   const query = Object.fromEntries(at.search.slice(1).split('&').filter(Boolean).map((one) => { const n = one.indexOf('='); return n < 0 ? [one, ''] : [one.slice(0, n), one.slice(n + 1)] }))
   return { path: at.pathname.slice(1), query, href: at.pathname + at.search }
 }
-const hide = (it) => { it.box.hidden = true; it.scroll = scrollY; it.page.onHide?.(); it.root.getComponent().triggerPageLifetime?.('hide', []) }
+const fonts = (it, how) => { for (const face of pageFonts.get(it.page) ?? []) document.fonts[how](face) }
+const hide = (it) => { fonts(it, 'delete'); it.box.hidden = true; it.scroll = scrollY; it.page.onHide?.(); it.root.getComponent().triggerPageLifetime?.('hide', []) }
 function show(it) {
-  it.box.hidden = false
+  it.box.hidden = false; fonts(it, 'add')
   const { title, custom } = pages[it.path], tab = tabs.some((t) => t.path === it.path)
   document.title = title; $('#nav-title').textContent = title; $('#back').hidden = stack.length < 2
   document.body.className = [custom && 'custom', tab && 'tabbed'].filter(Boolean).join(' ')
@@ -63,11 +76,11 @@ function open(url) {
   const box = document.createElement('div'), mark = document.createElement('span')
   box.className = 'page-box'; box.append(mark); $('#pages').append(box)
   const root = backend.createRoot('page', space, path), page = root.get(), it = { path, page, box, root, href }
-  page.route = path; page.options = query
+  teach(page.createSelectorQuery(), under); page.route = path; page.options = query
   stack.push(it); if (tabs.some((t) => t.path === path)) kept.set(path, it)
   page.onLoad?.(query); root.attach(box, mark); show(it); page.onReady?.()
 }
-const remove = (it) => { it.page.onUnload?.(); it.root.release(); it.box.remove(); kept.delete(it.path) }
+const remove = (it) => { fonts(it, 'delete'); it.page.onUnload?.(); it.root.release(); it.box.remove(); kept.delete(it.path) }
 const empty = (tab) => { for (const it of stack.splice(0)) if (tab && kept.has(it.path)) hide(it); else remove(it); if (!tab) for (const it of kept.values()) remove(it) }
 const mark = (how) => history[how]({ depth: stack.length }, '', top().href)
 const isTab = (url) => tabs.some((t) => t.path === split(url).path)
@@ -113,7 +126,7 @@ for (const { path, text, icon, color, selected } of tabs) {
   one.append(text); one.addEventListener('click', () => nav.switchTab({ url: '/' + path, fail: console.error })); $('#tabs').append(one)
 }
 /** 浏览器里做不出的手势，测试这样叫：await page.evaluate(() => preview.pullDown()) */
-globalThis.preview = { pullDown: () => top().page.onPullDownRefresh?.() }
+globalThis.preview = { pullDown: () => top().page.onPullDownRefresh?.(), did, covered: (width) => covered(width, BAR) }
 
 install({
   ...nav,

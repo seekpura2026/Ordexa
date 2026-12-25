@@ -1,0 +1,7 @@
+{
+  "pages": ["pages/hero/index", "pages/place/index"],
+  "window": { "navigationBarTitleText": "办公用品", "navigationBarBackgroundColor": "#ffffff", "navigationBarTextStyle": "black" },
+  "componentFramework": "glass-easel",
+  "lazyCodeLoading": "requiredComponents",
+  "sitemapLocation": "sitemap.json"
+}

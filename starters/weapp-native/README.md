@@ -12,7 +12,7 @@
 
 第 3 层要负责人的 AppID 和上传密钥。没有就报“没做”、退出 1，交付时照写“没做”。三层不合成一句“通过”。截图右上角印着“浏览器替身”，不叫它小程序截图。
 
-`preview/` 里的 `view`、`button`、`wx.request` 都是我们写的替身（连编译和服务器约 900 行）。用到没写过的内置组件、属性、事件、`wx` 接口，编译或运行时停下来报名字：补一个替身，或者把这个状态放到第 3 层去看，**不要写一个空的骗过去**。升级 glass-easel 三个包时，把页面测试全跑一遍。
+`preview/` 里的 `view`、`button`、`wx.request` 都是我们写的替身（连编译和服务器约 1200 行）。用到没写过的内置组件、属性、事件、`wx` 接口，编译或运行时停下来报名字：补一个替身，或者把这个状态放到第 3 层去看，**不要写一个空的骗过去**。升级 glass-easel 三个包时，把页面测试全跑一遍。
 
 ## 写页面
 
@@ -25,6 +25,34 @@
 - `app.json` 不写 `"style": "v2"`：它给自带的按钮加一套样式，和 TDesign 打架，TDesign 的文档也要求去掉。默认 WebView 渲染，不开 Skyline：它的样式规则和浏览器差得远，浏览器里看过的就不算数了。
 - 登录：`wx.login` 拿到的 code 交给自己的后端去换 openid，只能用一次。AppSecret 只放后端，`api.weixin.qq.com` 不许在小程序里调。替身给的 code 是假的，测试时后端把换 openid 的请求发给一个假的微信。
 - 下拉刷新在浏览器里做不出，测试写 `await page.evaluate(() => preview.pullDown())`。
+
+## 做得有设计
+
+替身里有画布、自己的字、满屏的头部、动效、震动和声音。一整页的例子（满屏头部、画布上一串会晃的回形针、一款标题字）在 skill 的 `tests/tools/cases/weapp/hero/`，主包一共 48 KB。
+
+**画布**：`<canvas type="2d" id="x" aria-role="img" aria-label="画的是什么">`，用 `createSelectorQuery().select('#x').fields({ node: true, size: true })` 拿节点。
+- 宽高自己乘 `pixelRatio`，不乘就糊。一边最大 1365，满屏的画布在 3 倍屏上会过，写 `Math.min(pixelRatio, 1365 / 长的那边)`；过了，替身停下来说。
+- `requestAnimationFrame`、`createImage`、`createPath2D` 都从画布节点上调，逻辑层没有全局的。离开页面（`onHide`、`onUnload`）要停掉。
+- 画的东西读屏读不到。不写 `aria-label` 就是无障碍问题，页面测试会红；纯装饰的写 `aria-hidden="true"`。
+
+**自己的字**：
+
+| 办法 | 页面上的字 | 画布里的字 | 占主包 |
+|---|---|---|---|
+| `wx.loadFontFace({ global: true, source: 'url("https://…")' })`，写在 `app.ts` | 能 | 能（基础库 3.7.9 起默认就能；自己写 `scopes` 时带上 `native`） | 不占 |
+| `wx.loadFontFace` 用 Data URL | 能，基础库 3.7.9 起 | 同上 | 占，是原文件的 4/3 |
+| wxss 里 `@font-face`，`src` 写 base64 | 官方页没有写，没在微信里看过 | 替身当作不能，用了就停 | 占，是原文件的 4/3 |
+
+- 只有标题几个字用它：用 `pyftsubset`（fonttools，MIT）只留用到的字，30 个汉字约 10 KB，写成 Data URL 放在 `.ts` 里，用 `loadFontFace` 装。不用网址。
+- 正文整套用它：中文字体有几 MB，过了 2 MB 主包放不下，只能放 https 网址。服务器要允许跨域（来源是 `servicewechat.com`），`content-type` 写对，格式用 TTF 或 WOFF，WOFF2 在旧 iOS 上不行。
+- 没装好之前先显示系统的字，画布要等它装完再画。`global` 不写就只在当前页面算数。
+- 字体的许可要允许放进软件（如 SIL OFL），写在字体文件旁边。
+
+**自定义导航栏**：页面 json 写 `"navigationStyle": "custom"`，页面顶到屏幕最上面，胶囊还在原处。标题照 `wx.getMenuButtonBoundingClientRect()` 摆，左边界 `left` 往右让开；不写死数字，每种手机不一样。字或按钮被胶囊、刘海挡住，`checkState` 会红（规则名 `capsule`）。没有了微信的标题，页面自己写一个 `aria-role="heading" aria-level="1"`，也要自己给返回的办法。替身打开时窗口高 800 以上就当有刘海（状态栏 59），测试里先 `setViewportSize({ width: 430, height: 932 })` 再打开，两种都看一次。真手机的数各不相同，以第 3 层为准。
+
+**动效**：wxss 的 `animation`、`transition`、`@keyframes`。都要在 `@media (prefers-reduced-motion: reduce)` 里关掉。画布在逻辑层，读不到这个设置，就读一个被它关掉的样式：`.select('#sheet').fields({ computedStyle: ['animationName'] })` 是 `none` 就只画一张不动的。官方页没有写微信认不认这条媒体查询，没在微信里看过。
+
+**震动和声音**：`wx.vibrateShort`、`vibrateLong` 在浏览器里感觉不到，调了记一笔，测试读 `await page.evaluate(() => preview.did)`。`wx.createInnerAudioContext` 真的放，放不了走 `onError`；`play`、`stop` 也记。
 
 ## 测试
 
@@ -78,6 +106,10 @@
 | 页面最多叠十层 | https://developers.weixin.qq.com/miniprogram/dev/api/route/wx.navigateTo.html |
 | 底部栏 2 到 5 个；`"style": "v2"` 是启用新版组件样式 | https://developers.weixin.qq.com/miniprogram/dev/reference/configuration/app.html |
 | 用 TDesign 要去掉 `"style": "v2"` | https://github.com/Tencent/tdesign-miniprogram/blob/develop/packages/tdesign-miniprogram/site/docs/getting-started.md |
+| 画布一边最大 1365，不设宽高时是 300×150 | https://developers.weixin.qq.com/miniprogram/dev/component/canvas.html |
+| 画布怎么拿、像素比自己乘 | https://developers.weixin.qq.com/miniprogram/dev/framework/ability/canvas.html |
+| `loadFontFace`：https 或 Data URL（3.7.9 起），`scopes` 的 `native` 管画布，TTF、WOFF，跨域 | https://developers.weixin.qq.com/miniprogram/dev/api/ui/font/wx.loadFontFace.html |
+| `navigationStyle: custom` 只留胶囊；胶囊的位置以屏幕左上角为原点 | https://developers.weixin.qq.com/miniprogram/dev/reference/configuration/page.html 、 https://developers.weixin.qq.com/miniprogram/dev/api/ui/menu/wx.getMenuButtonBoundingClientRect.html |
 | 上传要代码上传密钥；IP 白名单可以不开，官方建议开 | https://developers.weixin.qq.com/miniprogram/dev/devtools/ci.html |
 
 ## 依赖和许可

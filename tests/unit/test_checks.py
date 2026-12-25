@@ -515,7 +515,8 @@ class Checks(Case):
             commands = json.loads((folder / "commands.json").read_text(encoding="utf-8"))
             self.assertEqual(commands.get("starter"), folder.name)
             self.assertEqual(commands.get("open"), "node scripts/open.mjs")
-            for name in ("open.mjs", "demo-data.mjs"):
+            wanted = ["open.mjs"] + ["demo-data.mjs"] * (folder / "scripts/site.mjs").is_file()  # 有自己后端的才有演示数据
+            for name in wanted:
                 self.assertTrue((folder / "scripts" / name).is_file(), f"{folder.name} {name}")
 
     def skill_folder(self):
