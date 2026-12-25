@@ -141,6 +141,20 @@ class Places(Bench):
         self.found("原文里有图片，图上的要求工具读不到，自己打开看一遍再登记：PRD.md:4", notes)
         self.found(["不是文字资料", "a.png", "旧.docx", "app.ts"], notes)
 
+    def test_a_title_with_nothing_below(self):
+        """要求只写在标题里：只提醒，说清在哪几行。"""
+        def told(prd, *rows, **files):
+            bad, notes = self.one([r(n, at) for n, at in enumerate(rows, 1)], prd, **files)
+            self.assertEqual(bad, [])
+            return [n.split("：")[1].split("。")[0] for n in notes if "这几个标题下面没有正文，标题本身可能就是要求" in n]
+        two = "# 订单\n\n## 超过 5 天没付款自动取消\n\n### 用户可以取消未发货的订单。\n\n---\n## 退货\n正文\n"
+        self.assertEqual(told(two, "PRD.md:9"), ["PRD.md:5"], "下面是更小一级的标题，算有正文")
+        self.assertEqual(told("## 甲\n## 乙\n\n丙\n===\n丁\n---\n", "PRD.md:3"), ["PRD.md:1、PRD.md:2、PRD.md:6"])
+        self.assertEqual(told(two, "PRD.md:9", "PRD.md:5"), [], "有 R 指着它")
+        self.assertEqual(told(two, "PRD.md:9", **{"explore/background.json": [{"at": "PRD.md:5", "why": "只是分节"}]}), [])
+        (self.root / "package/explore/background.json").unlink()
+        self.assertEqual(told("## 目录\n- [退货](#退货)\n## 流程\n![图](a.png)\n## 表\n| 甲 |\n|---|\n## 退货\n正文\n", "PRD.md:9"), [], "图片、目录、表头都算下面有东西")
+
     def test_one_source_for_everything(self):
         items = "".join(f"- 第{n}样\n" for n in range(30))
         self.found("出处指得太宽，看不出说的是哪一句，也就查不出漏：R-001 的 PRD.md:1-30（30 段）", self.one([r(1, "PRD.md:1-30")], items)[1])
@@ -168,14 +182,16 @@ class Numbers(Bench):
         for line, text in [
                 ("单次最多 50 件", "最多 50 件"), ("1. 单次最多 50 件", "最多五十件"), ("上限 1,200 元", "上限 1200 元"), ("预算 5 万元", "预算 50000 元"), ("预算 50000 元", "预算五万元"),
                 ("3 天内", "三天内"), ("打 8.50 折", "打 8.5 折"), ("超过 5% 要说明", "超过百分之五要说明"), ("2026年12月24日上线", "2026-12-24 上线"), ("１２ 件", "12 件"),
-                ("见 3.2 节，第 4 章，https://a.b/99", "照附录"), ("用 A4 纸，编码 UTF-8", "用复印纸"), ("1）登录 2）提交", "登录、提交"), ("## 3.2 审批", "审批")]:
+                ("见 3.2 节，第 4 章，https://a.b/99", "照附录"), ("用 A4 纸，编码 UTF-8", "用复印纸"), ("1）登录 2）提交", "登录、提交"), ("员工可以：1）登录；2）导出（含明细）；3) 打印", "登录、导出、打印"), ("先①登录再②导出", "先登录再导出"), ("~~最多~~ 1~50 件", "1 到 50 件"), ("长 3*4 米", "长 3 米，宽 4 米"), ("## 3.2 审批", "审批")]:
             with self.subTest(line):
                 self.assertEqual(self.lost(line, text), [])
 
     def test_lost(self):
         for line, text, said in [
                 ("单次最多 50 件，保留 3 年", "最多 50 件", "PRD.md:1 的 3。"), ("最多 50 件", "最多 5 件", "50"), ("超过 5% 要说明", "超过 5 件要说明", "5%"),
-                ("2026-12-24 上线", "2026-12-25 上线", "2026-12-24"), ("最多（50）件", "有上限", "50"), ("最多 0.5 倍", "最多 5 倍", "0.5")]:
+                ("2026-12-24 上线", "2026-12-25 上线", "2026-12-24"), ("最多（50）件", "有上限", "50"), ("最多 0.5 倍", "最多 5 倍", "0.5"),
+                ("数量（1–50）、单位", "数量从 1 起", "PRD.md:1 的 50。"), ("分五档（0–4）打分", "从 0 起打分", "PRD.md:1 的 4。"), ("金额 numeric(24,8) 存", "金额按 24 位存", "PRD.md:1 的 8。"),
+                ("数量 1~50 件", "数量从 1 起", "PRD.md:1 的 50。")]:
             with self.subTest(line):
                 self.found(said, self.lost(line, text))
 

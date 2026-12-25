@@ -85,11 +85,14 @@ class Sources:
 # ---- 拆成一段一段 ----
 
 class Passage:
-    """kind：text、item、row、code，和不用有去处的 title。spans：里面一句一句占的行。"""
+    """kind：text、item、row、code，和不用有去处的 title。spans：里面一句一句占的行。
+
+    title 的 indent 是第几级；bare：下面没有正文，标题本身可能就是要求。"""
 
     def __init__(self, kind, first, last, text, indent=0, spans=()):
         self.kind, self.first, self.last, self.text, self.indent = kind, first, last, text, indent
         self.spans = list(spans) or [(first, last)]
+        self.bare = False
 
     def __repr__(self):
         return f"{self.kind}:{self.first}-{self.last}:{self.text}"
@@ -99,13 +102,15 @@ def clean(text):
     """去掉标记，只留人看见的字。"""
     text = re.sub(r"!\[[^\]]*\]\([^)]*\)|</?[A-Za-z][^<>]*>", " ", text)
     text = html.unescape(re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text))
-    return re.sub(r"[*`~\u200b-\u200d\ufeff]|(?<!\w)_+|_+(?!\w)", "", text).replace("\xa0", " ").strip()
+    text = re.sub(r"(?<=\d)\*(?=\d)", " × ", text)  # 3*4 是乘
+    return re.sub(r"~~+|[*`\u200b-\u200d\ufeff]|(?<!\w)_+|_+(?!\w)", "", text).replace("\xa0", " ").strip()
 
 
 def says(text):
     return re.search(r"\w", clean(text).replace("_", "")) is not None
 
 
+PICTURE = re.compile(r"!\[[^\]]*\]\(|<img\b", re.I)
 FENCE = re.compile(r"\s*(`{3,}|~{3,})")
 HEADING = re.compile(r"\s{0,3}(#{1,6}(\s|$)|#{2,6}(?=[^#\s])|#(?=[^#\s\d!]))")
 RULE = re.compile(r"\s*([-*_=])(\s*\1){2,}\s*")
@@ -207,11 +212,11 @@ def passages(lines, plain=False):
                 i += 1  # 没有收尾的，后面照正文看
             continue
         if not says(row) and not re.match(r"\s*<table\b", row, re.I):
-            images += [line] if re.search(r"!\[[^\]]*\]\(|<img\b", row, re.I) else []
+            images += [line] if PICTURE.search(row) else []
             i += 1
         elif HEADING.match(row) or heading_at(i):
             texts[line] = re.sub(r"^[#\s]*(?:\d+(?:\.\d+)*[.、]?(?![\d%])|第\s*\d+\s*[章节篇部条])?", "", clean(row))
-            out.append(Passage("title", line, line, clean(row)))
+            out.append(Passage("title", line, line, clean(row), row.count("#", 0, len(row) - len(row.lstrip(" #"))) if HEADING.match(row) else 10 + level(row, plain)))
             i += 1
         elif RULE.fullmatch(row) or CONTENTS.fullmatch(ITEM.sub("", row, 1)):
             i += 1
@@ -244,7 +249,7 @@ def passages(lines, plain=False):
             while i < n and not starts(i) and not (plain and not item and (END.search(rows[i - 1]) or len(rows[i - 1]) < 35)):
                 i += 1
             if not item and i == begin + 1 and i < n and re.fullmatch(r"\s{0,3}(=+|-{2,})\s*", rows[i]) and len(clean(row)) <= 40 and not re.search(r"[。；！？，：]", row):
-                out.append(Passage("title", line, line, clean(row)))
+                out.append(Passage("title", line, line, clean(row), 1 if "=" in rows[i] else 2))
                 i += 1
                 continue
             spans, head = [], begin
@@ -254,6 +259,10 @@ def passages(lines, plain=False):
                     head = k + 1
             text = rows[begin][item.end():] if item else rows[begin]
             add("item" if item else "text", begin + 1, i, " ".join([text, *rows[begin + 1:i]]), indent, spans)
+    titles = [p for p in out if p.kind == "title"]
+    for at, p in enumerate(titles):
+        below = titles[at + 1] if at + 1 < len(titles) else None
+        p.bare = not (below and below.indent > p.indent) and not any(says(row) or PICTURE.search(row) for row in rows[p.last:below.first - 1 if below else n])
     return out, images, texts
 
 
@@ -336,11 +345,12 @@ def covered_lines(count, ranges):
 
 
 def check_places(pack, split, cited, background):
-    lost, half = [], []
+    lost, half, bare = [], [], []
     for name, (parts, images, _) in split.items():
         count = max([p.last for p in parts], default=0)
         ranges = [(a, b) for a, b, _ in cited[name]] + background.get(name, [])
         marks = covered_lines(count, [(a, b) for a, b in ranges if a <= count])
+        bare += [f"{name}:{p.first}" for p in parts if p.bare and not marks[p.first]]
         hit = [p.kind == "title" or any(marks[p.first:p.last + 1]) for p in parts]
         for at, p in enumerate(parts):
             spot = f"sources/{name}:{p.first}" + (f"-{p.last}" if p.last > p.first else "")
@@ -352,6 +362,8 @@ def check_places(pack, split, cited, background):
         if images:
             pack.project.remind(f"原文里有图片，图上的要求工具读不到，自己打开看一遍再登记：{listed(f'{name}:{k}' for k in images)}")
     tell(pack, "没去处", lost, '在说它的那条 R 或 D 的 source 里写上这几行；漏登记的补一条；纯背景写进 explore/background.json：{"at": "PRD.md:1-20", "why": "目录"}')
+    if bare:
+        pack.project.remind(f"这几个标题下面没有正文，标题本身可能就是要求：{listed(bare)}。是要求就登记，只是分节就不用管")
     if half:
         pack.project.remind(f"同一段里别的行有出处，这几行没有，看看是不是漏了：{listed(half)}")
 
@@ -384,9 +396,22 @@ DIGITS = {c: i for i, c in enumerate("零一二三四五六七八九")}
 DIGITS.update({"〇": 0, "两": 2})
 UNITS = {"十": 10, "百": 100, "千": 1000}
 BIG = {"万": 10_000, "亿": 100_000_000}
-NOISE = re.compile(r"https?://\S+|第\s*[\d.]+\s*(?:[章节篇部条款页版期]|部分)|(?:见|参见|参考|详见|如)\s*(?:附录\s*)?\d+(?:\.\d+)+(?:\s*节)?|(?<![\d.（(])\b\d{1,2}[)）](?=\s*\S)|[①-⑳]|\[\^?\d+\]")
+NOISE = re.compile(r"https?://\S+|第\s*[\d.]+\s*(?:[章节篇部条款页版期]|部分)|(?:见|参见|参考|详见|如)\s*(?:附录\s*)?\d+(?:\.\d+)+(?:\s*节)?|\[\^?\d+\]")
 DATE = re.compile(r"(?<!\d)(?:(\d{4})\s*(?:[-/.]|年)\s*)?(\d{1,2})\s*(?:[-/.]|月)\s*(\d{1,2})(?:\s*日|\s*号|(?![\d.%]))")
 NUMBER = re.compile(r"(?<![A-Za-z\d.])(?<![A-Za-z][-_])\d+(?:[,，]\d{3})*(?:\.\d+)?(?!\d)\s*([%％‰]|[万亿千百十](?!分))?")
+
+
+ORDINAL = re.compile(r"(?<![\d.])\b\d{1,2}\)(?=\s*\S)")
+
+
+def without_ordinals(text):
+    """去掉“1) 登录；2) 导出”这种编号。前面有没配对的左括号的，是括号里的数，留着。"""
+    def swap(m):
+        depth = 0
+        for c in text[:m.start()]:
+            depth = depth + 1 if c == "(" else max(depth - 1, 0) if c == ")" else depth
+        return m.group() if depth else " "
+    return ORDINAL.sub(swap, text)
 
 
 def plain_number(text):
@@ -407,7 +432,7 @@ def dates(text):
 
 def numbers(text):
     """[(写法, 可以怎么对上)]：5 万 对得上 50000，也对得上 5。"""
-    text, out = NOISE.sub(" ", unicodedata.normalize("NFKC", clean(text))), []
+    text, out = NOISE.sub(" ", without_ordinals(unicodedata.normalize("NFKC", re.sub("[①-⑳]", " ", clean(text))))), []
     for (first, last), shown, value in reversed(dates(text)):
         out.append((shown, {value}))
         text = text[:first] + " " * (last - first) + text[last:]
