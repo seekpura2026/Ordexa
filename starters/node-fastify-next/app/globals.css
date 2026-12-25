@@ -1,3 +1,6 @@
-/* 颜色和间距从 package/design/tokens.css 抄过来，别在组件里写死。 */
-body { margin: 0; font-family: system-ui, sans-serif; color: #1a1a1a; background: #ffffff; }
-main { max-width: 48rem; margin: 0 auto; padding: 2rem 1rem; }
+/* 颜色和字从 package/design/tokens.css 来：抄成 app/tokens.css，在 layout.tsx 里排在这个文件前面引。没抄之前是浏览器自己的黑字白底。
+   放在 base 层，组件库的样式才盖得过它；别在这里和组件里写死颜色、宽度。 */
+@layer base {
+  body { margin: 0; font-family: var(--font-body, system-ui, sans-serif); color: var(--color-text); background: var(--color-surface); }
+  main { padding: 2rem 1rem; }
+}
