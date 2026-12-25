@@ -292,8 +292,6 @@ def check(pack):
         return  # 只在出包时查
     texts = [n for n, p in sources.files.items() if p.suffix.lower() in TEXT and sources.lines(n)]
     other = [n for n in sources.files if n not in texts and sources.files[n].suffix.lower() not in TEXT]
-    if other:
-        pack.project.remind(f"sources/ 里这些不是文字资料，工具没法核对。图片、PDF、Word、网页先转成文字再登记；代码把要紧的写进 R 或 D：{listed(other)}")
     if not pack.has("requirements.json"):
         pack.project.remind("还没有 requirements.json，没查原文每一段有没有去处")
         return
@@ -307,6 +305,7 @@ def check(pack):
     background = read_background(pack, sources)
     split = {n: (table_file(sources.lines(n), n.lower().endswith(".tsv")), [], {}) if re.search(r"\.[ct]sv$", n, re.I)
              else passages(sources.lines(n), sources.files[n].suffix.lower() in PLAIN) for n in texts}
+    check_files(pack, sources, other, rows, split, background)
     check_places(pack, split, cited, background)
     check_width(pack, rows, split, cited)
     check_numbers(pack, sources, rows, split, cited)
@@ -333,6 +332,26 @@ def read_background(pack, sources):
             wrong.append((f"背景 {at!r} " + (sources.wrong(*found) if found else "这个文件不存在，或写法不对"), spot))
     tell(pack, "出处不对", wrong, "写 PRD.md:1-20、PRD.md（整个文件）或 旧文档/（整个目录）")
     return out
+
+
+def opaque(path):
+    """网页、图片、Word、PDF 这类：点到一行，不等于看过全部。"""
+    data = path.read_bytes()
+    return path.suffix.lower() in (".html", ".htm") or data[:4] == b"%PDF" or (b"\0" in data and data[:2] not in (b"\xff\xfe", b"\xfe\xff"))
+
+
+def check_files(pack, sources, other, rows, split, background):
+    """不是文字资料的，每一份也要有人读过。接口、库表、代码有 R 或 D 点到就行；别的要有文字版，或者整份写进背景。"""
+    named = {plain_name(found[0]) for row in rows for value in row.get("source") or [] if (found := entry(value)) and not sources.wrong(*found)}
+    turned = {n for n, (parts, _, _) in split.items() if any(p.kind != "title" for p in parts)}
+    lost = []
+    for name in other:
+        shut = opaque(sources.files[name])
+        whole = (1, max(len(sources.lines(name)), 1)) in background.get(name, [])
+        if not (f"{name}.md" in turned or whole or (not shut and (name in named or name in background))):
+            lost.append((f"没人读过：{name}", f"sources/{name}"))
+    tell(pack, "没去处", lost, "打开看完。Word、PDF、表格、图片、原型：转成文字，存成同一目录的“原名.md”（原型.html → 原型.html.md），按它登记；接口、库表、代码：出处直接写 openapi.yaml:12；"
+         '真用不上的写进 explore/background.json，说明为什么：{"at": "旧代码/", "why": "…"}')
 
 
 def covered_lines(count, ranges):

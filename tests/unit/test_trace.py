@@ -1,5 +1,6 @@
 """对着原文和字段查的五样：原文的去处、原文的数、字段对接口、角色两边一样、样例对表。每条规则都有过的和不过的。"""
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -140,6 +141,36 @@ class Places(Bench):
         self.found("这几行没有，看看是不是漏了：PRD.md:2", notes)
         self.found("原文里有图片，图上的要求工具读不到，自己打开看一遍再登记：PRD.md:4", notes)
 
+    def test_a_title_with_nothing_below(self):
+        """要求只写在标题里：只提醒，说清在哪几行。"""
+        def told(prd, *rows, **files):
+            bad, notes = self.one([r(n, at) for n, at in enumerate(rows, 1)], prd, **files)
+            self.assertEqual(bad, [])
+            return [n.split("：")[1].split("。")[0] for n in notes if "这几个标题下面没有正文，标题本身可能就是要求" in n]
+        two = "# 订单\n\n## 超过 5 天没付款自动取消\n\n### 用户可以取消未发货的订单。\n\n---\n## 退货\n正文\n"
+        self.assertEqual(told(two, "PRD.md:9"), ["PRD.md:5"], "下面是更小一级的标题，算有正文")
+        self.assertEqual(told("## 甲\n## 乙\n\n丙\n===\n丁\n---\n", "PRD.md:3"), ["PRD.md:1、PRD.md:2、PRD.md:6"])
+        self.assertEqual(told(two, "PRD.md:9", "PRD.md:5"), [], "有 R 指着它")
+        self.assertEqual(told(two, "PRD.md:9", **{"explore/background.json": [{"at": "PRD.md:5", "why": "只是分节"}]}), [])
+        (self.root / "package/explore/background.json").unlink()
+        self.assertEqual(told("## 目录\n- [退货](#退货)\n## 流程\n![图](a.png)\n## 表\n| 甲 |\n|---|\n## 退货\n正文\n", "PRD.md:9"), [], "图片、目录、表头都算下面有东西")
+
+    def test_one_source_for_everything(self):
+        items = "".join(f"- 第{n}样\n" for n in range(30))
+        self.found("出处指得太宽，看不出说的是哪一句，也就查不出漏：R-001 的 PRD.md:1-30（30 段）", self.one([r(1, "PRD.md:1-30")], items)[1])
+        self.quiet("指得太宽", self.one([r(1, "PRD.md:1-20"), r(2, "PRD.md:21-30")], items)[1])
+
+    def test_csv(self):
+        sheet = '名称,说明\n笔,"第一行\n第二行"\n纸,x\n'
+        bad, _ = self.one([r(1, "表.csv:2")], sheet, "表.csv")
+        self.assertEqual([b.split("｜")[2] for b in bad], ["sources/表.csv:4"])
+
+    def test_no_requirements_yet(self):
+        bad, notes = self.check(1, {"decisions.json": []}, {"PRD.md": self.PRD})
+        self.assertEqual(bad, [])
+        self.found("还没有 requirements.json，没查原文", notes)
+
+
 class Files(Bench):
     """资料不一定是 PRD。每个文件都要读到：登记过、有“原名.md”文字版，或写明只是背景。"""
     PROTO = "<!doctype html><button>提交申请</button><button>再来一单</button>\n"
@@ -147,6 +178,7 @@ class Files(Bench):
 
     def look(self, sources, *rows, background=()):
         """([拦的], [提醒])"""
+        shutil.rmtree(self.root / "sources", True)
         return self.check(1, {"decisions.json": [], "requirements.json": list(rows), "explore/background.json": [{"at": at, "why": "用不上"} for at in background]}, sources)
 
     def unread(self, sources, *rows, **more):
@@ -177,46 +209,12 @@ class Files(Bench):
         self.assertEqual(self.unread(proto, r(1, "原型.html:1")), ["sources/原型.html"], "点到一行，别的屏还是没人看")
         self.assertEqual(self.unread({"发货页.png": b"\x89PNG\n\0\n"}, r(1, "发货页.png:1")), ["sources/发货页.png"], "图片没有行号")
         self.assertEqual(self.unread({**proto, "原型.html.md": "# 原型\n\n"}), ["sources/原型.html"], "空的文字版")
-        (self.root / "sources/原型.html.md").unlink()
-        self.assertEqual(self.unread({"PRD.pdf": b"%PDF\0", "PRD.md": "员工提申请。\n"}, r(1, "PRD.md:1"), background=["原型.html", "发货页.png"]), ["sources/PRD.pdf"], "同名的不一定是同一份")
+        self.assertEqual(self.unread({"PRD.pdf": b"%PDF\0", "PRD.md": "员工提申请。\n"}, r(1, "PRD.md:1")), ["sources/PRD.pdf"], "同名的不一定是同一份")
 
     def test_many_become_one(self):
         bad, _ = self.look({f"旧代码/{n}.ts": "x\n" for n in range(30)})
         self.assertEqual(len(bad), 1)
         self.found("共 30 处", bad)
-
-
-class Titles(Bench):
-    one = Places.one
-
-    def test_a_title_with_nothing_below(self):
-        """要求只写在标题里：只提醒，说清在哪几行。"""
-        def told(prd, *rows, **files):
-            bad, notes = self.one([r(n, at) for n, at in enumerate(rows, 1)], prd, **files)
-            self.assertEqual(bad, [])
-            return [n.split("：")[1].split("。")[0] for n in notes if "这几个标题下面没有正文，标题本身可能就是要求" in n]
-        two = "# 订单\n\n## 超过 5 天没付款自动取消\n\n### 用户可以取消未发货的订单。\n\n---\n## 退货\n正文\n"
-        self.assertEqual(told(two, "PRD.md:9"), ["PRD.md:5"], "下面是更小一级的标题，算有正文")
-        self.assertEqual(told("## 甲\n## 乙\n\n丙\n===\n丁\n---\n", "PRD.md:3"), ["PRD.md:1、PRD.md:2、PRD.md:6"])
-        self.assertEqual(told(two, "PRD.md:9", "PRD.md:5"), [], "有 R 指着它")
-        self.assertEqual(told(two, "PRD.md:9", **{"explore/background.json": [{"at": "PRD.md:5", "why": "只是分节"}]}), [])
-        (self.root / "package/explore/background.json").unlink()
-        self.assertEqual(told("## 目录\n- [退货](#退货)\n## 流程\n![图](a.png)\n## 表\n| 甲 |\n|---|\n## 退货\n正文\n", "PRD.md:9"), [], "图片、目录、表头都算下面有东西")
-
-    def test_one_source_for_everything(self):
-        items = "".join(f"- 第{n}样\n" for n in range(30))
-        self.found("出处指得太宽，看不出说的是哪一句，也就查不出漏：R-001 的 PRD.md:1-30（30 段）", self.one([r(1, "PRD.md:1-30")], items)[1])
-        self.quiet("指得太宽", self.one([r(1, "PRD.md:1-20"), r(2, "PRD.md:21-30")], items)[1])
-
-    def test_csv(self):
-        sheet = '名称,说明\n笔,"第一行\n第二行"\n纸,x\n'
-        bad, _ = self.one([r(1, "表.csv:2")], sheet, "表.csv")
-        self.assertEqual([b.split("｜")[2] for b in bad], ["sources/表.csv:4"])
-
-    def test_no_requirements_yet(self):
-        bad, notes = self.check(1, {"decisions.json": []}, {"PRD.md": self.PRD})
-        self.assertEqual(bad, [])
-        self.found("还没有 requirements.json，没查原文", notes)
 
 
 # ---- 原文的数没丢 ----
