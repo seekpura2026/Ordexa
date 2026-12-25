@@ -5,6 +5,7 @@
 import http.server
 import json
 import os
+import random
 import shutil
 import signal
 import subprocess
@@ -35,6 +36,14 @@ run_layer(Recorder(project, project.new_dir("runs", "x")), "x", json.loads(sys.a
 """
 
 
+def quiet_range(count):
+    """连着几个空端口，不在 ORDEXA_PORTS 里挑：那一段同时跑的别的测试也在用，随时会被占走。"""
+    while True:
+        first = random.randrange(20000, 30000)
+        if not any(runner.taken(p) for p in range(first, first + count)):
+            return first
+
+
 class Ports(unittest.TestCase):
     """工具给几个端口。"""
 
@@ -48,13 +57,12 @@ class Ports(unittest.TestCase):
 
     def test_ports_are_never_given_twice(self):
         project = Project(REPO)
-        for given in ("4240-4269", ""):
+        low = quiet_range(30)
+        for given in (f"{low}-{low + 29}", ""):
             with self.subTest(given), mock.patch.dict(os.environ, {"ORDEXA_PORTS": given, "ORDEXA_WORKERS": "4"}):
                 envs = [runner.environment(project) for _ in range(3)]
                 ports = [p for env in envs for p in env["E2E_PORTS"].split(",")]
-                self.assertEqual(len(set(ports)), len(ports))
-                if not given:  # 限定了范围时，别人可能正占着几个
-                    self.assertEqual(len(ports), 12)
+                self.assertEqual((len(ports), len(set(ports))), (12, 12))
                 self.assertTrue(all(env["E2E_PORT"] == env["E2E_PORTS"].split(",")[0] for env in envs))
                 for env in envs:
                     runner.release_ports(env)
@@ -62,7 +70,7 @@ class Ports(unittest.TestCase):
 
     def test_narrow_range(self):
         """范围里只剩两个：不等，拿两个；放掉之后又都能拿。"""
-        first = next(p for p in range(4240, 4266) if not any(runner.taken(q) for q in range(p, p + 3)))
+        first = quiet_range(3)
         with mock.patch.dict(os.environ, {"ORDEXA_PORTS": f"{first}-{first + 2}", "ORDEXA_WORKERS": "4"}):
             busy = runner.free_port()
             begin = time.monotonic()
@@ -181,11 +189,10 @@ class Together(Starter):
     def test_one_port(self):
         """只给 E2E_PORT，或者范围里只剩一个：一路，照样过。"""
         self.prepare("node-next")
-        port, = self.ports(1)
+        port = str(quiet_range(1))
         process = self.by_hand([*PLAYWRIGHT, "alone"], E2E_PORT=port)
         self.assertEqual(process.wait(90), 0, self.output())
         self.assert_clean([port])
-        runner.release(int(port))
         with mock.patch.dict(os.environ, {"ORDEXA_PORTS": f"{port}-{port}", "ORDEXA_WORKERS": "4"}):
             report, code, env = self.layer("e2e", "tests/e2e/alone.spec.ts")
         self.assertEqual((self.statuses(report), code, env["E2E_PORTS"]), ({"B-303": "passed"}, 0, port), report.problems)
