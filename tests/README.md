@@ -43,6 +43,7 @@ S-2 的卡里还有一条上一张卡就做成了的行为：`red` 拦下来，�
 | 排班：两个通配撞不撞、谁等谁、开几路、现在能开哪几块、派工单写得全不全；第 7 步跟它有关的拦和提醒（设计 5.1）；大包算一次的用时 | `unit/test_lines.py`，样品由 `big.py` 的 `scheduled` 加上各种关系；写成人话的那份在 `office.py` |
 | 包被改了、没先失败、测试变了、没通过、没提交、复验不一致、演练失败 | `unit/test_refusals.py` |
 | `proof` 跑到一半真的 `kill -9`，下一条命令把业务代码放回原样 | `unit/test_refusals.py` 的 `Red`，名字里有 `killed`、`after_the_kill` |
+| 几路同时写：真的 worktree、真的同时跑，合日志、冲突、合到一半 `kill -9`、合之前对事实 | `unit/test_parallel.py` |
 | 评审没过，和评审、终审、收口的顺序 | `unit/test_order.py`；评审结果的格式在 `unit/test_refusals.py` 的 `Review` |
 | `exam` 考 axe 助手和 `checkState`，十四种坏助手 | `tools/test_real_tools.py` 的 `AxeHelper` |
 | 考过以后把助手改松：跑测试的命令都拦，`next` 指到 `exam`，再考就行 | `tools/test_real_tools.py` 的 `AxeFlow`：`test_rules` 改 `page.ts`，`test_loose_axe` 改 `axe.ts` |

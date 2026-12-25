@@ -34,9 +34,9 @@ class Task:
 
 
 class State:
-    def __init__(self, project):
+    def __init__(self, project, events=None):
         self.project, self.package = project, Package(project)
-        self.events = project.events()
+        self.events = project.events() if events is None else events
         self.tasks = {t: Task(t, c) for t, c in self.package.tasks().items()}
         # 改包改到一半时，计划里可能有还没写的卡，先不看它们
         self.plan = [{**s, "units": [{**u, "tasks": [t for t in u["tasks"] if t in self.tasks]} for u in s["units"]]} for s in self.package.plan()]
@@ -53,7 +53,9 @@ class State:
         self.exam = self.verify = self.rehearse = None
         self.changed_n = 0        # 最近一次改完包
         self.steps, self.packed = set(), None
-        self.last_done = None
+        self.last_done = None     # 最近一次关上卡的提交；合进来一路，就是合好的那个提交
+        self.opened = {}          # 开着的路：{块: 主线上 line 那条日志}
+        self.theirs = ""          # 在一路里最近一次合进来的主线提交
         for event in self.events:
             self.apply(event)
 
@@ -71,7 +73,7 @@ class State:
                 self.where.update(e["tests"])
             if name in ("red", "proof"):
                 task.reopened = task.tidy = ""
-                task.base = (self.last_done or "") if task.base is None else task.base
+                task.base = e.get("start", self.last_done or "") if task.base is None else task.base
                 for b in e["behaviors"]:
                     self.failed_once.setdefault(b, []).extend([e] if name == "red" else [])
             if name in ("red", "green", "proof"):
@@ -89,6 +91,16 @@ class State:
                 task.tidy = e["why"] if e.get("tidy") else ""
         elif name == "close":
             self.closes[e["what"]] = e
+        elif name == "line":
+            self.opened[e["what"]] = e
+        elif name == "merge":  # 合好的代码从安装开始全跑过：这块收口了，全部测试文件认可的都是这时的样子
+            self.closes[e["what"]], self.last_done, self.accepted = e, e["commit"], e["files"]
+            self.where.update(e["tests"])
+            self.opened.pop(e["what"], None)
+        elif name == "synced":  # 这一路把主线合进来：别人的测试认可主线的；主线改过包的，对这一路的卡在这里生效
+            self.theirs, self.accepted = e["main"], e["files"]
+            self.where.update(e["tests"])
+            self.meaning_changed(e)
         elif name == "exam":
             self.exam = e
         elif name == "verify":
@@ -99,20 +111,24 @@ class State:
             self.change = e
         elif name == "change-end":
             self.change, self.changed_n = None, e["n"]
-            for b in e.get("behaviors") or []:  # 意思改了，以前那次失败说的是旧的意思
-                self.failed_once.pop(b, None)
-            for t in e.get("reopened") or []:
-                if t in self.tasks:
-                    self.reopen(self.tasks[t], "")
-            for b in e.get("behaviors") or []:
-                for t in self.tasks.values():
-                    if b in t.behaviors:
-                        t.behaviors[b] = "none"
-                        t.refactor = None
+            self.meaning_changed(e)
         elif name == "check":
             self.steps.add(e["step"])
         elif name == "pack":
             self.packed = e
+
+    def meaning_changed(self, e):
+        """改了包：意思变了的行为从头来，已关的卡重开。"""
+        for b in e.get("behaviors") or []:  # 意思改了，以前那次失败说的是旧的意思
+            self.failed_once.pop(b, None)
+        for t in e.get("reopened") or []:
+            if t in self.tasks:
+                self.reopen(self.tasks[t], "")
+        for b in e.get("behaviors") or []:
+            for t in self.tasks.values():
+                if b in t.behaviors:
+                    t.behaviors[b] = "none"
+                    t.refactor = None
 
     def reopen(self, task, why):
         task.closed, task.refactor, task.reopened, task.base = False, None, why, None
@@ -247,9 +263,9 @@ class State:
         old, new = self.exam.get("helpers") or {}, self.helpers()
         return sorted(f for f in {*old, *new} if old.get(f) != new.get(f))
 
-    def begun(self):
-        """手上做到一半的卡：(start, unit, task)。重开了还没动手的不算。"""
-        rows = [(s, u, self.tasks[t]) for s in self.plan for u in s["units"] for t in u["tasks"]]
+    def begun(self, units=None):
+        """手上做到一半的卡：(start, unit, task)。重开了还没动手的不算。units：只看这几块。"""
+        rows = [(s, u, self.tasks[t]) for s in self.plan for u in s["units"] if units is None or u["id"] in units for t in u["tasks"]]
         rows = [r for r in rows if not r[2].closed and r[2].last.get("event") in ("red", "green", "proof", "refactor")]
         return max(rows, key=lambda r: r[2].last["n"], default=None)
 
@@ -360,6 +376,8 @@ def next_building(project):
     loose = state.helpers_changed()
     if loose:
         return say("页面助手改过了：" + "、".join(loose), "再考一次。考过以后改的助手，查出来的结果不算数；要是嫌它太严改松的，还原它，去改页面", guide("0-setup", "考测试工具"), cmd("exam"))
+    if project.line:
+        return next_in_line(project, state)
     waiting = [s for s in state.plan if s["id"] in state.reviews and state.review_state(s["id"], "") == "waiting"]
     back = [s for s in waiting if came_back(project, state, s["id"])]
     also = [f"{s['id']} 在等评审：{'、'.join(request_paths(state, s['id']))}，交回来后运行 {cmd('review ' + s['id'])}" for s in waiting if s not in back]
@@ -374,6 +392,23 @@ def next_building(project):
     if also:
         return say("等评审", "手上没有别的事了。把评审请求各交给一个新会话，等它们写出 RESULT.json", guide("2-review", "派评审"), cmd(f"review {waiting[0]['id']}"), also)
     return next_after_starts(project, state)
+
+
+def next_in_line(project, state):
+    """在一路里：只看这一块的卡，做完了回主线合。"""
+    from parallel import main_place
+    ident = project.line
+    begun = state.begun((ident,))
+    start, unit = next(((s, u) for s in state.plan for u in s["units"] if u["id"] == ident), (None, None))
+    if not unit:
+        return say(f"{ident} 这一路", "计划里已经没有这一块了，问主线", "package/plan.json", project.command("status"))
+    left = [state.tasks[t] for t in unit["tasks"] if not state.tasks[t].closed]
+    if begun:
+        return next_in_task(project, state, *begun, ())
+    if left:
+        free = [t for t in left if all(state.tasks[d].closed for d in t.card["depends"])]
+        return next_in_task(project, state, start, unit, (free or left)[0], ())
+    return say(f"{ident}「{unit.get('title', '')}」的卡都关了", f"交回主线的会话。主线在 {main_place(project, state)}，合进去在那里运行", guide("7-lines", "合进来"), project.command(f"merge {ident}"))
 
 
 def next_in_start(project, state, start, back, also):
