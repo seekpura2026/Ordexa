@@ -1,0 +1,11 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>我们怎么做</title><style>
+*{box-sizing:border-box}body{margin:0;font:16px/1.6 system-ui,"PingFang SC",sans-serif;color:#1b1f24;background:#fff}
+button,.btn,input,select,textarea{font:inherit;min-height:44px;min-width:44px;padding:0 14px;border:1px solid #6b7280;border-radius:6px;background:#fff;color:#1b1f24}
+.primary{background:#0b57d0;color:#fff;border-color:#0b57d0}textarea{padding:10px}h1{font-size:24px;margin:12px 0}h2{font-size:18px}
+a{color:#0b57d0}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:10px;border-bottom:1px solid #d0d5dd;white-space:nowrap}
+.wrap{max-width:960px;margin:0 auto;padding:0 16px}nav a{display:inline-flex;align-items:center;min-height:44px;padding:0 12px}
+.words{display:inline-grid}.words>span{grid-area:1/1;opacity:0;transition:opacity .4s}.words>.on{opacity:1}
+.tell{height:320vh;position:relative}.pin{position:sticky;top:0;height:100vh;display:grid;place-items:center}.pin>div{grid-area:1/1;opacity:0;transition:opacity .35s;text-align:center;max-width:420px}.pin>div.on{opacity:1}</style></head><body><main data-main><div class="wrap" style="min-height:90vh"><h1>我们替你做 <span class="words" id="w"><span class="on">网站</span><span>小程序</span><span>后台</span></span></h1><p>往下看怎么做。</p></div>
+<div class="tell" id="tell"><div class="pin"><div><h2>先坐下来听</h2><p>你说一遍，我们记一遍，当天给你一页纸。</p></div><div><h2>再画给你看</h2><p>三天以后，你能在手机上点一点。</p></div><div><h2>最后做到能用</h2><p>两周以后，店里的人开始用它。</p></div></div></div><p class="wrap">写信给我们。</p></main>
+<script>const Q=new URLSearchParams(location.search);if(!Q.has('still')){let i=0;setInterval(()=>{i=(i+1)%3;[...w.children].forEach((e,n)=>e.classList.toggle('on',n===i))},+(Q.get('ms')||2500))}else w.outerHTML='<span>网站</span>';
+const steps=[...document.querySelectorAll('.pin>div')];const on=()=>{const r=tell.getBoundingClientRect(),p=-r.top/(r.height-innerHeight);steps.forEach((e,n)=>e.classList.toggle('on',r.top<innerHeight*.3&&p<1.02&&n===Math.max(0,Math.min(2,Math.floor(p*3)))))};addEventListener('scroll',on,{passive:true});addEventListener('resize',on);if(Q.has('words')){tell.innerHTML='<p class=wrap>我们做过的事，都在下面。</p>';tell.style.height='150vh'}else on()</script></body></html>

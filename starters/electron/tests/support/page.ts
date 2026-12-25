@@ -18,10 +18,9 @@ export function sizesOf(testInfo: TestInfo): string[] {
 
 function said(root: string, testInfo: TestInfo) {
   type Face = { first?: string; walk?: string; sizes?: (number | string)[] }
-  const read_ = (name: string) => JSON.parse(read(path.join(root, 'package', name)) || 'null') as unknown
-  const faces = read_('surfaces.json') as Face[] | null
+  const faces = JSON.parse(read(path.join(root, 'package/surfaces.json')) || 'null') as Face[] | null
   if (!faces) return ''
-  const layers = (read_('commands.json') as { test?: Record<string, { kind?: string; files?: string[] }> } | null)?.test ?? {}
+  const { test: layers = {} } = JSON.parse(read(path.join(root, 'package/commands.json')) || '{}') as { test?: Record<string, { kind?: string; files?: string[] }> }
   const file = path.relative(root, testInfo.file).split(path.sep).join('/')
   const here = Object.keys(layers).filter((name) => layers[name]!.kind === 'playwright' && layers[name]!.files?.some((glob) => like(glob).test(file)))
   const face = faces.find((one) => here.includes(one.walk ?? '')) ?? faces.find((one) => here.includes(one.first ?? ''))
@@ -50,8 +49,9 @@ function rootOf(testInfo: TestInfo) {
 type Finding = { rule: string; width?: number | string; element: string; text: string; why: string; count: number }
 type Result = { stop: Finding[]; note: Finding[] }
 type Failed = { what: string; url: string; duringAxe: boolean }
-type Log = { console: Failed[]; requests: Failed[]; inAxe: boolean; judged: number }
+type Log = { console: Failed[]; requests: Failed[]; inAxe: boolean; judged: number; at: string }
 type Except = { rule: string; page?: string; state?: string; why?: string; by?: string; until?: string }
+type Options = { role?: string; fails?: string[]; reopen?: () => Promise<unknown> }
 type Rules = { words?: { no: string; use?: string }[]; formats?: { date?: string[]; money?: string[] }; except?: Except[] }
 
 const logs = new WeakMap<Page, Log>()
@@ -59,15 +59,11 @@ const logs = new WeakMap<Page, Log>()
 /** 记下这个页面的控制台报错、页面异常和失败的请求。自己开的第二个页面，打开网址之前先调用它。 */
 export function watch(page: Page): Page {
   if (logs.has(page)) return page
-  const log: Log = { console: [], requests: [], inAxe: false, judged: 0 }
+  const log: Log = { console: [], requests: [], inAxe: false, judged: 0, at: '' }
   logs.set(page, log)
-  page.on('console', (message) => {
-    if (message.type() === 'error' && !message.text().startsWith('[Report Only]')) log.console.push({ what: message.text(), url: message.location().url, duringAxe: log.inAxe })
-  })
+  page.on('console', (message) => { if (message.type() === 'error' && !message.text().startsWith('[Report Only]')) log.console.push({ what: message.text(), url: message.location().url, duringAxe: log.inAxe }) })
   page.on('pageerror', (error) => log.console.push({ what: String(error), url: '', duringAxe: log.inAxe }))
-  page.on('response', (response) => {
-    if (response.status() >= 400) log.requests.push({ what: String(response.status()), url: response.url(), duringAxe: log.inAxe })
-  })
+  page.on('response', (response) => { if (response.status() >= 400) log.requests.push({ what: String(response.status()), url: response.url(), duringAxe: log.inAxe }) })
   page.on('requestfailed', (request) => {
     const why = request.failure()?.errorText ?? ''
     // 换页时没下完的请求会被浏览器取消，不是坏了
@@ -76,9 +72,7 @@ export function watch(page: Page): Page {
   return page
 }
 
-export const test = base.extend({
-  page: async ({ page }, use) => { await use(watch(page)) },
-})
+export const test = base.extend({ page: async ({ page }, use) => { await use(watch(page)) } })
 export { expect }
 
 const read = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8') : '')
@@ -114,160 +108,74 @@ const settle = (page: Page) => page.evaluate(async () => {
   watcher.observe(document, { subtree: true, childList: true, attributes: true, characterData: true })
   const moving = () => document.getAnimations().some((a) => a.playState === 'running' && Number.isFinite(Number(a.effect?.getComputedTiming().endTime)))
   await document.fonts.ready
-  // 机器忙时画面来得慢：等它真的画过两次，靠“滚到了没有”浮现的才来得及动
-  await Promise.race([new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))), new Promise((resolve) => setTimeout(resolve, 500))])
   do await new Promise((resolve) => setTimeout(resolve, 30))
   while (Date.now() < until && (Date.now() - last < 90 || moving()))
   watcher.disconnect()
 })
 
-/** 现在开着的弹层：弹窗、菜单、下拉、气泡，浮在页面上面的那种。一直在那儿的导航菜单不算。
- *  first：记下来，换宽度以后拿它比，返回后来自己关掉的那几个。 */
-const layers = (page: Page, first = false) => page.evaluate((first_) => {
-  const kept = globalThis as unknown as { ordexaLayers?: Layer[]; ordexaNow?: Layer[] }
-  const shown = (el: Element) => el.isConnected && el.checkVisibility({ visibilityProperty: true, opacityProperty: true })
-  const said = (el: Element) => (el.getAttribute('aria-label') || document.getElementById(el.getAttribute('aria-labelledby') ?? '')?.textContent || (el as HTMLElement).innerText || '').replace(/\s+/g, ' ').trim().slice(0, 20)
-  const float = (el: Element) => { for (let at: Element | null = el; at && at !== document.body; at = at.parentElement) if (at.matches(':modal, :popover-open') || /absolute|fixed/.test(getComputedStyle(at).position)) return at; return null }
-  const now: Layer[] = []
-  const add = (el: Element | null, blocks: (box: Element) => boolean, more: Partial<Layer> = {}) => {
-    const box = el && shown(el) ? float(el) : null
-    if (!el || !box || (more.trigger && box.contains(more.trigger)) || now.some((one) => one.box === box || one.box.contains(box) && one.modal)) return
-    const label = said(el) || said(box), id = el.id && !/\d|:|«|_r_/.test(el.id) ? `#${el.id}` : '', role = el.getAttribute('role')
-    now.push({ el, box, modal: false, ...more, blocks: blocks(box), label, name: el.tagName.toLowerCase() + (id || (role ? `[role=${role}]` : '')) })
-  }
-  for (const el of document.querySelectorAll('dialog:modal, [aria-modal=true]')) if (shown(el)) add(el, () => true, { modal: true })
-  for (const trigger of document.querySelectorAll('[aria-expanded=true][aria-controls]')) for (const id of trigger.getAttribute('aria-controls')!.split(/\s+/)) add(document.getElementById(id), () => true, { trigger, triggerName: said(trigger) })
-  for (const el of document.querySelectorAll('[popover]:popover-open:not([popover=manual]), .ant-select-dropdown, .ant-picker-dropdown, .ant-dropdown, .ant-popover')) add(el, () => true)
-  for (const el of document.querySelectorAll('[role=menu], [role=listbox]')) {
-    // 占满一边、旁边还有别的东西的，是一直在那儿的导航
-    const box = shown(el) && float(el), size = box ? box.getBoundingClientRect() : null
-    if (box && size!.height < innerHeight * 0.9 && size!.width < innerWidth * 0.9 && (box as HTMLElement).innerText.trim().length <= (el as HTMLElement).innerText.trim().length + 2) add(el, () => true)
-  }
-  // 提示条过几秒自己收起来，有的组件库也给它 role=dialog：放在 aria-live 里的不算弹层
-  for (const el of document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog]')) if (!el.closest('[aria-live=polite], [aria-live=assertive], [role=status], [role=alert], [role=log]')) add(el, () => false)
-  kept.ordexaNow = now
-  if (first_) kept.ordexaLayers = now
-  const old = kept.ordexaLayers ?? []
-  return old.filter((one) => !shown(one.el) && !now.some((other) => !old.includes(other) && !old.some((o) => o.box === other.box))).map((one) => {
-    const button = !one.trigger || shown(one.trigger) || [...document.querySelectorAll('[aria-expanded]')].some((el) => shown(el) && said(el) === one.triggerName)
-    return { element: one.name, text: one.label, button }
-  })
-  type Layer = { el: Element; box: Element; modal: boolean; blocks: boolean; name: string; label: string; trigger?: Element; triggerName?: string }
-}, first)
+type Layer = { el: Element; box: Element; element: string; text: string; shown: () => boolean; same: () => boolean }
 
-/** 里面自己滚、又够大的那几块：外壳占满窗口、main 自己滚的后台，长弹窗里滚的那一段。弹窗开着时只看弹窗里的。 */
-const inner = (page: Page) => page.evaluate(() => {
-  const kept = globalThis as unknown as { ordexaNow?: { modal: boolean; blocks: boolean; box: Element }[]; ordexaParts?: Element[] }
-  const layers = kept.ordexaNow ?? [], modal = layers.filter((one) => one.modal), busy = layers.some((one) => one.blocks)
-  const body = getComputedStyle(document.documentElement).overflowY === 'visible' ? [] : [document.body]
-  kept.ordexaParts = [...body, ...document.querySelectorAll('body *')].filter((el) => el.scrollHeight > el.clientHeight + 1 && el.clientHeight >= innerHeight * 0.4 && el.tagName !== 'TEXTAREA' && /auto|scroll/.test(getComputedStyle(el).overflowY)
-    && el.checkVisibility({ visibilityProperty: true }) && (!busy || modal.some((one) => one.box.contains(el)))).slice(0, 4)
-  return Math.max(0, ...kept.ordexaParts.map((el) => el.scrollHeight - el.clientHeight)) // 还有多高没露出来
+/** 现在开着的弹层：弹窗、菜单、下拉、气泡，浮在页面上面的那种。只看，不碰。
+ *  占满窗口一整边的是导航、提示条，不算；放在 aria-live 里的是过几秒自己收起来的提示，也不算。 */
+const layers = (page: Page) => page.evaluateHandle(() => {
+  const out: Layer[] = []
+  const chain = (el: Element | null): Element[] => (el && el !== document.body ? [el, ...chain(el.parentElement)] : [])
+  const marks = (el: Element) => chain(el).map((at) => (at.cloneNode() as Element).outerHTML + at.matches(':popover-open')).join('')
+  const edge = (r: DOMRect) => (r.height > innerHeight * 0.8 && (r.left <= 1 || r.right >= innerWidth - 1)) || (r.width > innerWidth * 0.9 && (r.top <= 1 || r.bottom >= innerHeight - 1))
+  const add = (el: Element, box?: Element) => {
+    const shown = () => el.isConnected && el.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+    if (!box || !shown() || el.closest('[aria-live=polite], [aria-live=assertive], [role=status], [role=alert], [role=log]') || out.some((one) => box.contains(one.el))) return
+    const id = el.id && !/\d|:|«|_r_/.test(el.id) ? `#${el.id}` : '', role = el.getAttribute('role'), was = marks(el)
+    const said = el.getAttribute('aria-label') || document.getElementById(el.getAttribute('aria-labelledby') ?? '')?.textContent || (el as HTMLElement).innerText || ''
+    out.push({ el, box, element: el.tagName.toLowerCase() + (id || (role ? `[role=${role}]` : '')), text: said.replace(/\s+/g, ' ').trim().slice(0, 20), shown, same: () => el.isConnected && marks(el) === was })
+  }
+  for (const el of document.querySelectorAll(':modal, :popover-open:not([popover=manual]), [aria-modal=true]')) add(el, el)
+  for (const el of document.querySelectorAll('dialog, [role=dialog], [role=alertdialog], [role=menu], [role=listbox], .ant-select-dropdown, .ant-picker-dropdown, .ant-dropdown, .ant-popover')) {
+    const box = chain(el).find((at) => /absolute|fixed/.test(getComputedStyle(at).position))
+    if (box && !edge(box.getBoundingClientRect())) add(el, box)
+  }
+  return out
 })
+type Layers = Awaited<ReturnType<typeof layers>>
 
-/** 从头滚到底，再回到原来的地方：滚到才浮现的内容、滚到才下载的图，这样才看得见、查得到。一块最多 40 屏。
- *  弹窗、菜单开着时不滚后面的页面，滚了它们会收起来，说一句没滚。滚走又收起来的，由 pin 定在看得见的样子。 */
-const sweep = (page: Page) => page.evaluate(async () => {
-  const kept = globalThis as unknown as { ordexaNow?: { blocks: boolean; name: string; label: string }[]; ordexaSeen?: Seen; ordexaParts?: Element[] }
-  type Look = { at: Element; opacity: string; transform: string; translate: string; scale: string; filter: string }
-  type Seen = { looks: Map<Element, Look[]>; gone: Map<Element, string> }
-  const seen: Seen = kept.ordexaSeen = { looks: new Map(), gone: new Map() }
+/** 原来开着、现在没了的弹层；换个地方重画了一个的不算。styled：谁也没去关它，是这种宽度的样式把它藏起来了。 */
+const gone = (page: Page, first: Layers, now: Layers) => page.evaluate(([old, open]) => {
+  const fresh = open!.filter((one) => !old!.some((was) => was.el === one.el)).length
+  return old!.filter((one) => !one.shown()).slice(fresh).map((one) => ({ element: one.element, text: one.text, styled: one.same() }))
+}, [first, now])
+
+/** 把整页从头滚到底，再回到原来的地方：滚到才浮现的内容、滚到才下载的图，这样才看得见、查得到。最多 40 屏。
+ *  弹层开着时不滚，滚了它们会收起来。返回一个函数：叫它，说整页里有什么没查到。里面自己滚的框由 page_rules.js 说。 */
+const sweep = (page: Page, open: Layers) => page.evaluateHandle(async ([layer]) => {
+  const say = (element: string, text: string, why: string): Finding[] => [{ rule: 'unseen', element, text, why, count: 1 }]
+  if (document.documentElement.scrollHeight <= innerHeight + 1) return () => []
+  if (layer) return () => say(layer.element, layer.text, '它开着，这一页没滚到底：后面滚到才出现的没查。要查就关着它再查一次')
+  const seen = new Map<Element, string>(), [x, y] = [scrollX, scrollY]
+  const shown = (el: Element) => el.checkVisibility({ visibilityProperty: true, opacityProperty: true }), flat = (text: string) => text.replace(/\s+/g, ' ').trim()
   const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-  const shown = (el: Element) => el.checkVisibility({ visibilityProperty: true, opacityProperty: true })
-  const bit = (el: Element) => !/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(el.tagName) && (/^(IMG|svg|VIDEO|CANVAS|INPUT|SELECT|TEXTAREA)$/.test(el.tagName) || [...el.childNodes].some((node) => node.nodeType === 3 && node.textContent!.trim()))
-  const bits = (root: Element) => [root, ...root.querySelectorAll('*')].filter(bit)
-  const near = (el: Element) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth }
-  const all = bits(document.body), hidden = new Set<Element>(), veils = new Map<Element, Element[]>()
-  const chain = (el: Element) => { const out: Element[] = []; for (let at: Element | null = el; at && at !== document.body; at = at.parentElement) out.push(at); return out }
-  /** 把现在看不见的记进来，连同是哪几层把它藏起来的。返回新记了几个。 */
-  const note = () => all.filter((el) => !hidden.has(el) && el.isConnected && !shown(el)).map((el) => {
-    hidden.add(el)
-    veils.set(el, chain(el).filter((at) => { const s = getComputedStyle(at); return Number(s.opacity) === 0 || s.visibility !== 'visible' }))
-  }).length
-  const look = (at: Element): Look => { const { opacity, transform, translate, scale, filter } = getComputedStyle(at); return { at, opacity, transform, translate, scale, filter } }
-  const drawn = () => Promise.race([new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))), wait(500)])
-  const moving = () => document.getAnimations().some((a) => a.playState === 'running' && Number.isFinite(Number(a.effect?.getComputedTiming().endTime)))
-  /** 正在淡出的，等它淡完。 */
-  const still = async () => {
-    await drawn()
-    const until = Date.now() + 1000
-    do await wait(50)
-    while (Date.now() < until && moving())
-    return true
+  const go = async (left: number, top: number) => { // 每屏停到画过一次。我们的观察器排在页面自己的后面：它回话了，靠“滚到了没有”浮现的就都动了
+    scrollTo({ left, top, behavior: 'instant' })
+    await Promise.race([new Promise((done) => { const eye = new IntersectionObserver(() => { eye.disconnect(); done(0) }); eye.observe(document.documentElement) }), wait(500)])
+    await wait(0)
   }
-  const waited = new Map<Element, number>()
-  const visit = async () => {
-    await drawn()
-    await wait(50)
-    // 就在眼前、还藏着的，可能正要浮现：等它一会儿，一样东西最多等三次
-    const about = [...hidden].filter((el) => !seen.looks.has(el) && el.isConnected && (waited.get(el) ?? 0) < 3 && near(el))
-    for (const el of about) waited.set(el, (waited.get(el) ?? 0) + 1)
-    for (const until = Date.now() + 300; Date.now() < until && about.some((el) => !shown(el));) await wait(30)
-    const fresh = [...hidden].filter((el) => !seen.looks.has(el) && el.isConnected && shown(el) && near(el))
-    if (!fresh.length) return
-    const read = () => fresh.map((el) => veils.get(el)!.map(look))
-    const until = Date.now() + 1500
-    let last = read()
-    for (let same = 0; same < 2 && Date.now() < until;) { await drawn(); await wait(30); const next = read(); same = !moving() && next.every((row, i) => row.every((one, j) => Object.keys(one).every((key) => one[key as 'at'] === last[i]![j]![key as 'at']))) ? same + 1 : 0; last = next }
-    fresh.forEach((el, i) => { if (shown(el)) seen.looks.set(el, last[i]!) })
-  }
-  const watcher = new MutationObserver((rows) => { for (const row of rows) for (const node of row.addedNodes) if (node instanceof Element) for (const el of bits(node)) if (el.isConnected && shown(el) && el.textContent!.trim()) seen.gone.set(el, el.textContent!.trim()) })
-  watcher.observe(document.body, { subtree: true, childList: true })
-  const long = document.documentElement.scrollHeight > innerHeight + 1, busy = kept.ordexaNow?.find((one) => one.blocks)
-  note()
-  // 扫完再看：开头还看得见、扫完没了的，是它收起来晚了一步，再扫一遍
-  for (let round = 0; round === 0 || (round < 2 && await still() && note()); round += 1) for (const part of [...(long && !busy ? [document.documentElement] : []), ...(kept.ordexaParts ?? [])]) {
-    const whole = part === document.documentElement, [x, y] = whole ? [scrollX, scrollY] : [part.scrollLeft, part.scrollTop]
-    const go = (left: number, top: number) => (whole ? window : part).scrollTo({ left, top, behavior: 'instant' })
-    const step = whole ? innerHeight : part.clientHeight
-    for (let screen = 0; screen < 40 && screen * step < part.scrollHeight; screen += 1) { go(0, screen * step); await visit() }
-    go(x!, y!)
-  }
-  await still()
-  const until = Date.now() + 1000
-  while (Date.now() < until && [...document.images].some((image) => !image.complete)) await wait(30)
-  watcher.disconnect()
-  return long && busy ? [{ element: busy.name, text: busy.label, why: '它开着，这一页没滚到底：后面滚到才出现的没查。要查就关着它再查一次' }] : []
-})
-
-/** 滚到时看见过、滚走又收起来的，定在看见时的样子，查完由 unpin 拿掉。定不住的说一句：轮换的、固定在窗口上的、已经从页面上拿掉的。 */
-const pin = (page: Page) => page.evaluate(() => {
-  type Look = { at: Element; opacity: string; transform: string; translate: string; scale: string; filter: string }
-  const kept = globalThis as unknown as { ordexaSeen: { looks: Map<Element, Look[]>; gone: Map<Element, string> }; ordexaSheet?: CSSStyleSheet }
-  const shown = (el: Element) => el.checkVisibility({ visibilityProperty: true, opacityProperty: true })
-  const over = (a: DOMRect, b: DOMRect) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 4 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 4
-  const rules: string[] = [], lost: string[] = [], all = new Set<Element>()
-  const looks = [...kept.ordexaSeen.looks] // 现在还看得见的也定住：机器忙时，它可能晚一会儿才收起来
-  const text = (el: Element) => (el.getAttribute('aria-label') || el.getAttribute('alt') || el.textContent || el.tagName).replace(/\s+/g, ' ').trim()
-  for (const [el, rows] of looks) {
-    const loose = !el.isConnected || !el.checkVisibility() || rows.some(({ at }) => {
-      const { position } = getComputedStyle(at), box = at.getBoundingClientRect()
-      return /absolute|fixed|sticky/.test(position) || [...(at.parentElement?.children ?? [])].some((other) => other !== at && shown(other) && over(box, other.getBoundingClientRect()))
-    })
-    if (loose) { if (el.isConnected && shown(el)) continue; if (el.isConnected) lost.push(text(el)); else kept.ordexaSeen.gone.set(el, text(el)); continue }
-    for (const { at, ...style } of rows) {
-      if (all.has(at)) continue
-      all.add(at)
-      at.setAttribute('data-ordexa-seen', String(all.size))
-      rules.push(`[data-ordexa-seen="${all.size}"]{visibility:visible!important;transition:none!important;${Object.entries(style).map(([key, value]) => `${key}:${value}!important`).join(';')}}`)
+  for (let screen = 0; screen < 40 && screen * innerHeight < document.documentElement.scrollHeight; screen += 1) {
+    await go(0, screen * innerHeight)
+    if ((screen + 1) * innerHeight >= document.documentElement.scrollHeight) await wait(120) // 到底了：滚到底才接着加载的，给它一点时间
+    const rising = document.getAnimations().map((one) => (one.effect as KeyframeEffect | null)?.target) // 正在浮现的，刚开头还是透明的；浮现得慢的，下一屏时再看它一眼
+    for (const el of document.querySelectorAll('body *')) {
+      const r = el.getBoundingClientRect(), here = r.bottom > -innerHeight && r.top < innerHeight && r.width > 0 && !seen.has(el)
+      const text = here ? flat([...el.childNodes].map((node) => (node.nodeType === 3 ? node.textContent : '')).join('')) : ''
+      if (text && (shown(el) || rising.some((at) => at?.contains(el)))) seen.set(el, text)
     }
   }
-  if (rules.length) {
-    kept.ordexaSheet = new CSSStyleSheet()
-    kept.ordexaSheet.replaceSync(rules.join('\n'))
-    document.adoptedStyleSheets = [...document.adoptedStyleSheets, kept.ordexaSheet]
+  for (const until = Date.now() + 1000; Date.now() < until && [...document.images].some((image) => !image.complete);) await wait(30)
+  await go(x, y)
+  return () => {
+    const here = flat(document.body.innerText)
+    const lost = [...new Set([...seen].filter(([el, text]) => (el.isConnected ? !shown(el) : !here.includes(text))).map(([, text]) => text))]
+    return lost.length ? say('页面', lost[0]!.slice(0, 40), `滚走又收起来了，没查${lost.length > 1 ? `（这样的有 ${lost.length} 处）` : ''}；要查就在测试里滚到那里、断言看到它，再调一次`) : []
   }
-  lost.push(...looks.filter(([el]) => el.isConnected && !shown(el)).map(([el]) => text(el)))
-  const here = document.body.innerText.replace(/\s+/g, ' ')
-  lost.push(...[...kept.ordexaSeen.gone].filter(([el, was]) => !el.isConnected && was && !here.includes(was.replace(/\s+/g, ' '))).map(([, was]) => was))
-  const rest = [...new Set(lost.filter(Boolean))]
-  return rest.length ? [{ element: '页面', text: rest[0]!.slice(0, 40), why: `滚到才出现，滚走又没了，没有查到${rest.length > 1 ? `（这样的有 ${rest.length} 处）` : ''}：要查就在测试里滚到那里，断言看到了它` }] : []
-})
-const unpin = (page: Page) => page.evaluate(() => {
-  const kept = globalThis as unknown as { ordexaSheet?: CSSStyleSheet }
-  document.adoptedStyleSheets = document.adoptedStyleSheets.filter((one) => one !== kept.ordexaSheet)
-  for (const el of document.querySelectorAll('[data-ordexa-seen]')) el.removeAttribute('data-ordexa-seen')
-})
+}, open)
 
 /** 看得见的输入框里现在填着什么。密码也只在内存里比，不写进附件。 */
 const filled = (page: Page) => page.evaluate(() => {
@@ -296,13 +204,10 @@ const covered = (page: Page, width: number) => page.evaluate((w) => (globalThis 
 
 /** 现在这一页打开时服务器回的状态码。前端换到了别的网址的，不是这一页的，算 0；fresh 是这次打开以后第一次问。 */
 async function statusOf(page: Page, log: Log) {
-  const got = await page.evaluate(() => {
-    const entry = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
-    return { status: entry?.responseStatus ?? 0, url: entry?.name ?? '', opened: performance.timeOrigin }
-  })
+  const got = await page.evaluate(() => ({ entry: performance.getEntriesByType('navigation')[0]?.toJSON() as { responseStatus?: number; name: string } | undefined, opened: performance.timeOrigin }))
   const fresh = log.judged !== got.opened
   log.judged = got.opened
-  return { status: pathOf(got.url) === pathOf(page.url()) ? got.status : 0, fresh }
+  return { status: got.entry && pathOf(got.entry.name) === pathOf(page.url()) ? got.entry.responseStatus ?? 0 : 0, fresh }
 }
 
 /** '409 /api/requests'：状态码和路径，不看问号后面；路径里的 * 代表一段。断掉的请求写 '断了 /api/x'。 */
@@ -314,20 +219,16 @@ function declared(fails: string[], one: Failed) {
   })
 }
 
-const today = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-') }
-
 /** 负责人批过的例外：没到期的，从 stop 挪到 note；到期了、写得不全的，不算数，并说一句。 */
 function forgive(result: Result, excepts: Except[], id: string | undefined, state: string): Result {
   const mine = excepts.filter((one) => (!one.page || one.page === id) && (!one.state || one.state === state))
-  const good = (one: Except) => /^\d{4}-\d{2}-\d{2}$/.test(one.until ?? '') && !!one.by && today() < one.until!
+  const d = new Date(), today = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-')
+  const good = (one: Except) => /^\d{4}-\d{2}-\d{2}$/.test(one.until ?? '') && !!one.by && today < one.until!
   const stop: Finding[] = [], note = [...result.note]
   for (const finding of result.stop) {
     const rows = mine.filter((one) => one.rule === finding.rule), ok = rows.find(good)
-    if (ok) note.push({ ...finding, why: `${finding.why}（例外到 ${ok.until}，${ok.by}）` })
-    else {
-      const why = rows.map((one) => (one.by && one.until ? `例外 ${one.until} 到期了，重新拦` : '例外没写 by 或 until，不算数')).join('；')
-      stop.push(why ? { ...finding, why: `${finding.why}（${why}）` } : finding)
-    }
+    const why = ok ? `例外到 ${ok.until}，${ok.by}` : rows.map((one) => (one.by && one.until ? `例外 ${one.until} 到期了，重新拦` : '例外没写 by 或 until，不算数')).join('；')
+    ;(ok ? note : stop).push(why ? { ...finding, why: `${finding.why}（${why}）` } : finding)
   }
   return { stop, note }
 }
@@ -337,9 +238,8 @@ function tell(findings: Finding[]) {
   const rows = new Map<string, Finding & { widths: (number | string)[] }>()
   for (const one of findings) {
     const key = [one.rule, one.element, one.width ? '' : one.text, one.why.replace(/\d+/g, '0')].join('|')
-    const seen = rows.get(key)
-    if (seen) seen.widths.push(...(one.width ? [one.width] : []))
-    else rows.set(key, { ...one, widths: one.width ? [one.width] : [] })
+    if (!rows.has(key)) rows.set(key, { ...one, widths: [] })
+    if (one.width) rows.get(key)!.widths.push(one.width)
   }
   return [...rows.values()].map((one) => `- [${one.rule}]${one.widths.length ? ` ${one.widths.join('、')} 宽` : ''} ${one.element}${one.text ? `“${one.text}”` : ''}：${one.why}${one.count > 1 ? `（同样的有 ${one.count} 处）` : ''}`)
 }
@@ -350,12 +250,22 @@ function tell(findings: Finding[]) {
  * reopen：有的弹层窗口一变宽窄就自己关，关了就调用它再打开。
  * 附件：rules（每种尺寸各查到什么）和 shot-390 这样的截图，一种尺寸一张。查完把窗口宽度还原。
  */
-export async function checkState(page: Page, testInfo: TestInfo, state: string, { role = '', fails = [], reopen }: { role?: string; fails?: string[]; reopen?: () => Promise<unknown> } = {}) {
+export async function checkState(page: Page, testInfo: TestInfo, state: string, options: Options = {}): Promise<void> {
   const log = logs.get(page)
   if (!log) throw new Error(`“${state}”：这个页面没有被记着，控制台报错和失败的请求会漏掉。测试文件里改成 import { test, expect, checkState } from '../support/page'；自己开的第二个页面，打开网址之前先调用 watch(page)`)
-  if (testInfo.timeout) testInfo.setTimeout(testInfo.timeout + 25_000) // 每查一个状态要几秒，不占测试自己的时间
+  const sizes = sizesOf(testInfo).map(sizeOf), limit = 15_000 * (sizes.length + 1) // 平常几秒就查完；给够，不占测试自己的时间
+  const work = inspect(page, testInfo, state, log, sizes, options)
+  if (!testInfo.timeout) return work
+  testInfo.setTimeout(testInfo.timeout + limit)
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`“${state}”：是 checkState 自己没查完，不是测试写错。给它的 ${limit / 1000} 秒用完了，停在${log.at}（一共 ${sizes.length} 种尺寸）。多半是这一页太大，把数据放少一点再查`)), limit) })
+  work.catch(() => undefined) // 超时以后它才失败的，不用再说
+  return Promise.race([work, late]).finally(() => clearTimeout(timer))
+}
 
-  const root = rootOf(testInfo), sizes = sizesOf(testInfo).map(sizeOf)
+async function inspect(page: Page, testInfo: TestInfo, state: string, log: Log, sizes: ReturnType<typeof sizeOf>[], { role = '', fails = [], reopen }: Options) {
+  log.at = '原来的宽度'
+  const root = rootOf(testInfo), id = pageId(root, page.url())
   const narrow = sizes.reduce((a, b) => (b.view.width < a.view.width ? b : a))
   const plain = sizes.filter((size) => !size.zoomed).map((size) => size.view.width) // 主内容在不在第一屏，只在最窄和最宽的看，放大过的不算
   const source = read(path.join(root, 'package/tool/page_rules.js'))
@@ -363,76 +273,45 @@ export async function checkState(page: Page, testInfo: TestInfo, state: string, 
   let rules: Rules = {}
   try { rules = JSON.parse(read(path.join(root, 'package/design/rules.json')) || '{}') as Rules } catch (error) { throw new Error(`package/design/rules.json 读不出来：${(error as Error).message}`) }
   const { words = [], formats = {}, except = [] } = rules
-  const id = pageId(root, page.url())
   const check = (width: number, zoomed = false, ends = zoomed || !plain.length ? [] : [Math.min(...plain), Math.max(...plain)]) => page.evaluate(`(${source}\n)(${JSON.stringify({ width, zoomed, words, formats, ends })})`) as Promise<Result>
 
   const usual = page.viewportSize() ?? (await page.evaluate(() => ({ width: innerWidth, height: innerHeight })))
-  const scroll = await page.evaluate(() => [scrollX, scrollY] as const)
-  const widths: Record<string, Result> = {}
-  const whole: Result = { stop: [], note: [] }
-  const broken: unknown[] = [] // axe 不过也接着查完，一次全说出来
-  const scan = async () => {
+  const was = await page.evaluateHandle(() => { let at = document.activeElement; while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement; return { at, left: scrollX, top: scrollY } })
+  const widths: Record<string, Result> = {}, whole: Result = { stop: [], note: [] }
+  const broken: unknown[] = []
+  const scan = async () => { // axe 不过也接着查完，一次全说出来
+    await settle(page) // 自己轮换的字正淡到一半时去扫，会说看不清
     log.inAxe = true
     try { await expectNoA11yViolations(page, testInfo, state, { status: status.fresh ? status.status : 0, expected: !!ownFail }) } catch (error) { broken.push(error) }
     log.inAxe = false
   }
 
-  /** 里面自己滚的页面，把窗口拉高到里面全露出来：查得到，也截得到。没有这样的就不动。 */
-  const stretch = async (view: { width: number; height: number }) => {
-    let height = view.height
-    for (let turn = 0; turn < 3; turn += 1) {
-      const more = await inner(page)
-      if (!more || height >= 12_000) break
-      height = Math.min(12_000, height + more)
-      await page.setViewportSize({ width: view.width, height })
-      await settle(page)
-    }
-    if (height > view.height && (await inner(page))) unseen.push({ element: '页面', text: '', why: `里面自己滚的那一块太长，只查了前 ${height} 高` })
-    return height > view.height
-  }
-
   const status = await statusOf(page, log) // 同一次打开看第二遍，它要么声明过，要么原地变好了，不再问
   const ownFail = status.status >= 400 ? declared(fails, { what: String(status.status), url: page.url(), duringAxe: false }) : undefined // 本来就该是 404、500 的页
-  const unseen: Omit<Finding, 'rule' | 'count'>[] = []
   const look = async () => {
     await settle(page)
-    await layers(page)
-    await inner(page)
-    unseen.splice(0, Infinity, ...(await sweep(page)))
+    const unseen = await sweep(page, await layers(page))
     await settle(page)
-    unseen.push(...(await pin(page)))
+    const open = await layers(page)
+    return { open, closed: await gone(page, first, open), unseen }
   }
   await settle(page)
-  await layers(page, true)
-  await look()
-  const before = await filled(page)
+  const first = await layers(page), before = await filled(page)
   // 焦点只在原来的宽度算数：我们来回换宽度，可能会把它弄丢
   const focusLost = (await check(usual.width)).stop.some((one) => one.rule === 'dialog-focus')
   let told_: string[] = [] // 已经说过关了的弹层，后面几种宽度不再说
   try {
-    await scan()
+    if (sizes.every((size) => size.view.width !== usual.width)) { await look(); await scan() } // 有一种和现在一样宽，就等查到它再扫，不另滚一遍
     for (const size of sizes) {
-      await unpin(page)
+      log.at = `${size.name} 宽`
       await page.setViewportSize(size.view)
-      await look()
-      if (reopen && (await layers(page)).length) {
-        await unpin(page)
-        await reopen()
-        await look()
-      }
-      const closed = await layers(page)
-      const result = await check(size.view.width, size.zoomed)
-      const deep = await stretch(size.view)
-      if (deep) { // 里面自己滚的：窗口拉高到全露出来，再查一遍，合在一起
-        const more = await check(size.view.width, size.zoomed, [])
-        const had = (rows: Finding[]) => (one: Finding) => !rows.some((row) => row.rule === one.rule && row.element === one.element && row.text === one.text)
-        result.stop.push(...more.stop.filter(had(result.stop)))
-        result.note.push(...more.note.filter(had(result.note)))
-      }
-      result.note.push(...unseen.map((one) => ({ ...one, rule: 'unseen', count: 1 })))
-      for (const { button, ...one } of closed.filter((row) => !told_.includes(row.element + row.text))) {
-        if (button) result.stop.push({ rule: 'closed', ...one, why: '换到这种宽度，开着的它自己关了，这种和后面几种宽度查的都是关着的页面。让它换了宽度还开着；是组件库自己这样的，给 checkState 传 reopen，写怎么再打开它', count: 1 })
-        else result.note.push({ rule: 'closed', ...one, why: '这种宽度没有它，连打开它的按钮也没有，查的是关着的页面', count: 1 })
+      let now = await look()
+      if (reopen && now.closed.some((one) => !one.styled)) { await reopen(); now = await look() }
+      const { open, closed, unseen } = now, result = await check(size.view.width, size.zoomed)
+      result.note.push(...(await unseen.evaluate((say) => say())))
+      for (const { styled, ...one } of closed.filter((row) => !told_.includes(row.element + row.text))) {
+        if (styled) result.note.push({ rule: 'closed', ...one, why: '这种宽度的样式把它藏起来了，查的是关着的页面', count: 1 })
+        else result.stop.push({ rule: 'closed', ...one, why: '换到这种宽度，开着的它自己关了，这种和后面几种宽度查的都是关着的页面。让它换了宽度还开着；是组件库自己这样的，给 checkState 传 reopen，写怎么再打开它', count: 1 })
       }
       told_ = closed.map((row) => row.element + row.text)
       for (const one of [...result.stop, ...result.note]) one.width = size.name
@@ -440,36 +319,36 @@ export async function checkState(page: Page, testInfo: TestInfo, state: string, 
         result.note.push(...result.stop.filter((one) => one.rule === 'dialog-focus').map((one) => ({ ...one, why: `${one.why}（换宽度之后才这样）` })))
         result.stop = result.stop.filter((one) => one.rule !== 'dialog-focus')
       }
-      result.stop.push(...lost(before, await filled(page), size.name))
-      result.stop.push(...(await covered(page, size.view.width)).map((one) => ({ ...one, width: size.name })))
+      result.stop.push(...lost(before, await filled(page), size.name), ...(await covered(page, size.view.width)).map((one) => ({ ...one, width: size.name })))
       widths[size.name] = forgive(result, except, id, state)
-      if (size === narrow && usual.width !== size.view.width) await scan() // 最窄时才出现的菜单按钮，只有这时扫得到
-      await testInfo.attach(`shot-${size.name}`, { body: await shot(page, size.view.width), contentType: 'image/jpeg' })
+      if (size === narrow || size.view.width === usual.width) await scan() // 最窄时才出现的菜单按钮，只有这时扫得到
+      await testInfo.attach(`shot-${size.name}`, { body: await shot(page, size.view.width, open), contentType: 'image/jpeg' })
     }
   } finally {
-    await unpin(page)
+    log.at = '还原窗口'
     await page.setViewportSize(usual)
     await settle(page)
-    await page.evaluate(([x, y]) => scrollTo(x, y), scroll)
+    // 窗口变窄时藏过一下的输入框会丢掉焦点：没有别的东西接过去，就还给它
+    await was.evaluate(({ at, left, top }) => {
+      if (at instanceof HTMLElement && at.isConnected && document.activeElement === document.body) at.focus({ preventScroll: true })
+      scrollTo({ left, top, behavior: 'instant' })
+    })
   }
-  const back = lost(before, await filled(page), String(usual.width))
+  const back = lost(before, await filled(page), String(usual.width)) // 还原以后再比一次
   if (!Object.values(widths).some((one) => one.stop.some((f) => f.rule === 'lost-input'))) whole.stop.push(...back)
-
   if (ownFail && status.status >= 500) whole.note.push({ rule: 'server-error', element: pathOf(page.url()), text: '', why: `按 ${status.status} 扫的：看截图，要是设计里的出错页，不是框架自带的那张`, count: 1 })
   // 从上一次 checkState 到现在记下的
   const requests = log.requests.splice(0).filter((one) => pathOf(one.url) !== '/favicon.ico')
   const errors = log.console.splice(0).filter((one) => !(one.what.startsWith('Failed to load resource') && (requests.some((r) => r.url === one.url) || pathOf(one.url) === '/favicon.ico')))
-  const used = new Set([ownFail, ...requests.map((one) => declared(fails, one))])
-  const failed = requests.filter((one) => !declared(fails, one))
+  const used = new Set([ownFail, ...requests.map((one) => declared(fails, one))]), failed = requests.filter((one) => !declared(fails, one))
   // axe 自己会去取外站的样式表，它引起的报错不算页面的
   for (const one of failed) (one.duringAxe ? whole.note : whole.stop).push({ rule: 'requests', element: pathOf(one.url), text: '', why: `请求失败 ${one.what}；本来就该失败的，写进 fails: ['${one.what.slice(0, one.what.startsWith('断') ? 2 : 3)} ${pathOf(one.url)}']`, count: 1 })
   for (const one of errors) (one.duringAxe ? whole.note : whole.stop).push({ rule: 'console', element: '控制台', text: one.what.replace(/net::/g, '').split('\n')[0]!.slice(0, 200), why: '控制台报错', count: 1 })
   for (const one of fails) if (!used.has(one)) whole.note.push({ rule: 'requests', element: one, text: '', why: '写在 fails 里，可是没有发生', count: 1 })
   const rest = forgive(whole, except, id, state)
-  const cleaned = (rows: Failed[]) => rows.map((one) => ({ what: one.what, url: one.url }))
+  const cleaned = (rows: Failed[]) => rows.map(({ what, url }) => ({ what, url }))
   const body = { state, role, url: page.url(), page: id ?? null, widths, stop: rest.stop, note: rest.note, console: cleaned(errors), requests: cleaned(failed) }
   await testInfo.attach('rules', { body: JSON.stringify(body), contentType: 'application/json' })
-
   const told = tell([...Object.values(widths).flatMap((one) => one.stop), ...rest.stop])
   const axe = [...new Set(broken.map(axeLine))]
   expect([...axe, ...told].length, [`“${state}”有 ${axe.length + told.length} 处要改：`, ...axe, ...told].join('\n')).toBe(0)
@@ -482,10 +361,9 @@ function axeLine(error: unknown) {
   return `- [axe] ${text.split('\n')[0]}${found.length ? `：${found.join('；')}` : ''}`
 }
 
-/** 整页都截进去，太长的只截上面一段；弹窗、菜单开着时只截窗口。 */
-async function shot(page: Page, width: number) {
-  const height = await page.evaluate(() => ((globalThis as unknown as { ordexaNow?: { blocks: boolean }[] }).ordexaNow?.some((one) => one.blocks) ? 0 : document.documentElement.scrollHeight))
-  const window = page.viewportSize()!.height
-  const full = height > window || window > 4000 ? { fullPage: height > window, clip: { x: 0, y: 0, width, height: Math.min(Math.max(height, window), 4000) } } : {}
-  return page.screenshot({ type: 'jpeg', quality: 70, scale: 'css', ...full })
+/** 整页都截进去，太长的只截上面一段；弹层开着时只截窗口。 */
+async function shot(page: Page, width: number, open: Layers) {
+  const height = await open.evaluate((all) => (all.length ? 0 : document.documentElement.scrollHeight))
+  const full = height > page.viewportSize()!.height ? { fullPage: true, clip: { x: 0, y: 0, width, height: Math.min(height, 4000) } } : {}
+  return page.screenshot({ type: 'jpeg', quality: 70, scale: 'css', caret: 'initial', ...full })
 }

@@ -25,7 +25,7 @@ test('滚到才浮现的内容：截得到，里面的毛病也查得到，查�
 })
 
 const rules = (testInfo: { attachments: { name: string; body?: Buffer }[] }) => JSON.parse(String(testInfo.attachments.filter((a) => a.name === 'rules').at(-1)!.body))
-const said = (testInfo: Parameters<typeof rules>[0]) => Object.values(rules(testInfo).widths).map((one: any) => one.note.filter((f: any) => f.rule === 'unseen').map((f: any) => `${f.text}：${f.why}`))
+const said = (testInfo: Parameters<typeof rules>[0]) => Object.values(rules(testInfo).widths).map((one: any) => one.note.filter((f: any) => f.rule === 'unseen').map((f: any) => `${f.element.replace(/\[aria-label=.*/, '')}：${f.text}：${f.why}`))
 
 // 每个样子里都有一段滚到才浮现的字，写着 undefined
 const LATE = '<section class="late"><p id="late">申领人：undefined</p></section>', MAIN = `<main data-main><h1>作品展示</h1><section><p>第一屏</p></section><section><p>第二屏</p></section>${LATE}</main>`
@@ -34,15 +34,10 @@ const page2 = ({ css = '', body = MAIN, once = true, root = 'null', more = '' })
   <script>const eye=new IntersectionObserver((rows, me) => rows.forEach((row) => { ${once ? "if (row.isIntersecting) row.target.classList.add('on')" : "row.target.classList.toggle('on', row.isIntersecting)"} }), { root: ${root} }); document.querySelectorAll('.late').forEach((el) => eye.observe(el)); ${more}</script></body></html>`
 const SHELL = { css: 'body{height:100vh;overflow:hidden} main{height:100vh;overflow-y:auto}', body: MAIN.replace('<main ', '<main tabindex="0" '), root: "document.querySelector('main')" }
 const LATE_SEEN: Record<string, string> = {
-  '滚走又收回去': page2({ once: false, css: '.late{transform:translateY(60px)}' }),
-  '框架写在 style 上的': page2({ more: "eye.disconnect(); const late=document.querySelector('.late'); late.style.opacity='0'; new IntersectionObserver((rows)=>rows.forEach((row)=>{late.style.opacity=row.isIntersecting?'1':'0'})).observe(late)" }),
   '一直开着的导航菜单': page2({ body: `<nav aria-label="主导航"><ul role="menu"><li role="none"><a role="menuitem" href="#a" style="display:inline-block;padding:12px">订单</a></li></ul></nav>${MAIN}` }),
   '固定在左边的菜单，有一组展开着': page2({ body: `<nav aria-label="主导航" style="position:fixed;top:0;left:0;bottom:0;width:90px;background:#fff"><ul role="menu"><li role="menuitem" aria-expanded="true" aria-haspopup="true" aria-controls="sub" tabindex="0">订单</li><li role="none"><ul role="menu" id="sub"><li role="menuitem" tabindex="0">全部</li></ul></li></ul></nav><div style="padding-left:100px">${MAIN}</div>` }),
   '一直开着的单选列表': page2({ body: `<nav aria-label="分类"><div role="listbox" aria-label="分类" tabindex="0"><div role="option" aria-selected="true" style="min-height:44px">全部</div></div></nav>${MAIN}` }),
-  '底部一直有提示条': page2({ body: `${MAIN}<div role="dialog" aria-label="说明" style="position:fixed;bottom:0;left:0;background:#fff;padding:8px">这里只记登录</div>` }),
-  '外壳不滚，main 自己滚': page2(SHELL),
-  '外壳不滚，滚走又收回去': page2({ ...SHELL, once: false }),
-  'html 不滚，body 自己滚': page2({ css: 'html,body{height:100%} html{overflow:hidden} body{overflow:auto}', once: false, root: 'document.body', more: 'document.body.tabIndex=0' }),
+  '底下一整条提示': page2({ body: `${MAIN}<div role="dialog" aria-label="说明" style="position:fixed;bottom:0;left:0;right:0;background:#fff;padding:8px">这里只记登录</div>` }),
 }
 for (const [name, body] of Object.entries(LATE_SEEN)) test(`滚到才浮现的，查得到也截得到：${name}`, async ({ page }, testInfo) => {
   await open(page, body)
@@ -62,16 +57,37 @@ for (const [name, body] of Object.entries(LATE_SEEN)) test(`滚到才浮现的�
     return n / image.width
   }, shot)
   expect(red).toBeGreaterThan(300)
-  expect(await page.evaluate(() => [document.querySelectorAll('[data-ordexa-seen]').length, document.adoptedStyleSheets.length])).toEqual([0, 0])
 })
 
-test('实在没查到的，说一句：回到顶部的按钮、滚过就拿掉的行、叠在一起轮换的图', async ({ page }, testInfo) => {
-  await open(page, page2({ once: false, body: `${MAIN.replace('undefined', '王芳')}<button class="top" style="position:fixed;right:0;bottom:0;visibility:hidden;min-width:44px;min-height:44px;font-size:16px">回到顶部</button>`, more: "const b=document.querySelector('.top');addEventListener('scroll',()=>{b.style.visibility=scrollY>500?'visible':'hidden'})" }))
+// 助手不替页面动手，这些它看不到：不拦，说是哪一块、怎么才能查到
+const AWAY = '页面：申领人：undefined：滚走又收起来了，没查；要查就在测试里滚到那里、断言看到它，再调一次', ROLLS = '：自己滚，图里只有露出来的那一段'
+const LATE_TOLD: Record<string, [string, string]> = {
+  '滚走又收回去': [page2({ once: false, css: '.late{transform:translateY(60px)}' }), AWAY],
+  '框架写在 style 上的': [page2({ more: "eye.disconnect(); const late=document.querySelector('.late'); late.style.opacity='0'; new IntersectionObserver((rows)=>rows.forEach((row)=>{late.style.opacity=row.isIntersecting?'1':'0'})).observe(late)" }), AWAY],
+  '外壳不滚，main 自己滚': [page2(SHELL), `main：${ROLLS}`],
+  '外壳不滚，滚走又收回去': [page2({ ...SHELL, once: false }), `main：${ROLLS}`],
+  'html 不滚，body 自己滚': [page2({ css: 'html,body{height:100%} html{overflow:hidden} body{overflow:auto}', once: false, root: 'document.body', more: 'document.body.tabIndex=0' }), `body：${ROLLS}`],
+  '小提示一直浮在角上': [page2({ body: `${MAIN}<div role="dialog" aria-label="说明" style="position:fixed;bottom:0;left:0;background:#fff;padding:8px">这里只记登录</div>` }), 'div[role=dialog]：说明：它开着，这一页没滚到底'],
+  '回到顶部的按钮': [page2({ body: `${MAIN.replace('undefined', '王芳')}<button class="top" style="position:fixed;right:0;bottom:0;visibility:hidden;min-width:44px;min-height:44px;font-size:16px">回到顶部</button>`, more: "const b=document.querySelector('.top');addEventListener('scroll',()=>{b.style.visibility=scrollY>500?'visible':'hidden'})" }), '页面：回到顶部：滚走又收起来了'],
+  '滚过就拿掉的行': [page2({ body: MAIN.replace('undefined', '王芳'), more: "const s=document.querySelectorAll('section')[1];let p;addEventListener('scroll',()=>{if(scrollY>500&&!p){p=document.createElement('p');p.textContent='第 20 行';s.append(p)}else if(scrollY<=500&&p){p.remove();p=null}})" }), '页面：第 20 行：滚走又收起来了'],
+}
+for (const [name, [body, want]] of Object.entries(LATE_TOLD)) test(`滚到才浮现又没查到的，不拦，说一句：${name}`, async ({ page }, testInfo) => {
+  await open(page, body)
   await checkState(page, testInfo, '默认')
-  expect(said(testInfo)[0]).toEqual([expect.stringContaining('回到顶部：滚到才出现')])
-  await open(page, page2({ body: MAIN.replace('undefined', '王芳'), more: "const s=document.querySelectorAll('section')[1];let p;addEventListener('scroll',()=>{if(scrollY>500&&!p){p=document.createElement('p');p.textContent='第 20 行';s.append(p)}else if(scrollY<=500&&p){p.remove();p=null}})" }))
-  await checkState(page, testInfo, '默认')
-  expect(said(testInfo)[0]).toEqual([expect.stringContaining('第 20 行：滚到才出现')])
+  expect(said(testInfo)).toEqual([0, 1, 2].map(() => [expect.stringContaining(want)]))
+})
+
+// 静静写在那里的字，跟滚没滚到没关系
+const ROWS = Array.from({ length: 30 }, (_, n) => `<p>第 ${n + 1} 次处理：小王</p>`).join('')
+const STILL: Record<string, string> = {
+  '外壳不滚，main 自己滚': `<main data-main tabindex="0" aria-label="订单" style="height:100vh;overflow-y:auto"><h1>订单</h1>${ROWS}<p>申领人：undefined</p></main>`,
+  '小框': `<main data-main><h1>订单</h1><div tabindex="0" role="region" aria-label="处理记录" style="height:240px;overflow-y:auto">${ROWS}<p>申领人：undefined</p></div></main>`,
+  '横着滚的一排': `<main data-main><h1>订单</h1><div tabindex="0" role="region" aria-label="作品" style="display:flex;overflow-x:auto"><p style="min-width:2000px">一</p><p style="min-width:300px">申领人：undefined</p></div></main>`,
+}
+for (const [name, body] of Object.entries(STILL)) test(`滚在里面那个框外面的 undefined 照样拦：${name}`, async ({ page }, testInfo) => {
+  await open(page, page2({ body }))
+  await expect(checkState(page, testInfo, '默认')).rejects.toThrow(/有 1 处要改：\n- \[raw-id\] 390、768、1280 宽 .*申领人：undefined/)
+  expect(said(testInfo)[0]).toEqual([expect.stringContaining(ROLLS)])
 })
 
 test('弹窗开着时不滚，说一句没滚；很长的页最多滚 40 屏', async ({ page }, testInfo) => {

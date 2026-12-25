@@ -44,12 +44,18 @@ class PageRules(RealTools):
         self.passes("tests/pages/helper.spec.ts", 9)
 
     def test_scrolled_into_view(self):
-        """滚到才浮现的内容：每种宽度先从头滚到底再回来，毛病查得到。"""
-        self.passes("tests/pages/scroll.spec.ts", 13)
+        """滚到才浮现的内容：每种宽度先从头滚到底再回来，留下来的查得到；又收起来的、在里面自己滚的框里的，说一句。"""
+        self.passes("tests/pages/scroll.spec.ts", 18)
+
+    def test_good_pages(self):
+        """误拦过的正当页面，一条不拦；checkState 只看，不替页面动手。"""
+        self.passes("tests/pages/good.spec.ts", 8)
+
+    def test_too_slow(self):
+        self.passes("tests/pages/late.spec.ts", 1, env={"ORDEXA_SIZES": "390"})
 
     def test_layers_that_close(self):
-        self.passes("tests/pages/layers.spec.ts", 4)
-
+        self.passes("tests/pages/layers.spec.ts", 5)
 
     def test_meant_to_be_404_and_hash_routes(self):
         self.passes("tests/pages/meant.spec.ts", 4)

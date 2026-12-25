@@ -64,7 +64,7 @@ S-2 的卡里还有一条上一张卡就做成了的行为：`red` 拦下来，�
 | `risk`、“要防什么”、`core` 写得不对 | `unit/test_checks.py` |
 | 页面打分：少一页、少一项、写了 6 分、两份取低的、核心页面不够分、普通页面三轮以后记账 | `unit/test_score.py` |
 | 页面没过：少状态、少宽度、别的页、有要改的却过了；截图挪到 `construction/shots/` | `tools/test_real_tools.py` 的 `AxeFlow.test_rules` |
-| 页面规则自己准不准；`checkState`：滚到才浮现的、每换一种宽度都从头滚、弹层合上了又打开、正当的 404 和写明的 500、`#` 后面换页、几种尺寸从哪来；四套起步模板用的是同一份助手 | `tools/test_page_rules.py` |
+| 页面规则自己准不准，滚在里面那个框外面的错字也拦；`checkState`：滚到才浮现的、每换一种宽度都从头滚、没查到的说一句、弹层合上了又打开、误拦过的正当页面（`cases/pages/good/`）一条不拦、只看不动手、查不完时说是自己没查完、正当的 404 和写明的 500、`#` 后面换页、几种尺寸从哪来；四套起步模板用的是同一份助手 | `tools/test_page_rules.py` |
 | 起步模板：两个分支各加一块，合起来不冲突、构建和测试都过；重名说清是哪两个文件；后台任务不占光网站的连接、几个实例只有一个在做；`tryEveryRole`、比迁移、量快慢，好的过、坏的因为断言失败 | `tools/test_blocks.py`，两块业务在 `tools/cases/blocks/` |
 | 两套网页模板装组件库：照 `starters/README.md`“装组件库”的代码块装 Ant Design 和 shadcn/ui，正式构建，没有 CSP 报错、不闪、三种宽度过 axe 和页面规则、英文浏览器里日期还是中文、改一个变量颜色一起变；样式的随机数去掉、脚本放开都红；骨架放上标题就过 | `tools/test_uilibs.py`，要网络（`shadcn add` 现拿组件），一个个跑共约 2 分 |
 | 看样板页的 `tool/look.cjs`：好页面五样都不报、不到一分钟、不写页面的文件夹；死按钮、压在底栏下的弹层、图上的浅字、只在手机上撑破的一行、缺文件，各改坏一处就正好报那一处；用错了返回 2 | `tools/test_look.py`，小页面在 `tools/cases/look/`。设了 `NODE_PATH` 就用那里的 playwright，没设就在临时目录里装一份 |
