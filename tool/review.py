@@ -5,6 +5,7 @@ import json
 import re
 from collections import Counter
 
+import modules
 from base import TOOL, Refusals, Refuse, matches, to_json
 from plan import Package
 from runner import clone, discard, environment, scratch
@@ -15,6 +16,14 @@ EXAMPLE = {"role": "", "commit": "", "verdict": "pass 或 changes",
            "findings": [{"id": "F1", "level": "must 或 should", "where": "文件:行", "what": "哪里不对", "repro": "怎么重现", "expected": "应该怎样"}]}
 
 
+# 大包的整包评审拆成三份，话术是同一份：名字 → (看哪一面, 只看什么)
+FACES = {
+    "sources": ("对原文", "从 `sources/` 往包里对，每一章都要抽到：要求、数字、例外还在不在，`package/explore/background.json` 里的是不是真的只是背景，算例算得对不对。不用拿卡写测试，不用走页面"),
+    "cards": ("拿卡开工", "只凭任务卡、`show T-…` 打印的和卡上点名的小节，写不写得出第一条测试，每个模块都要抽到；接口、库表、命令、计划、交接、几路能不能同时做。不读 `sources/`，免得替卡补上它没写的"),
+    "pages": ("走页面和旅程", "打开 Demo 把每条旅程走到头，跨模块的先走；按钮、接口、表、页面上的结果连得上吗，状态、文案、叫法、同一个数在几页里一样吗，`package/design/rules.json` 里要人看的那几条。不用逐段对原文，不用拿卡写测试"),
+}
+
+
 def roles_for(state, subject):
     """第 2 轮起只派上一轮有 must 的；终审过了以后代码又变，只请 final-auditor 看改动。
 
@@ -22,9 +31,9 @@ def roles_for(state, subject):
     if subject in state.reviews:
         roles = state.failed_roles(subject) or ["final-auditor"]
         fresh = state.fresh_starts() if subject == "audit" else []
-        return [r for r in ("product", "engineering", "final-auditor", "package-auditor") if r in roles or (fresh and r in roles_of(state, fresh))]
+        return [r for r in ("product", "engineering", "final-auditor", "package-auditor", *FACES) if r in roles or (fresh and r in roles_of(state, fresh))]
     if subject in ("model", "package"):
-        return ["package-auditor"]
+        return list(FACES) if subject == "package" and modules.big(state.package) else ["package-auditor"]
     if subject == "audit":
         return [*(["product"] if state.package.pages() else []), "engineering", "final-auditor"]
     return roles_of(state, [state.starts[subject]])
@@ -35,6 +44,7 @@ def roles_of(state, starts):
 
 
 def role_file(project, role):
+    role = "package-auditor" if role in FACES else role
     name = f"reviewer-{role}.md" if role in ("product", "engineering") else f"{role}.md"
     return ("package/roles/" if project.building else f"{TOOL.parent}/roles/") + name
 
@@ -181,15 +191,19 @@ def how_to(project, state, role, head, target, folder):
 
 def request(project, state, subject, role, number, head, target, folder, starts, fresh):
     """fresh：这一路要从头看的 START；starts：这个对象一共看哪些。"""
-    lines = [f"# 评审请求：{subject}（第 {number} 轮，{role}）", "", f"- 你的话术：`{role_file(project, role)}`，先读它"]
+    lines, place = [f"# 评审请求：{subject}（第 {number} 轮，{role}）", "", f"- 你的话术：`{role_file(project, role)}`，先读它"], state.package.place
     if subject == "model":
-        lines += ["- 评什么：`package/model.md`，对照 `package/spec.md`、`package/requirements.json` 和 `sources/`"]
+        lines += [f"- 评什么：`{place('model.md')}`，对照 `{place('spec.md')}`、`{place('requirements.json')}` 和 `sources/`"]
+    elif role in FACES:
+        face, only = FACES[role]
+        lines += [f"- 看哪一面：**{face}**。只看这一面，另外两面有别的会话在看，顺手看到的问题照写", f"- 评什么：{only}",
+                  "- 这是大包，一个模块一个文件，`00` 是公共部分。模块：" + "、".join(modules.name(state.package, i) for i in modules.table(state.package))]
     elif subject == "package":
         lines += ["- 评什么：整个 `package/`，对照 `sources/`。问自己：一个什么都不知道的新会话，只拿这个包能不能做对"]
         if "model" not in state.reviews:
             lines += ["- `package/model.md` 没有单独评过，这次一起看：对象、状态、规则、权限有没有漏的和互相矛盾的"]
     elif role == "final-auditor":
-        lines += ["- 评什么：整个系统，依次对照 `package/sources/`（负责人的原话）、`package/spec.md`、`package/acceptance.json`"]
+        lines += [f"- 评什么：整个系统，依次对照 `package/sources/`（负责人的原话）、`{place('spec.md')}`、`{place('acceptance.json')}`"]
     else:
         lines += [f"- 评什么：{'、'.join(s + '「' + state.starts[s].get('title', '') + '」' for s in fresh or starts if s in state.starts) or '后来的改动'}"]
     if subject == "audit":
@@ -207,7 +221,28 @@ def request(project, state, subject, role, number, head, target, folder, starts,
             lines += start_lines(project, state, fresh, head, asked[-1]["commit"] if asked else first_commit(project))
         if subject == "audit":
             lines += later_lines(project, state, head)
+    if project.building and role != "engineering" and state.package.pages():
+        seen = state.tasks if subject == "audit" else [t for s in starts if s in state.starts for t in state.cards(state.starts[s])]
+        lines += page_lines(project, state, {p for t in seen for p in state.tasks[t].card["pages"]})
     return "\n".join(lines) + "\n\n" + how_to(project, state, role, head, target, folder)
+
+
+def page_lines(project, state, pages):
+    """页面规则的提醒，每页每个状态只看最近一次查的；同一条规则、同一页一行。截图不在 git 里，克隆里没有，写主仓库的位置。"""
+    latest = {}
+    for e in state.events:
+        if e.get("ok") and e.get("rules"):
+            latest.update({tuple(key): [] for key in e["rules"]["checked"]})
+            for row in e["rules"]["rows"]:
+                latest[row["page"], row["state"]].append(row)
+    merged = {}
+    for (page, _), rows in sorted(latest.items()):
+        for row in rows if page in pages else ():
+            merged.setdefault((page, row["rule"]), []).append(row)
+    lines = ["", "## 页面规则", "", f"- 截图：`{project.construction / 'shots'}/<页面编号>/<状态>-<宽度>.jpg`，三种宽度 390、768、1280，只留最近一次",
+             "- 要改的都改完了。下面是只提醒、没有拦的，对着截图看哪些该改：" if merged else "- 要改的都改完了，也没有提醒"]
+    lines += [f"  - {page} [{rule}] " + "、".join(f"{r['state']} {r['count']} 处" for r in rows) + f"。例如 {rows[0]['what']}" for (page, rule), rows in list(merged.items())[:30]]
+    return lines + ([f"  - 还有 {len(merged) - 30} 行"] if len(merged) > 30 else [])
 
 
 def start_lines(project, state, starts, head, base, which=""):
@@ -279,6 +314,7 @@ def work_lines(project, state, cards, after, spans):
     lines = ["- 改了哪些文件：" + ("、".join(f"`{f}`" for f in dict.fromkeys(name for name, _, _ in files)) or "没有")]
     lines += [f"- 重开 {e['task']} 的原因：{e['why']}" + ("（只改写法）" if e.get("tidy") else "") for e in work if e["event"] == "reopen"]
     lines += [f"- {e['task']} 改了旧测试，理由：{e['tests_changed']}" for e in work if e.get("tests_changed")]
+    lines += [f"- {e['task']} 动了卡里 files 没写的文件：" + "、".join(f"`{f}`" for f in e["extra_files"]) for e in work if e.get("extra_files")]
     early = Counter()
     for e in work:
         early.update(e.get("touched_code") or {})

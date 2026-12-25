@@ -2,6 +2,7 @@
 
 要 node、pnpm 和装好的 Chromium（见 tests/README.md）。
 """
+import gzip
 import http.server
 import json
 import os
@@ -144,7 +145,8 @@ class Playwright(RealTools):
         self.expect("cases/noserver.spec.ts", {"B-209": "passed"}, "测到的可能是旧网站", env={"REUSE": "1"})
 
 
-SPEC = """import { expect, test } from '@playwright/test'
+SUPPORT = {f"tests/support/{n}": (STARTER / "tests/support" / n).read_text(encoding="utf-8") for n in ("axe.ts", "page.ts")}
+SPEC = """import { checkState, expect, test } from '../support/page'
 import { expectNoA11yViolations } from '../support/axe'
 import AxeBuilder from '@axe-core/playwright'
 test('B-005 登录后能看到自己的申请，走到出错也没有违规', async ({ page }, testInfo) => {
@@ -156,7 +158,12 @@ test('B-005 登录后能看到自己的申请，走到出错也没有违规', as
   }
   const scan = (state: string) => expectNoA11yViolations(page, testInfo, state)
   const spoil = () => page.locator('main').evaluate((m) => { m.append(document.createElement('button')) })
-  void raw; void scan; void spoil
+  const clean = { stop: [], note: [] }
+  const rules = (state: string, change = {}) => testInfo.attach('rules', { body: JSON.stringify({ state, role: '', url: page.url(), page: 'P-01', widths: { 390: clean, 768: clean, 1280: clean }, ...clean, ...change }), contentType: 'application/json' })
+  const both = async (state: string, change = {}) => { await scan(state); await rules(state, change) }
+  const check = (state: string) => checkState(page, testInfo, state, { role: '员工' })
+  const leak = () => page.locator('main').evaluate((m) => { m.append(Object.assign(document.createElement('p'), { id: 'who', textContent: '申领人：undefined' })) })
+  void [raw, spoil, clean, both, check, leak]
   await page.goto('%s')
   await expect(page.locator('html')).toHaveAttribute('data-ready', 'yes')
   %s
@@ -164,25 +171,180 @@ test('B-005 登录后能看到自己的申请，走到出错也没有违规', as
 """
 
 
-class AxeFlow(Case):
-    """无障碍这一行：真的 red、真的 green。页面有严格的 CSP，要先登录。一条行为走过两个状态，逐个扫。"""
+def one_page(root, behaviors):
+    """一页、两层 playwright、一层冒充的 unit。层不叫 e2e 也一样核对。"""
+    page = "---\nid: P-01\nroute: /private\ntitle: 我的\nroles: 员工\nrequirements: R-001\noperations:\nstates: 默认, 出错\n---\n"
+    layers = {n: {"run": "pnpm exec playwright test", "kind": "playwright", "files": [f"tests/{n}/*.spec.ts"]} for n in ("e2e", "pages")}
+    layers["unit"] = {"run": f"{sys.executable} runner.py", "kind": "junit", "report": "report.xml", "files": ["tests/**/*.check"]}
+    commands = {"install": f"ln -s '{root}/node_modules' node_modules", "check": "true", "build": "true", "start": "true", "code": ["src/**"], "test": layers}
+    return {"design/pages/P-01.md": page, "design/system.md": "x", "design/tokens.css": "x", "demo/index.html": "x", "commands.json": commands,
+            "acceptance.json": [behavior("B-005", layer="pages", page="P-01", states=["默认", "出错"]), behavior("B-006"), behavior("B-002"), behavior("B-003")],
+            "tasks/T-01.md": card("T-01", behaviors, pages="P-01")}
 
-    def test_axe(self):
-        page = "---\nid: P-01\nroute: /private\ntitle: 我的\nroles: 员工\nrequirements: R-001\noperations:\nstates: 默认, 出错\n---\n"
-        # 层不叫 e2e 也一样核对：另设一层 playwright 的
-        layers = {n: {"run": "pnpm exec playwright test", "kind": "playwright", "files": [f"tests/{n}/*.spec.ts"]} for n in ("e2e", "pages")}
-        layers["unit"] = {"run": f"{sys.executable} runner.py", "kind": "junit", "report": "report.xml", "files": ["tests/**/*.check"]}
-        commands = {"install": f"ln -s '{self.root}/node_modules' node_modules", "check": "true", "build": "true", "start": "true", "code": ["src/**"], "test": layers}
-        self.build({"design/pages/P-01.md": page, "design/system.md": "x", "design/tokens.css": "x", "demo/index.html": "x", "commands.json": commands,
-                    "acceptance.json": [behavior("B-005", layer="pages", page="P-01", states=["默认", "出错"]), behavior("B-006"), behavior("B-002"), behavior("B-003")],
-                    "tasks/T-01.md": card("T-01", "B-005, B-006", pages="P-01")}, exam=False)
+
+HELPER = """import AxeBuilder from '@axe-core/playwright'
+import { expect } from '@playwright/test'
+async function scan(page: any, info: any, state: string) {
+  await info.attach('page', { body: JSON.stringify({ state, url: page.url(), status: 200 }), contentType: 'application/json' })
+  const result = await new AxeBuilder({ page })%s.analyze()
+  %s
+  await info.attach('axe', { body: JSON.stringify({ state, ...result }), contentType: 'application/json' })
+  %s
+}
+export { scan as expectNoA11yViolations }
+"""
+STRICT = "expect(result.violations.map((v: any) => v.id)).toEqual([])"
+
+
+class AxeHelper(Case):
+    """exam 考项目自己的 axe 助手：几种坏助手一起放进去，一个一个报。"""
+
+    def site(self):
+        self.build(one_page(self.root, "B-005, B-006"), exam=False)
+        install(self.root)
+        write(self.root, {"server.mjs": (CASES / "playwright/server.mjs").read_text(encoding="utf-8"),
+                          "playwright.config.ts": (CASES / "playwright/playwright.config.ts").read_text(encoding="utf-8")})
+
+    def test_bad_helpers(self):
+        self.site()
+        self.ordexa("exam", ok=1, says=["没有哪个文件导出 expectNoA11yViolations", "tests/support/axe.ts"])
+        bad = {
+            "swallow": ("", "", f"try {{ {STRICT} }} catch {{ console.log('有违规') }}", "测试却没有因为断言失败（通过了）"),
+            "off": (".disableRules(['button-name'])", "", STRICT, "少查了 1 条规则：button-name"),
+            "contrast": (".disableRules(['color-contrast'])", "", STRICT, "少查了 1 条规则：color-contrast"),
+            "tags": (".withTags(['wcag2a'])", "", STRICT, "条规则"),
+            "around": (".exclude('button')", "", STRICT, "没有 button-name"),
+            "edited": ("", "const all = [...result.violations]; result.violations = []", "expect(all).toEqual([])", "没有 button-name"),
+            "always": ("", "", "expect(1).toBe(2)", "没毛病的一页也没过"),
+            "other": ("", "", "if (result.violations.length) throw new Error('坏了')", "测试却没有因为断言失败"),
+        }
+        write(self.root, {f"tests/support/{n}.ts": HELPER % (a, b, c) for n, (a, b, c, _) in bad.items()})
+        write(self.root, SUPPORT)
+        said = self.ordexa("exam", ok=1)
+        for name, (*_, says) in bad.items():
+            with self.subTest(name):
+                self.assertRegex(said, f"不行：tests/support/{name}.ts：.*{says}")
+        self.assertNotIn("support/axe.ts：", said, "好的那个不该报")
+        self.assertIn("exam", self.ordexa("next"))
+        for name in bad:
+            (self.root / f"tests/support/{name}.ts").unlink()
+        self.ordexa("exam", says=["axe 助手也考过了：tests/support/axe.ts。", "checkState 也考过了：tests/support/page.ts。"])
+        self.assertEqual([str(p) for p in (self.root / "tests").rglob("*exam*")], [], "小测试要删干净")
+
+    def test_bad_check_state(self):
+        """checkState 也一样考：吞掉失败、少查一种宽度、删掉查到的、不截图、见什么都不过。"""
+        self.site()
+        write(self.root, {"tests/support/axe.ts": SUPPORT["tests/support/axe.ts"]})
+        self.ordexa("exam", ok=1, says=["没有哪个文件导出 checkState", "tests/support/page.ts"])
+        good = SUPPORT["tests/support/page.ts"]
+        last = "  expect([...axe, ...told].length"
+        bad = {
+            "swallow": (last, "  if (told.length) return console.log('有要改的')\n" + last, "露出了 undefined，checkState 却没有因为断言失败（通过了）"),
+            "thrown": (last, "  if (told.length) throw new Error('坏了')\n" + last, "露出了 undefined，checkState 却没有因为断言失败"),
+            "narrow": ("{ width: 768, height: 1024 }, ", "", "少查了宽度 768"),
+            "edited": ("      widths[size.width] = forgive(", "      if (size.width === 390) result.stop = []\n      widths[size.width] = forgive(", "rules 里 390 宽却没有这一条"),
+            "blind": ("await testInfo.attach(`shot-", "if (!size) await testInfo.attach(`shot-", "没有附上 390、768、1280 宽的截图"),
+            "always": (last, "  expect(1).toBe(2)\n" + last, "没毛病的一页也没过"),
+        }
+        for name, (old, new, _) in bad.items():
+            self.assertEqual(good.count(old), 1, name)
+            write(self.root, {f"tests/support/{name}.ts": good.replace(old, new)})
+        write(self.root, SUPPORT)
+        said = self.ordexa("exam", ok=1)
+        for name, (*_, says) in bad.items():
+            with self.subTest(name):
+                self.assertRegex(said, f"不行：tests/support/{name}.ts：.*{says}.*（页面没过）")
+        self.assertNotIn("support/page.ts：", said, "好的那个不该报")
+        self.assertFalse((self.root / "construction/shots").exists(), "考试的图不留")
+
+    def test_no_pages_no_axe(self):
+        layers = {"e2e": {"run": "pnpm exec playwright test", "kind": "playwright", "files": ["tests/e2e/*.spec.ts"]}}
+        self.build({"commands.json": {"install": "true", "check": "true", "build": "true", "start": "true", "code": ["src/**"], "test": layers}}, exam=False)
+        install(self.root)
+        write(self.root, {"server.mjs": (CASES / "playwright/server.mjs").read_text(encoding="utf-8"),
+                          "playwright.config.ts": (CASES / "playwright/playwright.config.ts").read_text(encoding="utf-8")})
+        self.assertNotIn("axe", self.ordexa("exam", says="重试都读得对"))
+
+
+class AxeFlow(Case):
+    """无障碍、页面没过这两行：真的 red、真的 green。页面有严格的 CSP，要先登录。一条行为走过两个状态，逐个扫。"""
+
+    def site(self):
+        self.build(one_page(self.root, "B-005, B-006"), exam=False)
         install(self.root)
         server = (CASES / "playwright/server.mjs").read_text(encoding="utf-8")
         server = "import fs from 'node:fs'\n" + server.replace('<html lang="zh">', '<html lang="zh" data-ready="${fs.readFileSync(\'src/ready.txt\', \'utf8\')}">')
-        write(self.root, {"server.mjs": server, "playwright.config.ts": (CASES / "playwright/playwright.config.ts").read_text(encoding="utf-8"),
-                          "tests/support/axe.ts": (STARTER / "tests/support/axe.ts").read_text(encoding="utf-8"), "src/ready.txt": "no"})
+        write(self.root, {"server.mjs": server, "playwright.config.ts": (CASES / "playwright/playwright.config.ts").read_text(encoding="utf-8"), **SUPPORT, "src/ready.txt": "no"})
         self.ordexa("exam", says="e2e、pages、unit 各层")
         self.assertEqual(sorted(p.name for p in (self.root / "tests").iterdir()), ["e2e", "pages", "support"])
+
+    def judge(self, path, body, says, name):
+        """看着失败，再看着过；says 不空就是要被拦。"""
+        with self.subTest(says or "通过"):
+            write(self.root, {"src/ready.txt": "no", "tests/pages/one.spec.ts": SPEC % (path, body)})
+            self.ordexa("red", "T-01", "B-005")
+            write(self.root, {"src/ready.txt": "yes"})
+            if says:
+                self.assertRegex(self.ordexa("green", "T-01", "B-005", ok=1, says=says), f"（{name}）|断言失败")
+                git(self.root, "checkout", "-q", "src")
+            else:
+                self.ordexa("green", "T-01")
+
+    def test_rules(self):
+        """页面没过这一行：少一个状态、少一种宽度、别的页、有要改的却让测试过了，都拦。"""
+        self.site()
+        self.assertEqual((self.root / ".gitignore").read_text(encoding="utf-8").splitlines()[-1], "construction/shots/")
+        for body, says in [
+            ("await scan('默认'); await scan('出错')", "状态“默认”没有查页面规则：没有附上它的 rules"),
+            ("await both('默认'); await scan('出错')", "状态“出错”没有查页面规则：没有附上它的 rules，附上的是 默认"),
+            ("await both('默认'); await both('出错', { widths: { 390: clean, 1280: clean } })", "状态“出错”少查了宽度 768"),
+            ("await both('默认'); await both('出错', { url: 'http://x/' })", "状态“出错”查的不是这一页：应该是 /private，实际是 http://x/"),
+            ("await both('默认'); await both('出错', { stop: [{ rule: 'console', element: '控制台', text: 'x', why: '控制台报错' }] })", "状态“出错”有 1 处要改：[console] 控制台“x”：控制台报错"),
+            ("await both('默认'); await both('出错', { widths: { 390: {}, 768: clean, 1280: clean } })", "rules 附件读不出来"),
+        ]:
+            self.judge("/login", body, says, "页面没过")
+        good = SUPPORT["tests/support/page.ts"]
+        write(self.root, {"tests/support/page.ts": good.replace("  expect([...axe, ...told].length", "  if (told.length) return\n  expect([...axe, ...told].length")})
+        self.judge("/login", "await check('默认'); await leak(); await check('出错')", "状态“出错”有 1 处要改：[raw-id] p#who“申领人：undefined”", "页面没过")
+        write(self.root, SUPPORT)
+        self.judge("/login", "await check('默认'); await check('出错')", None, "")
+        self.shots_and_notes()
+
+    def shots_and_notes(self):
+        folder = self.root / "construction/shots/P-01"
+        names = [f"{s}-{w}.jpg" for s in ("出错", "默认") for w in ("1280", "390", "768")]
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), names)
+        self.assertTrue(all(p.read_bytes()[:2] == b"\xff\xd8" for p in folder.iterdir()))
+        self.assertEqual(git(self.root, "ls-files", "construction/shots"), "")
+        self.assertEqual(git(self.root, "status", "--porcelain", "--", ".", ":(exclude)construction"), "")
+        write(self.root, {"src/app.py": "stock = 0\n", "tests/one.check": "B-006 库存 | app.stock == 5\n"})
+        self.ordexa("red", "T-01", "B-006")
+        write(self.root, {"src/app.py": "stock = 5\n"})
+        self.ordexa("green", "T-01")
+        line = "页面规则查了 1 页 2 个状态，三种宽度，要改的 0，提醒 1 条"  # 小网站没标 data-main
+        self.ordexa("refactor", "T-01", says=line)
+        rules = self.log_rows("refactor")[-1]["rules"]
+        self.assertEqual({k: rules[k] for k in ("pages", "states", "stop", "notes", "checked")}, {"pages": 1, "states": 2, "stop": 0, "notes": 1, "checked": [["P-01", "出错"], ["P-01", "默认"]]})
+        self.assertEqual([(r["page"], r["state"], r["rule"], r["count"]) for r in rules["rows"]], [("P-01", "默认", "first-screen", 1), ("P-01", "出错", "first-screen", 1)])
+        self.ordexa("done", "T-01")
+        self.ordexa("close", "U-01")
+        write(folder, {"改了名的-390.jpg": "旧的"})
+        self.ordexa("close", "S-0", says=line)
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), names, "跑全部的时候，旧状态的图要清掉")
+        self.ordexa("status", says=line)
+        saved = [json.loads(gzip.decompress(p.read_bytes())) for p in (self.root / "construction/runs").rglob("*report.json.gz")]
+        found = [a["name"] for one in saved for a in self.attachments(one)]
+        self.assertIn("rules", found)
+        self.assertEqual([n for n in found if n.startswith("shot-")], [])
+
+    def attachments(self, suite):
+        for spec in suite.get("specs") or []:
+            yield from (a for t in spec["tests"] for r in t["results"] for a in r["attachments"])
+        for child in suite.get("suites") or []:
+            yield from self.attachments(child)
+
+    def test_axe(self):
+        self.site()
         for path, body, says in [
             ("/login", "", "状态“默认”没有扫"),
             ("/login", "await scan('默认')", "状态“出错”没有扫：没有附上它的 axe 原始结果，附上的是 默认"),
@@ -194,17 +356,11 @@ class AxeFlow(Case):
             ("/login", "await scan('默认'); await raw('出错', { testEngine: { name: 'mine' } })", "状态“出错”附上的不是 axe-core"),
             ("/login", "await scan('默认'); await spoil(); await raw('出错')", "状态“出错”有无障碍违规：button-name"),
             ("/login", "await scan('默认'); await spoil(); await scan('出错')", "“出错”有无障碍违规"),
-            ("/login", "await scan('默认'); await scan('出错')", None),
+            # 同一个状态扫两次（原来的宽度和 390）：第二次才有的违规也要拦
+            ("/login", "await scan('默认'); await scan('出错'); await spoil(); await raw('出错')", "状态“出错”有无障碍违规：button-name"),
+            ("/login", "await check('默认'); await check('出错')", None),
         ]:
-            with self.subTest(says or "通过"):
-                write(self.root, {"src/ready.txt": "no", "tests/pages/one.spec.ts": SPEC % (path, body)})
-                self.ordexa("red", "T-01", "B-005")
-                write(self.root, {"src/ready.txt": "yes"})
-                if says:
-                    self.assertRegex(self.ordexa("green", "T-01", "B-005", ok=1, says=says), "（无障碍）|断言失败")
-                    git(self.root, "checkout", "-q", "src")
-                else:
-                    self.ordexa("green", "T-01")
+            self.judge(path, body, says, "无障碍")
         self.done_takes_the_browser_results_from_refactor()
 
     def done_takes_the_browser_results_from_refactor(self):

@@ -1,0 +1,36 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>body{margin:0;font:16px/1.6 system-ui,sans-serif;color:#222;background:#fff}main{padding:16px}button,input,select,textarea,.btn{font:inherit;min-height:44px;min-width:44px;box-sizing:border-box}h1,h2{font-size:20px;margin:8px 0} .tag{display:inline-block;font-size:12px;border-radius:9px;background:#eee;padding:0 6px}.cut{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}table{border-collapse:collapse}td,th{padding:4px 8px}
+.v{writing-mode:vertical-rl;height:6em}</style><title>排版</title><main data-main>
+<h1>字号</h1>
+<p id="tiny" data-stop="tiny-text" style="font-size:10px">申领说明</p>
+<p id="eleven" data-note="tiny-text" style="font-size:11px">申领说明</p>
+<p>十二号字<sup id="sup" data-note="tiny-text" style="font-size:9px">注</sup></p>
+<p style="font-size:12px">十二号字</p><p style="font-size:0">空隙</p><p style="font-size:9px">— · —</p>
+<h2>截字</h2>
+<button id="cutb" data-stop="clipped" class="cut" style="width:90px;display:block">提交这一张申领单给主管审批</button>
+<h2 id="cuth" data-stop="clipped" class="cut" style="width:120px">二零二六年十二月办公用品申领汇总</h2>
+<h2 id="cutv" data-stop="clipped" style="width:120px;height:32px;line-height:32px;overflow:hidden">二零二六年十二月办公用品申领汇总</h2>
+<span id="cutt" data-stop="clipped" class="tag cut" style="width:50px">等待主管审批中</span>
+<h2 id="outer" data-note="clipped" style="white-space:nowrap"></h2>
+<table style="table-layout:fixed;width:300px"><tr><th id="cutth" data-stop="clipped" class="cut">最近一次修改的时间</th><th>名称</th><th>数量</th></tr>
+<tr><td id="cuttd" data-note="clipped" class="cut">得力牌彩色长尾夹十二只装</td><td class="cut" title="得力牌彩色长尾夹十二只装">得力牌彩色长尾夹十二只装</td><td>3</td></tr></table>
+<h2 class="cut" style="width:120px" title="二零二六年十二月办公用品申领汇总">二零二六年十二月办公用品申领汇总</h2>
+<h2 class="cut">刚好放得下</h2>
+<button class="cut" style="height:44px;line-height:1">提交</button>
+<h2 style="overflow:hidden;line-height:1">行高紧一点，没有截到字 gypq</h2>
+<h2>挤成一行一两个</h2>
+<p id="one" data-stop="one-char-lines" style="width:16px">已完成了吗</p>
+<table style="width:200px;table-layout:fixed"><tr><th id="onetwo" data-stop="one-char-lines" style="width:20px">数量</th><td>4</td></tr></table>
+<button id="wrapb" data-stop="one-char-lines" style="width:90px">提交给主管审批</button>
+<button id="split" data-stop="one-char-lines" style="width:90px;display:block"></button>
+<div class="v">二零二六年办公用品申领</div>
+<p>是<br>否<br>无</p><p style="white-space:pre-line">一
+二
+三</p>
+<table><tr><td>一</td><td>二</td></tr></table>
+<p style="width:3.2em">申领数量已经超过库存</p>
+<button style="width:260px;text-align:left"><strong style="display:block">按部门领</strong><span style="display:block">一次给整个部门申领，由主管统一审批，仓库按部门发货</span></button>
+<button><span>通知</span> <span style="font-size:12px">3</span></button>
+<p style="width:120px;overflow-wrap:anywhere">Pneumonoultramicroscopicsilicovolcanoconiosis 123456789012345678901234567890</p>
+<script>document.getElementById('split').append('提交这 ', '12', ' 件申领')
+document.getElementById('outer').parentNode.replaceChild(Object.assign(document.createElement('div'),{style:'width:200px;overflow:hidden',innerHTML:'<p>前面一句</p><h2 id="outer" data-note="clipped" style="white-space:nowrap">二零二六年十二月办公用品申领汇总</h2>'}),document.getElementById('outer'))</script>
+</main></html>

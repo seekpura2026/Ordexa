@@ -355,6 +355,7 @@ def run_layer(recorder, name, layer, files):
         report = reports.read(kind, report_file, env["E2E_PORT"])
         if report_file.is_file():
             data = report_file.read_bytes()
+            data = reports.without_shots(data) if kind == "playwright" else data
             saved = recorder.folder / recorder.file(name, f"report.{'xml' if kind == 'junit' else 'json'}.gz")
             recorder.project.write(saved, gzip.compress(data, mtime=0))
             recorder.rows[-1].update(report=saved.name, report_sha256=sha(data))

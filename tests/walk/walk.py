@@ -5,6 +5,7 @@
 """
 import argparse
 import collections
+import gzip
 import json
 import os
 import re
@@ -25,8 +26,8 @@ sys.path.insert(0, str(HERE.parent))
 from support import make_skill  # noqa: E402
 
 PLAN_FILES = {
-    1: ["decisions.json"], 2: ["explore"], 3: ["spec.md", "DECISIONS.md", "requirements.json"], 4: ["model.md"],
-    5: ["design/pages", "design/system.md", "design/tokens.css", "demo"],
+    1: ["decisions.json", "requirements.json", "explore/background.json"], 2: ["explore"], 3: ["spec.md", "DECISIONS.md"], 4: ["model.md"],
+    5: ["design/pages", "design/system.md", "design/tokens.css", "design/rules.json", "demo"],
     6: ["design/architecture.md", "design/external.md", "design/data.sql", "design/api.json"],
     7: ["acceptance.json", "tasks", "plan.json"], 8: ["START.md"]}
 
@@ -149,14 +150,14 @@ class Walk:
         self.step("refactor T-01", ["t01-refactor"])
         self.step("done T-01", says="1 条浏览器的结果引用")
         self.step("close U-01")
-        self.step("close S-0", says="axe 扫了 1 页 1 个状态，违规 0")
+        self.step("close S-0", says="axe 扫了 1 页 1 个状态，违规 0。页面规则查了 1 页 1 个状态，三种宽度，要改的 0，提醒 0 条")
 
-    def break_it(self):
-        """弄坏“数量不对返回 400”，做成补丁，再还原。"""
+    def break_it(self, marker, old, new):
+        """把写着 marker 的代码里的返回码换掉，做成补丁，再还原。"""
         for path in [p for p in self.root.rglob("*.ts") if "node_modules" not in p.parts and ".next" not in p.parts and "tests" not in p.parts]:
             text = path.read_text(encoding="utf-8")
-            if "'bad_request'" in text:
-                path.write_text(re.sub(r"\b400\b", "422", text), encoding="utf-8")
+            if marker in text:
+                path.write_text(re.sub(rf"\b{old}\b", new, text), encoding="utf-8")
         (self.work / "break.patch").write_text(self.sh("git diff"), encoding="utf-8")
         self.sh("git checkout -q -- . ':!construction'")
 
@@ -166,8 +167,14 @@ class Walk:
         early = "t02-tests2/tests/api/bad-request.test.ts"
         put(next(p for p in (self.own / early, TOY / "product" / early) if p.is_file()), self.root / "tests/api/bad-request.test.ts")
         self.step("red T-02", extra="B-009", ok=1, says="proof B-009")
-        self.break_it()
-        self.sh(f"python3 package/tool/ordexa.py proof B-009 --break '{self.work / 'break.patch'}'")
+        self.break_it("'bad_request'", "400", "422")
+        said = self.sh(f"python3 package/tool/ordexa.py proof B-009 --break '{self.work / 'break.patch'}'", ok=1)
+        assert "代码先写了" in said, said  # 上一组顺手写了它的代码：撤掉那一段，先看到失败，再写回来
+        assert not self.sh("git status --porcelain -- . ':!construction' ':!tests'"), "业务代码要还原"
+        self.sh(f"git apply --exclude='construction/*' '{self.work / 'break.patch'}'")
+        self.step("red T-02", extra="B-009")
+        self.sh(f"git apply -R --exclude='construction/*' '{self.work / 'break.patch'}'")
+        self.step("green T-02")
         self.step("red T-02", ["t02-tests2"])
         self.step("green T-02", ["t02-code2"])
         self.step("refactor T-02", extra="--none '刚写完，没有重复'")
@@ -180,12 +187,16 @@ class Walk:
         self.step("review S-1")
         text, _ = self.next()
         assert "S-1 在等评审" in text and "1-engineering/REQUEST.md" in text and "1-product/REQUEST.md" in text, text
-        self.step("red T-03", ["t03-tests"])
+        self.step("red T-03", ["t03-tests"], "B-013")
         finding = {"id": "F1", "level": "must", "where": "migrations/001-items.sql:4", "what": "数据库没有拦住负数库存", "repro": "update item set stock = -1", "expected": "被约束拒绝"}
         self.verdict(("engineering", finding))()
         text, _ = self.next()
         assert "S-1 的评审交回来了，这张关了就处理" in text, text
         self.step("green T-03", ["t03-code"])
+        self.step("red T-03", ["t03-early-tests"], ok=1, says="proof B-014")
+        self.break_it("'bad_request'", "201", "200")
+        self.sh(f"python3 package/tool/ordexa.py proof B-014 --break '{self.work / 'break.patch'}'")  # 上一张卡就做成了；这张卡动过别的代码，照样过
+        assert list((self.root / "construction/runs").glob("*-T-03-proof-before")), "要真的换回去跑过"
         self.step("refactor T-03", extra="--none '只多了一列'")
         self.step("done T-03")
         self.step("review S-1", ok=1, says="数据库没有拦住负数库存")
@@ -200,9 +211,19 @@ class Walk:
         text, _ = self.next()
         assert "等评审" in text, text
         self.step("review S-1", [self.verdict()])
-        self.step("close S-1", says="axe 扫了 2 页 3 个状态，违规 0")
+        self.step("close S-1", says="axe 扫了 2 页 3 个状态，违规 0。页面规则查了 2 页 3 个状态，三种宽度，要改的 0，提醒 ")
+        self.shots()
         self.open_site()
         self.step("verify", says="S-2 也收口了")
+
+    def shots(self):
+        """每个状态三张图，在 construction/shots，不在 git 里，也不在存下的报告里。"""
+        names = sorted(p.relative_to(self.root / "construction/shots").as_posix() for p in (self.root / "construction/shots").rglob("*.jpg"))
+        assert names == [f"{state}-{width}.jpg" for state in ("P-01/默认", "P-02/库存不足", "P-02/默认") for width in ("1280", "390", "768")], names
+        assert "shots" not in self.sh("git ls-files construction")
+        assert not [p for p in (self.root / "construction").rglob("*report.json.gz") if b"shot-390" in gzip.decompress(p.read_bytes())]
+        request = (self.root / "construction/reviews/S-1/1-product/REQUEST.md").read_text(encoding="utf-8")
+        assert "## 页面规则" in request and "construction/shots" in request, request
 
     def open_site(self):
         """照评审请求里写的环境变量和命令打开网站，看一眼，按 Ctrl-C。"""

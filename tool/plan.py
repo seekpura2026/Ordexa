@@ -2,33 +2,57 @@
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import re
+from datetime import date
 
-from base import Project, Refuse, TOOL
+import match
+import modules
+import trace
+from base import Project, Refuse, TOOL, matches, mentions
+from parts import Parts
 
 STEPS = {1: "对齐真源", 2: "双轴探索", 3: "定规格", 4: "建模", 5: "页面、设计系统、Demo", 6: "工程合同", 7: "任务和验收", 8: "成包"}
 GUIDES = {1: "1-sources", 2: "2-explore", 3: "3-spec", 4: "4-model", 5: "5-pages", 6: "6-contracts", 7: "7-tasks", 8: "8-pack"}
 DEPLOY_STEPS = ["build", "up", "migrate", "smoke", "mark", "read", "restart", "backup", "wipe", "restore", "upgrade",
                 "rollback", "stop", "down"]
+RULES = ("overflow", "tiny-text", "touch", "clipped", "one-char-lines", "overlap", "raw-id", "raw-time", "raw-enum", "placeholder", "broken-image",
+         "dialog-focus", "lost-input", "first-screen", "console", "requests", "words", "date-format", "money-format",
+         "long-text", "many-actions", "many-filters", "disabled", "wide-dialog", "twice-in-nav", "scrolled-actions", "short-wrap", "line-start")  # page_rules.js 和 checkState 会报的名字
 METHODS = ("get", "put", "post", "delete", "patch", "head", "options", "trace")
-LISTS = ("requirements", "operations", "states", "roles", "depends", "pages", "tables", "behaviors")
+LISTS = ("requirements", "operations", "states", "roles", "depends", "pages", "tables", "behaviors", "files")
 
-TRACED = r"(tasks|design/pages)/|(requirements|acceptance|design/api)\.json$|design/data\.sql$"  # 改了能算出影响哪张卡的文件
+TRACED = r"(tasks|design/pages|requirements|acceptance)/|(requirements|acceptance|design/api)\.json$|design/data\.sql$"  # 改了能算出影响哪张卡的文件
 
 # 每份 JSON 该长什么样。读进来就照它核对，后面的代码不用再防着类型不对。"*" 是任意键；None 是不管；没列出的键也不管。
-OPERATION = {"operationId": str, "x-requirements": [str], "x-tables": {"read": [str], "write": [str]}, "x-caller": str, "responses": {"*": None}}
+OPERATION = {"operationId": str, "x-requirements": [str], "x-tables": {"read": [str], "write": [str]}, "x-caller": str, "x-roles": {"*": str}, "x-module": str, "responses": {"*": None}}
 SHAPES = {
     "decisions.json": [{**dict.fromkeys(("id", "topic", "status", "choice", "reason", "alternative", "answer"), str), "source": [str], "ask": bool}],
-    "requirements.json": [{**dict.fromkeys(("id", "text", "origin", "scope", "note"), str), "source": [str]}],
+    "requirements.json": [{**dict.fromkeys(("id", "text", "origin", "scope", "note", "module"), str), "source": [str]}],
+    "explore/background.json": [{"at": str, "why": str}],
+    "modules.json": [{"id": str, "title": str, "tables": [str], "uses": [str]}],
     "explore/compare.json": [{**dict.fromkeys(("id", "found_by", "what", "class", "decided", "why"), str), "goes_to": [str]}],
     "acceptance.json": [{**dict.fromkeys(("id", "title", "layer", "journey", "page", "given", "when", "then"), str), "requirements": [str], "covers": [str], "states": [str]}],
-    "plan.json": {"starts": [{"id": str, "title": str, "goal": str, "units": [{"id": str, "title": str, "journeys": [str], "tasks": [str]}]}]},
+    "plan.json": {"starts": [{"id": str, "title": str, "goal": str, "units": [{"id": str, "title": str, "journeys": [str], "tasks": [str]}]}],
+                  "handoffs": [{**dict.fromkeys(("id", "from", "to", "what"), str), "behaviors": [str]}],
+                  "needs": [dict.fromkeys(("id", "what", "who", "before", "until"), str)]},
     "commands.json": {**dict.fromkeys(("install", "services", "check", "build", "start", "open", "starter"), str), "code": [str],
                       "test": {"*": {"run": str, "kind": str, "files": [str], "report": str}}},
     "deploy.json": {"steps": {"*": str}, "not_needed": {"*": str}},
+    "design/rules.json": {"words": [dict.fromkeys(("no", "use", "from"), str)], "formats": {"date": [str], "money": [str]},
+                          "rules": [dict.fromkeys(("id", "text", "check", "from"), str)], "except": [dict.fromkeys(("rule", "page", "state", "why", "by", "until"), str)]},
     "design/api.json": {"openapi": str, "paths": {"*": dict.fromkeys(METHODS, OPERATION)}},
 }
+DOCS = {"md", "mdx", "txt", "rst", "adoc"}
+ROOT_CONFIG = {*DOCS, "json", "jsonc", "yml", "yaml", "toml", "ini", "cfg", "conf", "lock", "xml", "properties", "gradle", "mod", "sum", "env"}
+
+
+def kind_of(name):
+    """文件的后缀；通配里没写后缀的是空的。"""
+    return name.rpartition(".")[2] if re.search(r"\.\w+$", name) else ""
+
+
 NAMES = {str: "文字", bool: "true 或 false", list: "数组", dict: "对象"}
 
 
@@ -53,28 +77,11 @@ def fit(value, shape, path, wrong):
     return value
 
 
-STATEMENT_END = re.compile(r"--[^\n]*|/\*.*?\*/|'(?:[^']|'')*'|\$(\w*)\$.*?\$\1\$|;", re.S)
-TABLE = r'((?:"[^"]+"|\w+)(?:\.(?:"[^"]+"|\w+))?)'
-CREATES = re.compile(r"create\s+(?:unlogged\s+)?table\s+(?:if\s+not\s+exists\s+)?" + TABLE, re.I)
-BELONGS = re.compile(r"(?:alter\s+table|create\s+(?:unique\s+)?index\b.*?\son|create\s+(?:or\s+replace\s+)?(?:constraint\s+)?trigger\b.*?\son)\s+(?:if\s+exists\s+)?(?:only\s+)?" + TABLE, re.I | re.S)
-
-
-def statements(sql):
-    """把 SQL 切成一条条：[(前面的注释, 语句)]。字符串、注释和函数体里的分号不算。"""
-    ends = [m.end() for m in STATEMENT_END.finditer(sql) if m.group() == ";"]
-    out = []
-    for start, end in zip([0, *ends], [*ends, len(sql)]):
-        comment = re.match(r"(?:\s+|--[^\n]*|/\*.*?\*/)*", sql[start:end], re.S).end()
-        if sql[start + comment:end]:
-            out.append((sql[start:start + comment].strip(), sql[start + comment:end].strip()))
-    return out
-
-
 def by_id(rows):
     return {r["id"]: r for r in rows if isinstance(r, dict) and r.get("id")}
 
 
-class Package:
+class Package(Parts):
     def __init__(self, project: Project):
         self.project, self.dir = project, project.package
         self.problems = []
@@ -85,11 +92,10 @@ class Package:
     def bad(self, name, what, where, fix):
         self.problems.append(Refuse(name, what, where, fix))
 
-    def where(self, name, ident=""):
-        return f"package/{name}" + (f" 的 {ident}" if ident else "")
-
     # ---- 读文件 ----
     def text(self, name, need=True):
+        if self.split(name):
+            return "\n".join(self.text(part, need) for part in self.parts(name))
         path = self.dir / name
         if name == "START.md" and self.project.building:
             path = self.project.root / name  # 导出时放到了根目录
@@ -98,47 +104,50 @@ class Package:
                 self._read["missing", name] = True
                 self.bad("缺文件", f"缺 {name}，或者是空的", self.where(name), f"写出 package/{name}")
             return ""
-        data = path.read_text(encoding="utf-8", errors="replace")
+        data = path.read_text(encoding="utf-8-sig", errors="replace")
         if need:
             self.not_template(name)
         return data
 
     def not_template(self, name):
-        template, path = TOOL.parent / "templates" / name, self.dir / name
-        if not self.project.building and template.is_file() and path.is_file() and template.read_bytes() == path.read_bytes() \
-                and ("same", name) not in self._read:
+        if ("same", name) not in self._read and self.is_template(name):
             self._read["same", name] = True
             self.bad("缺文件", f"{name} 还是没动过的模板", self.where(name), "照这个项目重写；用不上就删掉")
 
     def json(self, name, need=True):
-        """读一次就记住；类型不对的地方都报出来，换成空的。"""
+        """读一次就记住；类型不对的地方都报出来，换成空的。是目录的，合成一份。"""
         if name not in self._read:
-            text, value, wrong = self.text(name, need), type(SHAPES[name])(), []
-            try:
-                value = fit(json.loads(text), SHAPES[name], [], wrong) if text else value
-            except ValueError as error:
-                wrong = [f"{name} 读不出来：{error}"]
-            found = [Refuse("格式不对", what, self.where(name), "改成合法的 JSON，格式照模板里的例子") for what in wrong]
-            self.shapes += found
-            self.problems += found
-            self._read[name] = value
+            pieces = [(part, self.load(part, SHAPES[name], need)) for part in self.parts(name)]
+            self._read["home", name] = [(part, n) for part, value in pieces for n in range(1, len(value) + 1)]  # 第几条在哪个文件里排第几
+            self._read[name] = pieces[0][1] if not self.split(name) else self.merge_api(pieces) if name == "design/api.json" else [row for _, value in pieces for row in value]
         return self._read[name]
+
+    def load(self, part, shape, need):
+        text, value, wrong = self.text(part, need), type(shape)(), []
+        try:
+            value = fit(json.loads(text), shape, [], wrong) if text else value
+        except ValueError as error:
+            wrong = [f"{part} 读不出来：{error}"]
+        found = [Refuse("格式不对", what, f"package/{part}", "改成合法的 JSON，格式照模板里的例子") for what in wrong]
+        self.shapes += found
+        self.problems += found
+        return value
 
     def rows(self, name, fields, choices=None, prefix="", need=True):
         """一个数组文件：查编号、必填字段、可选值。只返回能用的行。"""
         key = ("rows", name)
         if key in self._read:
             return self._read[key]
-        good, seen = [], set()
-        for i, row in enumerate(self.json(name, need), 1):
+        good, seen = [], {}
+        for row, (part, i) in zip(self.json(name, need), self._read["home", name]):
             ident = row.get("id", "")
             if not re.fullmatch(re.escape(prefix) + r"-\d{2,}", ident):
-                self.bad("格式不对", f"第 {i} 条的编号不对，应该像 {prefix}-01", self.where(name), "补上编号；写过的编号不要改")
+                self.bad("格式不对", f"第 {i} 条的编号不对，应该像 {prefix}-01", f"package/{part}", "补上编号；写过的编号不要改")
                 continue
-            if ident in seen:
-                self.bad("格式不对", f"编号 {ident} 用了两次", self.where(name, ident), "后面那条换一个没用过的编号")
+            seen[ident] = seen.get(ident, -1) + 1
+            if seen[ident]:
+                self.bad("格式不对", f"编号 {ident} 用了两次", self.where(name, ident, seen[ident]), "后面那条换一个没用过的编号")
                 continue
-            seen.add(ident)
             missing = [f for f in fields if row.get(f) in (None, "")]
             wrong = [f"{f} 写的是 {row.get(f)!r}，只能是 {'、'.join(v)}" for f, v in (choices or {}).items() if row.get(f) not in v]
             if missing or wrong:
@@ -168,13 +177,13 @@ class Package:
                 if line.strip():
                     k, _, v = line.partition(":")
                     head[k.strip()] = v.strip()
-            missing = [f for f in fields if f not in head]
+            missing = [f for f in fields if f not in head and not (f == "files" and self.project.building)]  # 旧包没有 files
             if missing:
                 self.bad("格式不对", "表头缺 " + "、".join(missing), self.where(name), "补上；没有内容就把冒号后面空着")
                 head.update(dict.fromkeys(missing, ""))
             for field in LISTS:
                 if field in fields:
-                    head[field] = [x.strip() for x in re.split(r"[,，]", head.get(field, "")) if x.strip()]
+                    head[field] = [x.strip() for x in re.split(r"[,，](?![^{}]*\})", head.get(field, "")) if x.strip()]  # {a,b} 里的逗号不算
             if head.get("id") != path.stem or not re.fullmatch(prefix + r"-\d{2,}", path.stem):
                 self.bad("格式不对", f"表头的 id 是 {head.get('id')!r}，和文件名对不上", self.where(name), f"文件名和 id 都写成 {prefix}-01 这样")
                 continue
@@ -183,6 +192,14 @@ class Package:
         return out
 
     # ---- 各份内容 ----
+    def page_rules(self):
+        """项目自己的页面规则；没有这个文件就是空的，照默认的查。"""
+        return self.json("design/rules.json", need=False)
+
+    def excepts(self):
+        """还在用的例外：到期那天起就不算了。"""
+        return [x for x in self.page_rules().get("except") or [] if str(x.get("until", "")) > date.today().isoformat()]
+
     def decisions(self, need=True):
         return self.rows("decisions.json", ["topic", "choice"], {"status": ("written", "code", "proposed", "conflict")}, "D", need)
 
@@ -204,10 +221,10 @@ class Package:
         return self.headers("design/pages", "P", ["id", "route", "title", "roles", "requirements", "operations", "states"])
 
     def tasks(self):
-        return self.headers("tasks", "T", ["id", "title", "depends", "requirements", "pages", "operations", "tables", "behaviors", "risk"])
+        return self.headers("tasks", "T", ["id", "title", "depends", "requirements", "pages", "operations", "tables", "behaviors", "files", "risk"])
 
     def journeys(self):
-        return dict(re.findall(r"^###\s+(J-\d{2,})\s*(.*)$", self.text("model.md"), re.M))
+        return self.read_journeys()
 
     def operations(self):
         if "operations" in self._read:
@@ -232,24 +249,15 @@ class Package:
                 tables = op.get("x-tables", {})
                 out[name] = {"method": method, "route": route, "caller": op.get("x-caller"),
                              "requirements": op.get("x-requirements", []), "reads": tables.get("read", []),
-                             "writes": tables.get("write", []), "codes": list(op.get("responses", {})),
+                             "writes": tables.get("write", []), "roles": op.get("x-roles"), "module": op.get("x-module", ""), "codes": list(op.get("responses", {})),
                              "raw": json.dumps(op, sort_keys=True, ensure_ascii=False)}
         self._read["operations"] = out
         return out
 
     def tables(self):
-        """{表名: {internal, text}}。text 是建表语句，加上它的索引、触发器和后来的改动。"""
-        out, rows = {}, statements(self.text("design/data.sql", need=(self.dir / "design/data.sql").exists()))
-        for comment, text in rows:
-            found = CREATES.match(text)
-            if found:
-                internal = re.match(r"\s*--\s*internal:\s*\S", comment.rsplit("\n", 1)[-1])
-                out[found.group(1).replace('"', "")] = {"internal": bool(internal), "text": text}
-        for _, text in rows:
-            found = BELONGS.match(text)
-            if found and found.group(1).replace('"', "") in out:
-                out[found.group(1).replace('"', "")]["text"] += "\n" + text
-        return out
+        if "tables" not in self._read:
+            self._read["tables"] = self.read_tables()
+        return self._read["tables"]
 
     def commands(self):
         if "commands" in self._read:
@@ -297,6 +305,27 @@ class Package:
         self._read["plan"] = good
         return good
 
+    def links(self, name, fields):
+        """plan.json 里的 handoffs、needs。写得不全的报出来，只返回能用的。"""
+        if ("links", name) not in self._read:
+            good, seen, spot = [], set(), self.where("plan.json", name)
+            for number, row in enumerate(self.json("plan.json").get(name, []), 1):
+                ident, missing = row.get("id", ""), [f for f in fields if not row.get(f)]
+                if not re.fullmatch(name[0].upper() + r"-\d{2,}", ident) or ident in seen or missing:
+                    self.bad("格式不对", f"{name} 第 {number} 条（{ident or '没有编号'}）" + ("缺 " + "、".join(missing) if missing else "的编号不对，或者用了两次"), spot,
+                             f"编号写成 {name[0].upper()}-01 这样，不重复；{'、'.join(fields)} 都要写")
+                else:
+                    good.append(row)
+                seen.add(ident)
+            self._read["links", name] = good
+        return self._read["links", name]
+
+    def handoffs(self):
+        return self.links("handoffs", ("from", "to", "what", "behaviors"))
+
+    def needs(self):
+        return self.links("needs", ("what", "who", "before", "until"))
+
     def units(self):
         """按计划顺序：[(start, unit), …]"""
         return [(s, u) for s in self.plan() for u in s["units"]]
@@ -311,31 +340,31 @@ class Package:
             return False
         return True
 
+    def sources(self):
+        if "sources" not in self._read:
+            self._read["sources"] = trace.Sources((self.dir if self.project.building else self.project.root) / "sources")
+        return self._read["sources"]
+
     def check_sources(self, rows, name, needs):
-        folder = (self.dir if self.project.building else self.project.root) / "sources"
+        sources = self.sources()
         for row in rows:
             entries = row.get("source") or []
             if not entries and needs(row):
                 self.bad("出处不对", f"{row['id']} 没有写出处", self.where(name, row["id"]), "写上 文件:行；资料里没有就改 status 或 origin")
             for entry in entries:
-                found = re.fullmatch(r"(.+):(\d+)(?:-(\d+))?", str(entry))
+                found = trace.entry(entry)
                 if not found:
                     self.bad("出处不对", f"{row['id']} 的出处 {entry!r} 写法不对", self.where(name, row["id"]), "写成 PRD.md:12 或 PRD.md:12-14")
                     continue
-                if not folder.is_dir():
-                    continue  # 以前导出的包里没有原始资料
-                first, last = int(found.group(2)), int(found.group(3) or found.group(2))
-                path = folder / found.group(1)
-                lines = path.read_text(encoding="utf-8", errors="replace").splitlines() if path.is_file() else []
-                wrong = "文件不存在" if not path.is_file() else "行号超出了文件" if not 1 <= first <= last <= len(lines) \
-                    else "那几行是空的" if not "".join(lines[first - 1:last]).strip() else ""
+                wrong = sources.wrong(*found) if sources.there else ""  # 以前导出的包里没有原始资料
                 if wrong:
-                    self.bad("出处不对", f"{row['id']} 的出处 {entry} {wrong}", self.where(name, row["id"]), f"打开 {self.project.rel(path)} 找到原话，写对行号")
+                    self.bad("出处不对", f"{row['id']} 的出处 {entry} {wrong}", self.where(name, row["id"]), f"打开 {self.project.rel(sources.folder / found[0])} 找到原话，写对行号")
 
     def check_1(self):
         if not self.project.building and not any((self.project.root / "sources").glob("*")):
             self.bad("缺文件", "sources/ 里没有资料", "sources/", "把 PRD 等原始资料放进去")
         self.check_sources(self.decisions(), "decisions.json", lambda r: r.get("status") in ("written", "conflict"))
+        trace.check(self)
 
     def check_2(self):
         self.text("explore/product.md")
@@ -376,6 +405,56 @@ class Package:
                 self.bad("格式不对", f"{ident} 没有写状态", spot, "states 至少写一个，第一个是默认状态")
             if not str(page.get("route", "")).startswith("/"):
                 self.bad("格式不对", f"{ident} 的 route 要以 / 开头", spot, "写成 /requests 这样")
+        self.check_page_rules(pages)
+
+    def check_page_rules(self, pages):
+        name = "design/rules.json"
+        if not (self.dir / name).is_file():
+            self.project.remind("没有 design/rules.json：页面照默认的规则查，不查禁用词、日期和金额的写法")
+            return
+        rules, spot = self.page_rules(), self.where(name)
+        odd = [k for k in rules if k not in SHAPES[name]] + [f"formats 的 {k}" for k in rules.get("formats") or {} if k not in ("date", "money")]
+        if odd:
+            self.bad("格式不对", f"rules.json 里不认识 {'、'.join(odd)}", spot, "只有 words、formats（date、money）、rules、except，照模板写")
+        for number, word in enumerate(rules.get("words") or [], 1):
+            if not word.get("no", "").strip():
+                self.bad("格式不对", f"words 第 {number} 条没有写 no", spot, '写成 {"no": "不许出现的词", "use": "改成什么", "from": "谁说的"}')
+        for kind, good, example in (("date", r"[YMDHhms]", "YYYY-MM-DD"), ("money", r"[#0]", "¥#,##0.00")):
+            for one in (rules.get("formats") or {}).get(kind) or []:
+                if not re.search(good, one):
+                    self.bad("格式不对", f"formats 的 {kind} 写的是“{one}”，看不出是什么写法", spot, f"写成 {example} 这样")
+        seen = set()
+        for number, rule in enumerate(rules.get("rules") or [], 1):
+            ident, check = rule.get("id", ""), rule.get("check", "")
+            if not re.fullmatch(r"G-\d{2,}", ident) or ident in seen or not rule.get("text", "").strip():
+                self.bad("格式不对", f"rules 第 {number} 条（{ident or '没写编号'}）的编号不对、用了两次，或者没写 text", spot, "编号写成 G-01 这样，不重复；text 写一句话")
+            seen.add(ident)
+            if check not in RULES and check != "review" and not re.fullmatch(r"B-\d{2,}", check):  # 行为真不真有，第 7 步查
+                self.bad("断链", f"{ident} 的 check 写的是“{check}”，没有这条机器规则", self.where(name, ident), f"写机器规则的名字（{'、'.join(RULES)}）、行为编号，或者 review")
+        for number, one in enumerate(rules.get("except") or [], 1):
+            self.check_except(one, f"except 第 {number} 条", pages, spot)
+
+    def check_except(self, one, name, pages, spot):
+        """只有负责人能批的例外：五样齐全，指得到真的页面和状态，写着原话。"""
+        missing = [k for k in ("rule", "page", "why", "by", "until") if not one.get(k, "").strip()]
+        if missing:
+            self.bad("格式不对", f"{name}缺 {'、'.join(missing)}", spot, "写全 rule、page、why、by、until；没有负责人批就删掉这条，去改页面")
+            return
+        if one["rule"] not in RULES:
+            self.bad("断链", f"{name}的 rule 写的是“{one['rule']}”，没有这条机器规则", spot, "写对名字：" + "、".join(RULES))
+        if self.link(one["page"], pages, "页面", f"{spot} 的 {name}") and one.get("state"):
+            self.link(one["state"], pages[one["page"]]["states"], f"{one['page']} 的状态", f"{spot} 的 {name}")
+        if not re.search(r"“[^”]+”|「[^」]+」|\"[^\"]+\"", one["by"]):
+            self.bad("格式不对", f"{name}的 by 没有负责人的原话：{one['by']}", spot, "写成 负责人 12-24：“原话”")
+        try:
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", one["until"]):
+                raise ValueError
+            due = date(*map(int, one["until"].split("-")))
+        except ValueError:
+            self.bad("格式不对", f"{name}的 until 写的是“{one['until']}”，不是日期", spot, "写成 2027-01-31 这样")
+            return
+        if due <= date.today():
+            self.project.remind(f"rules.json 的 {name}（{one['page']} 的 {one['rule']}）{one['until']} 到期了，页面重新拦：改好页面，或者请负责人再定")
 
     def check_6(self):
         self.text("design/architecture.md")
@@ -405,14 +484,22 @@ class Package:
             self.project.remind("有页面，可 commands.json 没有 open：评审和负责人没法一条命令打开系统自己用")
         if pages and self.layers().get("e2e", {}).get("kind") != "playwright":
             self.bad("格式不对", "有页面，可 commands.json 里没有用 playwright 的 e2e 层", self.where("commands.json"), "在 test 里加上 e2e")
+        match.check_fields(self)
+        match.check_roles(self)
 
     def check_7(self):
         behaviors, tasks = self.behaviors(), self.tasks()
         rows, pages, ops, tables = by_id(self.requirements()), self.pages(), self.operations(), self.tables()
         journeys, layers = self.journeys(), self.layers()
         self.check_behaviors(behaviors, rows, pages, ops, journeys, layers)
+        for rule in self.page_rules().get("rules") or [] if pages else []:
+            if re.fullmatch(r"B-\d{2,}", rule.get("check", "")):
+                self.link(rule["check"], behaviors, "行为", self.where("design/rules.json", rule.get("id", "")))
         self.check_tasks(tasks, rows, pages, ops, tables, behaviors)
         self.check_order(tasks, journeys, behaviors)
+        self.check_handoffs(tasks, behaviors)
+        self.check_needs(tasks)
+        self.check_code(tasks)
         in_scope = self.in_scope()
         if len(behaviors) > max(40, 2 * len(in_scope)):
             self.project.remind(f"{len(in_scope)} 条需求写了 {len(behaviors)} 条行为，多半把同一条规则的不同数据拆成了几条：并成一条，用一个测试跑几组数据")
@@ -423,6 +510,7 @@ class Package:
         self.check_owners(tasks, {"requirements": ("需求", [r["id"] for r in in_scope]), "pages": ("页面", pages), "operations": ("接口", ops),
                                   "tables": ("表", tables), "behaviors": ("行为", behaviors)})
         self.check_coverage(in_scope, behaviors, pages, ops, journeys)
+        match.check_examples(self)
 
     def check_behaviors(self, behaviors, rows, pages, ops, journeys, layers):
         for ident, b in behaviors.items():
@@ -460,8 +548,14 @@ class Package:
                 self.bad("格式不对", f"{ident} 的 risk 要写 normal 或 high", spot, "涉及钱、权限、库存、并发、删除的写 high")
             if not card["behaviors"]:
                 self.bad("没归属", f"{ident} 没有行为，没法先写失败的测试", spot, "给它行为，或者并进别的卡")
+            if not card["files"] and not self.project.building:
+                self.bad("格式不对", f"{ident} 的 files 是空的", spot, "写上这张卡会动的文件，路径或通配，测试也算；T-01 搭骨架，写 **")
             if len(card["behaviors"]) > 20:
                 self.project.remind(f"{ident} 有 {len(card['behaviors'])} 条行为，超过 20 条，考虑拆开")
+
+        bare = [ident for ident, card in tasks.items() if not card["files"]]
+        if bare and self.project.building:
+            self.project.remind("没写会动哪些文件（表头的 files）：" + "、".join(bare))
 
     def check_order(self, tasks, journeys, behaviors):
         spot, place, units = self.where("plan.json"), {}, self.units()
@@ -493,6 +587,72 @@ class Package:
                 if place.get(d, -1) > place.get(t, len(units)):
                     self.bad("断链", f"{t} 要等 {d}，可 {d} 在后面一块", spot, "调整计划的顺序")
 
+    def check_handoffs(self, tasks, behaviors):
+        order, units = [t for _, u in self.units() for t in u["tasks"]], {t: u["id"] for _, u in self.units() for t in u["tasks"]}
+
+        def upstream(ident, seen):
+            for d in tasks[ident]["depends"] if ident in tasks else ():
+                if d not in seen:
+                    seen.add(d)
+                    upstream(d, seen)
+            return seen
+        for h in self.handoffs():
+            spot = self.where("plan.json", h["id"])
+            if not all([self.link(h[end], tasks, "任务", spot) for end in ("from", "to")]):
+                continue
+            if h["from"] not in upstream(h["to"], set()):
+                self.bad("断链", f"{h['id']}：{h['to']} 没有直接或间接依赖 {h['from']}，轮到它时东西可能还没做出来", spot, f"在 {h['to']} 的 depends 里写上 {h['from']}，或者改 from、to")
+            for b in h["behaviors"]:
+                if self.link(b, behaviors, "行为", spot) and h["to"] in order and self.owner(b) not in order[order.index(h["to"]):]:
+                    self.bad("断链", f"{h['id']} 的 {b} 归 {self.owner(b) or '没有卡'}，排在 {h['to']} 前面：那时还没接，证明不了接得上", spot, f"写一条归 {h['to']} 或它后面的卡管的行为")
+        first = [t for u in self.plan()[0]["units"] for t in u["tasks"]] if self.plan() else []  # 人人都用骨架，不算交接
+        told = {(h["from"], h["to"]) for h in self.handoffs()}
+        lost = [f"{t} 用 {d}" for t, card in tasks.items() for d in card["depends"] if t in units and d in units and units[t] != units[d] and d not in first and (d, t) not in told]
+        if lost:
+            self.project.remind("跨了块的依赖，plan.json 的 handoffs 里没写交的是什么：" + "、".join(lost))
+
+    def check_needs(self, tasks):
+        text = self.text("DECISIONS.md", need=False)
+        part = re.search(r"^#+[^\n]*要[您你]给的[^\n]*\n(.*?)(?=^#|\Z)", text, re.M | re.S)
+        rows = [r.strip()[1:].strip() for r in part.group(1).splitlines() if re.match(r"\s*[-*]\s", r)] if part else []
+        for n in self.needs():
+            self.link(n["before"], tasks, "任务", self.where("plan.json", n["id"]))
+        lost = [f"{n['id']} {n['what']}" for n in self.needs() if not any(n["what"] in r or mentions(r, n["id"]) for r in rows)]
+        if lost:
+            self.project.remind("plan.json 的 needs 有，DECISIONS.md 的“要您给的”没写：" + "、".join(lost))
+        extra = [r for r in rows if not re.match(r"(没有|无|暂无)", r) and not any(n["what"] in r or mentions(r, n["id"]) for n in self.needs())]
+        if extra:
+            self.project.remind("DECISIONS.md 的“要您给的”有，plan.json 的 needs 没写：" + "、".join(r[:30] for r in extra))
+
+    def check_code(self, tasks):
+        """卡会动的文件，既不算业务代码也不算测试的，列出来：真是业务代码，“先失败再写”那几条规矩就看不见它。"""
+        code, tests = self.commands().get("code") or [], [p for layer in self.layers().values() for p in layer["files"]]
+        if not code:
+            return
+
+        def folder(pattern):
+            """通配之前的那一段目录，根目录是空的。"""
+            return "/".join(itertools.takewhile(lambda part: not re.search(r"[*?{]", part), pattern.split("/")[:-1]))
+        test_tops = {p.split("/")[0] for p in tests if folder(p)} - {p.split("/")[0] for p in code}
+
+        def known(pattern):
+            name = pattern.split("/")[-1]
+            if "/" not in pattern:  # 根目录：只看像程序的，main.py 算，vite.config.ts、Dockerfile、compose.yml 不算
+                stem, _, kind = name.partition(".")
+                if "*" in name or not re.fullmatch(r"[A-Za-z]+", kind) or kind in ROOT_CONFIG or re.search(r"config|setup", stem):
+                    return True
+            elif not folder(pattern) or pattern.split("/")[0] in {"public", "docs", "doc", *test_tops} or kind_of(name) in DOCS:
+                return True  # ** 和 **/x 说不出是哪个目录
+            if matches(re.sub(r"\*+", "x", pattern), code + tests):
+                return True
+            inside = [folder(p) for p in code if folder(p) and p.endswith("*")]
+            return "*" in pattern and not kind_of(name) and any(f"{folder(pattern)}/".startswith(top + "/") for top in inside)
+        lost = {folder(f) + "/" if folder(f) else f for card in tasks.values() for f in card["files"] if not known(f)}
+        lost = sorted(d for d in lost if not any(d != other and other.endswith("/") and d.startswith(other) for other in lost))
+        if lost:
+            self.project.remind("卡的 files 里，这些既不算 commands.json 的 code，也不算哪一层测试：" + "、".join(lost[:10]) + (f"…（共 {len(lost)} 处）" if lost[10:] else "")
+                                + "。里面有业务代码，就把它写进 commands.json 的 code")
+
     def check_owners(self, tasks, kinds):
         for field, (what, idents) in kinds.items():
             for ident in idents:
@@ -503,7 +663,7 @@ class Package:
                     self.bad("没归属", f"行为 {ident} 有两张卡：{'、'.join(owners)}", "package/tasks/", "只留一张卡负责")
 
     def check_coverage(self, in_scope, behaviors, pages, ops, journeys):
-        spot, every = "package/acceptance.json", behaviors.values()
+        spot, every = self.place("acceptance.json"), behaviors.values()
         for r in in_scope:
             if not any(r["id"] in (b.get("requirements") or []) for b in every):
                 self.bad("没覆盖", f"需求 {r['id']} 没有行为：{r.get('text', '')[:40]}", spot, "加一条行为：一次操作，一个能读回的结果")
@@ -542,6 +702,7 @@ class Package:
     def check(self, upto=8):
         for step in range(1, upto + 1):
             getattr(self, f"check_{step}")()
+            modules.check(self, step, upto)
         self.problems = self.shapes or self.problems
         return self.problems
 

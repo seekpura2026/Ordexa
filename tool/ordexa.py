@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import release  # noqa: E402
 import review  # noqa: E402
 import show  # noqa: E402
+import swap  # noqa: E402
 import work  # noqa: E402
 from base import TOOL, Project, Refusals, Refuse, Usage  # noqa: E402
 from state import next_step, progress  # noqa: E402
@@ -130,6 +131,8 @@ def main(argv):
         project = Project(root)
         if not project.package.is_dir():
             raise Usage(f"{project.root} 里没有 package/。出包先运行 init <资料目录> --root <工作目录>")
+        if project.building and project.has_repo():
+            swap.recover(project)
         text, code = run(project, args), 0
         if args.command not in ("next", "status", "show") and not (args.command == "check" and project.building):
             text += "\n\n" + next_step(project)

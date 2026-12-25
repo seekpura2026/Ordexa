@@ -1,0 +1,16 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>短词折成两行</title>
+<style>body{margin:0;font:15px/1.5 system-ui,sans-serif;color:#222}*{box-sizing:border-box}main{padding:16px;display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}h2,p{margin:0}h2{font-size:16px}button,input,select{font:inherit;min-width:44px;min-height:44px}table{border-collapse:collapse}th,td{padding:6px 8px;text-align:left}.n{width:3.2em;padding:0}.k{display:inline-block;width:3.2em;border-radius:8px;background:#dde}</style>
+<main data-main>
+<table><thead><tr><th id="times" class="n" data-note="short-wrap"><div style="width:3.2em">申领次数</div></th><th>部门</th><th>数量</th></tr></thead><tbody><tr><td><div style="width:3.2em">一二三次</div></td><td id="dept" data-note="short-wrap"><div style="width:3.2em">行政中心</div></td><td id="num" data-note="short-wrap"><div style="width:1.9em">12 件</div></td></tr><tr><td>3</td><td><div style="width:3.2em">采购中心</div></td><td><div style="width:1.9em">36 件</div></td></tr></tbody></table>
+<div><label id="lab" data-note="short-wrap" style="display:block;width:3.2em">申领用途</label></div>
+<div><span id="tag" class="k" data-note="short-wrap">等待审批</span></div>
+<div><button id="btn" data-stop="one-char-lines" style="width:3.2em;padding:0;border:0">提交申领</button></div>
+<table><tbody><tr><td><div id="one" data-stop="one-char-lines" style="width:1.1em">一二</div></td></tr></tbody></table>
+<table><tbody><tr><td><div style="width:2.2em">张三 李四</div></td><td><div style="width:3.2em">笔、纸、本</div></td><td>行政<br>中心</td><td><div style="width:3.2em">行政中心三楼的仓库</div></td><td><div>行政</div><div>中心</div></td></tr></tbody></table>
+<table><tbody><tr><td><div style="width:3em">On hold</div></td><td><div style="writing-mode:vertical-rl;height:3em">行政中心</div></td><td style="white-space:pre-line">行政
+中心</td><td>行政中心</td></tr></tbody></table>
+<p style="width:3.2em">行政中心</p>
+<table><thead><tr><th>提交</th><th>领取</th><th>时间</th><th>起止</th></tr></thead><tbody><tr><td id="day" data-note="short-wrap"><div style="width:5em">2026-12-24</div></td><td id="han" data-note="short-wrap"><div style="width:3.4em">12月24日</div></td><td id="clock" data-note="short-wrap"><div style="width:1.9em;overflow-wrap:anywhere">14:30</div></td><td id="both" data-note="short-wrap"><div style="width:5em">提交于 2026-12-24 14:30</div></td></tr></tbody></table>
+<table><tbody><tr><td><div style="width:6em">2026-12-24 14:30</div></td><td><div style="width:6em">12月24日 14:30</div></td><td><div style="width:7em">2026-12-24 至 2026-12-31</div></td></tr></tbody></table>
+<table><tbody><tr><td><div style="width:9em">给三楼会议室准备的，最晚要在 2026-12-24 之前送到，和上次一起</div></td></tr></tbody></table>
+</main></html>

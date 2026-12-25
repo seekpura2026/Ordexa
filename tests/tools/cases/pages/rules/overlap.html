@@ -1,0 +1,21 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>body{margin:0;font:16px/1.6 system-ui,sans-serif;color:#222;background:#fff}main{padding:16px}button,input,select,textarea,.btn{font:inherit;min-height:44px;min-width:44px;box-sizing:border-box}h1,h2{font-size:20px;margin:8px 0} .card{position:relative;height:60px;border:1px solid #ccc;margin:8px 0}.card>*{margin:0}.abs{position:absolute;left:0;top:0}.white{background:#fff}</style><title>叠字</title><main data-main>
+<div class="card"><p id="under">签字笔（黑色）</p><p id="over" data-stop="overlap" class="abs">库存不够</p></div>
+<div class="card white"><p>打印纸一箱五包</p><p id="late" data-stop="overlap" class="abs" style="top:4px">紧急申领</p></div>
+<div style="display:flex;width:200px"><span style="width:80px;white-space:nowrap">得力牌彩色长尾夹十二只装</span><span id="spill" data-stop="overlap">共 12 盒</span></div>
+<section>
+<div class="card"><p>签字笔（黑色）</p><p class="abs white">库存不够</p></div>
+<div class="card"><p>签字笔（黑色）</p><div class="abs white" style="inset:0"><p>盖住了</p></div></div>
+<div class="card"><p>签字笔（黑色）</p><p class="abs" style="visibility:hidden">库存不够</p></div>
+<div class="card"><p>签字笔（黑色）</p><div class="abs white" style="inset:0"></div><p class="abs">中间隔着白底</p></div>
+<p style="line-height:1;margin:0">第一行标题</p><p style="line-height:1;margin:0">第二行标题</p>
+<p style="line-height:.95;width:120px">行高很紧的一大段文字，会折好几行，看看会不会当成叠字</p>
+<p>H<sub>2</sub>O 和 m<sup>2</sup></p>
+<div style="height:120px;overflow:auto;position:relative"><table><thead><tr><th style="position:sticky;top:0;background:#fff">名称</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="card" style="overflow:hidden;width:120px"><p id="half" data-note="clipped" style="white-space:nowrap">得力牌彩色长尾夹十二只装</p></div>
+<label style="position:relative;display:block"><span style="position:absolute;left:4px;top:10px">姓名</span><input aria-label="姓名"></label>
+<div style="height:44px"><details style="height:44px"><summary style="height:44px">收起来的</summary><p>里面第一段</p></details></div><p>紧跟着的正文</p>
+<style>details::details-content{content-visibility:visible;height:0;overflow:clip}</style>
+</section>
+<div style="position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #ccc"><button>提交申领</button> 共 3 件</div>
+<script>rows.innerHTML=Array.from({length:30},(_,n)=>'<tr><td>签字笔 '+n+'</td></tr>').join('');rows.parentNode.parentNode.scrollTop=70</script>
+</main></html>

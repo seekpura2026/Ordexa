@@ -1,12 +1,15 @@
 """设计第 8 节的表：每一行先被拦，照说的做了就放行。（查漏的几行在 test_checks.py，无障碍在 tests/tools。）"""
+import difflib
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import context  # noqa: F401
@@ -25,16 +28,264 @@ class Red(Case):
         self.ordexa("red", "T-02", says="B-002、B-003 都因为断言失败了")
         self.ordexa("red", "T-02", "B-002", says="B-002 因为断言失败了")
 
-    def test_already_true_needs_proof(self):
+    def early(self):
+        """前面的卡 T-01 就把 take 做好了：T-02 的 B-002 早就成立。"""
+        self.build()
+        self.card_done("T-01", self.T1[0], self.T2[1])
+        self.ordexa("close", "U-01")
+        self.ordexa("close", "S-0")
+
+    def patch(self, change, name="break.patch"):
+        """在现在的代码上改坏它的补丁。"""
+        text = ""
+        for f, new in change.items():
+            old = (self.root / f).read_text(encoding="utf-8")
+            text += "".join(difflib.unified_diff(old.splitlines(True), new.splitlines(True), f"a/{f}", f"b/{f}"))
+        write(self.box, {name: text})
+        return str(self.box / name)
+
+    def everything(self):
+        """工作区每个文件和目录的样子，不看记录。"""
+        out = {}
+        for path in sorted(self.root.rglob("*")):
+            name = path.relative_to(self.root).as_posix()
+            if not name.startswith((".git/", "construction", "report.xml")):
+                out[name] = os.readlink(path) if path.is_symlink() else (path.read_bytes(), path.stat().st_mode, path.stat().st_mtime_ns) if path.is_file() else "目录"
+        return out
+
+    BROKEN = {"src/app.py": "stock = 5\ndef take(n): return stock\n"}
+
+    def test_code_first_is_not_already_true(self):
+        """先写代码后补测试：提交过、没提交、新建、删掉、可执行、链接、目录换成文件，拒绝以后都一字不差。"""
         self.load("s0")
-        write(self.root, self.T2[1])
-        write(self.root, {"tests/two.check": "B-002 拿走 2 剩 3 | app.take(2) == 3\n"})
-        self.ordexa("red", "T-02", "B-002", ok=1, says=["一上来就过了", "proof B-002"])
+        write(self.root, {"src/old/a.py": "x = 1\n", "src/box/b.py": "x = 1\n"})
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "以前就有的")
+        write(self.root, {"tests/three.check": "B-003 走一遍 | app.take(5) == 0\n"})
+        write(self.root, STUB)
+        self.ordexa("red", "T-02", "B-003")
+        write(self.root, {"src/app.py": "from new.rule import take\nstock = 5\n", "src/new/rule.py": "def take(n): return 5 - n\n", "tests/two.check": "B-002 拿走 2 剩 3 | app.take(2) == 3\n"})
         git(self.root, "add", "-A")
         git(self.root, "commit", "-qm", "先写了代码")
-        write(self.root, {"src/app.py": "stock = 5\ndef take(n): return stock\n"})
-        write(self.box, {"bad.patch": "不是补丁", "break.patch": git(self.root, "diff")})
-        git(self.root, "checkout", "-q", ".")
+        write(self.root, {"src/中 文/run.sh": "#!/bin/sh\n"})
+        (self.root / "src/中 文/run.sh").chmod(0o755)
+        shutil.rmtree(self.root / "src/old")
+        shutil.rmtree(self.root / "src/box")
+        write(self.root, {"src/box": "目录换成了文件\n"})
+        (self.root / "src/link").symlink_to("app.py")
+        patch = self.patch({"src/new/rule.py": "def take(n): return 5\n"})
+        before = self.everything()
+        said = self.ordexa("proof", "B-002", "--break", patch, ok=1, says=["没先失败", "代码先写了", "red T-02 B-002", "同一次 red", "src/new/rule.py"])
+        self.assertEqual(self.everything(), before)
+        self.assertEqual(self.log_rows("proof"), [])
+        write(self.root, {"src/new/rule.py": "def take(n): return 5\n"})
+        self.ordexa("red", "T-02", "B-002")
+        write(self.root, {"src/new/rule.py": "def take(n): return 5 - n\n"})
+        self.ordexa("green", "T-02")
+
+    def test_code_first_in_the_very_first_card(self):
+        self.load("fresh")
+        write(self.root, {**self.T1[0], **self.T1[1]})
+        self.ordexa("proof", "B-001", "--break", self.patch({"src/app.py": "stock = 4\n"}), ok=1, says="代码先写了")
+
+    def test_code_first_only_in_a_new_file(self):
+        """动过的代码只有一个还没进 git 的新文件；换回去以后是找不到模块，也算没过。"""
+        self.load("fresh")
+        write(self.root, {"src/extra.py": "stock = 5\n", "tests/one.check": "B-001 库存是 5 | __import__('extra').stock == 5\n"})
+        self.ordexa("proof", "B-001", "--break", self.patch({"src/extra.py": "stock = 4\n"}), ok=1, says=["代码先写了", "src/extra.py"])
+        self.assertEqual((self.root / "src/extra.py").read_text(), "stock = 5\n")
+
+    def test_red_only_because_the_test_was_wrong(self):
+        """代码先写好，期望值故意写错骗一次 red，再改回来：那次不算数。撤掉代码真的失败一次，才放行。"""
+        self.load("s0")
+        right, wrong = ({"tests/two.check": f"B-002 拿走 2 剩 3 | app.take(2) == {n}\n"} for n in (3, 4))
+        write(self.root, {**self.T2[1], **wrong})
+        self.ordexa("red", "T-02", "B-002")
+        write(self.root, right)
+        self.ordexa("green", "T-02", "B-002", ok=1, says="测试变了")
+        said = ["没先失败", "以前那次 red 不算数", "T-02-red", "撤掉让它成立的那段代码"]
+        self.ordexa("proof", "B-002", "--break", self.patch(self.BROKEN), ok=1, says=said)
+        write(self.root, {"src/app.py": self.T2[1]["src/app.py"] + "low = 0\n"})  # 后来又动过别的代码：要真的换回去跑
+        before, patch = self.everything(), self.patch({"src/app.py": self.BROKEN["src/app.py"] + "low = 0\n"})
+        self.ordexa("proof", "B-002", "--break", patch, ok=1, says=said)
+        self.assertEqual(self.everything(), before)
+        self.assertEqual(self.log_rows("proof"), [])
+        write(self.root, STUB)
+        self.ordexa("red", "T-02", "B-002")
+        write(self.root, self.T2[1])
+        self.ordexa("green", "T-02", "B-002")
+        write(self.root, {"tests/two.check": right["tests/two.check"] + "B-002 拿走 1 剩 4 | app.take(1) == 4\n"})
+        self.ordexa("proof", "B-002", "--break", self.patch(self.BROKEN), says="代码弄坏时测试会失败")  # 有一次是真的就行
+
+    def test_one_more_case_after_an_honest_red(self):
+        """先红后绿，再给同一条行为加一组数据，一上来就过：放行。关了又重开、代码早已改了很多，也放行。"""
+        self.load("carded")
+        self.ordexa("reopen", "T-02", "再加一组数据")
+        more = self.T2[0]["tests/two.check"] + "B-002 拿走 1 剩 4 | app.take(1) == 4\n"
+        write(self.root, {"tests/two.check": more})
+        self.ordexa("red", "T-02", "B-002", ok=1, says="一上来就过了")
+        self.ordexa("proof", "B-002", "--break", self.patch(self.BROKEN), says="代码弄坏时测试会失败")
+        write(self.root, {"tests/two.check": more.replace("== 4", "== 5")})  # 后来有一次是测试写错了；头一次是真的，还算数
+        self.ordexa("red", "T-02", "B-002")
+        write(self.root, {"tests/two.check": more})
+        self.ordexa("proof", "B-002", "--break", self.patch(self.BROKEN), says="代码弄坏时测试会失败")
+        write(self.root, {"src/app.py": "from rule import take\nstock = 5\n", "src/rule.py": "def take(n): return 5 - n\n", "tests/two.check": more + "B-002 拿走 0 剩 5 | app.take(0) == 5\n"})
+        self.ordexa("proof", "B-002", "--break", self.patch({"src/rule.py": "def take(n): return 5\n"}), says="代码弄坏时测试会失败")
+
+    def test_red_commit_is_gone(self):
+        """历史压成了一个提交，找不到那次 red 的代码：不拦，说一声。"""
+        self.load("carded")
+        self.ordexa("reopen", "T-02", "再加一组数据")
+        git(self.root, "reset", "-q", "--soft", git(self.root, "rev-list", "--max-parents=0", "HEAD").strip())
+        git(self.root, "commit", "-qm", "压成一个")
+        write(self.root, {"tests/two.check": self.T2[0]["tests/two.check"] + "B-002 拿走 1 剩 4 | app.take(1) == 4\n"})
+        self.ordexa("proof", "B-002", "--break", self.patch(self.BROKEN), says=["代码弄坏时测试会失败", "找不到", "历史合并过或改写过"])
+
+    def test_new_meaning_needs_a_new_failure(self):
+        """改包改了一条行为的意思，旧的那次失败不再算数：代码先写了，照样拦；代码没动过就已经成立，照样放行。"""
+        self.load("carded")
+
+        def mean(then):
+            def edit(package):
+                rows = json.loads((package / "acceptance.json").read_text(encoding="utf-8"))
+                rows[1]["then"] = then
+                write(package, {"acceptance.json": rows})
+            return self.change("意思改了", edit)
+        mean("剩 3，写清楚一点")
+        code = self.T2[1]["src/app.py"]
+        write(self.root, {"src/app.py": code + "low = 1\n", "tests/two.check": self.T2[0]["tests/two.check"].replace("== 3", "== 3 and app.low == 1")})
+        self.ordexa("proof", "B-002", "--break", self.patch({"src/app.py": code.replace("- n", "* 0")}), ok=1, says=["没先失败", "代码先写了"])
+        write(self.root, {"src/app.py": code, "tests/two.check": self.T2[0]["tests/two.check"].replace("== 3", "== 3 and True")})
+        self.ordexa("proof", "B-002", "--break", self.patch({"src/app.py": code.replace("- n", "* 0")}), says="代码弄坏时测试会失败")
+
+    def cut(self, when, change):
+        """跑 proof，业务代码换掉以后（when 成立的那一次）停住，真的 kill -9。返回换掉以前工作区的样子。"""
+        self.early()
+        write(self.root, {"src/old.py": "x = 1\n", "tests/three.check": "B-003 走一遍 | app.take(5) == 0\n"})
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "以前就有的")
+        code = (self.root / "src/app.py").read_text(encoding="utf-8")
+        flag = self.box / "停住了"
+        write(self.root, {"src/app.py": code + "low = 0\n", "src/新 的/run.sh": "#!/bin/sh\n", "src/extra.py": "x = 1\n",
+                          "tests/two.check": f"B-002 拿走 2 剩 3 | [open({str(flag)!r}, 'w').write(str(os.getpid())), time.sleep(60)] if {when} else app.take(2) == 3\n"})
+        (self.root / "src/新 的/run.sh").chmod(0o755)
+        (self.root / "src/link").symlink_to("app.py")
+        (self.root / "src/old.py").unlink()
+        patch, before = self.patch(change), self.everything()
+        process = subprocess.Popen([sys.executable, "package/tool/ordexa.py", "proof", "B-002", "--break", patch], cwd=str(self.root), env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        end = time.monotonic() + 60
+        while not (flag.exists() and flag.read_text()):
+            self.assertTrue(process.poll() is None and time.monotonic() < end, "没有停在换掉业务代码的时候")
+            time.sleep(0.05)
+        self.assertNotEqual(self.everything(), before)
+        self.ordexa("status", ok=2, says="另一条 proof 正在跑")
+        process.kill()  # SIGKILL
+        process.wait()
+        os.kill(int(flag.read_text()), signal.SIGKILL)
+        self.assertNotEqual(self.everything(), before)
+        self.assertTrue(self.stored().is_dir())
+        return before
+
+    def stored(self):
+        return self.root / git(self.root, "rev-parse", "--git-path", "ordexa-swap").strip()
+
+    PUT_BACK = "上次跑到一半断了，业务代码已经放回原样"
+
+    def test_killed_while_the_old_code_is_in_place(self):
+        before = self.cut("not hasattr(app, 'low')", self.BROKEN)
+        self.assertFalse((self.root / "src/新 的").exists())
+        write(self.root, {"src/.ordexa-swap-7": "写了一半"})  # 再早一点断：旧的刚拿开，新的写了一半
+        (self.root / "src/app.py").unlink()
+        self.assertNotIn("又改过", self.ordexa("next", says=self.PUT_BACK))
+        self.assertEqual(self.everything(), before)
+        self.assertFalse(self.stored().exists())
+        self.assertNotIn("断了", self.ordexa("next"))
+
+    def test_killed_while_the_patch_is_applied(self):
+        """在 git worktree 里：.git 是一个文件，存的地方要问 git。"""
+        self.box.joinpath("主").mkdir()
+        git(self.box / "主", "init", "-q")
+        git(self.box / "主", "commit", "-qm", "空的", "--allow-empty")
+        git(self.box / "主", "worktree", "add", "-q", "-b", "card", str(self.root))
+        real, init = git, ("init", "-q")
+        with mock.patch("support.git", lambda root, *args: "" if args == init else real(root, *args)):
+            before = self.cut("app.take(2) == 5", {"src/app.py": "stock = 5\ndef take(n): return stock\nlow = 0\n"})
+        self.assertTrue((self.root / ".git").is_file())
+        self.ordexa("next", says=self.PUT_BACK)
+        self.assertEqual(self.everything(), before)
+        self.assertFalse(self.stored().exists())
+
+    def test_edited_after_the_kill(self):
+        before = self.cut("app.take(2) == 5", {"src/app.py": "stock = 5\ndef take(n): return stock\nlow = 0\n", "src/extra.py": "x = 2\n"})
+        write(self.root, {"src/app.py": "人改的\n"})
+        said = self.ordexa("next", says=[self.PUT_BACK, "又改过", "src/app.py → "])
+        after = self.everything()
+        self.assertEqual(after.pop("src/app.py")[0].decode(), "人改的\n")
+        kept = before.pop("src/app.py")[0]
+        self.assertEqual(after, before)
+        self.assertEqual(Path(re.search(r"src/app\.py → (.*)", said).group(1)).read_bytes(), kept)
+        self.assertNotIn("断了", self.ordexa("next"))
+
+    def test_true_since_an_earlier_card_while_other_code_changed(self):
+        self.early()
+        code = self.T2[1]["src/app.py"]
+        write(self.root, {"src/app.py": code + "low = 0\n", "src/more.py": "x = 1\n", "tests/two.check": "B-002 拿走 2 剩 3 | app.take(2) == 3\n"})
+        self.ordexa("proof", "B-002", "--break", self.patch({"src/app.py": self.BROKEN["src/app.py"] + "low = 0\n"}), says="代码弄坏时测试会失败")
+        self.assertEqual((self.root / "src/app.py").read_text(), code + "low = 0\n")
+        self.assertEqual(len(list((self.root / "construction/runs").glob("*-T-02-proof-before"))), 1)
+
+    def test_failed_before_then_only_the_test_changed(self):
+        self.load("s0")
+        write(self.root, STUB)
+        self.to_done("T-02", *self.T2)
+        write(self.root, {"tests/two.check": self.T2[0]["tests/two.check"] + "B-002 拿走 1 剩 4 | app.take(1) == 4\n"})
+        self.ordexa("proof", "B-002", "--break", self.patch(self.BROKEN))
+        self.assertEqual(len(list((self.root / "construction/runs").glob("*-proof-before"))), 1, "拿现在的测试跑过那次 red 的代码")
+
+    def test_a_reopened_card_starts_again(self):
+        """重开以后，上次关上时的代码才是“开始时的样子”；重开之后先写的代码不算早就成立。"""
+        self.build()
+        git(self.root, "tag", "包")
+        self.card_done("T-01", self.T1[0], self.T2[1])
+        self.ordexa("close", "U-01")
+        self.ordexa("close", "S-0")
+        write(self.root, {"tests/two.check": "B-002 拿走 2 剩 3 | app.take(2) == 3\n"})
+        self.ordexa("proof", "B-002", "--break", self.patch(self.BROKEN))
+        write(self.root, {"tests/more.check": "B-003 走一遍 | app.take(5) == 0 and app.low == 1\n", "src/app.py": self.T2[1]["src/app.py"] + "low = 0\n"})
+        self.ordexa("red", "T-02", "B-003")
+        write(self.root, {"src/app.py": self.T2[1]["src/app.py"] + "low = 1\n"})
+        self.ordexa("green", "T-02")
+        self.ordexa("refactor", "T-02")
+        self.ordexa("done", "T-02")
+        import work
+        from base import Project
+        from state import State
+
+        def start():
+            project = Project(self.root)
+            state = State(project)
+            return work.start_commit(project, state, state.tasks["T-02"])
+        dones = [e["commit"] for e in self.log_rows("done")]
+        self.assertEqual(start(), dones[0])
+        self.ordexa("reopen", "T-02", "有个毛病")
+        self.assertEqual(start(), dones[1])
+
+    def test_many_lines_of_code_at_red(self):
+        for count in (60, 61):
+            with self.subTest(count):
+                box = Case("setUp")
+                box.setUp()
+                self.addCleanup(box.doCleanups)
+                box.load("s0")
+                write(box.root, {**self.T2[0], "src/app.py": STUB["src/app.py"], "src/many.py": "x = 1\n" * (count - 1), "tests/helper.py": "x = 1\n" * 99})
+                self.assertEqual(f"业务代码加了 {count} 行" in box.ordexa("red", "T-02"), count > 60)
+
+    def test_already_true_needs_proof(self):
+        self.early()
+        write(self.root, {"tests/two.check": "B-002 拿走 2 剩 3 | app.take(2) == 3\n"})
+        self.ordexa("red", "T-02", "B-002", ok=1, says=["一上来就过了", "proof B-002"])
+        write(self.box, {"bad.patch": "不是补丁"})
+        self.patch(self.BROKEN)
         self.ordexa("proof", "B-002", "--break", str(self.box / "bad.patch"), ok=1, says="打不上")
         before = (self.root / "src/app.py").read_text()
         self.ordexa("proof", "B-002", "--break", str(self.box / "break.patch"), says="代码弄坏时测试会失败")
@@ -42,8 +293,7 @@ class Red(Case):
         self.assertIn("red T-02", self.ordexa("next"))
 
     def test_patch_may_not_touch_tests_and_must_break(self):
-        self.load("s0")
-        write(self.root, self.T2[1])
+        self.early()
         write(self.root, {"tests/two.check": "B-002 拿走 2 剩 3 | app.take(2) == 3\n"})
         git(self.root, "add", "-A")
         git(self.root, "commit", "-qm", "x")
@@ -393,6 +643,28 @@ class Gate(Case):
         self.ordexa("review", "S-1")
         for text in ("tests/one.check: B-001 库存是 5 | app.stock == 5", "理由：库存数以后会变"):
             self.assertIn(text, self.request("reviews/S-1/1-engineering"))
+
+    def test_files_the_card_did_not_mention(self):
+        """只算这张卡自己的提交；旧包没有 files，不拦也不说。"""
+        self.load("s0", {**three_starts(), "tasks/T-02.md": card("T-02", "B-002, B-003", "T-01", files="src/{app,别的}.py, tests/")})
+        write(self.root, {"手工.txt": "x"})
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "别人自己提交的")
+        write(self.root, STUB)
+        self.to_done("T-02", self.T2[0], {**self.T2[1], "lib/多的.py": "x = 1\n"})
+        said = self.ordexa("done", "T-02", says="T-02 还动了卡里 files 没写的文件：lib/多的.py。不拦")
+        self.assertNotIn("手工.txt", said)
+        self.assertEqual(self.log_rows("done")[-1]["extra_files"], ["lib/多的.py"])
+        self.ordexa("close", "U-02")
+        self.ordexa("review", "S-1")
+        self.assertIn("- T-02 动了卡里 files 没写的文件：`lib/多的.py`", self.request("reviews/S-1/1-engineering"))
+        self.assertNotIn("files 没写", self.tidy("T-02", "名字不清楚", {"src/app.py": self.T2[1]["src/app.py"] + "# 清楚了\n"}), "上次说过的不再说")
+
+    def test_old_package_without_files(self):
+        self.load("s0", {f"tasks/{t}.md": card(t, b, d).replace("files: **\n", "") for t, b, d in (("T-01", "B-001", ""), ("T-02", "B-002, B-003", "T-01"))})
+        self.ordexa("check", says="没写会动哪些文件（表头的 files）：T-01、T-02")
+        self.ordexa("show", "T-02")
+        self.assertNotIn("files 没写", self.card_two() or "")
 
     def test_old_test_broken_by_new_code(self):
         self.load("s0")

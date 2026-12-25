@@ -2,14 +2,16 @@
 import copy
 import io
 import json
+import re
 import tempfile
 import unittest
 import zipfile
+from datetime import date
 from pathlib import Path
 
 import context  # noqa: F401
 from release import secrets
-from support import Case, behavior, card, git, make_skill, package_files, write
+from support import REPO, Case, behavior, card, git, make_skill, package_files, three_starts, write
 
 
 def full():
@@ -30,6 +32,13 @@ def full():
         behavior("B-007", layer="e2e", page="P-01", states=["默认", "不够"])]
     files["acceptance.json"][2]["layer"] = "e2e"
     files["tasks/T-02.md"] = card("T-02", "B-002, B-003, B-004, B-005, B-006, B-007", "T-01", operations="take, list", tables="item, log", pages="P-01")
+    files["plan.json"]["handoffs"] = [{"id": "H-01", "from": "T-01", "to": "T-02", "what": "库存数，按件算", "behaviors": ["B-002"]}]
+    files["plan.json"]["needs"] = [{"id": "N-01", "what": "公司邮箱账号", "who": "负责人", "before": "T-02", "until": "用本机的假邮箱"}]
+    files["DECISIONS.md"] = "# 给负责人\n## 要您给的\n- 公司邮箱账号，做 T-02 之前要\n\n## 做法说明\n- 别的\n"
+    files["design/rules.json"] = {"words": [{"no": "后端", "use": "系统", "from": "默认"}], "formats": {"date": ["YYYY-MM-DD"], "money": ["¥#,##0.00"]},
+                                  "rules": [{"id": "G-01", "text": "显示名字", "check": "raw-id", "from": "默认"}, {"id": "G-02", "text": "说清还剩几支", "check": "B-007", "from": "默认"},
+                                            {"id": "G-03", "text": "一个说法", "check": "review", "from": "默认"}],
+                                  "except": [{"rule": "touch", "page": "P-01", "state": "默认", "why": "老设备", "by": "负责人 12-24：“先这样”", "until": "2999-01-31"}]}
     files["commands.json"]["test"]["e2e"] = {"run": "x", "kind": "playwright", "files": ["tests/e2e/*.spec.ts"]}
     return files
 
@@ -68,6 +77,7 @@ def set_in(name, *path):
     return edit(name, change)
 
 
+RULES = "design/rules.json"
 API = ("design/api.json", "paths", "/api/items", "post")
 CASES = [
     ("格式不对", set_in("acceptance.json", 3, "covers", [{"take": 201}]), "B-004 的 covers 第 1 项应该是文字"),
@@ -119,10 +129,37 @@ CASES = [
     ("没覆盖", edit("acceptance.json", lambda d: d[4].pop("covers")), "take 没有被拒的行为"),
     ("没覆盖", edit("acceptance.json", lambda d: d[3].update(covers=["take:201"])), "list 没有成功的行为"),
     ("没覆盖", edit("acceptance.json", lambda d: d[2].pop("journey")), "旅程 J-01"),
+    ("格式不对", swap("tasks/T-02.md", "files: **\n", ""), "表头缺 files"),
+    ("格式不对", swap("tasks/T-02.md", "files: **", "files: "), "T-02 的 files 是空的"),
+    ("格式不对", set_in("plan.json", "handoffs", 0, "behaviors", []), "H-01）缺 behaviors"),
+    ("格式不对", set_in("plan.json", "needs", 0, "until", ""), "N-01）缺 until"),
+    ("格式不对", set_in("plan.json", "needs", 0, "id", "X-1"), "needs 第 1 条（X-1）的编号不对"),
+    ("断链", set_in("plan.json", "needs", 0, "before", "T-09"), "任务 T-09 不存在"),
+    ("断链", set_in("plan.json", "handoffs", 0, "to", "T-09"), "任务 T-09 不存在"),
+    ("断链", set_in("plan.json", "handoffs", 0, "behaviors", ["B-404"]), "行为 B-404 不存在"),
+    ("断链", set_in("plan.json", "handoffs", 0, "behaviors", ["B-001"]), "B-001 归 T-01，排在 T-02 前面"),
+    ("断链", edit("plan.json", lambda d: d["handoffs"][0].update({"from": "T-02", "to": "T-01"})), "T-01 没有直接或间接依赖 T-02"),
     ("出处不对", edit("requirements.json", lambda d: d[0].update(source=["PRD.md:99"])), "行号超出了文件"),
     ("出处不对", edit("requirements.json", lambda d: d[0].update(source=["PRD.md:2"])), "是空的"),
     ("出处不对", edit("requirements.json", lambda d: d[0].update(source=["别的.md:1"])), "文件不存在"),
     ("出处不对", edit("decisions.json", lambda d: d[0].update(source=[])), "没有写出处"),
+    ("格式不对", lambda f: f.update({RULES: "{坏的"}), "rules.json 读不出来"),
+    ("格式不对", set_in(RULES, "excepts", []), "不认识 excepts"),
+    ("格式不对", set_in(RULES, "formats", "time", []), "不认识 formats 的 time"),
+    ("格式不对", set_in(RULES, "words", 0, "no", ""), "words 第 1 条没有写 no"),
+    ("格式不对", set_in(RULES, "words", ["后端"]), "words 第 1 项应该是对象"),
+    ("格式不对", set_in(RULES, "formats", "date", ["年月日"]), "formats 的 date 写的是“年月日”"),
+    ("格式不对", set_in(RULES, "formats", "money", ["元"]), "formats 的 money 写的是“元”"),
+    ("格式不对", set_in(RULES, "rules", 1, "id", "G-01"), "rules 第 2 条（G-01）的编号不对、用了两次"),
+    ("断链", set_in(RULES, "rules", 0, "check", "raw-ids"), "G-01 的 check 写的是“raw-ids”"),
+    ("断链", set_in(RULES, "rules", 1, "check", "B-404"), "行为 B-404 不存在"),
+    *(("格式不对", set_in(RULES, "except", 0, k, ""), f"except 第 1 条缺 {k}") for k in ("rule", "page", "why", "by", "until")),
+    ("断链", set_in(RULES, "except", 0, "rule", "tuoch"), "rule 写的是“tuoch”"),
+    ("断链", set_in(RULES, "except", 0, "page", "P-09"), "页面 P-09 不存在"),
+    ("断链", set_in(RULES, "except", 0, "state", "没有这个"), "P-01 的状态"),
+    ("格式不对", set_in(RULES, "except", 0, "by", "负责人同意了"), "没有负责人的原话"),
+    ("格式不对", set_in(RULES, "except", 0, "until", "2999-02-31"), "不是日期"),
+    ("格式不对", set_in(RULES, "except", 0, "until", "明年"), "不是日期"),
 ]
 
 
@@ -256,6 +293,72 @@ class Checks(Case):
         self.fill(files)
         said = self.plan("check", "8", says="提醒：像没写完：package/spec.md:1")
         self.assertNotIn("采购", said, "“以后再说”是决定，不是没写完")
+
+    def test_files_that_are_neither_code_nor_tests(self):
+        """业务代码没写进 commands.json 的 code，提醒一句；同一个目录一条。"""
+        self.planning()
+        files = full()
+
+        def said(listed):
+            files["tasks/T-02.md"] = re.sub(r"(?m)^files: .*$", "files: " + listed, files["tasks/T-02.md"])
+            self.fill(files)
+            return self.plan("check", "7")
+        quiet = "src/**, src/pages/*, src/a.py, src/[id]/x.py, tests/**, tests/unit/a.check, tests/helpers.py, public/logo.svg, docs/how.md, docs/**, lib/README.md, vite.config.ts, vitest.api.ts, package.json, compose.dev.yml, Dockerfile, .env.example, **, **/*.css"
+        self.assertNotIn("既不算", said(quiet))
+        text = said(quiet + ", server/routes/a.ts, server/routes/b.ts, server/**, lib/*.py, main.py, 前端/x y/a.ts")
+        self.assertIn("也不算哪一层测试：lib/、main.py、server/、前端/x y/。里面有业务代码，就把它写进 commands.json 的 code", text)
+        text = said(", ".join(f"mod{n:02}/a.py" for n in range(12)))
+        self.assertIn("mod09/…（共 12 处）", text)
+        self.assertNotIn("mod10/", text)
+        files["commands.json"]["code"] = ["src/**/*.py", "main.py"]
+        text = said("src/a.css, src/**/*.sql, src/**, src/a.py, main.py")
+        self.assertIn("也不算哪一层测试：src/。", text)
+
+    def test_page_rules_that_only_remind(self):
+        self.planning()
+        files = full()
+        self.fill(files)
+        self.assertNotIn("rules.json", self.plan("check", "8"))
+        self.plan("status", says="- touch：P-01 的“默认”，到 2999-01-31。老设备（负责人 12-24：“先这样”）")
+        files["design/rules.json"]["except"][0]["until"] = date.today().isoformat()
+        self.fill(files)
+        self.plan("check", "8", says=f"提醒：rules.json 的 except 第 1 条（P-01 的 touch）{date.today().isoformat()} 到期了")
+        self.assertNotIn("老设备", self.plan("status"))
+        files["design/rules.json"] = None
+        self.fill(files)
+        self.plan("check", "8", says="提醒：没有 design/rules.json")
+        files["design/rules.json"] = json.loads((REPO / "templates/design/rules.json").read_text(encoding="utf-8"))
+        self.fill(files)
+        self.assertNotIn("rules.json", self.plan("check", "8"), "模板里的默认规则自己要过")
+
+    def test_behaviors_in_rules_wait_for_step_seven(self):
+        self.planning()
+        files = full()
+        files["acceptance.json"] = None
+        self.fill(files)
+        self.plan("check", "5")
+
+    def test_handoffs_and_needs_that_were_forgotten(self):
+        self.planning()
+        files = full()
+        self.fill(files)
+        said = self.plan("check", "8")
+        for text in ("要您给的", "handoffs"):
+            self.assertNotIn(text, said)
+        files["DECISIONS.md"] = "## 要您给的\n- 仓库的推送权限\n## 做法说明\n公司邮箱账号\n"
+        self.fill(files)
+        self.plan("check", "8", says=["“要您给的”没写：N-01 公司邮箱账号", "plan.json 的 needs 没写：仓库的推送权限"])
+        more = three_starts()  # T-03 在 S-2，用 S-1 的 T-02；大家都用的骨架不算
+        plan = {**more["plan.json"], "needs": [], "handoffs": []}
+        files.update({**more, "plan.json": plan, "acceptance.json": files["acceptance.json"] + [behavior("B-008"), behavior("B-009")],
+                      "tasks/T-03.md": card("T-03", "B-008", "T-02"), "tasks/T-04.md": card("T-04", "B-009", "T-03"), "DECISIONS.md": "## 要您给的\n- 没有\n"})
+        self.fill(files)
+        said = self.plan("check", "8", says="handoffs 里没写交的是什么：T-03 用 T-02")
+        self.assertNotIn("T-02 用 T-01", said)
+        self.assertNotIn("要您给的", said)
+        plan["handoffs"] = [{"id": "H-01", "from": "T-01", "to": "T-04", "what": "隔着两张卡", "behaviors": ["B-009"]}, {"id": "H-02", "from": "T-02", "to": "T-03", "what": "库存", "behaviors": ["B-009"]}]
+        self.fill(files)
+        self.assertNotIn("handoffs", self.plan("check", "8"), "间接依赖、后面的卡来证明，都行")
 
     def test_too_many(self):
         """卡 20 条、START 10 张卡、行为是需求的 2 倍而且超过 40 条：到了门槛不说，过了才说。"""
@@ -406,6 +509,13 @@ class Checks(Case):
         self.assertNotIn("components/schemas/Other", said)
         self.assertNotIn("B-001", said)
         self.assertEqual(said.count("==== components/schemas/Item"), 1)
+        handoff, need = "H-01 T-01 交给 T-02：库存数，按件算；B-002 证明接得上", "N-01 公司邮箱账号：找负责人要，最晚 T-02 之前；没给时用本机的假邮箱"
+        self.assertIn(handoff, said)
+        self.assertIn(need, said)
+        self.assertIn("会动的文件：**", said)
+        first = self.plan("show", "T-01", says=handoff)
+        self.assertNotIn(need, first)
+        self.plan("status", says=["## 要别人给的", need, "## 谁交给谁", handoff])
         self.plan("show", "U-02", says=["U-02 库存，旅程 J-01", "==== T-02"])
         self.plan("show", "T-99", ok=1, says="没有 T-99")
         self.assertTrue(self.plan("show", "T-01").startswith("==== T-01"))

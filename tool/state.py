@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from collections import OrderedDict
 
+import modules
 from base import TOOL, Refuse
 from plan import GUIDES, STEPS, Package, changed_files
 
@@ -18,6 +19,8 @@ class Task:
         self.refactor = None      # 最近一次整理成功的那条日志；关卡引用它的浏览器结果
         self.closed = False
         self.done_n = 0
+        self.done_commit = ""     # 上次关上时的提交
+        self.base = None          # 开始（重开算重新开始）那一刻最近一次 done 的提交；还没开始是 None
         self.reopened = ""        # 为什么重开；还没有新的红灯时非空
         self.tidy = ""            # 重开只为改写法：不用新的红灯
         self.last = {}            # 最近动它的那条日志
@@ -40,6 +43,7 @@ class State:
         self.asked, self.answered = {}, {}   # (对象, 角色) 最近一次请求、最近一次结果
         self.suggestions = []     # 评审里不拦的建议
         self.accepted = {}        # 整个项目每个测试文件认可的内容：最近一次 red、proof、done 看到的
+        self.failed_once = {}    # 有过成功的 red 或 proof 的行为：{编号: [每次成功的 red 的记录]}，只有过 proof 的是空的
         self.where = {}           # 每条行为的测试写在哪几个文件里
         self.exam = self.verify = self.rehearse = None
         self.changed_n = 0        # 最近一次改完包
@@ -62,6 +66,9 @@ class State:
                 self.where.update(e["tests"])
             if name in ("red", "proof"):
                 task.reopened = task.tidy = ""
+                task.base = (self.last_done or "") if task.base is None else task.base
+                for b in e["behaviors"]:
+                    self.failed_once.setdefault(b, []).extend([e] if name == "red" else [])
             if name in ("red", "green", "proof"):
                 for b in e.get("behaviors") or {}:
                     if b in task.behaviors:
@@ -70,7 +77,7 @@ class State:
             elif name == "refactor":
                 task.refactor = e
             elif name == "done":
-                task.closed, task.done_n, task.tidy = True, e["n"], ""
+                task.closed, task.done_n, task.done_commit, task.tidy = True, e["n"], e["commit"], ""
                 self.last_done = e["commit"]
             else:
                 self.reopen(task, "" if e.get("tidy") else e["why"])
@@ -87,6 +94,8 @@ class State:
             self.change = e
         elif name == "change-end":
             self.change, self.changed_n = None, e["n"]
+            for b in e.get("behaviors") or []:  # 意思改了，以前那次失败说的是旧的意思
+                self.failed_once.pop(b, None)
             for t in e.get("reopened") or []:
                 if t in self.tasks:
                     self.reopen(self.tasks[t], "")
@@ -101,7 +110,7 @@ class State:
             self.packed = e
 
     def reopen(self, task, why):
-        task.closed, task.refactor, task.reopened = False, None, why
+        task.closed, task.refactor, task.reopened, task.base = False, None, why, None
 
     def apply_review(self, e):
         """每个对象只看最近一轮。"""
@@ -252,15 +261,18 @@ def next_planning(project):
     tree = project.tree() if project.has_repo() else ""
     for step in range(1, 9):
         now, read = f"出包第 {step} 步，共 8 步：{STEPS[step]}", plan_guide(step)
+        if step in modules.PUBLIC and step not in state.steps and modules.big(state.package):
+            what, section, ready = modules.turn(state.package, step)
+            return say(now, what, f"{modules.GUIDE} 的“{section}”，{read}", cmd(f"check {step}" if ready else "next"))
         if step < 8 and step not in state.steps:
-            return say(now, f"写出这一步的文件，写完查漏。查出问题就照着改，再查", read, cmd(f"check {step}"))
+            return say(now, f"写出这一步的文件，写完查漏。查出问题就照着改，再查", read, cmd(f"check {step}"), modules.hint(state.package, step))
         subject = {4: "model", 8: "package"}.get(step)
         got = state.review_state(subject, tree)
         # 需求不多时，模型由成包前的评审一起看
-        if not subject or got == "pass" or (subject == "model" and got == "none" and len(state.package.in_scope()) <= 60):
+        if not subject or got == "pass" or (subject == "model" and got == "none" and len(state.package.in_scope()) <= 60 and not modules.big(state.package)):
             continue
         if got == "waiting":
-            return say(now, "把评审请求交给另一个新会话，等它写出 RESULT.json：" + "、".join(request_paths(state, subject)), read, cmd(f"review {subject}"))
+            return say(now, "把评审请求各交给一个新会话，等它们写出 RESULT.json：" + "、".join(request_paths(state, subject)), read, cmd(f"review {subject}"))
         if got == "changes":
             return say(now, "照评审的发现改包，再送一轮：" + "、".join(result_paths(state, subject)), read, cmd(f"review {subject}"))
         what = "照发现改过了，再送一轮" if got == "again" else "把 START.md、DECISIONS.md 写完，全部查漏通过后送评审" if step == 8 else "送评审"
@@ -395,6 +407,10 @@ def axe_line(axe):
     return f"axe 扫了 {axe['pages']} 页 {axe['states']} 个状态，违规 0"
 
 
+def rules_line(rules):
+    return f"页面规则查了 {rules['pages']} 页 {rules['states']} 个状态，三种宽度，要改的 0，提醒 {rules['notes']} 条"
+
+
 def progress(project):
     lines = ["# 进度", "", "这一页是工具生成的，不要手改。", "", "```text", next_step(project), "```", ""]
     state = State(project)
@@ -417,6 +433,9 @@ def progress(project):
         scanned = [e for e in [*state.closes.values(), state.verify] if e and e.get("axe")]
         if scanned:
             lines.append(f"- {axe_line(max(scanned, key=lambda e: e['n'])['axe'])}")
+        checked = [e for e in scanned if e.get("rules")]
+        if checked:
+            lines.append(f"- {rules_line(max(checked, key=lambda e: e['n'])['rules'])}")
         for title, event in (("最后的全量", state.verify), ("部署演练", state.rehearse)):
             if event:
                 lines.append(f"- {title}{'（试演）' if event.get('trial') else ''}：{event['time']}，提交 {event['commit'][:10]}，记录 construction/{event['run']}")
@@ -425,10 +444,28 @@ def progress(project):
         lines += [f"- [{'x' if n in state.steps else ' '}] {n} {title}" for n, title in STEPS.items() if n < 8]
     if state.suggestions:
         lines += ["", "## 评审的建议（不拦）", ""] + [f"- {x['id']} {x['where']}：{x['what']}（{x['from']}）" for x in state.suggestions]
+    if state.package.excepts():
+        lines += ["", "## 页面规则的例外（负责人批过，到期那天起重新拦）", ""] + [f"- {except_line(x)}" for x in state.package.excepts()]
+    if state.package.needs():
+        lines += ["", "## 要别人给的", ""] + [f"- {need_line(n)}" for n in state.package.needs()]
+    if state.package.handoffs():
+        lines += ["", "## 谁交给谁", ""] + [f"- {handoff_line(h)}" for h in state.package.handoffs()]
     asked = [d for d in state.package.decisions(need=False) if d.get("ask") and not d.get("answer")]
     if asked:
         lines += ["", "## 等负责人答复（先按建议做）", ""] + [f"- {d['id']} {d['topic']}：现在按“{d['choice']}”做" for d in asked]
     return "\n".join(lines) + "\n"
+
+
+def except_line(x):
+    return f"{x['rule']}：{x['page']}" + (f" 的“{x['state']}”" if x.get("state") else "") + f"，到 {x['until']}。{x['why']}（{x['by']}）"
+
+
+def need_line(n):
+    return f"{n['id']} {n['what']}：找{n['who']}要，最晚 {n['before']} 之前；没给时{n['until']}"
+
+
+def handoff_line(h):
+    return f"{h['id']} {h['from']} 交给 {h['to']}：{h['what']}；{'、'.join(h['behaviors'])} 证明接得上"
 
 
 def need_task(state, ident):

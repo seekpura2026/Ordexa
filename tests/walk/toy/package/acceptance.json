@@ -9,5 +9,6 @@
  {"id": "B-009", "title": "数量是 0 时接口返回 400", "requirements": ["R-002"], "layer": "api", "covers": ["createRequest:400"], "given": "无", "when": "申领 0 支", "then": "400"},
  {"id": "B-010", "title": "员工申领 1 支笔，刷新后库存少 1、记录还在", "requirements": ["R-005"], "layer": "e2e", "journey": "J-01", "page": "P-02", "states": ["默认"], "given": "库存大于 0", "when": "填 1 提交再刷新", "then": "库存少 1，记录里有 签字笔 × 1"},
  {"id": "B-012", "title": "库存不够时申领页说清还剩几支", "requirements": ["R-004"], "layer": "e2e", "page": "P-02", "states": ["默认", "库存不足"], "given": "库存不到 99", "when": "申领 99 支", "then": "看到 库存不够，只剩几支；库存没变"},
- {"id": "B-013", "title": "申领时写了姓名，列表里能读到是谁要的", "requirements": ["R-007"], "layer": "api", "covers": ["createRequest:201"], "given": "库存 5", "when": "李雷申领 1 支", "then": "列表里这条的 requester 是 李雷"}
+ {"id": "B-013", "title": "申领时写了姓名，列表里能读到是谁要的", "requirements": ["R-007"], "layer": "api", "covers": ["createRequest:201"], "given": "库存 5", "when": "李雷申领 1 支", "then": "列表里这条的 requester 是 李雷"},
+ {"id": "B-014", "title": "不写姓名也能申领，库存照样少 1", "requirements": ["R-007"], "layer": "api", "covers": ["createRequest:201"], "given": "库存 5", "when": "不写姓名，申领 1 支", "then": "201；再查列表，签字笔的库存是 4"}
 ]

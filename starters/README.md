@@ -23,7 +23,8 @@
   - 项目要加整个网站共用的东西（假时钟、假邮箱、上传目录、临时文件），就按 `ORDEXA_RUN` 起名分开放。几个网站共用一份 `.next`：用到 Next 自己的缓存（`unstable_cache`、`fetch` 的缓存、定时重新生成的页面）时，靠 `next.config.ts` 里的 `experimental: { isrFlushToDisk: false }` 分开，已经写好，不要去掉，不然会从磁盘读到别的网站的内容。不要因为“网站只有一个时钟”把 `workers`、`maxWorkers` 改成 1，也不要关掉 `fullyParallel`。
   - 同一个测试进程里前后几条测试共用一个库，谁先谁后不一定：每条测试自己准备要用的数据，不要指望前一条留下的。
 - `playwright.config.ts`：端口用 `E2E_PORTS`、`E2E_PORT`；`reuseExistingServer: false`，端口上有旧网站时报错而不是拿来测；不开重试。
-- `tests/support/axe.ts`：页面测试走到一个状态、断言看到了它，就在原地调用 `expectNoA11yViolations(page, testInfo, '库存不足')`，状态名和 `acceptance.json` 的 `states` 一字不差。它用 `testInfo.attach` 附上两份：`axe`（完整结果）和 `page`（网址和状态码），里面都写着状态名 `state`；少一份、名字对不上，工具都不认。它不关 CSP，登录后的页面直接用测试里的 `page`。
+- `tests/support/page.ts`：页面测试的 `test`、`expect` 从它这里来。走到一个状态、断言看到了它，就在原地调用 `checkState(page, testInfo, '库存不足', { role: '员工', fails: ['409 /api/requests'] })`，状态名和 `acceptance.json` 的 `states` 一字不差，`fails` 写这个状态本来就该失败的请求。它扫 axe，在 390、768、1280 三种宽度各照 `package/tool/page_rules.js` 查一遍、截一张图，附上 `axe`、`page`、`rules` 和三张 `shot-*`；少一份、名字对不上、有要改的，工具都不认。截图由工具挪到 `construction/shots/`，不进 git。它不关 CSP，登录后的页面直接用测试里的 `page`。
+- `tests/support/axe.ts`：`checkState` 用的那一份 axe 助手，测试里不用单独调用。
 - `scripts/site.mjs`：浏览器测试的网站和 `open` 共用这一份，构建、启动、停止、删库都在里面。任何一个网站自己停了，就全部停，这次测试不算过。
 - `scripts/test-db.mjs`：每次跑测试用 `ORDEXA_RUN` 起名建库，跑完删，中途被停掉也删。设了 `DATABASE_URL` 就用那台数据库，不起 Docker。
 - `compose.dev.yml`：端口由 Docker 挑；要限定范围就设 `DEV_DB_PORTS=4230-4239`。

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>办公用品申领</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.6 system-ui,"PingFang SC","Noto Sans CJK SC",sans-serif;color:#1f2430;background:#f5f6f8}
+h1,h2,p,dl,dd{margin:0}h1{font-size:20px}h2{font-size:17px}
+button,input,select,textarea{font:inherit;color:inherit;min-height:44px;border:1px solid #8a93a3;border-radius:8px;background:#fff;padding:8px 12px}
+button{white-space:nowrap;cursor:pointer}.main{background:#0b57b0;border-color:#0b57b0;color:#fff}
+header{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:12px;padding:8px 16px;background:#fff;border-bottom:1px solid #d5d9e0}
+header strong{flex:1}nav{display:flex}nav a{display:flex;align-items:center;min-height:44px;padding:0 12px;color:#1f2430;text-decoration:none}nav a[aria-current]{color:#0b57b0;font-weight:600}
+#menu{display:none}
+main{max-width:1100px;margin:0 auto;padding:16px;display:grid;gap:12px}
+.head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+[role=search]{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}[role=search] label{display:grid;gap:4px}[role=search] input,[role=search] select{width:100%}
+.panel{background:#fff;border:1px solid #d5d9e0;border-radius:10px;overflow:auto;max-height:60vh}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 12px;border-bottom:1px solid #e6e9ee;white-space:nowrap}th{position:sticky;top:0;background:#f0f2f5;z-index:1}th:last-child,td:last-child{position:sticky;right:0;background:#fff}th:last-child{background:#f0f2f5;z-index:2}
+td.name{max-width:220px;overflow:hidden;text-overflow:ellipsis}td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+.tag{display:inline-block;padding:0 8px;border-radius:99px;font-size:13px;background:#e8eef7;color:#123e74;white-space:nowrap}.tag.no{background:#fbe9e7;color:#8c1d18}
+.empty{padding:32px 16px;text-align:center}
+.cards{display:none;list-style:none;margin:0;padding:0}.cards li{padding:12px 16px;border-bottom:1px solid #e6e9ee;display:grid;grid-template-columns:1fr auto;gap:4px 12px;align-items:start;justify-items:start}
+dialog{border:0;border-radius:12px;padding:20px;color:inherit;box-shadow:0 8px 40px #0004}dialog::backdrop{background:#0006}
+#confirm{width:min(420px,84vw)}#drawer{position:fixed;inset:0 0 0 auto;margin:0;height:100dvh;max-height:none;width:min(420px,84vw);border-radius:0;overflow:auto}
+form{display:grid;gap:12px}form label{display:grid;gap:4px}.row{display:flex;gap:12px;justify-content:flex-end}.error{color:#a1160a}
+dl{display:grid;grid-template-columns:auto 1fr;gap:8px 16px;margin:12px 0}dt{color:#555d6b;white-space:nowrap}dd{overflow-wrap:anywhere}
+.check{display:flex;align-items:center;gap:8px;min-height:44px}.check input{min-height:0;width:18px;height:18px}
+.count{position:relative}.count b{position:absolute;top:-8px;right:-8px;min-width:20px;padding:0 5px;border-radius:99px;background:#a1160a;color:#fff;font-size:12px;line-height:20px;text-align:center}
+.side{writing-mode:vertical-rl;font-size:14px;color:#555d6b;position:absolute;left:8px;top:120px}
+@media(max-width:1200px){.side{display:none}}
+@media(max-width:640px){nav{display:none}nav.open{display:grid;position:absolute;top:100%;left:0;right:0;background:#fff;border-bottom:1px solid #d5d9e0}#menu{display:block}
+ [role=search]{grid-template-columns:1fr 1fr}[role=search] label:first-child{grid-column:1/-1}table{display:none}.cards{display:block}.panel{max-height:none}}
+</style>
+</head>
+<body>
+<header><strong>办公用品申领</strong><button id="menu" aria-expanded="false" aria-controls="nav">菜单</button><nav id="nav" aria-label="主导航"><a href="#list" aria-current="page">我的申领</a><a href="#stock">库存</a><a href="#help">帮助</a></nav></header>
+<aside class="side" aria-label="月份">二零二六年十二月</aside>
+<main>
+<div class="head"><h1>我的申领</h1><div class="row"><button class="count" aria-label="通知，3 条没读">通知<b aria-hidden="true">3</b></button><button class="main" id="new">新建申领</button></div></div>
+<div role="search"><label>用品名称<input id="q" name="q" placeholder="例如：签字笔"></label><label>状态<select id="state" name="state"><option value="">全部</option><option>待审批</option><option>已批准</option><option>已退回</option></select></label><label>最早日期<input id="from" name="from" type="date"></label></div>
+<p id="said" role="status">共 0 张申领单</p>
+<section class="panel" data-main tabindex="0" aria-label="申领单"><table><thead><tr><th>单号</th><th>用品</th><th class="num">数量</th><th class="num">金额</th><th>状态</th><th>提交时间</th><th>操作</th></tr></thead><tbody id="rows"></tbody></table><ul class="cards" id="cards"></ul><p class="empty" id="none" hidden>没有符合条件的申领单。换个条件，或者新建一张。</p></section>
+<p>规定见 <a href="#help">办公用品管理办法</a>，有问题打 0571-88886666，或者写信到 office@example.com。</p>
+</main>
+<dialog id="drawer" aria-labelledby="dt"><div class="head"><h2 id="dt">申领单详情</h2><button data-close>关闭</button></div><dl id="detail"></dl></dialog>
+<dialog id="form" aria-labelledby="ft" style="width:min(460px,84vw)"><h2 id="ft">新建申领</h2><form novalidate><label>用品<select name="item"><option>签字笔（黑色 0.5mm）</option><option>A4 打印纸</option></select></label><label>数量<input name="quantity" inputmode="numeric" aria-describedby="err"></label><p class="error" id="err" role="alert"></p><label>用途<textarea name="why" rows="3"></textarea></label><label class="check"><input type="checkbox" name="urgent">急用，请优先审批</label><div class="row"><button type="button" data-close>取消</button><button class="main">提交申领</button></div></form></dialog>
+<dialog id="confirm" role="alertdialog" aria-labelledby="ct" aria-describedby="cd"><h2 id="ct">撤回这张申领单？</h2><p id="cd">撤回以后要重新提交，审批也会重新开始。</p><div class="row" style="margin-top:16px"><button data-close>不撤回</button><button class="main" id="yes">撤回</button></div></dialog>
+<script>
+const $ = (id) => document.getElementById(id), at = (n, d = 24) => `2026-12-${String(d - n % 20).padStart(2, '0')} ${String(9 + n % 8).padStart(2, '0')}:05`
+const names = ['签字笔（黑色 0.5mm）', '得力牌彩色长尾夹十二只装（大号，适合装订五十页以上的会议资料）', 'A4 打印纸', 'Post-it Super Sticky Notes 3x3 Canary Yellow', 'USB-C 转 HDMI 转接头', '会议室白板笔']
+const states = ['待审批', '已批准', '已退回']
+let all = Array.from({ length: 200 }, (_, n) => ({ no: `SO-20261224-${String(n + 1).padStart(4, '0')}`, name: names[n % 6], count: n % 9 + 1, money: (n * 37.5 + 12).toLocaleString('en-US', { minimumFractionDigits: 2 }), state: states[n % 3], at: at(n) }))
+if (location.search === '?empty') all = []
+const tag = (s) => `<span class="tag${s === '已退回' ? ' no' : ''}">${s}</span>`
+function draw() {
+  const list = all.filter((o) => o.name.includes($('q').value) && (!$('state').value || o.state === $('state').value))
+  $('rows').innerHTML = list.map((o) => `<tr><td>${o.no}</td><td class="name" title="${o.name}">${o.name}</td><td class="num">${o.count}</td><td class="num">¥${o.money}</td><td>${tag(o.state)}</td><td>${o.at}</td><td><button data-see="${o.no}">详情</button></td></tr>`).join('')
+  $('cards').innerHTML = list.slice(0, 20).map((o) => `<li><strong>${o.name}</strong>${tag(o.state)}<span>${o.no}<br>${o.count} 件 · ¥${o.money}</span><button data-see="${o.no}">详情</button></li>`).join('')
+  $('none').hidden = list.length > 0
+  $('said').textContent = `共 ${list.length} 张申领单`
+}
+draw()
+$('q').oninput = $('state').onchange = draw
+$('menu').onclick = () => $('menu').setAttribute('aria-expanded', $('nav').classList.toggle('open'))
+$('new').onclick = () => $('form').showModal()
+$('form').querySelector('form').onsubmit = (e) => { e.preventDefault(); $('err').textContent = '库存不够，还剩 5 支' }
+document.onclick = (e) => {
+  if (e.target.closest('[data-close]')) e.target.closest('dialog').close()
+  const no = e.target.dataset?.see, o = all.find((one) => one.no === no)
+  if (o) { $('detail').innerHTML = [['单号', o.no], ['用品', o.name], ['数量', `${o.count} 件`], ['金额', `¥${o.money}`], ['状态', tag(o.state)], ['提交时间', o.at], ['申领人', '欧阳娜娜（行政部）'], ['用途', '年底盘点，仓库和三个会议室都要换新的，请和上次那批一起送到三楼。']].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('') + '<dt>操作</dt><dd><button id="undo">撤回申领</button></dd>'; $('drawer').showModal() }
+  if (e.target.id === 'undo') $('confirm').showModal()
+}
+</script>
+</body>
+</html>

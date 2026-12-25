@@ -1,4 +1,4 @@
-"""读测试工具的原始报告。每个测试读成一行：完整标题、结果、说明、axe 附件。
+"""读测试工具的原始报告。每个测试读成一行：完整标题、结果、说明、附件（axe、页面规则、截图）。
 
 结果只有这几种：passed  failed:assertion  failed:error  skipped  flaky
 """
@@ -15,6 +15,8 @@ from base import mentions
 
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 CODE_FRAME = re.compile(r"^\s*>?\s*\d+ \|", re.M)
+SHOT = re.compile(r"shot-(\d+)")
+WIDTHS = ("390", "768", "1280")
 NOT_READY = re.compile(r"net::ERR_|NS_ERROR_|ECONNREFUSED|ECONNRESET|Cannot find (module|package)|SyntaxError", re.I)
 
 
@@ -167,6 +169,25 @@ def read(kind, path, port=None):
         return report
 
 
+def without_shots(data):
+    """存进 construction/runs 的那份报告不带截图：图另存到 construction/shots，不进 git。读不懂的原样留着。"""
+    try:
+        whole = json.loads(data)
+
+        def strip(suite):
+            for spec in suite.get("specs") or []:
+                for result in [r for t in spec.get("tests") or [] for r in t.get("results") or []]:
+                    if result.get("attachments"):
+                        result["attachments"] = [a for a in result["attachments"] if not SHOT.fullmatch(str(a.get("name")))]
+            for child in suite.get("suites") or []:
+                strip(child)
+        for top in whole.get("suites") or []:
+            strip(top)
+    except (ValueError, AttributeError, TypeError):
+        return data
+    return json.dumps(whole, ensure_ascii=False, indent=1).encode("utf-8")
+
+
 # ---- axe ----
 
 def route_regex(route):
@@ -185,10 +206,47 @@ def route_regex(route):
     return re.compile(out + "/?")
 
 
+def attachment(item):
+    return base64.b64decode(item["body"]) if item.get("body") else Path(item["path"]).read_bytes()
+
+
 def attachment_json(item):
-    if item.get("body"):
-        return json.loads(base64.b64decode(item["body"]))
-    return json.loads(Path(item["path"]).read_text(encoding="utf-8"))
+    return json.loads(attachment(item))
+
+
+def one_line(text):
+    return " ".join(text.split())[:200]
+
+
+def exam_axe(report, names):
+    """考项目自己的 axe 助手。names：{编号: 哪个助手}，每个助手两条测试：编号-1 没毛病的页，编号-2 有个没名字的按钮。返回 [(哪里不行, 怎么改)]。"""
+    out = []
+    for ident, name in names.items():
+        good, bad = ([t for t in report.tests if f"{ident}-{n} " in t["title"]] for n in (1, 2))
+        if not good or not bad:
+            out.append((f"{name}：考它的两条测试没跑到", "看原始输出，先让这一层的测试跑得起来"))
+            continue
+        problem = axe_problem(good, ["没毛病"], "/ordexa-exam-1")[0]
+        if good[0]["status"] != "passed" or problem:
+            out.append((f"{name}：没毛病的一页也没过：{problem or one_line(good[0]['message'])}", "照 package/guide/0-setup.md 里的样子写助手：官方 @axe-core/playwright 扫当前页，附上 axe 和 page 两份，违规为 0 就过"))
+            continue
+        try:
+            scans = {n: [attachment_json(a) for a in t["attachments"] if a.get("name") == n] for t in bad for n in ("axe", "ordexa-rules")}
+            seen = {r.get("id") for s in scans["axe"] for r in s.get("violations") or []}
+            ran = {r.get("id") for s in scans["axe"] for kind in ("violations", "passes", "incomplete", "inapplicable") for r in s.get(kind) or []}
+            off = sorted(set(scans["ordexa-rules"][0]) - ran) if scans["ordexa-rules"] else []
+        except (ValueError, OSError, KeyError, AttributeError, TypeError) as error:
+            out.append((f"{name}：axe 附件读不出来：{error}", "把 axe 的完整结果原样附上，不要自己改写"))
+            continue
+        if not scans["axe"]:
+            out.append((f"{name}：有毛病的那一页没有附上 axe 的原始结果", "先 testInfo.attach('axe', …) 再断言，违规时也要附上"))
+        elif off:
+            out.append((f"{name}：助手少查了 {len(off)} 条规则：{'、'.join(off[:5])}", "去掉 disableRules、withRules、withTags、options、exclude 这类写法，附上的结果也不要删改；规则一条都不关"))
+        elif "button-name" not in seen:
+            out.append((f"{name}：页面上有个没名字的按钮，附上的原始结果里却没有 button-name", "扫整个页面，不要 include、exclude；附上的结果不要删改"))
+        elif bad[0]["status"] != "failed:assertion":
+            out.append((f"{name}：页面上有个没名字的按钮，测试却没有因为断言失败（{'通过了' if bad[0]['status'] == 'passed' else one_line(bad[0]['message']) or bad[0]['status']}）", "助手最后要断言违规是空的：expect(result.violations…).toEqual([])；不要用 try/catch、soft 或只打印来吞掉它"))
+    return out
 
 
 def axe_problem(tests, states, route):
@@ -224,3 +282,94 @@ def axe_problem(tests, states, route):
     except (ValueError, OSError, KeyError, AttributeError, TypeError) as error:
         return f"axe 附件读不出来：{error}", ""
     return "", "axe 拿不准、要人看一眼的：" + "、".join(dict.fromkeys(unsure)) if unsure else ""
+
+
+# ---- 页面规则 ----
+
+def all_rules(tests):
+    return [attachment_json(a) for t in tests for a in t["attachments"] if a.get("name") == "rules"]
+
+
+def rules_problem(tests, states, route):
+    """逐个状态核对 checkState 附上的 rules：有、是这一页、三种宽度齐、没有要改的。返回问题，没有就是空的。"""
+    try:
+        found = all_rules(tests)
+        seen = list(dict.fromkeys(str(r.get("state") or "（没写状态名）") for r in found))
+        for state in states:
+            if state not in seen:
+                return f"状态“{state}”没有查页面规则：没有附上它的 rules" + (f"，附上的是 {'、'.join(seen)}" if seen else "")
+        for one in found:
+            name, url, widths = f"状态“{one.get('state')}”", str(one.get("url") or ""), one["widths"]
+            # 同一个测试还可能替别的行为查别的页，那几份只看有没有要改的
+            if one.get("state") in states and route and not route_regex(route).fullmatch(urlsplit(url).path or "/"):
+                return f"{name}查的不是这一页：应该是 {route}，实际是 {url}"
+            lost = [w for w in WIDTHS if w not in widths]
+            if lost:
+                return f"{name}少查了宽度 {'、'.join(lost)}"
+            bad = list(dict.fromkeys(f"[{f['rule']}] {finding(f)}" for part in [*widths.values(), one] for f in part["stop"]))
+            if bad:
+                return f"{name}有 {len(bad)} 处要改：" + "；".join(bad[:6]) + ("……" if bad[6:] else "")
+            rules_notes(tests, states)  # 提醒读不出来的，也在这里说
+    except (ValueError, OSError, KeyError, AttributeError, TypeError) as error:
+        return f"rules 附件读不出来：{type(error).__name__} {error}"
+    return ""
+
+
+def finding(f):
+    return one_line(f"{f['element']}" + (f"“{f['text']}”" if f.get("text") else "") + f"：{f['why']}")
+
+
+def rules_notes(tests, states):
+    """这些状态的提醒，核对过没问题以后才调用。一行：{state, rule, element, what}；几种宽度、几次扫描里的同一个只算一条。"""
+    rows = {}
+    for one in all_rules(tests):
+        for part in [*one["widths"].values(), one] if one.get("state") in states else ():
+            for f in part["note"]:
+                rows.setdefault((one["state"], f["rule"], f["element"]), {"state": one["state"], "rule": f["rule"], "element": f["element"], "what": finding(f)})
+    return list(rows.values())
+
+
+def shots(test):
+    """一个测试附上的截图：[(那个状态的 rules, 宽度, 图)]。checkState 先附三张图，再附 rules。"""
+    out, waiting = [], []
+    for item in test["attachments"]:
+        shot = SHOT.fullmatch(str(item.get("name")))
+        try:
+            if shot:
+                waiting.append((shot.group(1), attachment(item)))
+            elif item.get("name") == "rules":
+                rules = attachment_json(item)
+                out += [(rules, width, data) for width, data in waiting]
+                waiting = []
+        except (ValueError, OSError, KeyError, AttributeError, TypeError):
+            continue
+    return out
+
+
+def exam_rules(report, names):
+    """考项目自己的 checkState。names：{编号: 哪个文件}；编号-1 没毛病的页，编号-2 露出 undefined。返回 [(哪里不行, 怎么改)]。"""
+    out, copy = [], "照起步模板的 tests/support/page.ts 写，不要改它"
+    for ident, name in names.items():
+        good, bad = ([t for t in report.tests if f"{ident}-{n} " in t["title"]] for n in (1, 2))
+        if not good or not bad:
+            out.append((f"{name}：考 checkState 的两条测试没跑到", "看原始输出，先让这一层的测试跑得起来"))
+            continue
+        problem = axe_problem(good, ["没毛病"], "/ordexa-exam-1")[0] or rules_problem(good, ["没毛病"], "/ordexa-exam-1")
+        if good[0]["status"] != "passed" or problem:
+            out.append((f"{name}：checkState 让没毛病的一页也没过：{problem or one_line(good[0]['message'])}", copy + "；它要附上 axe、page、rules 和三张 shot-*"))
+            continue
+        lost = [w for w in WIDTHS if w not in [width for _, width, _ in shots(good[0])]]
+        if lost:
+            out.append((f"{name}：checkState 没有附上 {'、'.join(lost)} 宽的截图", copy + "；每种宽度附一张 shot-宽度，在 rules 之前"))
+            continue
+        try:
+            seen = {w: [f for r in all_rules(bad) for f in r["widths"].get(w, {}).get("stop", []) if f["rule"] == "raw-id" and "undefined" in f["text"]] for w in WIDTHS}
+        except (ValueError, OSError, KeyError, AttributeError, TypeError) as error:
+            out.append((f"{name}：rules 附件读不出来：{type(error).__name__} {error}", copy))
+            continue
+        lost = [w for w in WIDTHS if not seen[w]]
+        if lost:
+            out.append((f"{name}：页面上露出了 undefined，checkState 附上的 rules 里 {'、'.join(lost)} 宽却没有这一条", copy + "；用 package/tool/page_rules.js 查整个页面，附上的结果不要删改，先附再断言"))
+        elif bad[0]["status"] != "failed:assertion":
+            out.append((f"{name}：页面上露出了 undefined，checkState 却没有因为断言失败（{'通过了' if bad[0]['status'] == 'passed' else one_line(bad[0]['message']) or bad[0]['status']}）", copy + "；最后要断言没有要改的，不要用 try/catch、soft 或只打印来吞掉它"))
+    return out

@@ -63,9 +63,9 @@ def write(root, files):
         path.write_text(content if isinstance(content, str) else json.dumps(content, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-def card(ident, behaviors, depends="", requirements="R-001", operations="", tables="", pages="", risk="normal"):
+def card(ident, behaviors, depends="", requirements="R-001", operations="", tables="", pages="", risk="normal", files="**"):
     return (f"---\nid: {ident}\ntitle: 卡 {ident}\ndepends: {depends}\nrequirements: {requirements}\npages: {pages}\noperations: {operations}\n"
-            f"tables: {tables}\nbehaviors: {behaviors}\nrisk: {risk}\n---\n结果。\n")
+            f"tables: {tables}\nbehaviors: {behaviors}\nfiles: {files}\nrisk: {risk}\n---\n结果。\n")
 
 
 def behavior(ident, **more):

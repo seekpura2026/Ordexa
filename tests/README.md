@@ -2,7 +2,7 @@
 
 | 命令 | 测什么 | 要什么 | 用时 |
 |---|---|---|---|
-| `python3 tests/run.py unit` | 查漏、每一种拦人、施工的顺序、并发、超时、密钥 | Python 3.9、git | 约 150 到 200 秒 |
+| `python3 tests/run.py unit` | 查漏、每一种拦人、施工的顺序、并发、超时、密钥 | Python 3.9、git | 约 200 到 320 秒 |
 | `python3 tests/run.py tools` | 真的 Vitest、Playwright、axe，每种容易读错的情况 | 加上 node、pnpm、Chromium、Docker | 约 65 到 85 秒 |
 | `python3 tests/run.py` | 上面两样 | 同上 | 约 200 秒 |
 | `python3 tests/walk/walk.py --work <还不存在的目录>` | 从 `init` 走到“全部完成” | 加上 Docker | 约 6 分 |
@@ -26,6 +26,7 @@
 产品是“办公用品申领”，包写在 `walk/toy/package/`，每一步的代码和测试写在 `walk/toy/product/`（Fastify 不同的部分在 `product-node-fastify-next/`）。
 脚本每一步先运行 `next`，核对它指到了该去的地方，再照它打印的命令运行；评审结果由脚本预先写好。
 三个 START：S-0 搭环境，S-1 申领，S-2 记下申领人。S-1 的评审在跑时先做 S-2 的卡；评审中途交回一条 must，手上的卡做完就回去改，第 2 轮只派那一路。终审三路一起，也放一条 must 走第 2 轮。两次演练的上一版都是 S-1（送评审时的，或收口时的），已经能写数据，升级和回滚前后真的比了数据。
+S-2 的卡里还有一条上一张卡就做成了的行为：`red` 拦下来，用 `proof` 证明，真的把业务代码换回旧的、打上补丁各跑一次 Vitest。
 最后打印 red、green、refactor、done 各平均几秒。
 
 容器名都以 `ordexa-dev-` 开头，走完或出错都会清掉。`--work` 目录留着给人看，自己删。
@@ -35,8 +36,15 @@
 | 设计第 8 节的行 | 测试 |
 |---|---|
 | 缺文件、断链、没归属、没覆盖、出处不对、有密钥 | `unit/test_checks.py` |
+| 没去处；对着原文和字段查的五样（设计 3.7） | `unit/test_trace.py`，每条规则都有过的和不过的 |
+| 大样品从第 1 步到成包，再逐样弄坏；三十万字、三百个接口查一遍的用时 | `unit/test_big.py`，样品由 `big.py` 生成 |
+| 大包：同名目录、模块表、`next` 说轮到谁、整包评审三份、成包时合成一份（设计 3.6）；同样大小的包按模块分开再量一次 | `unit/test_modules.py`，样品由 `big.py` 的 `by_module` 拆出来 |
 | 包被改了、没先失败、测试变了、没通过、没提交、复验不一致、演练失败 | `unit/test_refusals.py` |
+| `proof` 跑到一半真的 `kill -9`，下一条命令把业务代码放回原样 | `unit/test_refusals.py` 的 `Red`，名字里有 `killed`、`after_the_kill` |
 | 评审没过，和评审、终审、收口的顺序 | `unit/test_order.py`；评审结果的格式在 `unit/test_refusals.py` 的 `Review` |
+| `exam` 考 axe 助手和 `checkState`，十四种坏助手 | `tools/test_real_tools.py` 的 `AxeHelper` |
+| 页面没过：少状态、少宽度、别的页、有要改的却过了；截图挪到 `construction/shots/` | `tools/test_real_tools.py` 的 `AxeFlow.test_rules` |
+| 页面规则自己准不准；`checkState` | `tools/test_page_rules.py` |
 | 无障碍；`done` 引用 `refactor` 的浏览器结果 | `tools/test_real_tools.py` 的 `AxeFlow` |
 
 `unit/test_checks.py` 的 `Shapes` 把包里每个 JSON 的每个位置换成 8 种别的类型，工具都要说“不行”，不许抛错。
