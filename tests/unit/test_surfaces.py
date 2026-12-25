@@ -124,6 +124,14 @@ class Looks(unittest.TestCase):
             files["surfaces.json"][1].update(walk="e2e")
         self.refused(spoil, "admin、weapp 都在 e2e 层走，sizes 却不一样", "admin 是 390、1280；weapp 是 320、375、430", "分成两层")
 
+    def test_the_layer_it_is_first_built_in(self):
+        """平时在源码上跑、走一遍用打好的包：两层同一组尺寸。哪个面都没提到的层不给。"""
+        files = two()
+        files["surfaces.json"] = [face("desk", walk="packed", first="e2e", sizes=["900x640", "1200x800"], keeps="存在用户自己那里：本机")]
+        files["commands.json"]["test"].update(packed=layer(files="tests/packed/*.page"))
+        pack = self.look(files)[2]
+        self.assertEqual([pack.sizes_for(n) for n in ("packed", "e2e", "weapp")], ["900x640,1200x800", "900x640,1200x800", ""])
+
     def test_a_command_walked_in_the_unit_layer(self):
         files = cli()
         files["surfaces.json"][0]["walk"] = "cli"

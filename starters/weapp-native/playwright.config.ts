@@ -11,10 +11,9 @@ if (index !== undefined && !ports[Number(index)]) throw new Error(`测试进程�
 process.env.E2E_PORT = ports[Number(index ?? 0)]
 process.env.ORDEXA_RUN = index === undefined ? run : `${run}_w${index}`
 
-// 三种手机宽度。checkState 照它查页面规则、截图；写法见 tests/support/page.ts
-process.env.ORDEXA_SIZES ||= '375,320,430'
-
 export default defineConfig({
+  // 三种手机宽度。项目里有 package/surfaces.json 时照那里写的，不看这一行
+  metadata: { sizes: '375,320,430' },
   testDir: 'tests',
   testMatch: '**/*.spec.ts',
   retries: 0, // 重试才过不算过

@@ -37,8 +37,8 @@ class Reading(unittest.TestCase):
             self.assertEqual(bool(reports.route_regex(route).fullmatch(path)), good, (route, path))
 
     def test_routes_after_the_hash(self):
-        """route 里带 # 的，拿 # 后面的比：页面在 # 后面换，前面那段每页都一样。"""
-        for route, url, good in [("/#/settings", "http://x/app/index.html#/settings?tab=1", True), ("/#/settings", "http://x/#/orders", False), ("/#/orders/[id]", "file:///a/b.html#/orders/7", True),
+        """route 里带 # 的，# 前后都要对：后台的 /admin/#/login 不是顾客端的 /#/login。直接打开的文件，前面不比。"""
+        for route, url, good in [("/#/settings", "http://x/index.html#/settings?tab=1", True), ("/#/settings", "http://x/app/#/settings", False), ("/admin/#/login", "http://x/#/login", False), ("/admin/#/login", "http://x/admin#/login", True), ("/#/settings", "http://x/#/orders", False), ("/#/orders/[id]", "file:///a/b.html#/orders/7", True),
                                  ("/#/", "http://x/", True), ("/#/settings", "http://x/settings", False), ("/settings", "http://x/settings#top", True)]:
             self.assertEqual(reports.on_route(route, url), good, (route, url))
 
@@ -49,6 +49,7 @@ class Reading(unittest.TestCase):
                          for name, rest in (("page", {"status": 404, **more}), ("axe", {"testEngine": {"name": "axe-core"}, "passes": [1], "violations": list(violations)})))
             return reports.axe_problem([{"title": "x", "attachments": [page, axe]}], ["不存在"], "/works/[id]")[0]
         self.assertEqual(look(expected=True), "")
+        self.assertIn("是服务自己出错了", look(status=500, expected=True))
         self.assertIn("无障碍违规", look([{"id": "image-alt", "help": "x", "nodes": [1]}], expected=True))
         self.assertIn("返回 404", look())
         self.assertIn("checkState 的 fails", look())

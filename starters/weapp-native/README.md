@@ -85,7 +85,7 @@ await phone(page, 'chooseMedia', { tempFiles: [{ tempFilePath: file('tests/files
 
 ## 测试
 
-- `tests/unit/` 用 Vitest 测纯函数；`tests/e2e/` 用 Playwright，`test`、`expect`、`checkState` 从 `tests/support/page.ts` 来，每个状态查 375、320、430 三种宽度。要换就改 `package/surfaces.json` 里这个面的 `sizes`，工具照它给 `ORDEXA_SIZES`；没有给时用 `playwright.config.ts` 里写的。
+- `tests/unit/` 用 Vitest 测纯函数；`tests/e2e/` 用 Playwright，`test`、`expect`、`checkState` 从 `tests/support/page.ts` 来，每个状态查 375、320、430 三种宽度。要换就改 `package/surfaces.json` 里这个面的 `sizes`，用工具跑、直接跑都照它；没有这个文件时才用 `playwright.config.ts` 里的 `metadata.sizes`。
 - 一个测试进程一个端口、一份数据（`E2E_PORTS`）。`/api` 转给谁，看 `preview/backend.mjs` 开头：上一层是后端项目就自动构建、启动它，连真的库。
 - 后端是别人的、测试时调不到，才写 `tests/fake-api.mjs`。用了它，交付时写明“没有连真后端”。
 

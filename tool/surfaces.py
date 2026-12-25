@@ -79,8 +79,11 @@ class Surfaces:
 
     def sizes(self, layer):
         """这一层在哪几种尺寸看。同一层只有一组。"""
-        rows = [r["sizes"] for r in self.surfaces() if r.get("walk") == layer and r.get("sizes")]
-        return [s for s in map(size_of, rows[0]) if s] if rows else [size_of(int(w)) for w in WEB]
+        return [s for s in map(size_of, self.face_of(layer).get("sizes") or map(int, WEB)) if s]
+
+    def face_of(self, layer):
+        """这一层看的是哪个面：走一遍是它的，其次先做完是它的；哪个面都没提到就是空的。page.ts 的 said 也这么找。"""
+        return next((r for field in ("walk", "first") for r in self.surfaces() if r.get(field) == layer), {})
 
     def page_sizes(self, page):
         return self.sizes(self.surface_of(page).get("walk"))
@@ -93,8 +96,8 @@ class Surfaces:
         return "；".join(f"{'、'.join(mine)} 是 {said}" if len(groups) > 1 else said for said, mine in groups.items())
 
     def sizes_for(self, layer):
-        """交给测试的 ORDEXA_SIZES；旧包不给，用助手自己的默认。"""
-        return ",".join(s.text for s in self.sizes(layer)) if self.has_surfaces() else ""
+        """交给测试的 ORDEXA_SIZES；旧包、哪个面都没提到的层不给，用助手自己的默认。"""
+        return ",".join(s.text for s in self.sizes(layer)) if self.face_of(layer) else ""
 
     def not_run(self):
         """该做、这里没条件做的，一条一句。"""

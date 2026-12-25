@@ -1,12 +1,12 @@
 /* 页面规则：在浏览器里跑，看现在这个宽度下的页面，返回 {stop: [...], note: [...]}。
  * 每条是 {rule, width, element, text, why, count}：哪条规则、多宽、哪个元素、看到的字、为什么、同样的有几处。
- * config：{width, ends: [最窄, 最宽], words: [{no, use}], formats: {date: [...], money: [...]}}，都可以不给。
+ * config：{width, zoomed: 放大过没有, ends: [最窄, 最宽], words: [{no, use}], formats: {date: [...], money: [...]}}，都可以不给。
  * 不依赖框架和库，也不改页面。宁可漏，不可错拦：拿不准的放进 note。
  * 控制台、请求、换宽度后丢了的内容不在这里，由起步模板的 tests/support/page.ts 查。 */
 function pageRules(config) {
   const { words = [], formats = {} } = config ?? {}
   const width = config?.width ?? window.innerWidth
-  const phone = width <= 480
+  const phone = width <= 480 && !config?.zoomed // 放大过的窗口窄，可它不是手机
   const root = document.documentElement
   const FAR = 1e7
   const found = new Map()

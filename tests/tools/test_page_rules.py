@@ -45,10 +45,14 @@ class PageRules(RealTools):
 
     def test_scrolled_into_view(self):
         """滚到才浮现的内容：每种宽度先从头滚到底再回来，毛病查得到。"""
-        self.passes("tests/pages/scroll.spec.ts", 2)
+        self.passes("tests/pages/scroll.spec.ts", 12)
+
+    def test_layers_that_close(self):
+        self.passes("tests/pages/layers.spec.ts", 3)
+
 
     def test_meant_to_be_404_and_hash_routes(self):
-        self.passes("tests/pages/meant.spec.ts", 2)
+        self.passes("tests/pages/meant.spec.ts", 4)
 
     def test_failure_reads_as_an_assertion(self):
         self.kind = "playwright"
@@ -56,7 +60,7 @@ class PageRules(RealTools):
         self.assertIn("- [raw-id] 390、768、1280 宽 p#who“申领人：undefined”", report.tests[0]["message"])
 
     def test_starters_share_the_helper(self):
-        """每套模板的 page.ts、axe.ts 是同一份：尺寸从 ORDEXA_SIZES 读，默认的写在各自的 playwright.config.ts 里，package/ 自己往上找。"""
+        """每套模板的 page.ts、axe.ts 是同一份：尺寸从 ORDEXA_SIZES 或 package/surfaces.json 读，package/ 自己往上找。"""
         for name in ("page.ts", "axe.ts"):
             found = {p.parts[-4]: p.read_bytes() for p in (REPO / "starters").glob(f"*/tests/support/{name}")}
             self.assertEqual(len(found), 4)
@@ -65,6 +69,22 @@ class PageRules(RealTools):
     def test_sizes_and_place(self):
         """尺寸由工具给：小程序那几种、放大到 200%；package/ 在上一层也找得到；主内容在不在第一屏，看最窄和最宽。"""
         self.passes("tests/pages/sizes.spec.ts", 2, env={"ORDEXA_SIZES": "320,900x640,900x640@2"})
+        self.passes("tests/pages/zoomed.spec.ts", 1, env={"ORDEXA_SIZES": "900x640,900x640@2"})
+
+    def test_sizes_when_run_by_hand(self):
+        """没给 ORDEXA_SIZES：走一遍是这一层的面，其次先做完是这一层的面；没有 surfaces.json 才用 config 里那份。"""
+        layer = {"kind": "playwright", "files": ["tests/pages/**/*.spec.ts"]}
+        write(self.root, {"playwright.config.ts": CONFIG.replace("testDir", "metadata: { sizes: '640x480' }, testDir")})
+        for faces, tests, seen in (
+            (None, {}, "640"),
+            ([{"id": "a", "first": "e2e", "walk": "api", "sizes": ["1000x640"]}, {"id": "desk", "walk": "e2e", "sizes": ["900x640", "900x640@2"]}], {"e2e": layer}, "900,900@2"),
+            ([{"id": "desk", "first": "e2e", "walk": "packed", "sizes": [1000, "1200x800"]}], {"e2e": layer, "packed": {**layer, "files": ["tests/packed/**"]}}, "1000,1200"),
+            ([{"id": "app", "walk": "app", "sizes": [320]}, {"id": "web", "walk": "e2e"}], {"app": {**layer, "in": "weapp", "files": ["weapp/tests/**"]}, "e2e": layer}, "390,768,1280"),
+        ):
+            with self.subTest(seen):
+                if faces:
+                    write(self.root, {"package/surfaces.json": faces, "package/commands.json": {"test": tests}})
+                self.passes("tests/pages/default.spec.ts", 1, env={"SEEN": seen})
 
 
 if __name__ == "__main__":
