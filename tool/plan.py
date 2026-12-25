@@ -7,14 +7,14 @@ import re
 
 import match
 import trace
-from base import Project, Refuse, TOOL
+from base import Project, Refuse, TOOL, mentions
 
 STEPS = {1: "对齐真源", 2: "双轴探索", 3: "定规格", 4: "建模", 5: "页面、设计系统、Demo", 6: "工程合同", 7: "任务和验收", 8: "成包"}
 GUIDES = {1: "1-sources", 2: "2-explore", 3: "3-spec", 4: "4-model", 5: "5-pages", 6: "6-contracts", 7: "7-tasks", 8: "8-pack"}
 DEPLOY_STEPS = ["build", "up", "migrate", "smoke", "mark", "read", "restart", "backup", "wipe", "restore", "upgrade",
                 "rollback", "stop", "down"]
 METHODS = ("get", "put", "post", "delete", "patch", "head", "options", "trace")
-LISTS = ("requirements", "operations", "states", "roles", "depends", "pages", "tables", "behaviors")
+LISTS = ("requirements", "operations", "states", "roles", "depends", "pages", "tables", "behaviors", "files")
 
 TRACED = r"(tasks|design/pages)/|(requirements|acceptance|design/api)\.json$|design/data\.sql$"  # 改了能算出影响哪张卡的文件
 
@@ -26,7 +26,9 @@ SHAPES = {
     "explore/background.json": [{"at": str, "why": str}],
     "explore/compare.json": [{**dict.fromkeys(("id", "found_by", "what", "class", "decided", "why"), str), "goes_to": [str]}],
     "acceptance.json": [{**dict.fromkeys(("id", "title", "layer", "journey", "page", "given", "when", "then"), str), "requirements": [str], "covers": [str], "states": [str]}],
-    "plan.json": {"starts": [{"id": str, "title": str, "goal": str, "units": [{"id": str, "title": str, "journeys": [str], "tasks": [str]}]}]},
+    "plan.json": {"starts": [{"id": str, "title": str, "goal": str, "units": [{"id": str, "title": str, "journeys": [str], "tasks": [str]}]}],
+                  "handoffs": [{**dict.fromkeys(("id", "from", "to", "what"), str), "behaviors": [str]}],
+                  "needs": [dict.fromkeys(("id", "what", "who", "before", "until"), str)]},
     "commands.json": {**dict.fromkeys(("install", "services", "check", "build", "start", "open", "starter"), str), "code": [str],
                       "test": {"*": {"run": str, "kind": str, "files": [str], "report": str}}},
     "deploy.json": {"steps": {"*": str}, "not_needed": {"*": str}},
@@ -171,13 +173,13 @@ class Package:
                 if line.strip():
                     k, _, v = line.partition(":")
                     head[k.strip()] = v.strip()
-            missing = [f for f in fields if f not in head]
+            missing = [f for f in fields if f not in head and not (f == "files" and self.project.building)]  # 旧包没有 files
             if missing:
                 self.bad("格式不对", "表头缺 " + "、".join(missing), self.where(name), "补上；没有内容就把冒号后面空着")
                 head.update(dict.fromkeys(missing, ""))
             for field in LISTS:
                 if field in fields:
-                    head[field] = [x.strip() for x in re.split(r"[,，]", head.get(field, "")) if x.strip()]
+                    head[field] = [x.strip() for x in re.split(r"[,，](?![^{}]*\})", head.get(field, "")) if x.strip()]  # {a,b} 里的逗号不算
             if head.get("id") != path.stem or not re.fullmatch(prefix + r"-\d{2,}", path.stem):
                 self.bad("格式不对", f"表头的 id 是 {head.get('id')!r}，和文件名对不上", self.where(name), f"文件名和 id 都写成 {prefix}-01 这样")
                 continue
@@ -207,7 +209,7 @@ class Package:
         return self.headers("design/pages", "P", ["id", "route", "title", "roles", "requirements", "operations", "states"])
 
     def tasks(self):
-        return self.headers("tasks", "T", ["id", "title", "depends", "requirements", "pages", "operations", "tables", "behaviors", "risk"])
+        return self.headers("tasks", "T", ["id", "title", "depends", "requirements", "pages", "operations", "tables", "behaviors", "files", "risk"])
 
     def journeys(self):
         return dict(re.findall(r"^###\s+(J-\d{2,})\s*(.*)$", self.text("model.md"), re.M))
@@ -299,6 +301,27 @@ class Package:
             self.bad("格式不对", "第一个 START 不是 S-0", spot, "第一个固定叫 S-0，只搭环境：骨架、测试工具、数据库、健康检查、首页")
         self._read["plan"] = good
         return good
+
+    def links(self, name, fields):
+        """plan.json 里的 handoffs、needs。写得不全的报出来，只返回能用的。"""
+        if ("links", name) not in self._read:
+            good, seen, spot = [], set(), self.where("plan.json", name)
+            for number, row in enumerate(self.json("plan.json").get(name, []), 1):
+                ident, missing = row.get("id", ""), [f for f in fields if not row.get(f)]
+                if not re.fullmatch(name[0].upper() + r"-\d{2,}", ident) or ident in seen or missing:
+                    self.bad("格式不对", f"{name} 第 {number} 条（{ident or '没有编号'}）" + ("缺 " + "、".join(missing) if missing else "的编号不对，或者用了两次"), spot,
+                             f"编号写成 {name[0].upper()}-01 这样，不重复；{'、'.join(fields)} 都要写")
+                else:
+                    good.append(row)
+                seen.add(ident)
+            self._read["links", name] = good
+        return self._read["links", name]
+
+    def handoffs(self):
+        return self.links("handoffs", ("from", "to", "what", "behaviors"))
+
+    def needs(self):
+        return self.links("needs", ("what", "who", "before", "until"))
 
     def units(self):
         """按计划顺序：[(start, unit), …]"""
@@ -418,6 +441,8 @@ class Package:
         self.check_behaviors(behaviors, rows, pages, ops, journeys, layers)
         self.check_tasks(tasks, rows, pages, ops, tables, behaviors)
         self.check_order(tasks, journeys, behaviors)
+        self.check_handoffs(tasks, behaviors)
+        self.check_needs(tasks)
         in_scope = self.in_scope()
         if len(behaviors) > max(40, 2 * len(in_scope)):
             self.project.remind(f"{len(in_scope)} 条需求写了 {len(behaviors)} 条行为，多半把同一条规则的不同数据拆成了几条：并成一条，用一个测试跑几组数据")
@@ -466,8 +491,14 @@ class Package:
                 self.bad("格式不对", f"{ident} 的 risk 要写 normal 或 high", spot, "涉及钱、权限、库存、并发、删除的写 high")
             if not card["behaviors"]:
                 self.bad("没归属", f"{ident} 没有行为，没法先写失败的测试", spot, "给它行为，或者并进别的卡")
+            if not card["files"] and not self.project.building:
+                self.bad("格式不对", f"{ident} 的 files 是空的", spot, "写上这张卡会动的文件，路径或通配，测试也算；T-01 搭骨架，写 **")
             if len(card["behaviors"]) > 20:
                 self.project.remind(f"{ident} 有 {len(card['behaviors'])} 条行为，超过 20 条，考虑拆开")
+
+        bare = [ident for ident, card in tasks.items() if not card["files"]]
+        if bare and self.project.building:
+            self.project.remind("没写会动哪些文件（表头的 files）：" + "、".join(bare))
 
     def check_order(self, tasks, journeys, behaviors):
         spot, place, units = self.where("plan.json"), {}, self.units()
@@ -498,6 +529,43 @@ class Package:
             for d in card["depends"]:
                 if place.get(d, -1) > place.get(t, len(units)):
                     self.bad("断链", f"{t} 要等 {d}，可 {d} 在后面一块", spot, "调整计划的顺序")
+
+    def check_handoffs(self, tasks, behaviors):
+        order, units = [t for _, u in self.units() for t in u["tasks"]], {t: u["id"] for _, u in self.units() for t in u["tasks"]}
+
+        def upstream(ident, seen):
+            for d in tasks[ident]["depends"] if ident in tasks else ():
+                if d not in seen:
+                    seen.add(d)
+                    upstream(d, seen)
+            return seen
+        for h in self.handoffs():
+            spot = self.where("plan.json", h["id"])
+            if not all([self.link(h[end], tasks, "任务", spot) for end in ("from", "to")]):
+                continue
+            if h["from"] not in upstream(h["to"], set()):
+                self.bad("断链", f"{h['id']}：{h['to']} 没有直接或间接依赖 {h['from']}，轮到它时东西可能还没做出来", spot, f"在 {h['to']} 的 depends 里写上 {h['from']}，或者改 from、to")
+            for b in h["behaviors"]:
+                if self.link(b, behaviors, "行为", spot) and h["to"] in order and self.owner(b) not in order[order.index(h["to"]):]:
+                    self.bad("断链", f"{h['id']} 的 {b} 归 {self.owner(b) or '没有卡'}，排在 {h['to']} 前面：那时还没接，证明不了接得上", spot, f"写一条归 {h['to']} 或它后面的卡管的行为")
+        first = [t for u in self.plan()[0]["units"] for t in u["tasks"]] if self.plan() else []  # 人人都用骨架，不算交接
+        told = {(h["from"], h["to"]) for h in self.handoffs()}
+        lost = [f"{t} 用 {d}" for t, card in tasks.items() for d in card["depends"] if t in units and d in units and units[t] != units[d] and d not in first and (d, t) not in told]
+        if lost:
+            self.project.remind("跨了块的依赖，plan.json 的 handoffs 里没写交的是什么：" + "、".join(lost))
+
+    def check_needs(self, tasks):
+        text = self.text("DECISIONS.md", need=False)
+        part = re.search(r"^#+[^\n]*要[您你]给的[^\n]*\n(.*?)(?=^#|\Z)", text, re.M | re.S)
+        rows = [r.strip()[1:].strip() for r in part.group(1).splitlines() if re.match(r"\s*[-*]\s", r)] if part else []
+        for n in self.needs():
+            self.link(n["before"], tasks, "任务", self.where("plan.json", n["id"]))
+        lost = [f"{n['id']} {n['what']}" for n in self.needs() if not any(n["what"] in r or mentions(r, n["id"]) for r in rows)]
+        if lost:
+            self.project.remind("plan.json 的 needs 有，DECISIONS.md 的“要您给的”没写：" + "、".join(lost))
+        extra = [r for r in rows if not re.match(r"(没有|无|暂无)", r) and not any(n["what"] in r or mentions(r, n["id"]) for n in self.needs())]
+        if extra:
+            self.project.remind("DECISIONS.md 的“要您给的”有，plan.json 的 needs 没写：" + "、".join(r[:30] for r in extra))
 
     def check_owners(self, tasks, kinds):
         for field, (what, idents) in kinds.items():

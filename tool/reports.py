@@ -191,6 +191,41 @@ def attachment_json(item):
     return json.loads(Path(item["path"]).read_text(encoding="utf-8"))
 
 
+def one_line(text):
+    return " ".join(text.split())[:200]
+
+
+def exam_axe(report, names):
+    """考项目自己的 axe 助手。names：{编号: 哪个助手}，每个助手两条测试：编号-1 没毛病的页，编号-2 有个没名字的按钮。返回 [(哪里不行, 怎么改)]。"""
+    out = []
+    for ident, name in names.items():
+        good, bad = ([t for t in report.tests if f"{ident}-{n} " in t["title"]] for n in (1, 2))
+        if not good or not bad:
+            out.append((f"{name}：考它的两条测试没跑到", "看原始输出，先让这一层的测试跑得起来"))
+            continue
+        problem = axe_problem(good, ["没毛病"], "/ordexa-exam-1")[0]
+        if good[0]["status"] != "passed" or problem:
+            out.append((f"{name}：没毛病的一页也没过：{problem or one_line(good[0]['message'])}", "照 package/guide/0-setup.md 里的样子写助手：官方 @axe-core/playwright 扫当前页，附上 axe 和 page 两份，违规为 0 就过"))
+            continue
+        try:
+            scans = {n: [attachment_json(a) for a in t["attachments"] if a.get("name") == n] for t in bad for n in ("axe", "ordexa-rules")}
+            seen = {r.get("id") for s in scans["axe"] for r in s.get("violations") or []}
+            ran = {r.get("id") for s in scans["axe"] for kind in ("violations", "passes", "incomplete", "inapplicable") for r in s.get(kind) or []}
+            off = sorted(set(scans["ordexa-rules"][0]) - ran) if scans["ordexa-rules"] else []
+        except (ValueError, OSError, KeyError, AttributeError, TypeError) as error:
+            out.append((f"{name}：axe 附件读不出来：{error}", "把 axe 的完整结果原样附上，不要自己改写"))
+            continue
+        if not scans["axe"]:
+            out.append((f"{name}：有毛病的那一页没有附上 axe 的原始结果", "先 testInfo.attach('axe', …) 再断言，违规时也要附上"))
+        elif off:
+            out.append((f"{name}：助手少查了 {len(off)} 条规则：{'、'.join(off[:5])}", "去掉 disableRules、withRules、withTags、options、exclude 这类写法，附上的结果也不要删改；规则一条都不关"))
+        elif "button-name" not in seen:
+            out.append((f"{name}：页面上有个没名字的按钮，附上的原始结果里却没有 button-name", "扫整个页面，不要 include、exclude；附上的结果不要删改"))
+        elif bad[0]["status"] != "failed:assertion":
+            out.append((f"{name}：页面上有个没名字的按钮，测试却没有因为断言失败（{'通过了' if bad[0]['status'] == 'passed' else one_line(bad[0]['message']) or bad[0]['status']}）", "助手最后要断言违规是空的：expect(result.violations…).toEqual([])；不要用 try/catch、soft 或只打印来吞掉它"))
+    return out
+
+
 def axe_problem(tests, states, route):
     """逐个状态核对 axe 的原始结果：扫过、是 axe-core、是这一页、扫到了东西、没有违规。返回 (问题, 提醒)。"""
     found = {"axe": [], "page": []}

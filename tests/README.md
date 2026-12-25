@@ -39,6 +39,7 @@
 | 大样品从第 1 步到成包，再逐样弄坏；三十万字、三百个接口查一遍的用时 | `unit/test_big.py`，样品由 `big.py` 生成 |
 | 包被改了、没先失败、测试变了、没通过、没提交、复验不一致、演练失败 | `unit/test_refusals.py` |
 | 评审没过，和评审、终审、收口的顺序 | `unit/test_order.py`；评审结果的格式在 `unit/test_refusals.py` 的 `Review` |
+| `exam` 考 axe 助手，八种坏助手 | `tools/test_real_tools.py` 的 `AxeHelper` |
 | 无障碍；`done` 引用 `refactor` 的浏览器结果 | `tools/test_real_tools.py` 的 `AxeFlow` |
 
 `unit/test_checks.py` 的 `Shapes` 把包里每个 JSON 的每个位置换成 8 种别的类型，工具都要说“不行”，不许抛错。
