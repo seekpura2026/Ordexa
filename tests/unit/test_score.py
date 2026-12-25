@@ -78,8 +78,9 @@ class Score(Case):
         self.answer(pages=[{**one, "worst": "弹窗.png"}, {**two, "scores": LOW}])
         self.judged("P-02 有低于 3 分的", "没有写成 must")  # 自己截的那张认了，只剩这一条
         self.redo("product")
+        write(self.root, {"construction/reviews/U-02/1-product/长页.png": "x" * (1 << 20) + "x"})
         self.answer(pages=[{**one, "worst": f"{self.root}/construction/shots/P-01/默认-主管-390.jpg"}, two])
-        self.judged("评审过了", ok=0)
+        self.judged("评审过了", "1-product/ 里的 长页.png 超过 1 MB", "存小一点的 jpg", ok=0)
 
     def test_core_page_blocks_until_it_is_good(self):
         self.load("asked", files())

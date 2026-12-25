@@ -8,6 +8,7 @@ from collections import Counter
 
 import modules
 import score
+import settled
 import tries
 from base import TOOL, Refusals, Refuse, matches, to_json
 from plan import ATTACKED, Package
@@ -355,12 +356,12 @@ def unit_lines(project, state, units, head, which=""):
             card = state.tasks[t].card
             lines.append(f"  - `package/tasks/{t}.md` {card['title']}" + (f"（risk: {card['risk']}）" if risks[t] else ""))
     base = base_of(project, state, mine)
-    commits, every = commits_of(project, base, head, mine), commits_of(project, base, head, state.tasks)
+    commits, every, hands = commits_of(project, base, head, mine), commits_of(project, base, head, state.tasks), settled.of(project, state, units, base, head)
     lines += ["", f"## {which}改动", ""]
     if len(commits) == len(every):
-        return lines + [f"- 提交范围：`git diff {base[:12]} {head[:12]}`"] + work_lines(project, state, mine, 0, [(base, head)])
-    lines += [f"- 提交范围：`git diff {base[:12]} {head[:12]}`，里面夹着别的块的提交，要看的是这些："] + [f"  - `git show {c[:12]}` {title}" for c, title in commits]
-    return lines + work_lines(project, state, mine, 0, [(c + "^", c) for c, _ in commits])
+        return lines + [f"- 提交范围：`git diff {base[:12]} {head[:12]}`"] + [f"- {row}" for hand in hands for row in hand.lines()] + work_lines(project, state, mine, 0, [(base, head)], hands)
+    lines += [f"- 提交范围：`git diff {base[:12]} {head[:12]}`，里面夹着别的块的提交，要看的是这些："] + [f"  - `git show {c[:12]}` {title}" for c, title in commits] + [f"  - {row}" for hand in hands for row in hand.lines()]
+    return lines + work_lines(project, state, mine, 0, [(c + "^", c) for c, _ in commits], hands)
 
 
 def base_of(project, state, cards):
@@ -385,8 +386,9 @@ def again_lines(project, state, subject, role, head, fresh):
     apart = state.cards(fresh)
     cards = [t for t in (state.tasks if subject == "audit" else state.cards(state.reviews[subject]["asked"]["units"])) if t not in apart and any(e["n"] > since["n"] for e in state.work_of(t))]
     commits = commits_of(project, since["commit"], head, cards)
-    lines += [f"- `git show {commit[:12]}` {title}" for commit, title in commits] or ["- 没有代码改动"]
-    return lines + work_lines(project, state, cards, since["n"], [(commit + "^", commit) for commit, _ in commits])
+    hands = settled.of(project, state, [u for u, unit in state.units.items() if set(unit["tasks"]) & set(cards)], since["commit"], head)
+    lines += [f"- `git show {commit[:12]}` {title}" for commit, title in commits] + [f"- {row}" for hand in hands for row in hand.lines()] or ["- 没有代码改动"]
+    return lines + work_lines(project, state, cards, since["n"], [(commit + "^", commit) for commit, _ in commits], hands)
 
 
 def later_lines(project, state, head, title, units):
@@ -402,6 +404,8 @@ def later_lines(project, state, head, title, units):
                 why = [e["why"] for e in work if e["event"] == "reopen"] + [e["why"] for e in state.events if e["event"] == "change-end" and e["n"] > asked["n"] and t in e["tasks"]]
                 lines.append(f"- {state.start_of(unit)['id']} › {unit} 的 `package/tasks/{t}.md`：{'；'.join(why) or '新加的卡'}。文件：" + ("、".join(f"`{f}`" for f in dict.fromkeys(files)) or "没有")
                              + "".join(f"\n  - `git show {c[:12]}`" for c in commits))
+        for hand in settled.of(project, state, [unit], asked["commit"], head):
+            lines += [f"- {state.start_of(unit)['id']} › {row}" for row in hand.lines()] + [f"  - 测试里没了的旧行：`{name}: {row}`" for name, row in hand.lost if is_test(state, name)]
     return lines + ([] if lines[-1] else ["- 没有"])
 
 
@@ -420,11 +424,11 @@ def changed(project, base, head):
     return [f for f in project.git("diff", "--name-only", "-z", base, head, "--", ".", ":(exclude)construction").text.split("\0") if f]
 
 
-def work_lines(project, state, cards, after, spans):
-    """评审要知道的：改了哪些文件、重开的原因、红灯时的异常、旧测试被改掉的行。"""
+def work_lines(project, state, cards, after, spans, hands=()):
+    """评审要知道的：改了哪些文件、重开的原因、红灯时的异常、旧测试被改掉的行。hands：手工解过冲突的合并提交。"""
     work = [e for t in cards for e in state.work_of(t) if e["n"] > after]
     files = [(name, base, head) for base, head in spans for name in changed(project, base, head)]
-    lines = ["- 改了哪些文件：" + ("、".join(f"`{f}`" for f in dict.fromkeys(name for name, _, _ in files)) or "没有")]
+    lines = ["- 改了哪些文件：" + ("、".join(f"`{f}`" for f in dict.fromkeys([name for name, _, _ in files] + [f for hand in hands for f in hand.files])) or "没有")]
     lines += [f"- 重开 {e['task']} 的原因：{e['why']}" + ("（只改写法）" if e.get("tidy") else "") for e in work if e["event"] == "reopen"]
     lines += [f"- {e['task']} 改了旧测试，理由：{e['tests_changed']}" for e in work if e.get("tests_changed")]
     lines += [f"- {e['task']} 动了卡里 files 没写的文件：" + "、".join(f"`{f}`" for f in e["extra_files"]) for e in work if e.get("extra_files")]
@@ -439,6 +443,7 @@ def work_lines(project, state, cards, after, spans):
         if is_test(state, name):
             diff = project.git("diff", "-U0", "--no-renames", base, head, "--", name).text
             removed += [f"{name}: {line[1:]}" for line in diff.splitlines() if line.startswith("-") and not line.startswith("---") and line[1:].strip()]
+    removed += [row for row in dict.fromkeys(f"{name}: {line}" for hand in hands for name, line in hand.lost if is_test(state, name)) if row not in removed]
     removed += [line for e in work for line in e.get("weakened") or [] if line not in removed]  # 这一段里先加、后来又改掉的，上面的 diff 看不到
     lines.append("- 测试里被改掉或删掉的旧行：" + ("没有" if not removed else f"{len(removed)} 行，逐条看有没有改弱"))
     if removed:
@@ -465,6 +470,9 @@ def collect(project, state, subject):
         if not path.is_file():
             missing.append(project.rel(path))
             continue
+        big = [p.name for p in sorted(path.parent.iterdir()) if p.suffix.lower() in score.PICTURES and p.stat().st_size > score.HEAVY]
+        if big:  # 证据跟着 construction/ 进 git
+            project.remind(f"{project.rel(path.parent)}/ 里的 {'、'.join(big)} 超过 1 MB，要进 git 的，存小一点的 jpg")
         found, result = read_result(project, path, role, event["commit"], event.get("pages", {}).get(role) or [], state.package.core(), event.get("items", {}).get(role) or {})
         if not found:
             found = [Refuse("评审没过", what, project.rel(path), fix) for what, fix in score.judge(state, subject, current["round"], role, event.get("ruling"), result)]

@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import re
 
+import lines as schedule
 from plan import ATTACKED
 
 
 def listed(state, subject, role, new, walked, whole=False):
     """这一路这次一定要试的：{"A1": 原文}。
 
-    new：这一路要从头看的块；walked：product 要走旅程的块；whole：终审第 1 轮，security 把全部卡再攻一次。第 2 轮起只加上一轮没试成的。"""
+    new：这一路要从头看的块；walked：product 要走旅程的块；whole：终审第 1 轮，security 另加评过又改过的卡、几块都写的表。第 2 轮起只加上一轮没试成的。"""
     rows, package, before = [], state.package, state.answered.get((subject, role))
     if before and subject in state.reviews and role in state.failed_roles(subject):
         rows += [x["what"] for x in before.get("not_tried") or []]
@@ -24,11 +25,33 @@ def listed(state, subject, role, new, walked, whole=False):
         titles = package.journeys()
         rows += [f"旅程 {j}「{titles.get(j, '')}」从头走到终态，每一步换成该做的角色" for j in dict.fromkeys(j for u in walked if u in state.units for j in state.units[u].get("journeys") or [])]
     if role == "security":
-        cards = [t for t in state.cards([u["id"] for s in state.plan for u in s["units"]] if whole else new) if package.risks()[t] & ATTACKED]
+        cards = [t for t in [*state.cards(new), *(again(state) if whole else [])] if package.risks()[t] & ATTACKED]
         rows += [f"{t}「{state.tasks[t].card['title']}」：{text}" for t in cards for text in package.dangers(t) or ["卡里没写“要防什么”（旧包）：照它碰的几样，自己想三种攻法，都试"]]
+        rows += together(package) if whole else []
     if role == "performance":
         rows += [row for t in state.cards(new) if "speed" in package.risks()[t] for row in speed(package, t)]
     return {f"A{n}": text for n, text in enumerate(dict.fromkeys(rows), 1)}
+
+
+def again(state):
+    """security 看过、后来又改过的卡。阶段末不为它再派 security，终审就是第二次。"""
+    out = []
+    for unit in state.units:
+        # 从头看过它的那个对象，后面几轮也核对它的改动；阶段末 engineering 看过的不算
+        homes = {e["task"] for e in state.events if e["event"] == "review-asked" and unit in (e.get("new") or {}).get("security", [])}
+        seen = max((e["n"] for e in state.events if e["event"] == "review-asked" and e["task"] in homes and "security" in e["roles"] and not e.get("ruling")), default=0)
+        out += [t for t in state.cards([unit]) if seen and any(e["n"] > seen for e in state.work_of(t))]
+    return out
+
+
+def together(package):
+    """两块以上都写的表，其中有一块碰钱、权限、数据或外面的系统：合起来才有的洞多半在这里。"""
+    plan, risks, writers = schedule.of(package), package.risks(), {}
+    for unit in plan.units:
+        for table in plan.writes(unit):
+            writers.setdefault(table, []).append(unit)
+    return [f"表 {table}：" + "、".join(f"{u}「{plan.units[u].get('title', '')}」" for u in units) + "都写。两块的动作同时来、先后倒过来、一块做到一半另一块撤掉，各试一次；最后的数和流水对得上"
+            for table, units in sorted(writers.items()) if units[1:] and any(risks[t] & ATTACKED for u in units for t in plan.units[u]["tasks"])]
 
 
 def speed(package, task):

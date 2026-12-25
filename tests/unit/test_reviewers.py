@@ -18,7 +18,7 @@ def page(ident, core="no"):
     return f"---\nid: {ident}\nroute: /{ident}\ntitle: 页 {ident}\nroles: 员工\ncore: {core}\nrequirements: R-001\noperations:\nstates: 默认\n---\n"
 
 
-class Who(unittest.TestCase):
+class Pack(unittest.TestCase):
     """只读包，不跑命令。"""
 
     def package(self, cards, starts, building=True):
@@ -39,6 +39,8 @@ class Who(unittest.TestCase):
     def setUp(self):
         self.said = []
 
+
+class Who(Pack):
     def test_risks(self):
         package = self.package({"T-01": ("none", ""), "T-02": ("money, access", ""), "T-03": ("speed", ""), "T-04": ("high", ""), "T-05": ("normal", "")}, [[["T-01"]]])
         self.assertEqual(package.risks(), {"T-01": set(), "T-02": {"money", "access"}, "T-03": {"speed"}, "T-04": {"money", "access", "data", "outside"}, "T-05": set()})
@@ -226,11 +228,45 @@ class Flow(Case):
         self.assertEqual(self.sent("audit"), ["1-engineering", "1-final-auditor", "1-look", "1-performance", "1-product", "1-security"])
         self.assertIn("再攻一次", self.request("audit/1-security"))
         self.assertIn("做出这几页的卡：`package/tasks/T-05.md`\n", self.request("audit/1-look"))
-        self.assertIn("A3 T-04", self.sheet("audit/1-security"))
+        self.assertEqual([row[:10] for row in self.sheet("audit/1-security").splitlines()[2:]], ["- A1 T-04「", "- A2 T-04「", "- A3 T-04「"], "security 评过以后又改了，再攻一次；阶段末 engineering 看过不算")
         self.assertEqual(self.sheet("audit/1-performance").splitlines()[2:], ["- A1 T-05「卡 T-05」：灌一万条，打开 1 秒以内"])
         self.assertEqual(self.sheet("audit/1-product").splitlines()[2:], ["- A1 用“员工”登录一遍，从首页自己找路，走到 P-02", "- A2 用“主管”登录一遍，从首页自己找路，走到 P-02"])
         self.answer()
         self.assertIn("全部完成", self.ordexa("audit"))
+
+
+class Audit(Pack):
+    """终审 security 的单子：没攻过的、攻过又改了的、几块都写的表。"""
+
+    def listed(self, new=(), work=(), asked=None):
+        api = {"openapi": "3.1.0", "paths": {f"/{op}": {"post": {"operationId": op, "x-requirements": [], "x-caller": "worker", "x-tables": {"read": [], "write": writes}, "responses": {"200": {}}}} for op, writes in {"take": ["stock"], "receive": ["stock"], "count": ["stock", "log"], "note": ["memo", "log"], "edit": ["memo"]}.items()}}
+        package = self.package({t: (risk, "") for t, risk in [("T-01", "none"), ("T-02", "none"), ("T-03", "money"), ("T-04", "none"), ("T-05", "none"), ("T-06", "access")]},
+                               [[["T-01"]], [["T-02"], ["T-03"], ["T-04"]], [["T-05"], ["T-06"]]])
+        plan_ = package.json("plan.json")
+        for start in plan_["starts"]:
+            for unit in start["units"]:
+                unit["title"] = "块" + unit["id"][-1]
+        ops = {"T-02": "take", "T-03": "receive", "T-04": "count, note", "T-05": "edit"}
+        write(package.dir, {"plan.json": plan_, "design/api.json": api, "design/data.sql": "CREATE TABLE stock (id int);\nCREATE TABLE memo (id int);\n-- append: 都写\nCREATE TABLE log (id int);\n",
+                            **{f"tasks/{t}.md": package.text(f"tasks/{t}.md").replace("operations: ", "operations: " + op) for t, op in ops.items()}})
+        package = plan.Package(package.project)
+        units = {u["id"]: u for s in package.plan() for u in s["units"]}
+        asked = asked or [{"n": 1, "event": "review-asked", "task": "U-03", "roles": ["security"], "new": {"security": ["U-03"]}}]
+        state = SimpleNamespace(package=package, plan=package.plan(), units=units, events=asked, answered={}, reviews={}, cards=lambda us: [t for u in us for t in units[u]["tasks"]],
+                                tasks={t: SimpleNamespace(card=c) for t, c in package.tasks().items()}, work_of=lambda t: [{"n": n} for x, n in work if x == t])
+        return list(tries.listed(state, "audit", "security", list(new), [], whole=True).values())
+
+    def test_only_what_nobody_attacked(self):
+        table = "表 stock：U-02「块2」、U-03「块3」、U-04「块4」都写。两块的动作同时来"
+        rows = self.listed()
+        self.assertEqual(len(rows), 1, "攻过的不再逐条列；memo 没有带风险的块写；log 谁都往里加")
+        self.assertTrue(rows[0].startswith(table), rows[0])
+        rows = self.listed(new=["U-06"], work=[("T-03", 5), ("T-02", 5)])
+        self.assertEqual([r[:4] for r in rows], ["T-06"] * 3 + ["T-03"] * 3 + ["表 st"])
+        first = {"n": 1, "event": "review-asked", "task": "U-03", "roles": ["security"], "new": {"security": ["U-03"]}}
+        later = {"n": 7, "event": "review-asked", "task": "S-1", "roles": ["engineering"], "new": {"engineering": []}}
+        self.assertEqual(len(self.listed(work=[("T-03", 5)], asked=[first, later])), 4, "阶段末只有 engineering 看过，不算")
+        self.assertEqual(len(self.listed(work=[("T-03", 5)], asked=[first, {**first, "n": 7, "new": {"security": []}}])), 1, "第 2 轮 security 核对过")
 
 
 class Words(unittest.TestCase):

@@ -8,6 +8,7 @@ FINE, GOOD = 3, 4   # 合格、良好
 TRIES = 2           # 普通页面修几轮
 WHO = ("product", "look")
 PICTURES = (".jpg", ".jpeg", ".png", ".webp")
+HEAVY = 1 << 20     # 评审自己截的一张图超过这么大，提醒一句
 
 
 def short(scores, core):
