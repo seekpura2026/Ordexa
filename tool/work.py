@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import os
 import re
+import tempfile
+from pathlib import Path
 
 import reports
 from base import Refusals, Refuse, Usage, matches, sha
@@ -323,7 +325,9 @@ def red(project, ident, idents):
     added = {name: int(plus) if plus.isdigit() else 0 for plus, _, name in rows}
     for name in filter(None, project.git("ls-files", "-o", "--exclude-standard", "-z").text.split("\0")):
         added[name] = len((project.root / name).read_bytes().splitlines())
-    touched = {f: n for f, n in sorted(added.items()) if matches(f, state.package.commands().get("code") or [])}  # 写进评审请求
+    touched = {f: added[f] for f in code_files(state.package, added)}  # 写进评审请求
+    if sum(touched.values()) > 60:
+        project.remind(f"红灯的时候业务代码加了 {sum(touched.values())} 行。空壳只要能让测试走到断言就行；真写了功能的，撤掉，看着测试失败再写")
     project.log("red", task=ident, behaviors={i: results[i][0] for i in idents}, cases=cases, **seen_tests(project, runs), touched_code=touched,
                 base=base, commit=base, run=run_name(project, recorder))
     project.commit(f"{ident} red: {' '.join(idents)}")
@@ -408,6 +412,81 @@ def refactor(project, ident, reason=None):
     return f"{ident} 的全部测试都过，已提交。"
 
 
+def code_files(package, names):
+    """这些文件里的业务代码；和代码放在一起的测试不算。"""
+    tests = {f for layer in package.layers().values() for f in layer_files(names, layer)}
+    return sorted(f for f in names if f not in tests and matches(f, package.commands().get("code") or []))
+
+
+def start_commit(project, state, task):
+    """这张卡开始时的代码在哪个提交：它第一次 red 或 proof 之前，最近一次 done；还没有卡关过，就是收到的包。"""
+    from review import first_commit
+    return (state.last_done if task.base is None else task.base) or first_commit(project)
+
+
+def snapshot(root, names):
+    """这些文件现在的样子，没有的记 None。"""
+    out = {}
+    for name in names:
+        path = Path(root) / name
+        if path.is_symlink():
+            out[name] = (os.readlink(path), None)
+        else:
+            out[name] = (path.read_bytes(), path.stat()) if path.is_file() else None
+    return out
+
+
+def put_back(root, saved):
+    """让这些文件变成 snapshot 记下的样子：先都拿开，再放回去。"""
+    root = Path(root)
+    for name in saved:
+        path = root / name
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+        for folder in path.parents:  # 空出来的目录也收走，别挡住同名的文件
+            if folder == root or not folder.is_dir() or folder.is_symlink() or any(folder.iterdir()):
+                break
+            folder.rmdir()
+    for name, item in saved.items():
+        if item:
+            path, (data, stat) = root / name, item
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if stat is None:
+                path.symlink_to(data)
+            else:
+                path.write_bytes(data)
+                path.chmod(stat.st_mode & 0o7777)
+                os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+
+
+def need_code_after_test(project, state, task, ident):
+    """从没先失败过的行为：业务代码换回这张卡开始时的样子，它的测试也要过，才是早就成立；不过就是代码先写了。"""
+    base = start_commit(project, state, task)
+    names = project.git("diff", "--name-only", "--no-renames", "-z", base).text + project.git("ls-files", "-o", "--exclude-standard", "-z").text
+    moved = code_files(state.package, {f for f in names.split("\0") if f})
+    if ident in state.failed_once or not moved:
+        return
+    with tempfile.TemporaryDirectory(prefix="ordexa-before-") as folder:
+        env = {"GIT_INDEX_FILE": os.path.join(folder, "index")}
+        project.git("read-tree", base, env=env)
+        there = set(project.git("ls-files", "-z", env=env).text.split("\0"))
+        project.git("checkout-index", "-z", "--stdin", f"--prefix={folder}/old/", env=env, data="".join(f + "\0" for f in moved if f in there).encode())
+        before = snapshot(Path(folder) / "old", moved)
+    now = snapshot(project.root, moved)
+    try:
+        put_back(project.root, before)
+        recorder, runs = run_behaviors(project, state, f"{task.id}-proof-before", [ident])
+    finally:
+        put_back(project.root, now)
+    (layer, (_, files, report)), = runs.items()
+    status, message = results_of(state.package, runs)[ident]
+    if status != "passed" or report.problems:
+        why = f"{WORDS.get(status, '无障碍没过' if status == 'axe' else status)}：{first_lines(message or ' '.join(report.problems))}"
+        finish(recorder, [Refuse("没先失败", f"代码先写了：业务代码换回 {task.id} 开始时的样子（{base[:12]}），{ident} 就不过（{why}）。它不是早就成立，是这张卡里先写了代码、后补的测试",
+                                 f"{spot(recorder, layer, files)}；这张卡动过的业务代码：{'、'.join(moved[:6])}" + ("…" if len(moved) > 6 else ""),
+                                 f"撤掉让它成立的那段代码，运行 {project.command(f'red {task.id} {ident}')} 看到断言失败，再写回来。同一段代码会一起做出来的行为，下次放进同一次 red")])
+
+
 def proof(project, ident, patch_file):
     state = ready_to_test(project)
     owner = state.package.owner(ident)
@@ -433,17 +512,14 @@ def proof(project, ident, patch_file):
     recorder, runs = run_behaviors(project, state, f"{owner}-proof", [ident])
     problems, _ = judge_pass(state, recorder, runs, [i for i, s in task.behaviors.items() if s != "green"])
     finish(recorder, problems)
+    need_code_after_test(project, state, task, ident)
     project.write(recorder.folder / "break.patch", patch)
-    saved = {f: (project.root / f).read_bytes() if (project.root / f).is_file() else None for f in touched}
+    saved = snapshot(project.root, touched)
     try:
         project.git("apply", ours, "-", data=patch)
         recorder2, broken_runs = run_behaviors(project, state, f"{owner}-proof-broken", [ident])
     finally:
-        for name, data in saved.items():
-            if data is not None:
-                (project.root / name).write_bytes(data)
-            elif (project.root / name).exists():
-                (project.root / name).unlink()
+        put_back(project.root, saved)
     status, message = results_of(state.package, broken_runs)[ident]
     (layer, (_, files, _)), = broken_runs.items()
     if status not in ("failed:assertion", "axe"):
@@ -513,9 +589,9 @@ def done(project, ident, reason=None):
     finish(recorder, problems)
     extra = extra_files(project, task)
     if extra:
-        project.remind(f"{ident} 还动了卡里 files 没写的文件：{'、'.join(extra[:8])}" + ("…" if len(extra) > 8 else "") + "。不拦，自己看一眼是不是做过了界")
+        project.remind(f"{ident} 还动了卡里 files 没写的文件：{'、'.join(extra[:8])}" + ("…" if len(extra) > 8 else "") + "。不拦，会写进评审请求")
     every = {name: sha((project.root / name).read_bytes()) for layer in package.layers().values() for name in layer_files(project.files(), layer)}
-    project.log("done", task=ident, behaviors={**results, **browser}, browser_from=task.refactor["run"] if browser else None, files=every,
+    project.log("done", task=ident, behaviors={**results, **browser}, browser_from=task.refactor["run"] if browser else None, extra_files=extra, files=every,
                 tests=pick_files(package, list(every), project.root, expected)[1], tree=project.tree(), tests_changed=reason, weakened=[f"{n}: {line}" for n, rows in weak for line in rows], commit=commit, run=run_name(project, recorder))
     project.save_records(f"{ident} done")
     return f"{ident} 关了。这次跑了 {len(results)} 条行为" + (f"，另外 {len(browser)} 条浏览器的结果引用 construction/{task.refactor['run']}。" if browser else "。")
