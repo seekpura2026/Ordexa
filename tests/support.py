@@ -63,9 +63,12 @@ def write(root, files):
         path.write_text(content if isinstance(content, str) else json.dumps(content, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-def card(ident, behaviors, depends="", requirements="R-001", operations="", tables="", pages="", risk="normal", files="**"):
+GUARD = "\n## 要防什么\n- 同一张单批两次：第二次拒绝，库存只扣一次\n- 员工批自己的单：403，单子不动\n- 批一张不存在的单：404，不出 500\n"
+
+
+def card(ident, behaviors, depends="", requirements="R-001", operations="", tables="", pages="", risk="none", files="**"):
     return (f"---\nid: {ident}\ntitle: 卡 {ident}\ndepends: {depends}\nrequirements: {requirements}\npages: {pages}\noperations: {operations}\n"
-            f"tables: {tables}\nbehaviors: {behaviors}\nfiles: {files}\nrisk: {risk}\n---\n结果。\n")
+            f"tables: {tables}\nbehaviors: {behaviors}\nfiles: {files}\nrisk: {risk}\n---\n结果。\n" + ("" if risk in ("none", "speed") else GUARD))
 
 
 def behavior(ident, **more):

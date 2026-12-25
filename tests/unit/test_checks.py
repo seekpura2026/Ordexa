@@ -11,7 +11,7 @@ from pathlib import Path
 
 import context  # noqa: F401
 from release import secrets
-from support import REPO, Case, behavior, card, git, make_skill, package_files, three_starts, write
+from support import GUARD, REPO, Case, behavior, card, git, make_skill, package_files, three_starts, write
 
 
 def full():
@@ -99,7 +99,13 @@ CASES = [
     ("格式不对", edit("requirements.json", lambda d: d[0].update(scope="maybe")), "只能是 in、later、out"),
     ("格式不对", edit("requirements.json", lambda d: d[1].update(id="R-001")), "用了两次"),
     ("格式不对", swap("tasks/T-02.md", "id: T-02", "id: T-20"), "和文件名对不上"),
-    ("格式不对", swap("tasks/T-02.md", "risk: normal\n", ""), "表头缺 risk"),
+    ("格式不对", swap("tasks/T-02.md", "risk: none\n", ""), "表头缺 risk"),
+    ("格式不对", swap("tasks/T-02.md", "risk: none", "risk: high"), "T-02 的 risk 写的是“high”"),
+    ("格式不对", swap("tasks/T-02.md", "risk: none", "risk: none, money"), "T-02 的 risk 写的是“none, money”"),
+    ("格式不对", swap("tasks/T-02.md", "risk: none", "risk: money, 权限"), "T-02 的 risk 写的是“money, 权限”"),
+    ("格式不对", swap("tasks/T-02.md", "risk: none", "risk:"), "T-02 的 risk 写的是“”"),
+    ("格式不对", swap("tasks/T-02.md", "risk: none\n---\n", "risk: money, access\n---\n## 要防什么\n- 批两次\n  只扣一次\n- 越权\n## 不做的\n- 发货\n"), "“要防什么”只有 2 条"),
+    ("格式不对", swap("design/pages/P-01.md", "roles: 员工", "roles: 员工\ncore: true"), "P-01 的 core 写的是 'true'"),
     ("格式不对", edit("plan.json", lambda d: d["starts"].pop(0)), "第一个 START 不是 S-0"),
     ("格式不对", edit("commands.json", lambda d: d["test"]["e2e"].update(kind="vitest")), "没有用 playwright 的 e2e 层"),
     ("格式不对", edit("acceptance.json", lambda d: d[6].update(states="默认")), "B-007 的 states 应该是数组"),
@@ -365,6 +371,18 @@ class Checks(Case):
         plan["handoffs"] = [{"id": "H-01", "from": "T-01", "to": "T-04", "what": "隔着两张卡", "behaviors": ["B-009"]}, {"id": "H-02", "from": "T-02", "to": "T-03", "what": "库存", "behaviors": ["B-009"]}]
         self.fill(files)
         self.assertNotIn("handoffs", self.plan("check", "8"), "间接依赖、后面的卡来证明，都行")
+
+    def test_risk_that_does_not_match_the_operations(self):
+        """外面打进来的、会删的接口，卡没写就提醒；写了就不提醒。"""
+        self.planning()
+        files = full()
+        op("post")(files["design/api.json"])["x-caller"] = "external"
+        edit("design/api.json", lambda d: d["paths"]["/api/items"].update(delete=d["paths"]["/api/items"].pop("get")))(files)
+        self.fill(files)
+        self.plan("check", "7", says=["x-caller 是 external 的接口，卡的 risk 没写 outside：T-02 的 take", "DELETE 接口，卡的 risk 没写 data：T-02 的 list"])
+        swap("tasks/T-02.md", "risk: none\n---\n", f"risk: outside, data\n---\n{GUARD}")(files)
+        self.fill(files)
+        self.assertNotIn("risk", self.plan("check", "7"))
 
     def test_too_many(self):
         """卡 20 条、START 10 张卡、行为是需求的 2 倍而且超过 40 条：到了门槛不说，过了才说。"""
