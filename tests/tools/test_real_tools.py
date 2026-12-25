@@ -327,7 +327,7 @@ class AxeFlow(Case):
         server = (CASES / "playwright/server.mjs").read_text(encoding="utf-8")
         server = "import fs from 'node:fs'\n" + server.replace('<html lang="zh">', '<html lang="zh" data-ready="${fs.readFileSync(\'src/ready.txt\', \'utf8\')}">')
         write(self.root, {"server.mjs": server, "playwright.config.ts": (CASES / "playwright/playwright.config.ts").read_text(encoding="utf-8"), **SUPPORT, "src/ready.txt": "no"})
-        self.ordexa("exam", says="e2e、pages、unit 各层")
+        self.ordexa("exam", says=["e2e、pages 各层的通过、失败、跳过、重试都读得对", "unit 层没有考"])
         self.assertEqual(sorted(p.name for p in (self.root / "tests").iterdir()), ["e2e", "pages", "support"])
 
     def judge(self, path, body, says, name):

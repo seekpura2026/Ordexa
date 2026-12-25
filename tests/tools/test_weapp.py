@@ -249,7 +249,7 @@ class Backend(Weapp):
         config = json.loads((self.root / "tsconfig.json").read_text(encoding="utf-8"))
         config["exclude"].append("weapp")
         write(self.root, {"tsconfig.json": json.dumps(config, indent=2)})
-        self.layers = json.loads(re.search(r"```json\n(.*?)```", (STARTER / "README.md").read_text(encoding="utf-8"), re.S).group(1))
+        self.layers = json.loads(re.search(r"^```json\n(.*?)```", (STARTER / "README.md").read_text(encoding="utf-8").split("## 放进别的项目")[1], re.S | re.M).group(1))
         git(self.root, "add", "-A")
         git(self.root, "commit", "-qm", "小程序 1.0")
         git(self.root, "tag", "v1.0")
