@@ -46,12 +46,18 @@ SHAPES = {
     "design/api.json": {"openapi": str, "paths": {"*": dict.fromkeys(METHODS, OPERATION)}},
 }
 DOCS = {"md", "mdx", "txt", "rst", "adoc"}
-ROOT_CONFIG = {*DOCS, "json", "jsonc", "yml", "yaml", "toml", "ini", "cfg", "conf", "lock", "xml", "properties", "gradle", "mod", "sum", "env"}
+CONFIG = {*DOCS, "json", "jsonc", "yml", "yaml", "toml", "ini", "cfg", "conf", "lock", "xml", "properties", "gradle", "mod", "sum", "env"}
 
 
 def kind_of(name):
     """文件的后缀；通配里没写后缀的是空的。"""
     return name.rpartition(".")[2] if re.search(r"\.\w+$", name) else ""
+
+
+def is_config(name):
+    """文档和配置文件，哪一层目录都一样：pyproject.toml、vite.config.ts、conftest.py、Dockerfile、.env.example。"""
+    plain = not re.search(r"[*?{]", name)
+    return kind_of(name) in CONFIG or plain and ("." not in name or name.startswith(".")) or bool(re.search(r"(^|[._-])(config|setup|conftest)\.\w+$", name))
 
 
 NAMES = {str: "文字", bool: "true 或 false", list: "数组", dict: "对象"}
@@ -633,24 +639,26 @@ class Package(Parts):
             return
 
         def folder(pattern):
-            """通配之前的那一段目录，根目录是空的。"""
-            return "/".join(itertools.takewhile(lambda part: not re.search(r"[*?{]", part), pattern.split("/")[:-1]))
-        test_tops = {p.split("/")[0] for p in tests if folder(p)} - {p.split("/")[0] for p in code}
+            """通配之前的那一段目录，带着末尾的 /；根目录是空的。"""
+            return "".join(part + "/" for part in itertools.takewhile(lambda part: not re.search(r"[*?{]", part), pattern.split("/")[:-1]))
+
+        def has_code(place):
+            return any(folder(p).startswith(place) or place.startswith(folder(p)) for p in code if "/" in p)
+        test_places = {p.split("/")[0] + "/" for p in tests if folder(p)} | {folder(p) for p in tests if folder(p)}
+        test_places = {place for place in test_places if not has_code(place)}
+        inside = [folder(p) for p in code if folder(p) and p.endswith("*")]
 
         def known(pattern):
-            name = pattern.split("/")[-1]
-            if "/" not in pattern:  # 根目录：只看像程序的，main.py 算，vite.config.ts、Dockerfile、compose.yml 不算
-                stem, _, kind = name.partition(".")
-                if "*" in name or not re.fullmatch(r"[A-Za-z]+", kind) or kind in ROOT_CONFIG or re.search(r"config|setup", stem):
-                    return True
-            elif not folder(pattern) or pattern.split("/")[0] in {"public", "docs", "doc", *test_tops} or kind_of(name) in DOCS:
+            *above, name = pattern.split("/")
+            if above and not folder(pattern) or matches(re.sub(r"\*+", "x", pattern), code + tests):
                 return True  # ** 和 **/x 说不出是哪个目录
-            if matches(re.sub(r"\*+", "x", pattern), code + tests):
+            if {"public", "docs", "doc"} & set(above) or folder(pattern).startswith(tuple(test_places)) or is_config(name):
                 return True
-            inside = [folder(p) for p in code if folder(p) and p.endswith("*")]
-            return "*" in pattern and not kind_of(name) and any(f"{folder(pattern)}/".startswith(top + "/") for top in inside)
-        lost = {folder(f) + "/" if folder(f) else f for card in tasks.values() for f in card["files"] if not known(f)}
-        lost = sorted(d for d in lost if not any(d != other and other.endswith("/") and d.startswith(other) for other in lost))
+            if not above:  # 根目录只看像程序的：main.py 算，vitest.api.ts 不算
+                return "*" in name or name.count(".") > 1
+            return "*" in pattern and not kind_of(name) and folder(pattern).startswith(tuple(inside))
+        lost = {folder(f) or f for card in tasks.values() for f in card["files"] if not known(f)}
+        lost = sorted(d for d in lost if not any(d != other and other.endswith("/") and d.startswith(other) and not has_code(other) for other in lost))
         if lost:
             self.project.remind("卡的 files 里，这些既不算 commands.json 的 code，也不算哪一层测试：" + "、".join(lost[:10]) + (f"…（共 {len(lost)} 处）" if lost[10:] else "")
                                 + "。里面有业务代码，就把它写进 commands.json 的 code")
