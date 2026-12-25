@@ -199,6 +199,7 @@ def page_helpers(package):
 
 def write_lines(package, root):
     """重新生成 package/LINES.md 和每块的派工单；旧的那些先去掉。"""
+    root = root.resolve()  # 临时目录可能隔着一层链接
     shutil.rmtree(str(root / "package/lines"), ignore_errors=True)
     for name, text in lines.of(package).pages().items():
         write_file(root, root / "package" / name, text)

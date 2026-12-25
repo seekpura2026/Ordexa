@@ -133,8 +133,9 @@ class Case(unittest.TestCase):
         (self.box / "真的 目录").mkdir()
         (self.box / "链接").symlink_to(self.box / "真的 目录")
         self.root = self.box / "链接" / "项 目"
-        self.env = {**os.environ, "HOME": str(self.box), "TMPDIR": str(self.box / "tmp"), "GIT_CEILING_DIRECTORIES": str(self.box), "PYTHONDONTWRITEBYTECODE": "1"}
+        self.env = {**os.environ, "HOME": str(self.box), "TMPDIR": str(self.box / "临时"), "GIT_CEILING_DIRECTORIES": str(self.box), "PYTHONDONTWRITEBYTECODE": "1"}
         (self.box / "tmp").mkdir()
+        (self.box / "临时").symlink_to(self.box / "tmp")  # macOS 的临时目录就隔着一层链接
 
     def ordexa(self, *args, ok=0, says=(), env=None, tool=None):
         done = subprocess.run([sys.executable, str(tool or self.root / "package/tool/ordexa.py"), *args], cwd=str(self.root if self.root.is_dir() else self.box),
