@@ -18,10 +18,10 @@ python3 package/tool/ordexa.py next
 
 ## 怎么分工
 
-- **施工**：这份计划有〔6〕张卡。10 张以内，你自己一张接一张做，不换人。更多，或者上下文快满了，一块业务（Unit）派一个新会话，话术 `package/roles/implementer.md`。
+- **你是总管。** `S-0` 和它后面的样板块，你自己从头做到尾，评审和第一次部署演练都过了再往下。这份计划有〔24〕张卡，后面〔开 3 路：`next` 会说开哪几块，每块派一个新会话，派工单全文发给它；谁先合完，接着开下一块。有路开着时，你只管开、合、派评审、改包，不写业务代码。怎么开见 `package/guide/7-lines.md`，排班在 `package/LINES.md` ／ 不开路：你自己一张接一张做，上下文快满了才把一块业务派给新会话，话术 `package/roles/implementer.md`〕。
 - **评审和终审**：必须是没参与过的新会话，做的人不评自己。`review`、`audit` 写出几份请求就派几个，话术由请求点名。能放后台就放后台跑，你照 `next` 接着做下一张卡，不干等。
 - 派活时只填话术里 `〔 〕` 的路径，其余原样发出。
-- 开不了新会话时，分开做，并在 `README.md` 里写明“评审不是独立会话做的”。
+- 开不了新会话时，不开路，自己一张一张做，评审也分开做，并在 `README.md` 里写明“评审不是独立会话做的”。
 
 ## 规矩
 
@@ -44,6 +44,7 @@ python3 package/tool/ordexa.py next
 | 颜色、组件 | `package/design/system.md`、`tokens.css` |
 | 架构、库表、接口、外部服务 | `package/design/architecture.md`、`data.sql`、`api.json`、`external.md` |
 | 要做的卡、要证明的行为 | `package/plan.json`、`package/tasks/`、`package/acceptance.json` |
+| 谁等谁、哪几块能同时做、每块的派工单 | `package/LINES.md`、`package/lines/` |
 | 一张卡或一块业务的全部行为、接口、库表 | 运行 `python3 package/tool/ordexa.py show T-05`（或 `show U-02`） |
 | 为什么这样定，还有什么等答复 | `package/DECISIONS.md`、`package/decisions.json` |
 
