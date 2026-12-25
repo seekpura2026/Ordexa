@@ -5,7 +5,7 @@
 ## 派终审
 
 1. 工作区干净，`verify` 和 `rehearse` 对的是当前提交。
-2. 运行 `python3 package/tool/ordexa.py audit`。它写出几份请求，各有自己的干净克隆：产品（有页面）、工程、终审；最后这个 START 有核心页面，加一份 `look`；计划里有卡要专项审·安全的，加一份 `security`，把整个系统再攻一次，专找几块合起来才有的洞。
+2. 运行 `python3 package/tool/ordexa.py audit`。它写出几份请求，各有自己的干净克隆：产品（有页面）、工程、终审；最后这个 START 有核心页面，加一份 `look`；有写了 `speed` 的卡，加一份 `performance`；计划里有卡要专项审·安全的，加一份 `security`，把整个系统再攻一次，专找几块合起来才有的洞。
 3. 几份同时派，一份一个没参与过这个项目的新会话，话术由请求点名（在 `package/roles/`）。只给路径，不介绍进展。当初要什么，以 `package/sources/` 里的原话为准。
 4. 都交回后再运行一次 `audit`，由工具核对。
 
