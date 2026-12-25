@@ -1,0 +1,10 @@
+[
+  {"id": "01", "title": "账号", "does": "登录、部门、员工和身份、停用；附件和操作记录", "not": "谁能批准哪张申请，归 04",
+   "tables": ["department", "employee", "session", "attachment", "audit_log"], "uses": []},
+  {"id": "02", "title": "库存", "does": "物品、在库和占用、入库、盘点；给别人用的占用、放回、扣减", "not": "什么时候该占用、该扣，归 04；向谁买，归 03",
+   "tables": ["item", "stock", "stock_move", "stock_count"], "uses": ["01"]},
+  {"id": "03", "title": "采购", "does": "缺货清单、供应商、采购单、收货", "not": "收货以后数怎么加，归 02",
+   "tables": ["supplier", "purchase", "purchase_line", "receipt"], "uses": ["01", "02"]},
+  {"id": "04", "title": "申领", "does": "申请、批准、驳回、撤回、发货、部门额度", "not": "在库和占用怎么记，归 02",
+   "tables": ["request", "request_line", "department_quota"], "uses": ["01", "02"]}
+]

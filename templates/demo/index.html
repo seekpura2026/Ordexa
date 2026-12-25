@@ -19,7 +19,7 @@
 <script>
 // 用法：index.html#P-02/对话框打开   没写状态就是第一个状态
 const ROLES = [];              // 例：['员工','主管','仓库']
-const db = {};                 // 所有页面共用这一份数据，一页改了，别页看得到
+const db = {};                 // 所有页面共用这一份数据，一页改了，别页看得到；data.js 从 examples/ 生成，填进这里，键是表名
 const PAGES = {
   // 'P-02': {
   //   title: '待我审批',
@@ -29,7 +29,7 @@ const PAGES = {
   //   actions: { approve: id => { …改 db…; go('P-02'); } },   HTML 里写 <button data-do="approve" data-arg="1">
   // },
 };
-let role = ROLES[0], ctx = {}, moving = false;   // ctx 放“正在看哪一张单”；从别页点过来时用 go(页, 状态, {id})
+let role, ctx = {}, moving = false;   // ctx 放“正在看哪一张单”；从别页点过来时用 go(页, 状态, {id})
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const here = () => { const [p, s] = decodeURIComponent(location.hash.slice(1)).split('/'); return [PAGES[p] ? p : Object.keys(PAGES)[0], s]; };
@@ -46,10 +46,15 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-do]'); if (!b) return;
   PAGES[here()[0]].actions[b.dataset.do](b.dataset.arg);
 });
+addEventListener('DOMContentLoaded', () => {   // 等 data.js 和各模块的文件都加载完
+role = ROLES[0];
 $('pick-role').innerHTML = ROLES.map(r => `<option>${esc(r)}</option>`).join('');
 $('pick-page').innerHTML = Object.entries(PAGES).flatMap(([id, p]) => p.states.map(s => `<option value="${id}/${esc(s)}">${id} ${esc(p.title)} · ${esc(s)}</option>`)).join('');
 $('pick-role').onchange = e => { role = e.target.value; draw(); };
 $('pick-page').onchange = e => { location.hash = '#' + e.target.value; };
 addEventListener('hashchange', draw); draw();
+});
 </script>
+<script src="data.js"></script>
+<!-- 大包：一个模块一个文件，里面写 Object.assign(PAGES, { 'P-0301': {…} })；这里各加一行 <script src="03.js"></script> -->
 </html>

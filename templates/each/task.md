@@ -7,6 +7,7 @@ pages: P-03
 operations: getRequest, listPending, approveRequest, rejectRequest
 tables: request, request_line, stock, stock_move
 behaviors: B-021, B-022, B-023, B-024, B-025, B-029, B-030
+files: src/requests/approve.ts, app/requests/[id]/**, src/demo/requests.ts, tests/api/approve.test.ts, tests/e2e/request-detail.spec.ts
 risk: high
 ---
 
@@ -23,7 +24,7 @@ risk: high
 
 ## 要改的文件
 - 新建 `src/requests/approve.ts`、`app/requests/[id]/approve-dialog.tsx`
-- 改 `app/requests/[id]/page.tsx`
+- 改 `app/requests/[id]/page.tsx`；演示数据 `src/demo/requests.ts`，加一张待审批、一张库存不够的
 - 测试 `tests/api/approve.test.ts`、`tests/e2e/request-detail.spec.ts`
 
 ## 做的顺序

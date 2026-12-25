@@ -1,6 +1,6 @@
 # 第 6 步：工程合同
 
-读：`spec.md`、`model.md`、`design/pages/`、`explore/technical.md`（归为 `base` 的做法在这里落地）。写：`design/architecture.md`、`design/data.sql`、`design/api.json`、`design/external.md`、`commands.json`、`deploy.json`。
+读：`spec.md`、`model.md`、`design/pages/`、`explore/technical.md`（归为 `base` 的做法在这里落地）。写：`design/architecture.md`、`design/data.sql`、`design/api.json`、`design/external.md`、`commands.json`、`deploy.json`；有老数据要搬时再写 `design/migration.md`。
 
 写到开发者不用再做选择。凡是有两种做法的地方，选一种，写上理由。
 
@@ -8,24 +8,27 @@
 
 1. **技术栈。** 资料写了的照用。没写就在 `<skill>/starters/` 里选现成的一套：页面和接口一起部署选 `node-next`；接口要单独给别人用、或有长时间的后台任务，选 `node-fastify-next`。选了就把它的 `commands.json` 和 `deploy.json` 复制进 `package/`，写上 `"starter": "node-next"`（或 `"node-fastify-next"`），只改产品需要的地方；`pack` 会把整套带进包里。都不合适再自己定，不写 `starter`，测试工具要能出 Playwright、Vitest 或 JUnit 报告。版本写到具体的主次版本号，记进 `decisions.json`。
 2. **`architecture.md`**，按模板写：目录和每个目录管什么；一次请求从进来到存盘的路；页面怎么调接口（类型从 `api.json` 生成，不手抄第二份）；登录和权限在哪一层查；事务从哪到哪、锁什么；重复请求怎么认；后台任务怎么领、怎么重试、几次后停；配置项和密钥清单（名字、用途、缺了会怎样，不写值）；日志记什么、不记什么；备份和恢复；性能目标怎么达到。
+   - **几块业务都要登记的东西，一块一个文件，自动收集**：路由、菜单、演示数据、规则、文案、权限表、后台任务、迁移。在“目录”里写清放哪、叫什么、谁来收，例如 `src/menu/<块>.ts` 由 `src/menu/index.ts` 按文件名收齐。写成一个大文件，几路同时做时每张卡都要改它，就只能排队。迁移的文件名带块的先后号：`0301_request.sql`。现成的一套已经这样搭好，照抄它的写法。
    - 模型“不能破的规则”每条写明由谁守住：数据库约束、事务，还是代码。能用数据库约束的就用约束。
    - 每个“两个人同时做”写明具体手段，例如 `UPDATE … WHERE on_hand - reserved >= $1`，看影响行数。
 3. **`data.sql`**：能在空库里直接执行。字段类型、非空、默认值、唯一、外键、检查约束、索引都写上。在真数据库里跑一次；没有数据库就起一个临时容器，都不行就在 `DECISIONS.md` 的“做法说明”写“data.sql 没有执行过”。没有接口碰的表，上一行写 `-- internal: 谁在用`。
 4. **`api.json`**（OpenAPI 3.1）：
-   - 每个操作写 `operationId`、`x-requirements`、`x-tables`、`x-caller`，以及**所有**会返回的状态码。`x-caller` 只有三种：`page` 页面，`worker` 后台任务，`external` 别的系统、部署脚本和健康检查。
+   - 每个操作写 `operationId`、`x-requirements`、`x-tables`、`x-roles`、`x-caller`，以及**所有**会返回的状态码。`x-caller` 只有三种：`page` 页面，`worker` 后台任务，`external` 别的系统、部署脚本和健康检查。
+   - `x-roles` 写谁能调、看得到哪几条，照模型的权限表：`{"员工":"自己的","主管":"本部门的"}`。不登录也能调的写 `{"公开":"登录之前要用"}`。页面 `roles` 里的人，他用到的接口都要允许他。
    - 报错统一一种结构，例如 `{code, message, details}`；每个状态码的 `description` 里列出它的 `code`；对应的原话在页面文件里。
    - 每个写操作都有被拒的情况；每个读操作至少有没登录的情况。公开的健康检查用“数据库连不上，返回 503”。
    - 不登录也能调的接口逐个列在 `architecture.md`，写明理由，一般只有登录和健康检查；其余一律 401，退出也算在内。
    - 会重复提交的操作写明怎么认出重复。
    - 要有 `getHealth`：`GET /api/health`，查一次数据库，给部署和冒烟用。
-5. **核对页面**：每页的 `operations` 都在 `api.json` 里；每个字段都能在返回里找到；`x-caller: "page"` 的操作都有页面在用。
+5. **核对页面**：每页的 `operations` 都在 `api.json` 里；每个 `操作名.路径` 都能在返回（表单是请求）里找到；`examples/` 的字段都是表里有的；`x-caller: "page"` 的操作都有页面在用。
 6. **`external.md`**：每个外部服务写用途、官方文档地址和版本、调哪个接口、超时多少秒、重试几次、结果不知道时查什么、费用上限、密钥放哪个环境变量、没配密钥时怎么拒绝。运行的系统里不许有“没配就假装成功”。测试用本机的假服务，验到哪一层写哪一层。没有外部服务就写一句“没有”。
    - 不确定的接口去查官方文档，不靠记忆。
 7. **`commands.json`**：用现成的一套就从那里来，否则照模板。测试至少有不开浏览器的一层；有页面就必须有 `e2e`，axe 在页面测试里顺着扫，不另设一层。小程序、手机应用等别的端，用它自己的测试工具，`kind` 写 `junit` 并给报告路径，例如 `{"run": "pytest --junitxml=reports/api.xml", "kind": "junit", "report": "reports/api.xml", "files": ["tests/api/test_*.py"]}`。Python 等别的语言同理。`services` 要能重复运行。
    - 有页面就写 `open`：一条命令建自己的库、灌演示数据、起网站，打印网址和每个角色的账号。评审、终审和负责人靠它亲手用；现成的一套里已经有。
    - `e2e` 不管后端用什么语言，都用 Node 的 `@playwright/test`（`kind: "playwright"`）。axe 的原始结果只能从它的报告里取。
    - `run` 里不写测试目录，工具会把要跑的文件接在后面。`start` 的端口从环境变量来，测试时等于 `E2E_PORT`；起网站的脚本自己传端口也行。
-8. **`deploy.json`**：十四步，每步一条命令，例子见下。镜像用提交号当标签，这样才能升级和退回。
+8. **要从老系统搬数据的**，照 `<skill>/templates/each/migration.md` 写 `design/migration.md`：老字段逐个对应、怎么转、转不了的怎么办、搬完怎么对数。
+9. **`deploy.json`**：十四步，每步一条命令，例子见下。镜像用提交号当标签，这样才能升级和退回。
 
 ## 好的样子
 
@@ -44,7 +47,7 @@ CREATE TABLE stock_move ( … );
 "/api/requests/{id}/approve": {"post": {
   "operationId": "approveRequest", "x-requirements": ["R-004","R-005"],
   "x-tables": {"read": ["request","request_line"], "write": ["request","stock","stock_move"]},
-  "x-caller": "page",
+  "x-roles": {"主管": "本部门的，自己提的除外"}, "x-caller": "page",
   "responses": {"200": {…}, "401": {…}, "403": {"description": "NOT_YOUR_DEPARTMENT"},
                 "404": {…}, "409": {"description": "OUT_OF_STOCK 或 ALREADY_HANDLED"}}}}
 ```
