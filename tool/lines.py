@@ -117,14 +117,15 @@ class Lines:
         return {w for t in self.units[unit]["tasks"] for op in self.cards[t]["operations"] if op in ops for w in ops[op]["writes"] if not tables.get(w, {}).get("append")}
 
     def _keeper(self, a, b, table):
-        """这张表归第三块写，两块都有一条 code 的交接从它来，改数只调它的函数：是哪一块。没有就是空的。"""
+        """这张表归第三块写，两块都有一条 code 的交接从它来，改数只调它的函数：是哪一块。没有就是空的。
+        它只交出一个写表的函数、没有自己的接口时，看它的卡 tables 里有没有这张表。"""
         if ("from",) not in self._shared:
             self._shared["from",] = {u: set() for u in self.units}
             for h in self.pack.handoffs():
                 if h.get("kind", "code") == "code" and h["to"] in self.home and h["from"] in self.home:
                     self._shared["from",][self.home[h["to"]]].add(self.home[h["from"]])
         given = self._shared["from",]
-        return next((c for c in self.units if c in given[a] & given[b] - {a, b} and table in self.writes(c)), "")
+        return next((c for c in self.units if c in given[a] & given[b] - {a, b} and (table in self.writes(c) or any(table in self.cards[t]["tables"] for t in self.units[c]["tasks"]))), "")
 
     def shared(self, a, b):
         """两块都要动的：[("文件" 或 "表", 怎么说)]。"""

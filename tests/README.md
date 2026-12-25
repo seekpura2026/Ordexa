@@ -73,7 +73,10 @@ S-2 的卡里还有一条上一张卡就做成了的行为：`red` 拦下来，�
 | 看样板页的 `tool/look.cjs`：好页面五样都不报、不到一分钟、不写页面的文件夹；死按钮、压在底栏下的弹层、图上的浅字、只在手机上撑破的一行、缺文件，各改坏一处就正好报那一处；用错了返回 2 | `tools/test_look.py`，小页面在 `tools/cases/look/`。设了 `NODE_PATH` 就用那里的 playwright，没设就在临时目录里装一份 |
 | 小程序起步模板：从空目录装、官方编译、页面三种宽度；坏样都红；有设计的首屏；测试替手机答；只有小程序时的部署演练；接两套真后端；走一张卡 | `tools/test_weapp.py`，`Backend` 那一类还要 Docker。都没有在微信里看过 |
 | 桌面起步模板：从空目录装，源码和打好的包各跑一遍，弄坏的每样都红；`exam` 真的在 Electron 里考 | `tools/test_electron.py`，要 macOS，会真的开程序，窗口不露面，约 6 分 |
-| 每个接口有没有拿每个角色试过（`covers` 写 `…:roles`） | `unit/test_big.py` 的 `Spoiled` |
+| 每个接口有没有拿每个角色试过（`covers` 写 `…:roles`） | 有没有写：`unit/test_big.py` 的 `Spoiled`；测试里是不是真的试了：`unit/test_refusals.py` 的 `Gate`，名字里有 `role`、`helper` |
+| 每张卡 `done` 先跑一次 `commands.json` 的 `check` | `unit/test_refusals.py` 的 `Gate.test_type_errors_stop_at_the_first_card` |
+| 没人看的安全和快慢、没告诉负责人的 `added`、`show roles` | `unit/test_surfaces.py` 的 `Says` |
+| 页面“状态”一节里写全了的 `操作名.路径`；报错的 `details` 没写字段 | `unit/test_big.py` 的 `Spoiled` |
 | 无障碍；`done` 引用 `refactor` 的浏览器结果 | `tools/test_real_tools.py` 的 `AxeFlow` |
 
 `unit/test_checks.py` 的 `Shapes` 把包里每个 JSON 的每个位置换成 8 种别的类型，工具都要说“不行”，不许抛错。

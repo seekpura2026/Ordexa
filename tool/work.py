@@ -149,14 +149,17 @@ class Unchanged:
                          "测试产生的文件写进 .gitignore 或临时目录；快照要先提交再跑")
 
 
-def run_behaviors(project, state, label, idents, only=None, keep_shots=True):
-    """跑这些行为所在的测试文件。返回 (recorder, {层: (行为, 文件, 报告)})。keep_shots：代码是故意弄坏的，就不留它的截图。"""
+def run_behaviors(project, state, label, idents, only=None, keep_shots=True, check=""):
+    """跑这些行为所在的测试文件。返回 (recorder, {层: (行为, 文件, 报告)})。keep_shots：代码是故意弄坏的，就不留它的截图。
+    check：先跑 commands.json 的 check；写的是它没过时怎么改。"""
     package = state.package
     chosen, where = pick_files(package, project.files(), project.root, idents)
     need_files(package, idents, where, only or "没通过")
     recorder = Recorder(project, project.new_dir("runs", label), only_layer=next(iter(chosen)) if len(chosen) == 1 else None)
     with Unchanged(project):
         start_services(recorder, package.commands())
+        if check and package.commands().get("check"):
+            recorder.must("check", package.commands()["check"], "没通过", check)
         out = {layer: (mine, files, run_layer(recorder, layer, package.layers()[layer], files, package.sizes_for(layer))[0]) for layer, (mine, files) in chosen.items()}
     if keep_shots:
         save_shots(project, package, out)
@@ -857,6 +860,37 @@ def in_browser(package, ident):
     return package.layers()[package.behaviors()[ident]["layer"]]["kind"] == "playwright"
 
 
+JS_TOKEN = re.compile(r"""(//[^\n]*|/\*.*?\*/)|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`""", re.S)
+
+
+def tries_roles(text, name):
+    """这份测试里，tryEveryRole 点了这个接口的名。名单放在变量里的，看文件里有没有写着它。"""
+    text = JS_TOKEN.sub(lambda m: "" if m.group(1) else m.group(), text)
+    quoted = re.compile(rf"""(['"`]){re.escape(name)}\1""")
+    calls = re.findall(r"\btryEveryRole\s*\(([^)]*)\)", text)
+    return any(quoted.search(c) for c in calls) or bool(quoted.search(text)) and any(re.search(r"[A-Za-z_$]", re.sub(r"""(['"`]).*?\1""", "", c)) for c in calls)
+
+
+def need_every_role(project, state, task, idents):
+    """covers 写了“接口:roles”的，它的测试要真的拿每个角色试过这个接口。没有 tryEveryRole 的项目（别的语言），至少写着接口的名字或路径。"""
+    package, lost = state.package, []
+    where, helper = pick_files(package, project.files(), project.root, idents)[1], state.helpers_with("tryEveryRole")
+    for ident in idents:
+        texts = {f: (project.root / f).read_text(encoding="utf-8", errors="replace") for f in where.get(ident, [])}
+        for name in [c[:-len(":roles")] for c in package.behaviors()[ident].get("covers") or [] if c.endswith(":roles")]:
+            route = re.sub(r"\\\{[^/]*?\\\}", r"[^/\\s]+", re.escape(package.operations()[name]["route"])) + r"(?![\w/-])"
+            if not any(tries_roles(t, name) if helper and re.search(r"\.[cm]?[jt]sx?$", f) else re.search(rf"\b{re.escape(name)}\b|{route}", t) for f, t in texts.items()):
+                lost.append((ident, name, "、".join(texts)))
+    if lost:
+        ident = lost[0][0]
+        how = f"在 {ident} 的测试里写 await tryEveryRole([{', '.join(repr(n) for i, n, _ in lost if i == ident)}])" if helper else "在这条行为的测试里拿每个角色和没登录的各调它一次，接口的名字或路径写在测试文件里"
+        raise Refuse("没通过", "covers 说拿每个角色试过，测试里却没有试：" + "、".join(f"{i} 的 {n}" for i, n, _ in lost), lost[0][2],
+                     f"{how}，再重新运行 {project.command('red ' + task.id + ' ' + ident)}（看不到失败就用 proof）。不该归它试的，用 change 改 acceptance.json 的 covers")
+
+
+CHECK_FIRST = "类型错误、lint 报的都改好再 done。改了业务代码，先再跑 refactor；改了测试文件，先对它的行为重新 red（看不到失败就用 proof）"
+
+
 def done(project, ident, reason=None):
     state = ready_to_test(project)
     task = need_task(state, ident)
@@ -867,6 +901,7 @@ def done(project, ident, reason=None):
     if not task.refactor or task.refactor["tree"] != project.tree() or any(b not in task.refactor["behaviors"] for b in due):
         raise Refuse("没通过", f"{ident} 的代码在最近一次 refactor 之后又变了，或者还没跑过 refactor", "construction/log.jsonl", "先运行 " + project.command(f"refactor {ident}"))
     need_same_tests(project, state, task, task.all())
+    need_every_role(project, state, task, due)
     weak = weakened_tests(project, state, state.last_done)
     if weak and not reason:
         raise Refuse("测试变了", "关过的任务的旧测试被改掉或删掉了 " + str(sum(len(r) for _, r in weak)) + " 行",
@@ -875,7 +910,7 @@ def done(project, ident, reason=None):
     # 只跑这块业务的：全部的在收口时跑，合并时从安装开始跑
     unit = [b for t in state.units[state.home[ident]]["tasks"] if state.tasks[t].closed for b in state.tasks[t].behaviors]
     mine = [b for b in dict.fromkeys([*state.due(unit), *due]) if not in_browser(package, b) and not package.staged(b)]
-    recorder, runs = run_behaviors(project, state, f"{ident}-done", mine)
+    recorder, runs = run_behaviors(project, state, f"{ident}-done", mine, check=CHECK_FIRST)
     problems, results = judge_pass(state, recorder, runs)
     # 浏览器的、量快慢的不重跑：代码和刚才那次 refactor 一字不差，那次跑过这张卡的全部测试
     browser = {b: task.refactor["behaviors"][b] for b in due if in_browser(package, b) or package.staged(b)}

@@ -15,6 +15,7 @@ import base
 import lines
 import plan
 import release
+import show
 import state
 import tries
 from support import REPO, RUNNER, Case, behavior, card, deploy_plan, face, git, make_skill, nodded, package_files, three_starts, write
@@ -499,6 +500,83 @@ class Looks(unittest.TestCase):
         self.assertEqual(bad, [])
         self.assertEqual((list(pack.browser_pages()), [s.name for s in pack.sizes("e2e")], pack.sizes_for("e2e"), pack.left_out(), pack.not_run()), (["P-01", "P-02"], ["390", "768", "1280"], "", [], []))
         self.assertEqual(self.look(package_files(), building=True)[:1], ([],))
+
+
+class Says(unittest.TestCase):
+    """只提醒，不拦：没人看的安全和快慢、没告诉负责人的、每个角色能调哪几个。"""
+
+    def notes(self, files, *words, **more):
+        with tempfile.TemporaryDirectory() as folder:
+            write(Path(folder) / ("package" if more.get("building") else ""), {"sources/PRD.md": "会算库存\n"})
+            write(Path(folder) / "package", files)
+            if more.get("building"):
+                write(folder, {"package/MANIFEST.json": {"files": {}}, "START.md": "开始"})
+            pack = plan.Package(base.Project(folder))
+            pack.check(8)
+            return [n for n in pack.project.notes if any(w in n for w in words)]
+
+    def risky(self, *risks, text="会算库存", roles=None, said=""):
+        files = cli()
+        files["tasks/T-02.md"] = card("T-02", "B-002, B-003", "T-01", risk=", ".join(risks) or "none")
+        files["requirements.json"][0]["text"] = text
+        files["DECISIONS.md"] += f"\n## 做法说明\n{said}\n## 别的\n性能、安全\n"
+        if roles:
+            files["design/api.json"] = {"openapi": "3.1.0", "paths": {"/api/items": {"get": operation("listItems", roles)}}}
+        return self.notes(files, "不会有性能评审", "不会有安全评审")
+
+    def test_nobody_looks_at_speed_or_safety(self):
+        plain = self.risky()
+        self.assertEqual(len(plain), 2, plain)
+        self.assertNotIn("没有人会去攻", "".join(plain))
+        self.assertIn("性能", "".join(self.risky("access")))
+        self.assertEqual(len(self.risky("access")), 1)
+        self.assertEqual(self.risky("money", "speed"), [])
+        self.assertEqual(self.risky(said="不做性能评审：最多 50 行。不做安全评审：只在自己电脑上用。"), [])
+        for more, word in (({"roles": {"主管": "全部"}}, "登录"), ({"text": "批准后付款给供应商"}, "钱"), ({"text": "满 100 元免运费", "roles": {"登录用户": "自己的"}}, "登录、钱")):
+            self.assertIn(f"可它有{word}：没有人会去攻", "".join(self.risky(**more)))
+        self.assertNotIn("没有人会去攻", "".join(self.risky(roles={"公开": "不登录"})))
+        self.assertEqual(self.notes(cli(), "不会有", building=True), [], "成包以后不再说")
+
+    def test_added_by_us_and_not_told(self):
+        files = cli()
+        files["requirements.json"] += [{"id": i, "text": t, "source": [], "origin": o, "scope": s} for i, t, o, s in (
+            ("R-002", "能导出", "added", "in"), ("R-003", "能撤回", "added", "in"), ("R-004", "以后再说", "added", "later"), ("R-005", "只有一个仓库", "assumed", "in"))]
+        files["DECISIONS.md"] += "\n## 我们加了的，和这一版不做的\n- 加了：撤回（R-003）\n"
+        note, = self.notes(files, "是我们加的")
+        self.assertIn("这 1 条是我们加的", note)
+        self.assertIn("\n  - R-002 能导出", note)
+        for ident in ("R-003", "R-004", "R-005"):
+            self.assertNotIn(ident, note)
+
+    def test_what_each_role_may_call(self):
+        files = cli()
+        ops = {"listItems": {"员工、主管": "自己的"}, "passItem": {"主管": "全部"}, "me": {"登录用户": "自己"}, "login": {"公开": "登录之前要用"}, "sweep": {"主管": "x"}, "odd": None}
+        files["design/api.json"] = {"openapi": "3.1.0", "paths": {f"/api/{n}": {"get": operation(n, roles, "worker" if n == "sweep" else "page")} for n, roles in ops.items()}}
+        self.assertEqual(len(self.notes(files, "show roles")), 1)
+        self.assertEqual(self.notes(cli(), "show roles"), [])
+        with tempfile.TemporaryDirectory() as folder:
+            write(Path(folder) / "package", files)
+            text = show.show(base.Project(folder), "roles")
+            for line in ("| 没登录的 | 1 个：login | 3 个：listItems、passItem、me |", "| 员工 | 3 个：listItems、me、login | 1 个：passItem |", "| 主管 | 全部 4 个 | 0 个 |", "没写 x-roles 的，不在表里：odd"):
+                self.assertIn(line, text)
+            self.assertNotIn("sweep", text)
+            many = {f"/api/{m}/{n}": {"get": {**operation(f"{m}{n}", {"主管": "全部", **({} if m == "b" or n == 3 else {"员工": "全部"})}), "x-module": m}} for m in "ab" for n in range(12)}
+            write(Path(folder) / "package", {"design/api.json": {"openapi": "3.1.0", "paths": many}})
+            text = show.show(base.Project(folder), "roles")
+            self.assertIn("| 不能调 |", text)
+            self.assertRegex(text, r"\| 员工 \| 11 个：a a0、.*a11 \| 13 个：a a3；b 全部 12 个 \|")
+            self.assertIn("- b：b0、b1、", text)
+            for item in many.values():
+                del item["get"]["x-module"]
+            write(Path(folder) / "package", {"design/api.json": {"openapi": "3.1.0", "paths": many}})
+            self.assertEqual(show.show(base.Project(folder), "roles"), text, "没写 x-module 的，照路径的第一段分")
+            write(Path(folder) / "package", {"design/api.json": {"openapi": "3.1.0", "paths": {}}})
+            with self.assertRaises(base.Refuse):
+                show.show(base.Project(folder), "roles")
+
+
+def operation(name, roles, caller="page"):
+    return {"operationId": name, "x-requirements": ["R-001"], "x-caller": caller, "x-tables": {"read": [], "write": []}, **({"x-roles": roles} if roles else {}), "responses": {"200": {}, "403": {}}}
 
 
 class Pack(unittest.TestCase):
