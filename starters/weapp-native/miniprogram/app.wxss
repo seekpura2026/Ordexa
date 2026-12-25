@@ -1,0 +1,53 @@
+/* 以下由 scripts/theme.mjs 生成，不要手改 */
+page {
+  --color-surface: #ffffff;
+  --color-page: #f3f5f4;
+  --color-text: #1d2521;
+  --color-muted: #55605b;
+  --color-border: #d5dad7;
+  --color-primary: #0b6b4a;
+  --color-on-primary: #ffffff;
+  --color-danger: #b3261e;
+  --color-warning: #8a4b00;
+  --color-success: #146c43;
+  --text-sm: 26rpx;
+  --text-md: 30rpx;
+  --text-lg: 34rpx;
+  /* TDesign 用的 */
+  --td-brand-color: #0b6b4a; /* 5.63:1 */
+  --td-brand-color-active: #09563b;
+  --td-brand-color-focus: #cee1db;
+  --td-brand-color-disabled: #9dc4b7;
+  --td-brand-color-light: #e7f0ed;
+  --td-warning-color: #8a4b00; /* 5.85:1 */
+  --td-warning-color-active: #6e3c00;
+  --td-warning-color-light: #f3ede6;
+  --td-error-color: #b3261e; /* 5.55:1 */
+  --td-error-color-active: #8f1e18;
+  --td-error-color-light: #f7e9e9;
+  --td-success-color: #146c43; /* 5.57:1 */
+  --td-success-color-active: #105636;
+  --td-success-color-light: #e8f0ec;
+  --td-text-color-primary: #1d2521; /* 14.32:1 */
+  --td-text-color-secondary: #55605b; /* 5.97:1 */
+  --td-text-color-placeholder: #55605b; /* 5.97:1 */
+  --td-text-color-anti: #ffffff;
+  --td-bg-color-container: #ffffff;
+  --td-bg-color-page: #f3f5f4;
+  --td-component-border: #d5dad7;
+  --td-component-stroke: #d5dad7;
+  --td-tag-small-font: 26rpx / 40rpx sans-serif;
+  --td-tag-medium-font: 28rpx / 44rpx sans-serif;
+  --td-button-medium-height: 96rpx;
+  --td-font-size-link-medium: 30rpx;
+}
+/* 生成的到这里为止 */
+
+page {
+  background: var(--color-page);
+  color: var(--color-text);
+  font-size: var(--text-md);
+  line-height: 1.5;
+}
+/* 输入框点得到的地方不够高：<t-input t-class-input="field"> */
+.field { height: 96rpx !important; min-height: 96rpx; }

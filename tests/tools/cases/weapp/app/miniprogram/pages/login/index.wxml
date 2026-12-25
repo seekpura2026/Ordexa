@@ -1,0 +1,5 @@
+<view class="page" data-main>
+  <t-input label="账号" placeholder="公司账号" value="{{login}}" t-class-input="field" bind:change="setLogin" />
+  <view wx:if="{{problem}}" class="problem" aria-role="alert">{{problem}}</view>
+  <t-button block theme="primary" size="large" bind:tap="send">登录</t-button>
+</view>

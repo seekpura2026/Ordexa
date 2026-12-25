@@ -1,0 +1,1 @@
+.page { padding: 24rpx 32rpx; } .problem { padding: 24rpx 0; color: var(--color-danger); }

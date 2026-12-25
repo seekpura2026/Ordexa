@@ -1,0 +1,87 @@
+// wx 接口在浏览器里的替身。没写的一调就停，说出是哪个，不返回假的成功。
+import { hosts, info } from 'preview-config'
+import { stop } from './behave.js'
+import { modal, sheet, toast } from './panel.js'
+
+const BAR = 20, NAV = 44
+/** 照微信的规矩回话：给了回调就走回调，没给就是 Promise。 */
+function answer(o, work) {
+  const told = o?.success || o?.fail || o?.complete
+  const run = new Promise((done) => setTimeout(done)).then(work)
+  if (!told) return run
+  run.then((r) => { o.success?.(r); o.complete?.(r) }, (e) => { const r = { errMsg: e.errMsg ?? e.message, ...e }; o.fail?.(r); o.complete?.(r) })
+}
+const ok = (name, more) => (o) => answer(o, () => ({ errMsg: `${name}:ok`, ...more }))
+const load = (key) => { const text = localStorage.getItem(key); return text === null ? '' : JSON.parse(text) }
+
+/** 请求发给 serve.mjs，由它转给后端。cookie 走另外的头：浏览器会自己存 cookie、自己带上，微信不会。 */
+function request(o) {
+  const off = new AbortController()
+  const fail = (errMsg, more) => { const r = { errMsg: `request:fail ${errMsg}`, ...more }; o.fail?.(r); o.complete?.(r) }
+  let url
+  try { url = new URL(o.url) } catch { setTimeout(() => fail('invalid url')); return { abort() {} } }
+  if (!hosts.includes(url.origin)) { setTimeout(() => fail('url not in domain list', { errno: 600002 })); return { abort() {} } }
+  if (o.responseType && o.responseType !== 'text') stop(` wx.request 的 responseType "${o.responseType}"`)
+  const method = (o.method ?? 'GET').toUpperCase(), headers = { 'content-type': 'application/json' }
+  for (const [key, value] of Object.entries(o.header ?? {})) headers[key.toLowerCase()] = String(value)
+  if (headers.cookie) { headers['x-preview-cookie'] = encodeURIComponent(headers.cookie); delete headers.cookie }
+  let body
+  if (method === 'GET') for (const [key, value] of Object.entries(o.data ?? {})) url.searchParams.set(key, value)
+  else if (o.data !== undefined) body = typeof o.data === 'string' ? o.data : headers['content-type'].includes('urlencoded') ? String(new URLSearchParams(o.data)) : JSON.stringify(o.data)
+  let late = false
+  const timer = setTimeout(() => { late = true; off.abort() }, o.timeout ?? 60_000) // 微信默认 60 秒
+  fetch(url.pathname + url.search, { method, headers: { ...headers, 'x-preview': '1' }, body, signal: off.signal, credentials: 'omit' })
+    .then(async (r) => {
+      const text = await r.text(), header = Object.fromEntries(r.headers)
+      let data = text
+      if ((o.dataType ?? 'json') === 'json') try { data = JSON.parse(text) } catch { /* 不是 JSON 就给原文，微信也是 */ }
+      const cookies = JSON.parse(decodeURIComponent(header['x-preview-set-cookie'] ?? '%5B%5D'))
+      delete header['x-preview-set-cookie']
+      return { statusCode: r.status, data, header, cookies, errMsg: 'request:ok' }
+    })
+    .then((r) => { o.success?.(r); o.complete?.(r) }, (e) => fail(late ? 'timeout' : e.name === 'AbortError' ? 'abort' : e.message))
+    .finally(() => clearTimeout(timer))
+  return { abort: () => off.abort() }
+}
+
+const real = {
+  // 这台手机
+  getAccountInfoSync: () => ({ miniProgram: { appId: 'touristappid', envVersion: 'develop', version: '' } }),
+  getWindowInfo: () => ({ pixelRatio: devicePixelRatio, screenWidth: innerWidth, screenHeight: innerHeight, windowWidth: innerWidth, windowHeight: innerHeight - BAR - NAV, statusBarHeight: BAR, safeArea: { left: 0, right: innerWidth, top: BAR, bottom: innerHeight - 34, width: innerWidth, height: innerHeight - BAR - 34 } }),
+  getAppBaseInfo: () => ({ SDKVersion: info.lib, language: 'zh_CN', theme: 'light', version: '8.0.60', host: { env: 'WeChat' } }),
+  getDeviceInfo: () => ({ platform: 'ios', system: 'iOS 18.0', brand: 'preview', model: 'preview' }),
+  getSystemInfoSync: () => ({ ...real.getWindowInfo(), ...real.getAppBaseInfo(), ...real.getDeviceInfo() }),
+  getMenuButtonBoundingClientRect: () => ({ width: 87, height: 32, top: BAR + 6, bottom: BAR + 38, right: innerWidth - 7, left: innerWidth - 94 }),
+  nextTick: (f) => queueMicrotask(f),
+  canIUse: (name) => String(name).split('.')[0] in real,
+  // 存在手机里的
+  getStorageSync: load,
+  setStorageSync: (key, value) => localStorage.setItem(key, JSON.stringify(value)),
+  removeStorageSync: (key) => localStorage.removeItem(key),
+  clearStorageSync: () => localStorage.clear(),
+  getStorage: (o) => answer(o, () => { if (localStorage.getItem(o.key) === null) throw { errMsg: 'getStorage:fail data not found' }; return { data: load(o.key), errMsg: 'getStorage:ok' } }),
+  setStorage: (o) => answer(o, () => { real.setStorageSync(o.key, o.data); return { errMsg: 'setStorage:ok' } }),
+  removeStorage: (o) => answer(o, () => { localStorage.removeItem(o.key); return { errMsg: 'removeStorage:ok' } }),
+  // 提示
+  showToast: (o) => { toast(o); return ok('showToast')(o) },
+  hideToast: (o) => { document.querySelector('#toast')?.remove(); return ok('hideToast')(o) },
+  showLoading: (o) => { toast(o, true); return ok('showLoading')(o) },
+  hideLoading: (o) => { document.querySelector('#toast')?.remove(); return ok('hideLoading')(o) },
+  showModal: (o) => answer(o, () => modal(o)),
+  showActionSheet: (o) => answer(o, () => sheet(o)),
+  hideKeyboard: (o) => { document.activeElement?.blur(); return ok('hideKeyboard')(o) },
+  // 页面
+  setNavigationBarTitle: (o) => { document.querySelector('#nav-title').textContent = o.title; document.title = o.title; return ok('setNavigationBarTitle')(o) },
+  setNavigationBarColor: (o) => { Object.assign(document.querySelector('#bar').style, { color: o.frontColor, background: o.backgroundColor }); return ok('setNavigationBarColor')(o) },
+  pageScrollTo: (o) => { scrollTo(0, o.selector ? document.querySelector('.page-box:not([hidden])').querySelector(`[id$="${CSS.escape(o.selector.replace(/^#/, ''))}"]`).getBoundingClientRect().top + scrollY - BAR - NAV : o.scrollTop); return ok('pageScrollTo')(o) },
+  stopPullDownRefresh: ok('stopPullDownRefresh'),
+  // 登录：code 只能用一次，拿去让自己的后端换 openid。这里给的是假的，微信不认；后端测试时要把请求发给一个假的 code2Session。
+  // https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/login.html
+  login: (o) => answer(o, () => ({ code: `preview-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`, errMsg: 'login:ok' })),
+  request,
+}
+export const answerWith = answer
+export function install(extra) {
+  Object.assign(real, extra)
+  globalThis.wx = new Proxy(real, { get: (t, key) => (key in t || typeof key !== 'string' ? t[key] : stop(` wx.${key}`)) })
+}

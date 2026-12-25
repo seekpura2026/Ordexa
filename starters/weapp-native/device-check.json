@@ -1,0 +1,9 @@
+[
+  { "what": "主旅程在 iPhone 上走通", "how": "扫预览码，从首页把最主要的一件事办完，退出再打开，结果还在", "who": "", "when": "", "device": "", "commit": "", "ok": false, "note": "" },
+  { "what": "主旅程在安卓上走通", "how": "同上；另外按手机的返回键，看退到哪", "who": "", "when": "", "device": "", "commit": "", "ok": false, "note": "" },
+  { "what": "长得和浏览器替身差多少", "how": "同一页两边并排：字号、间距、标签和按钮的颜色、底部安全区、右上角胶囊", "who": "", "when": "", "device": "", "commit": "", "ok": false, "note": "" },
+  { "what": "键盘弹起时填得完表单", "how": "最下面那个输入框：键盘不挡住它，也不挡住提交", "who": "", "when": "", "device": "", "commit": "", "ok": false, "note": "" },
+  { "what": "登录和授权，包括拒绝", "how": "第一次进、点不允许、再点一次、去设置里打开；隐私弹窗是微信官方那个", "who": "", "when": "", "device": "", "commit": "", "ok": false, "note": "" },
+  { "what": "断网、弱网", "how": "开飞行模式点一次，恢复再点一次：说得清楚，填的还在", "who": "", "when": "", "device": "", "commit": "", "ok": false, "note": "" },
+  { "what": "读屏", "how": "iOS 旁白和安卓 TalkBack 各把主旅程走一遍：每个按钮、输入框都念得出名字，点得动", "who": "", "when": "", "device": "", "commit": "", "ok": false, "note": "" }
+]
