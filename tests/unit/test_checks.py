@@ -11,7 +11,7 @@ from pathlib import Path
 
 import context  # noqa: F401
 from release import secrets
-from support import GUARD, REPO, Case, behavior, card, git, make_skill, package_files, three_starts, write
+from support import face, GUARD, REPO, Case, behavior, card, git, make_skill, package_files, three_starts, write
 
 
 def full():
@@ -40,6 +40,7 @@ def full():
                                             {"id": "G-03", "text": "一个说法", "check": "review", "from": "默认"}],
                                   "except": [{"rule": "touch", "page": "P-01", "state": "默认", "why": "老设备", "by": "负责人 12-24：“先这样”", "until": "2999-01-31"}]}
     files["commands.json"]["test"]["e2e"] = {"run": "x", "kind": "playwright", "files": ["tests/e2e/*.spec.ts"]}
+    files["surfaces.json"] = [face()]
     return files
 
 
@@ -107,10 +108,10 @@ CASES = [
     ("格式不对", swap("tasks/T-02.md", "risk: none\n---\n", "risk: money, access\n---\n## 要防什么\n- 批两次\n  只扣一次\n- 越权\n## 不做的\n- 发货\n"), "“要防什么”只有 2 条"),
     ("格式不对", swap("design/pages/P-01.md", "roles: 员工", "roles: 员工\ncore: true"), "P-01 的 core 写的是 'true'"),
     ("格式不对", edit("plan.json", lambda d: d["starts"].pop(0)), "第一个 START 不是 S-0"),
-    ("格式不对", edit("commands.json", lambda d: d["test"]["e2e"].update(kind="vitest")), "没有用 playwright 的 e2e 层"),
+    ("无障碍", edit("commands.json", lambda d: d["test"]["e2e"].update(kind="vitest")), "a11y 写 axe，可它的 walk 层 e2e 不是 playwright"),
     ("格式不对", edit("acceptance.json", lambda d: d[6].update(states="默认")), "B-007 的 states 应该是数组"),
     ("格式不对", edit("acceptance.json", lambda d: d[6].pop("page")), "B-007 写了 states，却没写 page"),
-    ("格式不对", edit("acceptance.json", lambda d: d[6].update(layer="unit")), "不在 playwright 的层里"),
+    ("格式不对", edit("acceptance.json", lambda d: d[6].update(layer="unit")), "不在 看这一页的 e2e 层"),
     ("格式不对", edit("deploy.json", lambda d: d["steps"].pop("backup")), "backup 没有命令"),
     ("格式不对", edit("design/api.json", lambda d: op("post")(d).pop("x-caller")), "external（别的系统、部署脚本、健康检查）"),
     ("格式不对", edit("design/api.json", lambda d: op("post")(d)["x-tables"].pop("read")), "x-tables（read 和 write 都要写）"),
@@ -302,6 +303,8 @@ class Checks(Case):
         self.planning()
         self.plan("check", ok=1, says="缺 decisions.json")
         write(self.root / "package", {"decisions.json": []})
+        self.plan("check", ok=1, says=["缺 surfaces.json", "谁从哪进来用它"])
+        write(self.root / "package", {"surfaces.json": [{k: v for k, v in face().items() if k in ("id", "title", "used", "who", "enter")}]})
         self.plan("check", says="查到第 1 步")
         self.plan("check", ok=1, says="缺 explore/product.md")
 

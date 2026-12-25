@@ -5,11 +5,21 @@ import { expect, test as base, type Page, type TestInfo } from '@playwright/test
 import { expectNoA11yViolations } from './axe'
 
 // 页面测试用这里的 test 和 expect：从打开页面起就记着控制台报错和失败的请求。
-// 走到一个状态、断言看到了它，就调用 checkState，一次扫 axe、在三种宽度各查一遍规则、各截一张图。
+// 走到一个状态、断言看到了它，就调用 checkState，一次扫 axe、在几种尺寸各查一遍规则、各截一张图。
 
-const SIZES = [{ width: 390, height: 844 }, { width: 768, height: 1024 }, { width: 1280, height: 800 }]
+/** 查哪几种尺寸：ORDEXA_SIZES，工具照 package/surfaces.json 给；没给就用 playwright.config.ts 里写的，那里也没写就是网页的三种。
+ *  写成 390 或 900x640，用逗号隔开；放大到 200% 在后面加 @2，页面能用的宽和高就各剩一半。name 是附件里的名字：390、900@2。 */
+const SIZES = (process.env.ORDEXA_SIZES || '390,768,1280').split(',').map((text) => {
+  const [, width, height, zoom = '1'] = /^(\d+)(?:x(\d+))?(?:@(\d(?:\.\d+)?))?$/.exec(text.trim()) ?? []
+  if (!Number(width)) throw new Error(`ORDEXA_SIZES 里的 ${text} 看不懂，写成 390、900x640 或 900x640@2`)
+  const wide = Number(width), usual: Record<number, number> = { 320: 568, 375: 667, 390: 844, 430: 932, 768: 1024, 1280: 800 }
+  const tall = Number(height) || (usual[wide] ?? Math.round(wide * (wide < 600 ? 2.1 : 0.7)))
+  return { name: Number(zoom) === 1 ? String(wide) : `${wide}@${zoom}`, zoomed: Number(zoom) !== 1, view: { width: Math.floor(wide / Number(zoom)), height: Math.floor(tall / Number(zoom)) } }
+})
+const narrow = SIZES.reduce((a, b) => (b.view.width < a.view.width ? b : a))
+const plain = SIZES.filter((size) => !size.zoomed).map((size) => size.view.width) // 主内容在不在第一屏，只在最窄和最宽的看
 
-type Finding = { rule: string; width?: number; element: string; text: string; why: string; count: number }
+type Finding = { rule: string; width?: number | string; element: string; text: string; why: string; count: number }
 type Result = { stop: Finding[]; note: Finding[] }
 type Failed = { what: string; url: string; duringAxe: boolean }
 type Log = { console: Failed[]; requests: Failed[]; inAxe: boolean }
@@ -86,7 +96,7 @@ const filled = (page: Page) => page.evaluate(() => {
 })
 
 /** 换宽度之前填过的，现在同名的框还在，却都不是那个值了，就是丢了。整个框不在了，可能是收进了抽屉，不算。 */
-function lost(before: Awaited<ReturnType<typeof filled>>, now: typeof before, width: number): Finding[] {
+function lost(before: Awaited<ReturnType<typeof filled>>, now: typeof before, width: string): Finding[] {
   return before.filter((one) => one.value && one.value !== 'false').flatMap((one) => {
     const same = now.filter((other) => other.name === one.name && other.kind === one.kind)
     const gone = same.length > 0 && same.every((other) => (one.kind === 'text' ? other.value === '' : other.value !== one.value))
@@ -123,7 +133,7 @@ function forgive(result: Result, excepts: Except[], id: string | undefined, stat
 
 /** 一条一行；同一个元素在几种宽度下的同一个毛病合成一行。 */
 function tell(findings: Finding[]) {
-  const rows = new Map<string, Finding & { widths: number[] }>()
+  const rows = new Map<string, Finding & { widths: (number | string)[] }>()
   for (const one of findings) {
     const key = [one.rule, one.element, one.width ? '' : one.text, one.why.replace(/\d+/g, '0')].join('|')
     const seen = rows.get(key)
@@ -136,21 +146,22 @@ function tell(findings: Finding[]) {
 /**
  * 走到一个状态、断言看到了它，就在原地调用。state 和 acceptance.json 里这条行为的 states 一字不差。
  * role：现在是谁在看。fails：这个状态本来就该失败的请求，例如 ['409 /api/requests']。
- * 附件：rules（三种宽度各查到什么）和 shot-390、shot-768、shot-1280。查完把窗口宽度还原。
+ * 附件：rules（每种尺寸各查到什么）和 shot-390 这样的截图，一种尺寸一张。查完把窗口宽度还原。
  */
 export async function checkState(page: Page, testInfo: TestInfo, state: string, { role = '', fails = [] }: { role?: string; fails?: string[] } = {}) {
   const log = logs.get(page)
   if (!log) throw new Error(`“${state}”：这个页面没有被记着，控制台报错和失败的请求会漏掉。测试文件里改成 import { test, expect, checkState } from '../support/page'；自己开的第二个页面，打开网址之前先调用 watch(page)`)
   if (testInfo.timeout) testInfo.setTimeout(testInfo.timeout + 15_000) // 每查一个状态要几秒，不占测试自己的时间
 
-  const root = testInfo.config.configFile ? path.dirname(testInfo.config.configFile) : process.cwd()
+  let root = testInfo.config.configFile ? path.dirname(testInfo.config.configFile) : process.cwd()
+  while (!existsSync(path.join(root, 'package/tool')) && root !== path.dirname(root)) root = path.dirname(root) // 放在 weapp/ 这样的子目录里时，包在上一层
   const source = read(path.join(root, 'package/tool/page_rules.js'))
   if (!source) throw new Error('找不到 package/tool/page_rules.js：它随包一起来，把 package/ 放回项目根目录')
   let rules: Rules = {}
   try { rules = JSON.parse(read(path.join(root, 'package/design/rules.json')) || '{}') as Rules } catch (error) { throw new Error(`package/design/rules.json 读不出来：${(error as Error).message}`) }
   const { words = [], formats = {}, except = [] } = rules
   const id = pageId(root, page.url())
-  const check = (width: number) => page.evaluate(`(${source}\n)(${JSON.stringify({ width, words, formats })})`) as Promise<Result>
+  const check = (width: number) => page.evaluate(`(${source}\n)(${JSON.stringify({ width, words, formats, ends: plain.length ? [Math.min(...plain), Math.max(...plain)] : [] })})`) as Promise<Result>
 
   const usual = page.viewportSize() ?? (await page.evaluate(() => ({ width: innerWidth, height: innerHeight })))
   const scroll = await page.evaluate(() => [scrollX, scrollY] as const)
@@ -170,24 +181,25 @@ export async function checkState(page: Page, testInfo: TestInfo, state: string, 
   try {
     await scan()
     for (const size of SIZES) {
-      await page.setViewportSize(size)
+      await page.setViewportSize(size.view)
       await settle(page)
-      const result = await check(size.width)
+      const result = await check(size.view.width)
+      for (const one of [...result.stop, ...result.note]) one.width = size.name
       if (!focusLost) {
         result.note.push(...result.stop.filter((one) => one.rule === 'dialog-focus').map((one) => ({ ...one, why: `${one.why}（换宽度之后才这样）` })))
         result.stop = result.stop.filter((one) => one.rule !== 'dialog-focus')
       }
-      result.stop.push(...lost(before, await filled(page), size.width))
-      widths[size.width] = forgive(result, except, id, state)
-      if (size.width === 390 && usual.width !== 390) await scan() // 手机上才出现的菜单按钮，只有这时扫得到
-      await testInfo.attach(`shot-${size.width}`, { body: await shot(page, size.width), contentType: 'image/jpeg' })
+      result.stop.push(...lost(before, await filled(page), size.name))
+      widths[size.name] = forgive(result, except, id, state)
+      if (size === narrow && usual.width !== size.view.width) await scan() // 最窄时才出现的菜单按钮，只有这时扫得到
+      await testInfo.attach(`shot-${size.name}`, { body: await shot(page, size.view.width), contentType: 'image/jpeg' })
     }
   } finally {
     await page.setViewportSize(usual)
     await settle(page)
     await page.evaluate(([x, y]) => scrollTo(x, y), scroll)
   }
-  const back = lost(before, await filled(page), usual.width)
+  const back = lost(before, await filled(page), String(usual.width))
   if (!Object.values(widths).some((one) => one.stop.some((f) => f.rule === 'lost-input'))) whole.stop.push(...back)
 
   // 从上一次 checkState 到现在记下的

@@ -36,9 +36,8 @@ def packed(pack):
     for put, folder in (("tool", TOOL), ("guide", skill / "guides/build"), ("roles", skill / "roles")):
         names |= {f"{put}/{p.name}" for p in folder.glob("*") if p.is_file() and p.name not in SKIP}
     names |= {f"sources/{n}" for n in inside(pack.project.root / "sources")}
-    starter = pack.commands().get("starter")
-    if starter:
-        names |= {f"starter/{n}" for n in inside(skill / "starters" / starter, starter_leaves_out)}
+    for place, starter in pack.starters().items():
+        names |= {f"starter/{n}" if place == "." else f"starter/{place}/{n}" for n in inside(skill / "starters" / starter, starter_leaves_out)}
     names = {n for n in names if n != "START.md" and not n.startswith("lines/")}
     return names | {"MANIFEST.json", *page_helpers(pack), *lines.of(pack).names()}
 

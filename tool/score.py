@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import re
 
+from surfaces import PHONE, narrowest
+
 ITEMS = ("信息层级", "布局留白", "字", "颜色", "组件细节", "前后一致", "动线", "手机上", "文案", "整体气质")
 FINE, GOOD = 3, 4   # 合格、良好
 TRIES = 2           # 普通页面修几轮
@@ -47,7 +49,7 @@ def to_score(state, subject, role, units):
         for page, row in (state.answered[subject, role].get("pages") or {}).items():
             if not row.get("booked") and any(short(x["scores"], page in core) for x in (row, state.scores[page])):
                 pages.add(page)
-    return [p for p in state.package.pages() if p in pages and (role != "look" or p in core)]
+    return [p for p in state.package.seen_pages() if p in pages and (role != "look" or p in core)]
 
 
 def worn(state, subject, page, number):
@@ -62,11 +64,14 @@ def lines(state, subject, number, pages, shots):
     if not pages:
         return []
     core, titles = state.package.core(), state.package.pages()
+    small = {p: narrowest(state.package.page_sizes(p)) for p in pages}
+    first, wide = small[pages[0]].name, [p for p in pages if small[p].width > PHONE]
     tired = [p for p in pages if worn(state, subject, p, number)]
     return ["", "## 页面打分", "", f"- 要打分的页，一页不能少：" + "、".join(f"{p}「{titles[p]['title']}」" + ("（核心页面）" if p in core else "") for p in pages),
             f"- 每页十项，一项不能少，0 到 5 的整数，{FINE} 是合格，{GOOD} 是良好。`scores` 按这个顺序写：" + "、".join(ITEMS),
-            f"- 最低的三页，和每个不够分的页，写上 `worst`（最差的那张截图，`{shots}` 里的写成 `{pages[0]}/默认-390.jpg` 这样；自己截的放在 `RESULT.json` 旁边，只写文件名；这一页没有截图，就写哪个状态、多宽）和 `fix`（具体怎么改）",
+            f"- 最低的三页，和每个不够分的页，写上 `worst`（最差的那张截图，`{shots}` 里的写成 `{pages[0]}/默认-{first}.jpg` 这样；自己截的放在 `RESULT.json` 旁边，只写文件名；这一页没有截图，就写哪个状态、多宽）和 `fix`（具体怎么改）",
             f"- 核心页面平均不到 {GOOD}，或者有一项低于 {FINE}，不能写 pass；别的页有一项低于 {FINE}，也要写 must。这种 must 的 `what` 用页面编号和那一项开头，比如“{pages[0]} 颜色 2 分：……”",
+            "- “手机上”看最窄的那种宽度：" + "、".join(dict.fromkeys(small[p].name for p in pages)) + (f"。{'、'.join(wide)} 不在手机上用，这一项看最窄时还好不好用" if wide else ""),
             *([f"- 已经修过两轮的：{'、'.join(tired)}。还低于 {FINE} 就照实打分，不用写 must，工具会记账"] if tired else [])]
 
 

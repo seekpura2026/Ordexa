@@ -12,7 +12,7 @@ import base
 import named
 import plan
 from big import MODULES, big, by_module
-from support import REPO, Case, make_skill, package_files, write
+from support import REPO, Case, face, make_skill, package_files, write
 
 SOURCES, SMALL = big()
 FILES = by_module(SMALL)
@@ -62,7 +62,7 @@ class Whole(Case):
             (package / stem).mkdir(parents=True, exist_ok=True)
             old, = package.glob(stem + ".*")
             old.rename(package / stem / ("00" + old.suffix))
-        self.put("decisions/", "requirements/", "explore/background.json")
+        self.put("surfaces.json", "decisions/", "requirements/", "explore/background.json")
         self.run_tool("check", "1")
         self.says("第 2 步", "范围内的需求有 72 条", "“第 2 步：对账，切模块”")
         self.put("explore/")
@@ -131,7 +131,7 @@ class Look(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             home = Path(folder) / ("package" if building else "") / "sources"
             write(home, sources)
-            write(Path(folder) / "package", files)
+            write(Path(folder) / "package", files if building else {"surfaces.json": [face("cli", "unit", "敲")], **files})
             if building:
                 write(Path(folder) / "package", {"MANIFEST.json": {"files": {}}})
                 write(folder, {"START.md": "开始"})

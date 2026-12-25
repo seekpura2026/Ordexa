@@ -232,7 +232,7 @@ def how_to(project, state, role, head, target, folder, job=None):
         lines += [commands[k] for k in ("install", "services", "check", "build") if commands.get(k)]
         if commands.get("open"):
             lines.append(f"{commands['open']}    # 打开系统自己用；会打印网址和账号，按 Ctrl-C 停")
-        lines += [f"{layer['run']}    # {name} 层，后面可以加文件名" for name, layer in state.package.layers().items()] + ["```", ""]
+        lines += [f"{how_to_run(state.package, name, layer)}    # {name} 层，后面可以加文件名" for name, layer in state.package.layers().items()] + ["```", ""]
     example = dict(EXAMPLE, role=role, commit=head)
     if job and job.items:
         example["checked"] = [{**EXAMPLE["checked"][0], "covers": list(job.items)[:1]}]
@@ -252,6 +252,13 @@ def how_to(project, state, role, head, target, folder, job=None):
 - `where` 写成 `文件:行`，要真的存在；说的是“缺了什么”，就指向应该写它的那个文件。
 - 有 must、有没试成的，就写 changes；都没有才能写 pass。
 """
+
+
+def how_to_run(package, name, layer):
+    """评审自己跑一层测试：写了 in 的进那个目录，尺寸也给上。"""
+    sizes = package.sizes_for(name) if layer["kind"] == "playwright" else ""
+    run = (f"ORDEXA_SIZES={sizes} " if sizes else "") + layer["run"]
+    return f"cd {shlex.quote(layer['in'])} && {run}" if layer.get("in") else run
 
 
 def request(project, state, subject, role, number, head, target, folder, job):
@@ -297,7 +304,7 @@ def request(project, state, subject, role, number, head, target, folder, job):
         lines += ["", f"- 接头测试 {waits_line(state, seams)}：对方还没做好，它现在红着是对的，不算问题；等对方合进来会再跑"]
     if role in ("engineering", "final-auditor") and (number == 1 or job.new):
         lines += helper_lines(project, state)
-    if project.building and role in ("product", "look", "final-auditor") and state.package.pages():
+    if project.building and role in ("product", "look", "final-auditor") and state.package.browser_pages():
         mine = [t for t in state.tasks if subject == "audit"] or state.cards(state.reviews[subject]["asked"]["units"] if number > 1 else [*job.new, *job.late, *job.walked])
         lines += page_lines(project, state, set(job.pages) if role == "look" else {p for t in mine for p in state.tasks[t].card["pages"]})
     lines += job_lines(project, state, subject, number, job, role, folder, again=not job.new and number > 1)
@@ -343,7 +350,7 @@ def page_lines(project, state, pages):
     for (page, _), rows in sorted(latest.items()):
         for row in rows if page in pages else ():
             merged.setdefault((page, row["rule"]), []).append(row)
-    lines = ["", "## 页面规则", "", f"- 截图：`{project.construction / 'shots'}/<页面编号>/<状态>-<角色>-<宽度>.jpg`，没写角色的不带那一截；三种宽度 390、768、1280，只留最近一次。几个角色看到的不一样，都要看",
+    lines = ["", "## 页面规则", "", f"- 截图：`{project.construction / 'shots'}/<页面编号>/<状态>-<角色>-<宽度>.jpg`，没写角色的不带那一截；宽度{state.package.told_sizes([p for p in state.package.browser_pages() if p in pages] or list(state.package.browser_pages())[:1])}，只留最近一次。几个角色看到的不一样，都要看",
              "- 要改的都改完了。下面是只提醒、没有拦的，对着截图看哪些该改：" if merged else "- 要改的都改完了，也没有提醒"]
     lines += [f"  - {page} [{rule}] " + "、".join(f"{r['state']} {r['count']} 处" for r in rows) + f"。例如 {rows[0]['what']}" for (page, rule), rows in list(merged.items())[:30]]
     return lines + ([f"  - 还有 {len(merged) - 30} 行"] if len(merged) > 30 else [])

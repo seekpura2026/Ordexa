@@ -1,0 +1,216 @@
+"""面：一种人（或程序）从一个地方进来用它，写在 surfaces.json 里。读它、查它、说出尺寸和没跑的。设计 3.9。"""
+from __future__ import annotations
+
+import re
+from collections import namedtuple
+
+from trace import listed
+
+NAME = "surfaces.json"
+USED = ("看", "敲", "调")
+WEB = ("390", "768", "1280")   # 没写尺寸时用的三种
+PHONE = 480                    # 不超过它的才算手机
+WORDS = ("小程序", "桌面", "安装包", "命令行", "App", "SDK", "开放接口")
+KEPT = ("mark", "read", "restart", "backup", "wipe", "restore")   # 有一个面存东西就都要
+FREE = (*KEPT, "migrate")      # 部署步骤里，照事实可以写不需要的；别的任何项目都要
+
+Size = namedtuple("Size", "text name width zoomed")   # 写的原文、截图和报告里的名字、页面真正有多宽、放大过没有
+
+
+def size_of(value):
+    """390、"900x640"、"900x640@2"（放大到 200%，页面能用的只剩一半）。看不懂的是 None。"""
+    found = re.fullmatch(r"(\d+)" if type(value) is int else r"(\d+)x(\d+)(?:@(\d(?:\.\d+)?))?", str(value))
+    if not found or type(value) is bool:
+        return None
+    width, zoom = int(found.group(1)), found.group(3) if found.re.groups > 1 else None
+    if width <= 0 or zoom and float(zoom) <= 0 or (found.re.groups > 1 and int(found.group(2)) <= 0):
+        return None
+    plain = not zoom or float(zoom) == 1
+    return Size(str(value), str(width) if plain else f"{width}@{zoom}", width if plain else int(width / float(zoom)), not plain)
+
+
+def told(sizes):
+    """给人看：390、768、1280 三种宽度。"""
+    return f"{'、'.join(s.name for s in sizes)} {'一两三四五六七八九'[len(sizes) - 1] if len(sizes) < 10 else len(sizes)}种宽度"
+
+
+def narrowest(sizes):
+    """最窄的那种，放大过的不算；都放大过就都算。"""
+    return min([s for s in sizes if not s.zoomed] or sizes, key=lambda s: s.width)
+
+
+class Surfaces:
+    """给 Package 用的那一半。没有 surfaces.json 的旧包：有页面的当一个网页面，没有的当一个“调”的面，照旧规则。"""
+
+    def has_surfaces(self):
+        if "has surfaces" not in self._read:
+            self._read["has surfaces"] = (self.dir / NAME).is_file()
+        return self._read["has surfaces"]
+
+    def surfaces(self):
+        """能用的那几个面；没有这个文件就是空的。"""
+        if "surfaces" not in self._read:
+            rows = self.json(NAME, need=False) if self.has_surfaces() else []
+            self._read["surfaces"] = list({r["id"]: r for r in reversed(rows) if r.get("id")}.values())[::-1]
+        return self._read["surfaces"]
+
+    def surface_of(self, page):
+        """这一页归哪个面；说不出就是空的。只有一个面时不用写。"""
+        rows, said = self.surfaces(), self.pages().get(page, {}).get("surface", "")
+        return next((r for r in rows if r["id"] == said), {}) if said or len(rows) != 1 else rows[0]
+
+    def by_browser(self, layer):
+        return self.layers().get(layer, {}).get("kind") == "playwright"
+
+    def walked(self, behavior, page):
+        """这条行为在不在看这一页的那一层。旧包看它用什么跑，不看它叫什么。"""
+        return behavior.get("layer") == self.surface_of(page).get("walk") if self.has_surfaces() else self.by_browser(behavior.get("layer"))
+
+    def seen_pages(self):
+        """人看的页，不算命令和函数的那几份。"""
+        return {p: head for p, head in self.pages().items() if not self.has_surfaces() or self.surface_of(p).get("used") == "看"}
+
+    def browser_pages(self):
+        """浏览器里看的页：要扫 axe、查页面规则、截图。"""
+        return {p: head for p, head in self.seen_pages().items() if not self.has_surfaces() or self.by_browser(self.surface_of(p).get("walk"))}
+
+    def sizes(self, layer):
+        """这一层在哪几种尺寸看。同一层只有一组。"""
+        rows = [r["sizes"] for r in self.surfaces() if r.get("walk") == layer and r.get("sizes")]
+        return [s for s in map(size_of, rows[0]) if s] if rows else [size_of(int(w)) for w in WEB]
+
+    def page_sizes(self, page):
+        return self.sizes(self.surface_of(page).get("walk"))
+
+    def told_sizes(self, pages):
+        """给评审、施工的人看：几个面的尺寸不一样，就分开说。"""
+        groups = {}
+        for page in pages:
+            groups.setdefault(told(self.page_sizes(page)), []).append(page)
+        return "；".join(f"{'、'.join(mine)} 是 {said}" if len(groups) > 1 else said for said, mine in groups.items())
+
+    def sizes_for(self, layer):
+        """交给测试的 ORDEXA_SIZES；旧包不给，用助手自己的默认。"""
+        return ",".join(s.text for s in self.sizes(layer)) if self.has_surfaces() else ""
+
+    def not_run(self):
+        """该做、这里没条件做的，一条一句。"""
+        needs = {n["id"]: n for n in self.needs()}
+        return [f"{r.get('title') or r['id']}：{x['what']}" + (f"（等 {x['needs']} {needs[x['needs']]['what']}）" if x.get("needs") in needs else "") for r in self.surfaces() for x in r.get("not_run") or [] if x.get("what")]
+
+    def not_run_lines(self):
+        """接在一句话后面，每条一行。工具不替它说过。"""
+        return "".join(f"\n没跑：{x}" for x in self.not_run())
+
+    def left_out(self):
+        """没做的检查：[(DECISIONS.md 里要找得到的字, 整句)]，不适用的和没跑的。"""
+        if not self.has_surfaces():
+            return []
+        rows = [((name, why), f"部署步骤 {name} 不适用：{why}") for name, why in (self.json("deploy.json").get("not_needed") or {}).items() if why]
+        rows += [((r.get("title", ""),), f"{r.get('title')} 没有查无障碍：没人看") for r in self.surfaces() if r.get("a11y") == "没人看"]
+        return rows + [((x["what"],), f"没跑：{r.get('title')}：{x['what']}") for r in self.surfaces() for x in r.get("not_run") or [] if x.get("what")]
+
+    # ---- 查漏 ----
+    def lacks(self, row, fields, step):
+        missing = [f for f in fields if not row.get(f) or not str(row[f]).strip()]
+        if missing:
+            self.bad("格式不对", f"面 {row['id']} 缺 {'、'.join(missing)}", self.where(NAME, row["id"]), f"第 {step} 步补上；每样写到什么程度照模板")
+        return missing
+
+    def check_surfaces(self, step):
+        """每一步只查那一步该写的。旧包没有这个文件，照旧规则，什么都不查。"""
+        if not self.has_surfaces():
+            if step == 1 and not self.project.building:
+                self.bad("缺文件", f"缺 {NAME}：没写谁从哪进来用它", self.where(NAME), f"写出 package/{NAME}，一种人（或程序）从一个地方进来用它就是一个面，先写 id、title、used（看、敲、调）、who、enter。{self.example(NAME)}")
+            return
+        getattr(self, f"surfaces_{step}", lambda: None)()
+
+    def surfaces_1(self):
+        rows, spot, seen = self.json(NAME), self.where(NAME), set()
+        self.text(NAME)
+        if not rows:
+            self.bad("格式不对", f"{NAME} 里一个面都没有", spot, "至少一个：命令行、接口、库也各是一个面")
+        for number, row in enumerate(rows, 1):
+            ident = row.get("id", "")
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", ident) or ident in seen:
+                self.bad("格式不对", f"第 {number} 个面的 id {ident!r} " + ("用了两次" if ident in seen else "不对"), spot, "用英文小写起一个名字，比如 admin、weapp、cli，不重复；页面表头的 surface 写的就是它")
+                continue
+            seen.add(ident)
+            self.lacks(row, ("title", "used", "who", "enter"), 1)
+            if row.get("used") and row["used"] not in USED:
+                self.bad("格式不对", f"面 {ident} 的 used 写的是“{row['used']}”", self.where(NAME, ident), "只能写 看（人看屏幕）、敲（人或脚本敲命令，定时任务也算）、调（别的程序来调）")
+        said = " ".join(str(v) for row in rows for v in row.values())
+        for word in () if self.project.building else WORDS:
+            near = rf"(?<![A-Za-z]){word}(?![A-Za-z.])" if word.isascii() else word
+            if not re.search(near, said, re.I if word == "SDK" else 0):
+                found = self.mentioned(near)
+                if found:
+                    self.project.remind(f"资料里写着“{word}”（{found}），{NAME} 里没有哪个面提到它：是一个入口就加一个面，不做就在 DECISIONS.md 写一句")
+
+    def mentioned(self, pattern):
+        sources = self.sources()
+        return next((f"sources/{name}:{n}" for name in sources.files if name.rsplit(".", 1)[-1].lower() in ("md", "txt", "csv", "json", "html") for n, line in enumerate(sources.lines(name), 1) if re.search(pattern, line)), "")
+
+    def surfaces_5(self):
+        rows, pages = self.surfaces(), self.pages()
+        for row in rows:
+            spot = self.where(NAME, row["id"])
+            self.lacks(row, ("look",), 5)
+            for value in row.get("sizes") or []:
+                if not size_of(value):
+                    self.bad("格式不对", f"面 {row['id']} 的 sizes 里 {value!r} 看不懂", spot, '写成宽度 390，或者 "900x640"，放大到 200% 写 "900x640@2"')
+            names = [s.name for s in map(size_of, row.get("sizes") or []) if s]
+            twice = sorted({n for n in names if names.count(n) > 1})
+            if twice:
+                self.bad("格式不对", f"面 {row['id']} 的 sizes 里有两种都叫 {'、'.join(twice)}，截图会互相盖掉", spot, "一种宽度只留一种高度")
+            if row.get("used") == "看" and not any(self.surface_of(p) is row for p in pages):
+                self.bad("没覆盖", f"面 {row['id']}「{row.get('title', '')}」是给人看的，可没有一页归它", spot, f"在 design/pages/ 写它的页面" + (f"，表头加一行 surface: {row['id']}" if rows[1:] else ""))
+        for ident, page in pages.items():
+            if not self.surface_of(ident):
+                said = page.get("surface")
+                self.bad("断链", f"{ident} 的 surface 写的是“{said}”，没有这个面" if said else f"有 {len(rows)} 个面，{ident} 没写归哪一个", self.where(f"design/pages/{ident}.md"), f"表头写 surface: {'、'.join(r['id'] for r in rows)} 里的一个")
+
+    def surfaces_6(self):
+        layers, groups = self.layers(), {}
+        for row in self.surfaces():
+            ident, spot = row["id"], self.where(NAME, row["id"])
+            missing = self.lacks(row, ("first", "walk", "a11y", "look", "keeps", "ship"), 6)
+            for field in ("first", "walk"):
+                if field not in missing:
+                    self.link(row[field], layers, f"面 {ident} 的 {field}：commands.json 的 test 里", spot)
+            if row.get("sizes") or row.get("used") == "看":
+                groups.setdefault(row.get("walk"), []).append((ident, [str(s) for s in row.get("sizes") or WEB]))
+            how = row.get("a11y")
+            if how == "没人看" and row.get("used") == "看":
+                self.bad("无障碍", f"面 {ident} 是给人看的，a11y 却写着“没人看”", spot, "浏览器内核跑得了的写 axe；跑不了的写一条真行为的编号 B-…，说清查什么")
+            elif how == "axe" and row.get("walk") in layers and not self.by_browser(row["walk"]):
+                self.bad("无障碍", f"面 {ident} 的 a11y 写 axe，可它的 walk 层 {row['walk']} 不是 playwright", spot, "axe 只能在浏览器里扫：walk 换成 playwright 的那一层，或者 a11y 写一条真行为的编号 B-…")
+            elif how and how not in ("axe", "没人看") and not re.fullmatch(r"B-\d{2,}", how):
+                self.bad("格式不对", f"面 {ident} 的 a11y 写的是“{how}”", spot, "只能写 axe、一条行为的编号 B-…，或者“没人看”")
+            for x in row.get("not_run") or []:
+                if not x.get("what") or not x.get("needs"):
+                    self.bad("格式不对", f"面 {ident} 的 not_run 有一条没写全 what 和 needs", spot, "what 写没跑什么，needs 写 plan.json 里要负责人给的那条的编号 N-…")
+        for walk, mine in groups.items():
+            if walk in layers and len({tuple(sorted(sizes)) for _, sizes in mine}) > 1:
+                self.bad("格式不对", f"{'、'.join(i for i, _ in mine)} 都在 {walk} 层走，sizes 却不一样：" + "；".join(f"{i} 是 {'、'.join(s)}" for i, s in mine), self.where(NAME), "一层只有一组尺寸：写成一样的，或者在 commands.json 里分成两层，各写各的 walk")
+
+    def surfaces_7(self):
+        behaviors, needs = self.behaviors(), {n["id"] for n in self.needs()}
+        for row in self.surfaces():
+            ident, spot = row["id"], self.where(NAME, row["id"])
+            if re.fullmatch(r"B-\d{2,}", row.get("a11y", "")):
+                self.link(row["a11y"], behaviors, f"面 {ident} 的 a11y：行为", spot)
+            for x in row.get("not_run") or []:
+                if x.get("needs") and x["needs"] not in needs:
+                    self.bad("断链", f"面 {ident} 的 not_run“{x.get('what', '')}”等 {x['needs']}，plan.json 的 needs 里没有它", spot, "在 plan.json 的 needs 加上要负责人给的那一条，或者改成真有的编号")
+            walk = row.get("walk")
+            if walk in self.layers() and not any(b.get("journey") and b.get("layer") == walk and (not b.get("page") or self.surface_of(b["page"]) is row) for b in behaviors.values()):
+                self.bad("没覆盖", f"面 {ident}「{row.get('title', '')}」没有一条旅程在 {walk} 层从头走到尾", self.place("acceptance.json"),
+                         f'加一条 "layer":"{walk}","journey":"J-…" 的行为：用做好的成品，从“{row.get("enter", "")}”进去；写在别的层、直接调内部函数的不算')
+
+    def surfaces_8(self):
+        rows = self.left_out()
+        found = re.search(r"^(#+)[^\n]*没有做的检查[^\n]*\n(.*?)(?=^#|\Z)", self.text("DECISIONS.md", need=False), re.M | re.S)
+        lost = [said for keys, said in rows if not found or not any(k and k in found.group(2) for k in keys)]
+        if lost:
+            self.project.remind(f"DECISIONS.md 的“这个包没有做的检查”里没写：{listed(lost)}")

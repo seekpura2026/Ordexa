@@ -1,6 +1,6 @@
 """一份写成人话的包：办公用品申领，17 张卡、15 块业务。排班和派工单给人看的样子从它来，也拿它测。"""
 from big import page_text
-from support import behavior, package_files
+from support import behavior, face, package_files
 
 COLUMNS = {  # 表：(怎么说, {列: (类型, 样例)})
     "request": ("申请", {"item_name": ("text", "A4 纸"), "quantity": ("integer", 5), "status": ("text", "待发货")}),
@@ -160,6 +160,7 @@ def office():
     files["model.md"] = "# 模型\n\n### J-01 从提申请到领到手\n\n## 采购单\n等到货 → 到了一部分 → 收够了；到货以前可以撤。\n"
     files["DECISIONS.md"] = "# 给负责人\n## 要您给的\n- 现在用的供应商名单\n"
     files["commands.json"]["test"]["e2e"] = {"run": "x", "kind": "playwright", "files": ["tests/**/*.spec.ts"]}
+    files["surfaces.json"] = [face()]
     files["commands.json"].update(open="x", code=["src/**", "app/**"])
     files.update({"requirements.json": rows, "acceptance.json": behaviors, "design/system.md": "白底", "design/tokens.css": ":root{}", "design/api.json": {"openapi": "3.1.0", "paths": paths, "components": {"schemas": schemas}},
                   "design/rules.json": {"words": [], "formats": {"date": ["YYYY-MM-DD"], "money": ["¥0.00"]}, "rules": [], "except": []}, "demo/index.html": "<h1>x</h1>"})

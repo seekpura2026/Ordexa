@@ -27,9 +27,9 @@ class PageRules(RealTools):
         shutil.copyfile(str(REPO / "tool/page_rules.js"), str(self.root / "package/tool/page_rules.js"))
         write(self.root, {"playwright.config.ts": CONFIG})
 
-    def passes(self, name, count):
+    def passes(self, name, count, **more):
         self.kind = "playwright"
-        report = self.layer(name)
+        report = self.layer(name, **more)
         self.assertEqual([t["title"] + "\n" + t["message"] for t in report.tests if t["status"] != "passed"] + report.problems, [])
         self.assertEqual(len(report.tests), count)
 
@@ -48,9 +48,16 @@ class PageRules(RealTools):
         report = self.expect("tests/pages/told.spec.ts", {"B-401": "failed:assertion"})
         self.assertIn("- [raw-id] 390、768、1280 宽 p#who“申领人：undefined”", report.tests[0]["message"])
 
-    def test_both_starters_share_the_helper(self):
+    def test_starters_share_the_helper(self):
+        """每套模板的 page.ts、axe.ts 是同一份：尺寸从 ORDEXA_SIZES 读，默认的写在各自的 playwright.config.ts 里，package/ 自己往上找。"""
         for name in ("page.ts", "axe.ts"):
-            self.assertEqual((REPO / "starters/node-next/tests/support" / name).read_bytes(), (REPO / "starters/node-fastify-next/tests/support" / name).read_bytes())
+            found = {p.parts[-4]: p.read_bytes() for p in (REPO / "starters").glob(f"*/tests/support/{name}")}
+            self.assertGreaterEqual(len(found), 3)
+            self.assertEqual({n for n, data in found.items() if data != found["node-next"]}, set())
+
+    def test_sizes_and_place(self):
+        """尺寸由工具给：小程序那几种、放大到 200%；package/ 在上一层也找得到；主内容在不在第一屏，看最窄和最宽。"""
+        self.passes("tests/pages/sizes.spec.ts", 2, env={"ORDEXA_SIZES": "320,900x640,900x640@2"})
 
 
 if __name__ == "__main__":

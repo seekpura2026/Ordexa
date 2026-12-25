@@ -84,6 +84,9 @@ def check(project, step=None):
                 project.log("check", step=number)
     text = f"查到第 {upto} 步，没有漏的。"
     asked = [d for d in pack.decisions() if d.get("ask") and not d.get("answer")] if upto == 1 else []
+    left = pack.left_out() if upto == 8 else []
+    if left:
+        text += f"\n没做的检查 {len(left)} 样，DECISIONS.md 的“这个包没有做的检查”里要一条不少：" + "".join(f"\n- {said}" for _, said in left)
     if asked:
         text += "\n现在就把这几条发给负责人，不等答复，照建议接着做：" + "".join(f"\n- {d['id']} {d['topic']}：建议 {d['choice']}" for d in asked)
     return text
@@ -183,17 +186,18 @@ def copy_part(source, target, what):
 
 
 def starter_leaves_out(name):
-    return name in SKIP | {"commands.json", "deploy.json", ".next", "next-env.d.ts", "test-results", "playwright-report"} or name.endswith(".tsbuildinfo")
+    return name in SKIP | {"commands.json", "deploy.json", ".next", "dist", ".preview", "miniprogram_npm", "next-env.d.ts", "test-results", "playwright-report"} or name.endswith(".tsbuildinfo")
 
 
-def copy_starter(name, target):
-    """起步模板跟着包走，点开头的文件也带上。两份 json 包里已经有了，不带。"""
-    shutil.copytree(str(SKILL / "starters" / name), str(target), ignore=lambda _, names: [n for n in names if starter_leaves_out(n)])
+def copy_starters(places, target):
+    """起步模板跟着包走，几套叠成一份骨架，点开头的文件也带上。两份 json 包里已经有了，不带；编译和打包出来的也不带。"""
+    for place, name in sorted(places.items(), key=lambda x: x[0] != "."):
+        shutil.copytree(str(SKILL / "starters" / name), str(target / place), ignore=lambda _, names: [n for n in names if starter_leaves_out(n)], dirs_exist_ok=True)
 
 
 def page_helpers(package):
     """有页面又没用起步模板的，也带上页面检查的两个助手，exam 要他抄。几套模板里是同一份。"""
-    if package.commands().get("starter") or not package.pages():
+    if package.starters() or not package.browser_pages():
         return {}
     folder = next((p for p in sorted((SKILL / "starters").glob("*/tests/support")) if (p / "page.ts").is_file()), None)
     return {f"starter/tests/support/{name}": folder / name for name in ("page.ts", "axe.ts")} if folder else {}
@@ -232,8 +236,7 @@ def pack(project):
         copy_part(TOOL, stage / "package/tool", "tool/")
         copy_part(SKILL / "guides/build", stage / "package/guide", "guides/build/")
         copy_part(SKILL / "roles", stage / "package/roles", "roles/")
-        if package.commands().get("starter"):
-            copy_starter(package.commands()["starter"], stage / "package/starter")
+        copy_starters(package.starters(), stage / "package/starter")
         for name, source in page_helpers(package).items():
             (stage / "package" / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(str(source), str(stage / "package" / name))
@@ -457,4 +460,4 @@ def rehearse(project):
         raise problem
     project.log("rehearse", trial=trial, tree=project.tree(), commit=project.head(), previous=rehearsal.previous, previous_name=rehearsal.previous_name, notes=rehearsal.notes, run=folder.relative_to(project.construction).as_posix())
     project.save_records("rehearse")
-    return (("第一次部署演练" if not state.tried else "这次") + "是试演，全部 START 收口之后还要再来一次。\n" if trial else "") + f"部署演练过了，跑了 {rehearsal.count} 步，原始输出在 {project.rel(folder)}。" + (f"\n上一版：{rehearsal.previous_name}" if rehearsal.previous else "") + "".join("\n如实列出：" + n for n in rehearsal.notes)
+    return (("第一次部署演练" if not state.tried else "这次") + "是试演，全部 START 收口之后还要再来一次。\n" if trial else "") + f"部署演练过了，跑了 {rehearsal.count} 步，原始输出在 {project.rel(folder)}。" + (f"\n上一版：{rehearsal.previous_name}" if rehearsal.previous else "") + "".join("\n如实列出：" + n for n in rehearsal.notes) + state.package.not_run_lines()

@@ -15,6 +15,7 @@ import named
 import trace
 from base import Project, Refuse, TOOL, matches, mentions
 from parts import Parts
+from surfaces import NAME as SURFACES, Surfaces
 
 STEPS = {1: "对齐真源", 2: "双轴探索", 3: "定规格", 4: "建模", 5: "页面、设计系统、Demo", 6: "工程合同", 7: "任务和验收", 8: "成包"}
 GUIDES = {1: "1-sources", 2: "2-explore", 3: "3-spec", 4: "4-model", 5: "5-pages", 6: "6-contracts", 7: "7-tasks", 8: "8-pack"}
@@ -44,8 +45,9 @@ SHAPES = {
     "plan.json": {"starts": [{"id": str, "title": str, "goal": str, "units": [{"id": str, "title": str, "journeys": [str], "tasks": [str]}]}],
                   "handoffs": [{**dict.fromkeys(("id", "kind", "from", "to", "what"), str), "behaviors": [str]}], "lines": int,
                   "needs": [dict.fromkeys(("id", "what", "who", "before", "until"), str)]},
-    "commands.json": {**dict.fromkeys(("install", "services", "check", "build", "start", "open", "starter"), str), "code": [str],
-                      "test": {"*": {"run": str, "kind": str, "files": [str], "report": str}}},
+    SURFACES: [{**dict.fromkeys(("id", "title", "used", "who", "enter", "first", "walk", "a11y", "look", "keeps", "ship"), str), "sizes": [None], "not_run": [{"what": str, "needs": str}]}],
+    "commands.json": {**dict.fromkeys(("install", "services", "check", "build", "start", "open"), str), "starter": None, "code": [str],
+                      "test": {"*": {**dict.fromkeys(("run", "kind", "report", "in"), str), "files": [str]}}},
     "deploy.json": {"steps": {"*": str}, "not_needed": {"*": str}},
     "design/rules.json": {"words": [dict.fromkeys(("no", "use", "from"), str)], "formats": {"date": [str], "money": [str]},
                           "rules": [dict.fromkeys(("id", "text", "check", "from"), str)], "except": [dict.fromkeys(("rule", "page", "state", "why", "by", "until"), str)]},
@@ -113,7 +115,7 @@ def by_id(rows):
     return {r["id"]: r for r in rows if isinstance(r, dict) and r.get("id")}
 
 
-class Package(Parts):
+class Package(Parts, Surfaces):
     def __init__(self, project: Project):
         self.project, self.dir = project, project.package
         self.problems = []
@@ -261,7 +263,7 @@ class Package(Parts):
 
     def core(self):
         """核心页面的编号：评审打分不够要拦住。"""
-        return {p for p, head in self.pages().items() if head.get("core") == "yes"}
+        return {p for p, head in self.seen_pages().items() if head.get("core") == "yes"}
 
     def tasks(self):
         return self.headers("tasks", "T", ["id", "title", "depends", "requirements", "pages", "operations", "tables", "behaviors", "files", "risk"])
@@ -347,11 +349,20 @@ class Package(Parts):
                 good[name] = layer
             else:
                 self.bad("格式不对", f"test.{name} 写得不全", spot, "要有 run、kind（vitest、playwright、junit）、files；junit 还要 report")
+                continue
+            place = layer.get("in", "")
+            if place and (place != place.strip("/") or ".." in place.split("/") or not all(f.startswith(place + "/") for f in layer["files"])):
+                self.bad("格式不对", f"test.{name} 在 {place} 里跑，files 却不都在它下面：{'、'.join(layer['files'])}", spot, f"in 写仓库里的目录，前后不带 /；files 从仓库根写起，比如 {place.strip('/')}/tests/**；report 从 in 那个目录写起")
         self._read["commands"] = {**value, "test": good}
         return self._read["commands"]
 
     def layers(self):
         return self.commands()["test"]
+
+    def starters(self):
+        """从哪几套模板起步：{放到哪个子目录: 哪一套}，"." 是根目录；没用就是空的。"""
+        value = self.commands().get("starter") or {}
+        return {".": value} if isinstance(value, str) else value if isinstance(value, dict) and all(isinstance(v, str) for v in value.values()) else {}
 
     def deploy(self):
         value, spot = self.json("deploy.json"), self.where("deploy.json")
@@ -466,11 +477,12 @@ class Package(Parts):
             self.project.remind("model.md 里没有旅程（标题要写成 ### J-01 名称）")
 
     def check_5(self):
-        pages, rows = self.pages(), by_id(self.requirements())
+        pages, rows, seen = self.pages(), by_id(self.requirements()), self.seen_pages()
         if not pages:
-            self.project.remind("design/pages/ 里没有页面，按没有页面的项目处理")
+            if not self.has_surfaces():
+                self.project.remind("design/pages/ 里没有页面，按没有页面的项目处理")
             return
-        for name in ("design/system.md", "design/tokens.css", "demo/index.html"):
+        for name in ("design/system.md", "design/tokens.css", "demo/index.html") if seen else ():
             self.text(name)
         for ident, page in pages.items():
             spot = self.where(f"design/pages/{ident}.md")
@@ -480,9 +492,10 @@ class Package(Parts):
                 self.bad("格式不对", f"{ident} 没有写状态", spot, "states 至少写一个，第一个是默认状态")
             if page.get("core", "no") not in ("yes", "no"):
                 self.bad("格式不对", f"{ident} 的 core 写的是 {page['core']!r}", spot, "只能写 yes 或 no；写别的会被当成普通页面，打分不够也拦不住")
-            if not str(page.get("route", "")).startswith("/"):
+            if ident in seen and not str(page.get("route", "")).startswith("/"):
                 self.bad("格式不对", f"{ident} 的 route 要以 / 开头", spot, "写成 /requests 这样")
-        self.check_page_rules(pages)
+        if seen:
+            self.check_page_rules(seen)
 
     def check_page_rules(self, pages):
         name = "design/rules.json"
@@ -537,9 +550,14 @@ class Package(Parts):
         self.text("design/architecture.md")
         self.text("design/external.md")
         self.deploy()
-        starters, wanted = [p.name for p in sorted((TOOL.parent / "starters").glob("*")) if p.is_dir()], self.commands().get("starter")
-        if wanted and not self.project.building and wanted not in starters:
-            self.bad("断链", f"没有 {wanted} 这个起步模板", self.where("commands.json", "starter"), f"写成 {'、'.join(starters)} 里的一个；不用现成的就去掉 starter")
+        starters, said = [p.name for p in sorted((TOOL.parent / "starters").glob("*")) if p.is_dir()], self.commands().get("starter")
+        if said and not self.starters():
+            self.bad("格式不对", "commands.json 的 starter 写法不对", self.where("commands.json", "starter"), '写一套的名字，或者一张表：{".": "node-fastify-next", "weapp": "weapp-native"}，左边是放到哪个子目录')
+        for place, wanted in {} if self.project.building else self.starters().items():
+            if wanted not in starters:
+                self.bad("断链", f"没有 {wanted} 这个起步模板", self.where("commands.json", "starter"), f"写成 {'、'.join(starters)} 里的一个；不用现成的就去掉 starter")
+            if place != "." and (place != place.strip("/") or not place or {"..", "."} & set(place.split("/"))):
+                self.bad("格式不对", f"starter 要放到 {place!r}，不是一个子目录", self.where("commands.json", "starter"), "根目录写 .，子目录写 weapp 这样，前后不带 /")
         rows, tables, ops, pages = by_id(self.requirements()), self.tables(), self.operations(), self.pages()
         touched = set()
         for name, op in ops.items():
@@ -559,7 +577,7 @@ class Package(Parts):
                 self.bad("没归属", f"没有接口碰表 {name}", self.where("design/data.sql", name), "在用它的接口的 x-tables 里写上；确实只有内部用，就在建表语句上一行写 -- internal: 谁在用")
         if pages and not self.commands().get("open"):
             self.project.remind("有页面，可 commands.json 没有 open：评审和负责人没法一条命令打开系统自己用")
-        if pages and self.layers().get("e2e", {}).get("kind") != "playwright":
+        if pages and not self.has_surfaces() and self.layers().get("e2e", {}).get("kind") != "playwright":
             self.bad("格式不对", "有页面，可 commands.json 里没有用 playwright 的 e2e 层", self.where("commands.json"), "在 test 里加上 e2e")
         match.check_fields(self)
         match.check_roles(self)
@@ -602,8 +620,9 @@ class Package(Parts):
             if b.get("page") and self.link(b["page"], pages, "页面", spot):
                 for state in b.get("states") or []:
                     self.link(state, pages[b["page"]]["states"], f"{b['page']} 的状态", spot)
-            if b.get("states") and not (b.get("page") and self.in_browser(b)):
-                self.bad("格式不对", f"{ident} 写了 states，却没写 page，或者不在 playwright 的层里", spot, "写上是哪一页；axe 只能在浏览器里扫")
+            if b.get("states") and not (b.get("page") and self.walked(b, b["page"])):
+                walk = self.surface_of(b.get("page")).get("walk")
+                self.bad("格式不对", f"{ident} 写了 states，却没写 page，或者不在 " + (f"看这一页的 {walk} 层" if walk else "playwright 的层里"), spot, f"写上是哪一页，layer 写 {walk}" if walk else "写上是哪一页；axe 只能在浏览器里扫")
             for cover in b.get("covers") or []:
                 name, _, code = str(cover).partition(":")
                 if self.link(name, ops, "接口", spot) and code == "roles":
@@ -614,7 +633,7 @@ class Package(Parts):
 
     def in_browser(self, behavior):
         """看这一层用什么跑，不看它叫什么。"""
-        return self.layers().get(behavior.get("layer"), {}).get("kind") == "playwright"
+        return self.by_browser(behavior.get("layer"))
 
     def check_tasks(self, tasks, rows, pages, ops, tables, behaviors):
         known = {"requirements": ("需求", rows), "pages": ("页面", pages), "operations": ("接口", ops), "tables": ("表", tables),
@@ -773,12 +792,12 @@ class Package(Parts):
             if not any(r["id"] in (b.get("requirements") or []) for b in every):
                 self.bad("没覆盖", f"需求 {r['id']} 没有行为：{r.get('text', '')[:40]}", spot, "加一条行为：一次操作，一个能读回的结果")
         for ident, page in pages.items():
-            mine = [b for b in every if b.get("page") == ident and self.in_browser(b)]
+            mine, walk = [b for b in every if b.get("page") == ident and self.walked(b, ident)], self.surface_of(ident).get("walk") or "e2e"
             if not mine:
-                self.bad("没覆盖", f"页面 {ident} 没有页面测试", spot, f'加一条 "layer":"e2e","page":"{ident}" 的行为')
+                self.bad("没覆盖", f"页面 {ident} 没有页面测试", spot, f'加一条 "layer":"{walk}","page":"{ident}" 的行为')
             for state in page["states"]:
                 if not any(state in (b.get("states") or []) for b in mine):
-                    self.bad("没覆盖", f"页面 {ident} 的状态“{state}”没有行为扫 axe", spot, f'在走到这个状态的页面测试上写 "page":"{ident}","states":["{state}"]')
+                    self.bad("没覆盖", f"页面 {ident} 的状态“{state}”没有行为" + ("扫 axe" if self.by_browser(walk) else f"在 {walk} 层走到"), spot, f'在走到这个状态的页面测试上写 "page":"{ident}","states":["{state}"]')
         covered = {c for b in every for c in b.get("covers") or []}
         for name, op in ops.items():
             refusals = [c for c in op["codes"] if c[0] in "45"]
@@ -795,8 +814,9 @@ class Package(Parts):
             trace.tell(self, "没覆盖", [(f"接口 {name} 没有哪条行为拿每个角色试它", spot) for name in untried],
                  f'每块业务一条行为，调 tryEveryRole，把这块的接口都写上，covers 写 "{untried[0]}:roles" 这样的')
         for ident, title in journeys.items():
-            if not any(b.get("journey") == ident and (self.in_browser(b) or not pages) for b in every):
-                self.bad("没覆盖", f"旅程 {ident} {title} 没有从头走到尾的 e2e", spot, f'加一条 "layer":"e2e","journey":"{ident}" 的行为')
+            walks = [r.get("walk") or "" for r in self.surfaces()]
+            if not any(b.get("journey") == ident and (b.get("layer") in walks if walks else self.in_browser(b) or not pages) for b in every):
+                self.bad("没覆盖", f"旅程 {ident} {title} 没有从头走到尾的 {'、'.join(dict.fromkeys(walks)) or 'e2e'}", spot, f'加一条 "layer":"{(walks or ["e2e"])[0]}","journey":"{ident}" 的行为')
 
     def check_8(self):
         self.text("START.md")
@@ -812,6 +832,7 @@ class Package(Parts):
 
     def check(self, upto=8):
         for step in range(1, upto + 1):
+            self.check_surfaces(step)
             getattr(self, f"check_{step}")()
             modules.check(self, step, upto)
         self.problems = self.shapes or self.problems

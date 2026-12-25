@@ -15,8 +15,7 @@ from base import mentions
 
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 CODE_FRAME = re.compile(r"^\s*>?\s*\d+ \|", re.M)
-SHOT = re.compile(r"shot-(\d+)")
-WIDTHS = ("390", "768", "1280")
+SHOT = re.compile(r"shot-(\d+(?:@[\d.]+)?)")
 NOT_READY = re.compile(r"net::ERR_|NS_ERROR_|ECONNREFUSED|ECONNRESET|Cannot find (module|package)|SyntaxError", re.I)
 
 
@@ -290,8 +289,8 @@ def all_rules(tests):
     return [attachment_json(a) for t in tests for a in t["attachments"] if a.get("name") == "rules"]
 
 
-def rules_problem(tests, states, route):
-    """逐个状态核对 checkState 附上的 rules：有、是这一页、三种宽度齐、没有要改的。返回问题，没有就是空的。"""
+def rules_problem(tests, states, route, wanted):
+    """逐个状态核对 checkState 附上的 rules：有、是这一页、wanted 里的宽度齐、没有要改的。返回问题，没有就是空的。"""
     try:
         found = all_rules(tests)
         seen = list(dict.fromkeys(str(r.get("state") or "（没写状态名）") for r in found))
@@ -303,7 +302,7 @@ def rules_problem(tests, states, route):
             # 同一个测试还可能替别的行为查别的页，那几份只看有没有要改的
             if one.get("state") in states and route and not route_regex(route).fullmatch(urlsplit(url).path or "/"):
                 return f"{name}查的不是这一页：应该是 {route}，实际是 {url}"
-            lost = [w for w in WIDTHS if w not in widths]
+            lost = [w for w in wanted if w not in widths]
             if lost:
                 return f"{name}少查了宽度 {'、'.join(lost)}"
             bad = list(dict.fromkeys(f"[{f['rule']}] {finding(f)}" for part in [*widths.values(), one] for f in part["stop"]))
@@ -330,7 +329,7 @@ def rules_notes(tests, states):
 
 
 def shots(test):
-    """一个测试附上的截图：[(那个状态的 rules, 宽度, 图)]。checkState 先附三张图，再附 rules。"""
+    """一个测试附上的截图：[(那个状态的 rules, 宽度, 图)]。checkState 先附每种宽度的图，再附 rules。"""
     out, waiting = [], []
     for item in test["attachments"]:
         shot = SHOT.fullmatch(str(item.get("name")))
@@ -346,28 +345,28 @@ def shots(test):
     return out
 
 
-def exam_rules(report, names):
-    """考项目自己的 checkState。names：{编号: 哪个文件}；编号-1 没毛病的页，编号-2 露出 undefined。返回 [(哪里不行, 怎么改)]。"""
+def exam_rules(report, names, wanted):
+    """考项目自己的 checkState。names：{编号: 哪个文件}；wanted：该查哪几种宽度；编号-1 没毛病的页，编号-2 露出 undefined。返回 [(哪里不行, 怎么改)]。"""
     out, copy = [], "照起步模板的 tests/support/page.ts 写，不要改它"
     for ident, name in names.items():
         good, bad = ([t for t in report.tests if f"{ident}-{n} " in t["title"]] for n in (1, 2))
         if not good or not bad:
             out.append((f"{name}：考 checkState 的两条测试没跑到", "看原始输出，先让这一层的测试跑得起来"))
             continue
-        problem = axe_problem(good, ["没毛病"], "/ordexa-exam-1")[0] or rules_problem(good, ["没毛病"], "/ordexa-exam-1")
+        problem = axe_problem(good, ["没毛病"], "/ordexa-exam-1")[0] or rules_problem(good, ["没毛病"], "/ordexa-exam-1", wanted)
         if good[0]["status"] != "passed" or problem:
-            out.append((f"{name}：checkState 让没毛病的一页也没过：{problem or one_line(good[0]['message'])}", copy + "；它要附上 axe、page、rules 和三张 shot-*"))
+            out.append((f"{name}：checkState 让没毛病的一页也没过：{problem or one_line(good[0]['message'])}", copy + "；它要附上 axe、page、rules 和每种宽度一张 shot-*；宽度从环境变量 ORDEXA_SIZES 读"))
             continue
-        lost = [w for w in WIDTHS if w not in [width for _, width, _ in shots(good[0])]]
+        lost = [w for w in wanted if w not in [width for _, width, _ in shots(good[0])]]
         if lost:
             out.append((f"{name}：checkState 没有附上 {'、'.join(lost)} 宽的截图", copy + "；每种宽度附一张 shot-宽度，在 rules 之前"))
             continue
         try:
-            seen = {w: [f for r in all_rules(bad) for f in r["widths"].get(w, {}).get("stop", []) if f["rule"] == "raw-id" and "undefined" in f["text"]] for w in WIDTHS}
+            seen = {w: [f for r in all_rules(bad) for f in r["widths"].get(w, {}).get("stop", []) if f["rule"] == "raw-id" and "undefined" in f["text"]] for w in wanted}
         except (ValueError, OSError, KeyError, AttributeError, TypeError) as error:
             out.append((f"{name}：rules 附件读不出来：{type(error).__name__} {error}", copy))
             continue
-        lost = [w for w in WIDTHS if not seen[w]]
+        lost = [w for w in wanted if not seen[w]]
         if lost:
             out.append((f"{name}：页面上露出了 undefined，checkState 附上的 rules 里 {'、'.join(lost)} 宽却没有这一条", copy + "；用 package/tool/page_rules.js 查整个页面，附上的结果不要删改，先附再断言"))
         elif bad[0]["status"] != "failed:assertion":

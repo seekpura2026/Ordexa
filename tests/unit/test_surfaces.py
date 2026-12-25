@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""面：surfaces.json 的查漏、尺寸只写一处、几个目录各跑各的、没跑的一路带到最后（设计 3.9）。浏览器用 fake_playwright.py 冒充。"""
+import copy
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import context  # noqa: F401
+import base
+import plan
+import release
+from support import REPO, Case, behavior, card, face, make_skill, package_files, write
+
+HELPER = "export async function checkState() {}\n"
+AXE = "export async function expectNoA11yViolations() {}\n"
+PAGE = "---\nid: {id}\nroute: {route}\ntitle: 页 {id}\nroles: 员工\nrequirements: R-001\noperations:\nstates: 默认, 空的\n{more}---\n"
+
+
+def layer(place="", files="tests/e2e/**/*.page"):
+    runner = f"{sys.executable} {'../' * bool(place)}fake_playwright.py"
+    return {"run": runner, "kind": "playwright", "files": [f"{place + '/' if place else ''}{files}"], **({"in": place} if place else {})}
+
+
+def two():
+    """后台加小程序：两个面、两组宽度、两个目录。"""
+    files = package_files()
+    files["surfaces.json"] = [
+        face("admin", sizes=[390, 1280], keeps="订单在库里"),
+        face("weapp", "weapp", sizes=[320, 375, 430], keeps="不存，都在服务端", first="weapp",
+             not_run=[{"what": "真机里走一遍", "needs": "N-01"}])]
+    files["commands.json"]["test"].update(e2e=layer(), weapp=layer("weapp"))
+    files["commands.json"]["open"] = "true"
+    files["commands.json"]["code"].append("weapp/src/**")
+    files["design/pages/P-01.md"] = PAGE.format(id="P-01", route="/", more="surface: admin\n")
+    files["design/pages/P-02.md"] = PAGE.format(id="P-02", route="/index.html", more="surface: weapp\n")
+    files["design/system.md"], files["design/tokens.css"], files["demo/index.html"] = "白底", ":root{}", "<h1>x</h1>"
+    files["model.md"] = "模型\n### J-01 走一遍\n### J-02 扫码走一遍\n"
+    files["acceptance.json"] = [behavior("B-001"), behavior("B-002", layer="e2e", page="P-01", states=["默认", "空的"], journey="J-01"),
+                                behavior("B-003", layer="weapp", page="P-02", states=["默认", "空的"], journey="J-02")]
+    files["tasks/T-01.md"] = card("T-01", "B-001")
+    files["tasks/T-02.md"] = card("T-02", "B-002, B-003", "T-01", pages="P-01, P-02", files="src/**, tests/**, weapp/**")
+    files["plan.json"]["starts"][1]["units"][0]["journeys"] = ["J-01", "J-02"]
+    files["plan.json"]["needs"] = [{"id": "N-01", "what": "小程序 AppID", "who": "负责人", "before": "T-02", "until": "用测试号"}]
+    files["DECISIONS.md"] = "# 给负责人\n## 要您给的\n- N-01 小程序 AppID\n## 这个包没有做的检查\n- 没跑：真机里走一遍\n"
+    return files
+
+
+class Looks(unittest.TestCase):
+    """只查漏，不走施工。"""
+
+    def look(self, files, sources="会算库存\n", upto=8, building=False):
+        with tempfile.TemporaryDirectory() as folder:
+            write(Path(folder) / ("package" if building else ""), {"sources/PRD.md": sources})
+            write(Path(folder) / "package", files)
+            if building:
+                write(folder, {"package/MANIFEST.json": {"files": {}}, "START.md": "开始"})
+            pack = plan.Package(base.Project(folder))
+            return [p.text() for p in pack.check(upto)], pack.project.notes, pack
+
+    def refused(self, spoil, *says, files=None, **more):
+        files = copy.deepcopy(files or two())
+        spoil(files)
+        bad, _, _ = self.look(files, **more)
+        self.assertTrue(any(all(s in b for s in says) for b in bad), f"没有 {says}：{bad}")
+        self.assertTrue(all("怎么改：" in b and len(b.split("怎么改：")[1]) > 4 for b in bad))
+
+    def surface(self, number, **change):
+        return lambda files: files["surfaces.json"][number].update(change)
+
+    def test_as_written(self):
+        bad, notes, pack = self.look(two())
+        self.assertEqual(bad, [])
+        self.assertFalse([n for n in notes if "没有做的检查" in n], notes)
+        self.assertEqual(([s.name for s in pack.sizes("e2e")], [s.name for s in pack.sizes("weapp")]), (["390", "1280"], ["320", "375", "430"]))
+        self.assertEqual(self.look(two(), building=True)[0], [])
+
+    def test_first_step(self):
+        early = {k: v for k, v in two().items() if k in ("decisions.json", "requirements.json")}
+        self.refused(lambda f: None, "缺 surfaces.json", files=early, upto=1)
+        rows = [{k: v for k, v in row.items() if k in ("id", "title", "used", "who", "enter")} for row in two()["surfaces.json"]]
+        early["surfaces.json"] = rows
+        self.assertEqual(self.look(early, upto=1)[0], [])
+        self.refused(self.surface(1, used="点"), "weapp 的 used 写的是“点”", "看（人看屏幕）", files=early, upto=1)
+        self.refused(self.surface(1, id="admin"), "'admin' 用了两次", files=early, upto=1)
+        self.refused(self.surface(0, enter=""), "admin 缺 enter", files=early, upto=1)
+        said = "要一个小程序。\n还要桌面版，和给别人用的 SDK。\nserver/app.py 是旧代码，apply 一下。\n"
+        notes = "\n".join(self.look({**early, "surfaces.json": [{**rows[0], "title": "桌面程序"}]}, said, 1)[1])
+        self.assertIn("资料里写着“小程序”（sources/PRD.md:1）", notes)
+        self.assertIn("资料里写着“SDK”（sources/PRD.md:2）", notes)
+        self.assertNotIn("“桌面”", notes)
+        self.assertNotIn("“App”", notes)
+
+    def test_six_things(self):
+        for name in ("look", "first", "walk", "a11y", "keeps", "ship"):
+            self.refused(self.surface(0, **{name: ""}), f"面 admin 缺 {name}")
+        self.refused(self.surface(0, walk="e2f"), "admin 的 walk", "e2f 不存在")
+        self.refused(self.surface(0, a11y="B-404"), "a11y：行为 B-404 不存在")
+        self.refused(self.surface(0, a11y="看过了"), "a11y 写的是“看过了”")
+        self.refused(self.surface(0, sizes=["390px"]), "'390px' 看不懂", "900x640@2")
+        self.refused(self.surface(0, sizes=["900x640", "900x700"]), "两种都叫 900")
+
+    def test_nobody_looks_at_a_page(self):
+        self.refused(self.surface(1, a11y="没人看"), "面 weapp 是给人看的，a11y 却写着“没人看”", "写 axe", "B-…")
+
+    def test_one_layer_one_set_of_sizes(self):
+        def spoil(files):
+            files["surfaces.json"][1].update(walk="e2e")
+        self.refused(spoil, "admin、weapp 都在 e2e 层走，sizes 却不一样", "admin 是 390、1280；weapp 是 320、375、430", "分成两层")
+
+    def test_a_command_walked_in_the_unit_layer(self):
+        files = package_files()
+        files["surfaces.json"] = [face("cli", "cli", "敲", title="命令行", enter="supplies --help")]
+        files["commands.json"]["test"]["cli"] = {**files["commands.json"]["test"]["unit"], "files": ["tests/cli/*.check"]}
+        self.refused(lambda f: None, "面 cli「命令行」没有一条旅程在 cli 层从头走到尾", '"layer":"cli"', "supplies --help", files=files)
+        files["acceptance.json"][2]["layer"] = "cli"
+        self.assertEqual(self.look(files)[0], [])
+
+    def test_waiting_for_something_nobody_asked_for(self):
+        self.refused(self.surface(1, not_run=[{"what": "真机里走一遍", "needs": "N-09"}]), "“真机里走一遍”等 N-09", "plan.json 的 needs 加上")
+
+    def test_pages_belong_somewhere(self):
+        def swap(old, new, name="design/pages/P-02.md"):
+            return lambda f: f.update({name: f[name].replace(old, new)})
+        self.refused(swap("surface: weapp\n", ""), "有 2 个面，P-02 没写归哪一个", "surface: admin、weapp")
+        self.refused(swap("surface: weapp", "surface: app"), "surface 写的是“app”，没有这个面")
+        self.refused(swap("surface: weapp", "surface: admin"), "面 weapp「面 weapp」是给人看的，可没有一页归它")
+        self.refused(lambda f: f["acceptance.json"][2].update(layer="e2e"), "B-003 写了 states", "看这一页的 weapp 层")
+        self.refused(lambda f: f["acceptance.json"][2].update(states=["默认"]), "P-02 的状态“空的”没有行为", '"page":"P-02"')
+
+    def test_no_axe_outside_the_browser(self):
+        self.refused(lambda f: f["commands.json"]["test"]["weapp"].update(kind="junit", report="r.xml"), "weapp 不是 playwright", "写一条真行为的编号")
+        files = two()
+        files["commands.json"]["test"]["weapp"].update(kind="junit", report="r.xml")
+        files["surfaces.json"][1]["a11y"] = "B-003"
+        bad, _, pack = self.look(files)
+        self.assertEqual((bad, list(pack.browser_pages()), list(pack.seen_pages())), ([], ["P-01"], ["P-01", "P-02"]))
+
+    def test_where_a_layer_runs(self):
+        self.refused(lambda f: f["commands.json"]["test"]["weapp"].update(files=["tests/e2e/*.page"]), "test.weapp 在 weapp 里跑，files 却不都在它下面", "weapp/tests/**")
+        self.refused(lambda f: f["commands.json"].update(starter=["node-next"]), "starter 写法不对", '"weapp": "weapp-native"')
+        self.refused(lambda f: f["commands.json"].update(starter={"weapp": "nothing"}), "没有 nothing 这个起步模板")
+        self.refused(lambda f: f["commands.json"].update(starter={"../x": "node-next"}), "'../x'，不是一个子目录")
+
+    def test_what_was_left_out(self):
+        files = two()
+        files["DECISIONS.md"] = "# 给负责人\n## 要您给的\n- N-01 小程序 AppID\n"
+        _, notes, pack = self.look(files)
+        self.assertIn("DECISIONS.md 的“这个包没有做的检查”里没写：没跑：面 weapp：真机里走一遍", notes)
+
+    def test_old_packages(self):
+        """不带 surfaces.json 的：有页面的当一个网页面，没有的当一个“调”的面，一条新规则都不用。"""
+        files = two()
+        del files["surfaces.json"]
+        for name in ("P-01", "P-02"):
+            files[f"design/pages/{name}.md"] = files[f"design/pages/{name}.md"].replace("surface: ", "x: ")
+        bad, _, pack = self.look(files, building=True)
+        self.assertEqual(bad, [])
+        self.assertEqual((list(pack.browser_pages()), [s.name for s in pack.sizes("e2e")], pack.sizes_for("e2e"), pack.left_out(), pack.not_run()), (["P-01", "P-02"], ["390", "768", "1280"], "", [], []))
+        self.assertEqual(self.look(package_files(), building=True)[:1], ([],))
+
+
+class Pack(unittest.TestCase):
+    def test_two_starters_make_one_skeleton(self):
+        """几套模板叠成一份；在模板目录里编译、打包出来的不带。"""
+        with tempfile.TemporaryDirectory() as folder:
+            skill = make_skill(Path(folder) / "skill")
+            for name in ("dist/x.js", ".preview/x.js", "miniprogram_npm/x.js", "node_modules/x.js"):
+                write(skill / "starters/node-next", {name: "x"})
+            usual, release.SKILL = release.SKILL, skill
+            try:
+                release.copy_starters({"desk": "electron", ".": "node-next"}, Path(folder) / "out")
+            finally:
+                release.SKILL = usual
+            out = Path(folder) / "out"
+            self.assertTrue((out / "tests/support/page.ts").is_file() and (out / "desk/tests/support/page.ts").is_file())
+            self.assertFalse([p for p in out.rglob("*") if p.name in ("dist", ".preview", "miniprogram_npm", "commands.json", "node_modules")])
+
+
+class Builds(Case):
+    """真的走：两层在两个目录里跑，各用各的宽度。"""
+
+    def put(self, files=None):
+        self.box_files = {"fake_playwright.py": (REPO / "tests/fake_playwright.py").read_text(encoding="utf-8")}
+        for place in ("", "weapp/"):
+            self.box_files.update({f"{place}tests/support/page.ts": HELPER, f"{place}tests/support/axe.ts": AXE})
+        self.box_files["weapp/src/app.py"] = "page = 0\n"
+        write(self.root, self.box_files)
+        self.build(files or two(), exam=False)
+
+    WEB = "B-002 看得到 | app.page == 1 and sizes == ['390', '1280'] | / 默认,空的\n"
+    APP = "B-003 扫码看得到 | app.page == 1 and sizes == ['320', '375', '430'] | /index.html 默认,空的\n"
+
+    def test_exam_looks_at_each_place(self):
+        self.put()
+        self.ordexa("exam", says=["e2e、weapp", "tests/support/page.ts、weapp/tests/support/page.ts"])
+        (self.root / "weapp/tests/support/page.ts").unlink()
+        self.ordexa("next", says="页面助手改过了")
+        self.ordexa("exam", ok=1, says=["weapp 层看的页面，weapp/ 的测试目录里没有哪个文件导出 checkState", "weapp/tests/support/page.ts"])
+
+    def test_two_faces_to_the_end(self):
+        self.put()
+        self.ordexa("exam")
+        self.first_start()
+        write(self.root, {"src/app.py": "stock = 5\npage = 0\n", "tests/e2e/a.page": self.WEB, "weapp/tests/e2e/a.page": self.APP})
+        self.ordexa("red", "T-02")
+        write(self.root, {"src/app.py": "stock = 5\npage = 1\n", "weapp/src/app.py": "page = 1\n"})
+        self.ordexa("green", "T-02")
+        self.ordexa("refactor", "T-02", "--none", "短", says="2 页 4 个状态，每种宽度")
+        self.ordexa("done", "T-02")
+        shots = sorted(p.relative_to(self.root / "construction/shots").as_posix() for p in (self.root / "construction/shots").rglob("*.jpg"))
+        self.assertEqual(shots, sorted([f"P-01/{s}-{w}.jpg" for s in ("默认", "空的") for w in (390, 1280)] + [f"P-02/{s}-{w}.jpg" for s in ("默认", "空的") for w in (320, 375, 430)]))
+        run = json.loads(sorted((self.root / "construction/runs").glob("*-T-02-green/record.json"))[-1].read_text(encoding="utf-8"))["commands"]
+        self.assertEqual({r["name"]: (r["env"].get("ORDEXA_SIZES"), r["cwd"].endswith("/weapp")) for r in run}, {"e2e": ("390,1280", False), "weapp": ("320,375,430", True)})
+        self.ordexa("close", "U-02")
+        self.ordexa("review", "U-02")
+        text = self.request("reviews/U-02/1-product")
+        for part in ("P-01 是 390、1280 两种宽度；P-02 是 320、375、430 三种宽度", "“手机上”看最窄的那种宽度：390、320", "默认-390.jpg", "cd weapp && ORDEXA_SIZES=320,375,430"):
+            self.assertIn(part, text)
+        self.answer()
+        self.ordexa("review", "U-02")
+        waits = "没跑：面 weapp：真机里走一遍（等 N-01 小程序 AppID）"
+        self.ordexa("rehearse", says=waits)
+        self.ordexa("verify", says=waits)
+        self.ordexa("rehearse", says=waits)
+        self.ordexa("audit")
+        self.answer()
+        self.ordexa("audit", says=["全部完成。" + waits])
+        self.ordexa("status", says="- " + waits)
+
+    def test_a_size_that_was_not_looked_at(self):
+        """测试助手少查了包里写的宽度：不过，说得出少了哪几种。"""
+        self.put()
+        self.ordexa("exam")
+        self.first_start()
+        fake = (self.root / "fake_playwright.py").read_text(encoding="utf-8").replace('os.environ.get("ORDEXA_SIZES") or "390,768,1280"', '"390,768,1280"')
+        write(self.root, {"fake_playwright.py": fake, "src/app.py": "stock = 5\npage = 0\n", "tests/e2e/a.page": self.WEB.replace(" and sizes == ['390', '1280']", ""), "weapp/tests/e2e/a.page": self.APP.split(" and")[0] + " | /index.html 默认,空的\n"})
+        self.ordexa("red", "T-02")
+        write(self.root, {"src/app.py": "stock = 5\npage = 1\n", "weapp/src/app.py": "page = 1\n"})
+        self.ordexa("green", "T-02", ok=1, says="B-003 状态“默认”少查了宽度 320、375、430")
+
+    def test_desktop_sizes(self):
+        """900x640、放大到 200%：原样交给测试，截图名认得出 900@2；最窄的超过 480 就不叫手机。"""
+        files = two()
+        files["surfaces.json"][1]["sizes"] = [640, "900x640", "900x640@2"]
+        self.put(files)
+        self.ordexa("exam")
+        self.first_start()
+        write(self.root, {"src/app.py": "stock = 5\npage = 0\n", "tests/e2e/a.page": self.WEB, "weapp/tests/e2e/a.page": self.APP.replace("['320', '375', '430']", "['640', '900', '900@2']")})
+        self.ordexa("red", "T-02")
+        write(self.root, {"src/app.py": "stock = 5\npage = 1\n", "weapp/src/app.py": "page = 1\n"})
+        self.ordexa("green", "T-02")
+        self.assertTrue((self.root / "construction/shots/P-02/默认-900@2.jpg").is_file())
+        self.ordexa("refactor", "T-02", "--none", "短")
+        self.ordexa("done", "T-02")
+        self.ordexa("close", "U-02")
+        self.ordexa("review", "U-02")
+        self.assertIn("P-02 不在手机上用，这一项看最窄时还好不好用", self.request("reviews/U-02/1-product"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,6 +1,6 @@
 /* 页面规则：在浏览器里跑，看现在这个宽度下的页面，返回 {stop: [...], note: [...]}。
  * 每条是 {rule, width, element, text, why, count}：哪条规则、多宽、哪个元素、看到的字、为什么、同样的有几处。
- * config：{width, words: [{no, use}], formats: {date: [...], money: [...]}}，都可以不给。
+ * config：{width, ends: [最窄, 最宽], words: [{no, use}], formats: {date: [...], money: [...]}}，都可以不给。
  * 不依赖框架和库，也不改页面。宁可漏，不可错拦：拿不准的放进 note。
  * 控制台、请求、换宽度后丢了的内容不在这里，由起步模板的 tests/support/page.ts 查。 */
 function pageRules(config) {
@@ -627,7 +627,7 @@ function pageRules(config) {
     }
     if (!marked.length) note('first-screen', document.body, '', '没有标出主内容：给它加上 data-main')
     else if (!mains.length) note('first-screen', marked[0], '', '标了 data-main 的主内容看不见')
-    else if (width === 390 || width === 1280) {
+    else if ((config?.ends ?? [390, 1280]).includes(width)) {
       const best = mains.reduce((a, b) => (depth(b) < depth(a) ? b : a))
       if (depth(best) > innerHeight - 40) stop('first-screen', best.el, best.el.innerText ?? '', `主内容从 ${Math.round(depth(best))}px 才开始，第一屏只有 ${innerHeight}px`)
     }

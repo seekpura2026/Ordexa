@@ -93,6 +93,12 @@ def package_files():
     }
 
 
+def face(ident="web", walk="e2e", used="看", **more):
+    """一个写全了六件事的面。"""
+    return {"id": ident, "title": f"面 {ident}", "used": used, "who": "员工", "enter": "打开首页", "first": "unit", "walk": walk, "a11y": "axe" if used == "看" else "没人看",
+            "look": "几种宽度的截图", "keeps": "全在库里", "ship": "十四步", **more}
+
+
 def three_starts():
     """多一个 S-2：S-1 就成了中间的 START，要评审；S-2 是最后一个，由终审评。"""
     files = package_files()

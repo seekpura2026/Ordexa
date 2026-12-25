@@ -118,9 +118,9 @@ def rounds(lines, unit, cards):
     pack = lines.pack
     known = pack.behaviors()
     later = {b for h, _ in handoffs(lines, unit, "to") if h.get("kind") == "data" for b in h["behaviors"]}  # 对方没合进来以前过不了
-    paged = [t for t, card in cards if card["pages"]]
+    paged, shown = [t for t, card in cards if card["pages"]], [p for _, card in cards for p in card["pages"] if p in pack.browser_pages()]
     first, card = next(((t, c) for t, c in cards if c["pages"]), cards[0])
-    on_page = [b for b in card["behaviors"] if known.get(b, {}).get("page") or known.get(b, {}).get("layer") == "e2e"]
+    on_page = [b for b in card["behaviors"] if known.get(b, {}).get("page") or known.get(b, {}).get("layer") in ({r.get("walk") for r in pack.surfaces()} or {"e2e"})]
     rows = [(said, ids) for said, ids in (("接口和规则", [b for b in card["behaviors"] if b not in on_page]), ("页面", on_page)) if ids]
     out = [f"拿 {first} 作例子，编号都是它的：", "", "```sh", f"{RUN} show {first}   # 这张卡的行为、接口、库表"]
     for said, ids in rows:
@@ -132,9 +132,9 @@ def rounds(lines, unit, cards):
     if paged:
         out += ["", f"**有页面的卡（{'、'.join(paged)}）分两轮：先接口和规则，再页面。页面那一轮当场做完，不留到收口，也不留给别人。**", "",
                 "- 先写浏览器测试（E2E），看着它失败，再写页面。",
-                "- 测试走到 `states` 里的每一个状态，断言看到了它，就在原地调用 `checkState`（`tests/support/page.ts`）。它一次做完三件：扫 axe；在 390、768、1280 三种宽度查页面规则；各截一张图。",
+                *([f"- 测试走到 `states` 里的每一个状态，断言看到了它，就在原地调用 `checkState`（`tests/support/page.ts`）。它一次做完三件：扫 axe；在 {pack.told_sizes(dict.fromkeys(shown))}查页面规则；各截一张图。",
                 "- 有一个状态没调用它，或者它报了要改的，`green` 和 `refactor` 都不过。改页面，不改助手。",
-                "- `green` 以后打开 `construction/shots/` 里这几页的截图，自己看一遍好不好看、好不好用。"]
+                    "- `green` 以后打开 `construction/shots/` 里这几页的截图，自己看一遍好不好看、好不好用。"] if shown else ["- 测试要走到 `states` 里的每一个状态，并断言看到了它。"])]
     return out
 
 

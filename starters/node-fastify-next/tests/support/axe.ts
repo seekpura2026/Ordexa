@@ -14,7 +14,9 @@ export async function expectNoA11yViolations(page: Page, testInfo: TestInfo, sta
   await testInfo.attach('page', { body: JSON.stringify({ state, url: page.url(), status }), contentType: 'application/json' })
   expect(status, `“${state}”：${page.url()} 没有正常打开，扫它没有意义`).toBeLessThan(400)
 
-  const result = await new AxeBuilder({ page }).analyze()
+  // Electron 不许测试另开一页，axe 默认的收尾要另开一页，那里用旧的办法
+  const desktop = await page.evaluate(() => navigator.userAgent.includes('Electron/'))
+  const result = await new AxeBuilder({ page }).setLegacyMode(desktop).analyze()
   await testInfo.attach('axe', { body: JSON.stringify({ state, ...result }), contentType: 'application/json' })
   expect(result.passes.length, `“${state}”：axe 什么都没扫到`).toBeGreaterThan(0)
   expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`), `“${state}”有无障碍违规`).toEqual([])

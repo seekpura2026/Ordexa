@@ -241,8 +241,8 @@ class AxeHelper(Case):
         bad = {
             "swallow": (last, "  if (told.length) return console.log('有要改的')\n" + last, "露出了 undefined，checkState 却没有因为断言失败（通过了）"),
             "thrown": (last, "  if (told.length) throw new Error('坏了')\n" + last, "露出了 undefined，checkState 却没有因为断言失败"),
-            "narrow": ("{ width: 768, height: 1024 }, ", "", "少查了宽度 768"),
-            "edited": ("      widths[size.width] = forgive(", "      if (size.width === 390) result.stop = []\n      widths[size.width] = forgive(", "rules 里 390 宽却没有这一条"),
+            "narrow": ("'390,768,1280'", "'390,1280'", "少查了宽度 768"),
+            "edited": ("      widths[size.name] = forgive(", "      if (size.name === '390') result.stop = []\n      widths[size.name] = forgive(", "rules 里 390 宽却没有这一条"),
             "blind": ("await testInfo.attach(`shot-", "if (!size) await testInfo.attach(`shot-", "没有附上 390、768、1280 宽的截图"),
             "always": (last, "  expect(1).toBe(2)\n" + last, "没毛病的一页也没过"),
         }
@@ -256,6 +256,14 @@ class AxeHelper(Case):
                 self.assertRegex(said, f"不行：tests/support/{name}.ts：.*{says}.*（页面没过）")
         self.assertNotIn("support/page.ts：", said, "好的那个不该报")
         self.assertFalse((self.root / "construction/shots").exists(), "考试的图不留")
+        for name in bad:
+            (self.root / f"tests/support/{name}.ts").unlink()
+        # 转手导出 checkState、自己另有 test 的（桌面那套就是）：考在用的那一份，用它的 test，给它的时间不改小
+        write(self.root, {"tests/support/desk.ts": "import { test as base } from './page'\nexport { checkState, expect } from './page'\n"
+                          "export const test = base.extend({ page: async ({ page }, use, info) => { console.log('用的是 desk'); await use(page); if (info.title.includes('checkState') && info.timeout < 90_000) throw new Error('时间改小了') } })\n",
+                          "playwright.config.ts": (self.root / "playwright.config.ts").read_text(encoding="utf-8").replace("timeout: 4000", "timeout: 90_000", 1)})
+        self.ordexa("exam", says="checkState 也考过了：tests/support/desk.ts。")
+        self.assertIn("用的是 desk", max((self.root / "construction/runs").glob("*-exam/e2e.output.txt")).read_text(encoding="utf-8") + gzip.decompress(max((self.root / "construction/runs").glob("*-exam/e2e.report.json.gz")).read_bytes()).decode())
 
     def test_no_pages_no_axe(self):
         layers = {"e2e": {"run": "pnpm exec playwright test", "kind": "playwright", "files": ["tests/e2e/*.spec.ts"]}}
@@ -304,7 +312,7 @@ class AxeFlow(Case):
         ]:
             self.judge("/login", body, says, "页面没过")
         good = SUPPORT["tests/support/page.ts"]
-        self.loosen("tests/support/page.ts", good.replace("      widths[size.width] = forgive(", "      result.stop = []\n      widths[size.width] = forgive("))
+        self.loosen("tests/support/page.ts", good.replace("      widths[size.name] = forgive(", "      result.stop = []\n      widths[size.name] = forgive("))
         self.judge("/login", "await check('默认'); await leak(); await check('出错')", "断言失败", "页面没过")
         self.judge("/login", "await check('默认'); await check('出错')", None, "")
         self.shots_and_notes()

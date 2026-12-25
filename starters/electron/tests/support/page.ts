@@ -7,15 +7,17 @@ import { expectNoA11yViolations } from './axe'
 // 页面测试用这里的 test 和 expect：从打开页面起就记着控制台报错和失败的请求。
 // 走到一个状态、断言看到了它，就调用 checkState，一次扫 axe、在几种尺寸各查一遍规则、各截一张图。
 
-/** 查哪几种尺寸：环境变量 ORDEXA_SIZES，写成 宽x高，用逗号隔开；放大到 200% 在后面加 @2。没设就是网页的三种。
- *  放大两倍，页面能用的宽和高就各剩一半。name 是附件里的名字：390、900@2。 */
-const SIZES = (process.env.ORDEXA_SIZES || '390x844,768x1024,1280x800').split(',').map((text) => {
-  const [, width, height, zoom = '1'] = /^(\d+)x(\d+)(?:@(\d(?:\.\d+)?))?$/.exec(text.trim()) ?? []
-  if (!width || !height) throw new Error(`ORDEXA_SIZES 里的 ${text} 看不懂，写成 390x844 或 900x640@2`)
-  const inside = (side: string) => Math.floor(Number(side) / Number(zoom))
-  return { name: zoom === '1' ? width : `${width}@${zoom}`, width: Number(width), view: { width: inside(width), height: inside(height) } }
+/** 查哪几种尺寸：ORDEXA_SIZES，工具照 package/surfaces.json 给；没给就用 playwright.config.ts 里写的，那里也没写就是网页的三种。
+ *  写成 390 或 900x640，用逗号隔开；放大到 200% 在后面加 @2，页面能用的宽和高就各剩一半。name 是附件里的名字：390、900@2。 */
+const SIZES = (process.env.ORDEXA_SIZES || '390,768,1280').split(',').map((text) => {
+  const [, width, height, zoom = '1'] = /^(\d+)(?:x(\d+))?(?:@(\d(?:\.\d+)?))?$/.exec(text.trim()) ?? []
+  if (!Number(width)) throw new Error(`ORDEXA_SIZES 里的 ${text} 看不懂，写成 390、900x640 或 900x640@2`)
+  const wide = Number(width), usual: Record<number, number> = { 320: 568, 375: 667, 390: 844, 430: 932, 768: 1024, 1280: 800 }
+  const tall = Number(height) || (usual[wide] ?? Math.round(wide * (wide < 600 ? 2.1 : 0.7)))
+  return { name: Number(zoom) === 1 ? String(wide) : `${wide}@${zoom}`, zoomed: Number(zoom) !== 1, view: { width: Math.floor(wide / Number(zoom)), height: Math.floor(tall / Number(zoom)) } }
 })
 const narrow = SIZES.reduce((a, b) => (b.view.width < a.view.width ? b : a))
+const plain = SIZES.filter((size) => !size.zoomed).map((size) => size.view.width) // 主内容在不在第一屏，只在最窄和最宽的看
 
 type Finding = { rule: string; width?: number | string; element: string; text: string; why: string; count: number }
 type Result = { stop: Finding[]; note: Finding[] }
@@ -151,14 +153,15 @@ export async function checkState(page: Page, testInfo: TestInfo, state: string, 
   if (!log) throw new Error(`“${state}”：这个页面没有被记着，控制台报错和失败的请求会漏掉。测试文件里改成 import { test, expect, checkState } from '../support/page'；自己开的第二个页面，打开网址之前先调用 watch(page)`)
   if (testInfo.timeout) testInfo.setTimeout(testInfo.timeout + 15_000) // 每查一个状态要几秒，不占测试自己的时间
 
-  const root = testInfo.config.configFile ? path.dirname(testInfo.config.configFile) : process.cwd()
+  let root = testInfo.config.configFile ? path.dirname(testInfo.config.configFile) : process.cwd()
+  while (!existsSync(path.join(root, 'package/tool')) && root !== path.dirname(root)) root = path.dirname(root) // 放在 weapp/ 这样的子目录里时，包在上一层
   const source = read(path.join(root, 'package/tool/page_rules.js'))
   if (!source) throw new Error('找不到 package/tool/page_rules.js：它随包一起来，把 package/ 放回项目根目录')
   let rules: Rules = {}
   try { rules = JSON.parse(read(path.join(root, 'package/design/rules.json')) || '{}') as Rules } catch (error) { throw new Error(`package/design/rules.json 读不出来：${(error as Error).message}`) }
   const { words = [], formats = {}, except = [] } = rules
   const id = pageId(root, page.url())
-  const check = (width: number) => page.evaluate(`(${source}\n)(${JSON.stringify({ width, words, formats })})`) as Promise<Result>
+  const check = (width: number) => page.evaluate(`(${source}\n)(${JSON.stringify({ width, words, formats, ends: plain.length ? [Math.min(...plain), Math.max(...plain)] : [] })})`) as Promise<Result>
 
   const usual = page.viewportSize() ?? (await page.evaluate(() => ({ width: innerWidth, height: innerHeight })))
   const scroll = await page.evaluate(() => [scrollX, scrollY] as const)
@@ -180,7 +183,7 @@ export async function checkState(page: Page, testInfo: TestInfo, state: string, 
     for (const size of SIZES) {
       await page.setViewportSize(size.view)
       await settle(page)
-      const result = await check(size.width)
+      const result = await check(size.view.width)
       for (const one of [...result.stop, ...result.note]) one.width = size.name
       if (!focusLost) {
         result.note.push(...result.stop.filter((one) => one.rule === 'dialog-focus').map((one) => ({ ...one, why: `${one.why}（换宽度之后才这样）` })))

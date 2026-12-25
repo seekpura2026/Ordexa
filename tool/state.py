@@ -352,7 +352,9 @@ class State:
         return next(({"what": what, "name": f"{what} {when}", "commit": commit} for _, what, when, commit in rows if self.project.tree(commit) != tree), None)
 
     def exam_key(self):
-        return json.dumps(self.package.layers(), sort_keys=True)
+        """考试考的是哪几层、哪几种尺寸：变了就要再考。旧包没有尺寸，和以前一样。"""
+        sizes = {n: self.package.sizes_for(n) for n in self.package.layers()} if self.package.has_surfaces() else {}
+        return json.dumps(self.package.layers(), sort_keys=True) + (json.dumps(sizes, sort_keys=True) if sizes else "")
 
     def exam_ok(self):
         return bool(self.exam) and self.exam.get("layers") == self.exam_key()
@@ -366,7 +368,7 @@ class State:
 
     def has_pages(self):
         """有页面，也有浏览器的测试：页面助手只在这时候要。"""
-        return bool(self.package.pages()) and any(x["kind"] == "playwright" for x in self.package.layers().values())
+        return bool(self.package.browser_pages()) and any(x["kind"] == "playwright" for x in self.package.layers().values())
 
     def helpers(self):
         """页面助手的指纹：导出那两个名字的文件，和它们一路用相对路径引进来的。"""
@@ -660,7 +662,7 @@ def next_after_starts(project, state):
         return say("等终审", "把每份请求各交给一个新会话，可以同时跑，等它们写出 RESULT.json：" + "、".join(request_paths(state, "audit")), guide("5-audit", "派终审"), cmd("audit"))
     if audit == "pass":
         owed = score.booked_line(state)
-        return say("全部完成", "写交付说明，把 construction/PROGRESS.md 和它一起交出去", guide("4-release", "交付说明"), cmd("status"),
+        return say("全部完成" + "".join(f"。没跑：{x}" for x in state.package.not_run()), "写交付说明，把 construction/PROGRESS.md 和它一起交出去" + ("，没跑的一条一条写进去" if state.package.not_run() else ""), guide("4-release", "交付说明"), cmd("status"),
                    [f"这几页还有低于 3 分的，没清的写进 README 的“已知问题”：{owed}"] if owed else [])
     return say("部署演练过了", "写出终审请求", guide("5-audit", "派终审"), cmd("audit"))
 
@@ -751,7 +753,8 @@ def axe_line(axe):
 
 
 def rules_line(rules):
-    return f"页面规则查了 {rules['pages']} 页 {rules['states']} 个状态，三种宽度，要改的 0，提醒 {rules['notes']} 条"
+    many = rules.get("widths", 3)  # 几个面的宽度不一样多，就只说每种都查了
+    return f"页面规则查了 {rules['pages']} 页 {rules['states']} 个状态，{'一两三四五六七八九'[many - 1] + '种宽度' if 0 < many < 10 else '每种宽度'}，要改的 0，提醒 {rules['notes']} 条"
 
 
 def progress(project):
@@ -782,6 +785,8 @@ def progress(project):
                 lines += [f"  - {x}" for x in event.get("notes") or []]
     else:
         lines += [f"- [{'x' if n in state.steps else ' '}] {n} {title}" for n, title in STEPS.items() if n < 8]
+    if state.package.not_run():
+        lines += ["", "## 没跑的（该做，这里没条件）", ""] + [f"- 没跑：{x}" for x in state.package.not_run()]
     lines += score.table(state)
     if state.suggestions:
         lines += ["", "## 评审的建议（不拦）", ""] + [f"- {x['id']} {x['where']}：{x['what']}（{x['from']}）" for x in state.suggestions]

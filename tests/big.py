@@ -3,7 +3,7 @@ import copy
 import json
 import re
 
-from support import behavior, card, package_files
+from support import behavior, card, face, package_files
 
 BLOCKS = [("申领", ["申请单", "退回单", "常用清单", "借用单"]), ("库存", ["入库单", "盘点单", "报损单", "调拨单"]), ("采购", ["采购单", "供应商", "报价单", "验收单"])]
 
@@ -81,6 +81,7 @@ def big(things=12, more=0, padding=0):
     files["plan.json"]["starts"] = [files["plan.json"]["starts"][0], {"id": "S-1", "title": "全部单子", "goal": "g", "units": units}]
     files["commands.json"]["test"]["e2e"] = {"run": "x", "kind": "playwright", "files": ["tests/e2e/*.spec.ts"]}
     files["commands.json"]["open"] = "x"
+    files["surfaces.json"] = [face()]
     files.update({"requirements.json": rows, "acceptance.json": behaviors, "explore/background.json": back, "design/data.sql": "\n".join(sql),
                   "design/system.md": "白底", "design/tokens.css": ":root{}", "design/rules.json": {"words": [], "formats": {"date": ["YYYY-MM-DD"], "money": []}, "rules": [], "except": []}, "demo/index.html": "<h1>x</h1>"})
     files["design/api.json"]["paths"] = paths

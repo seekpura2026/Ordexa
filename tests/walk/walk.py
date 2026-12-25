@@ -26,7 +26,7 @@ sys.path.insert(0, str(HERE.parent))
 from support import make_skill, scored  # noqa: E402
 
 PLAN_FILES = {
-    1: ["decisions.json", "requirements.json", "explore/background.json"], 2: ["explore"], 3: ["spec.md", "DECISIONS.md"], 4: ["model.md"],
+    1: ["surfaces.json", "decisions.json", "requirements.json", "explore/background.json"], 2: ["explore"], 3: ["spec.md", "DECISIONS.md"], 4: ["model.md"],
     5: ["design/pages", "design/system.md", "design/tokens.css", "design/rules.json", "demo"],
     6: ["design/architecture.md", "design/external.md", "design/data.sql", "design/api.json"],
     7: ["acceptance.json", "tasks", "plan.json"], 8: ["START.md"]}
