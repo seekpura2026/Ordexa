@@ -313,6 +313,12 @@ class Checks(Case):
         files["commands.json"]["code"] = ["src/**/*.py", "main.py"]
         text = said("src/a.css, src/**/*.sql, src/**, src/a.py, main.py")
         self.assertIn("也不算哪一层测试：src/。", text)
+        files["commands.json"]["code"] = ["backend/app/**", "web/src/**"]  # 前后端各一个目录
+        files["commands.json"]["test"]["unit"]["files"] = ["backend/tests/**/*.check"]
+        quiet = "backend/pyproject.toml, backend/conftest.py, backend/setup.py, backend/Dockerfile, backend/.env.example, backend/tests/helpers.py, web/vite.config.ts, web/public/a.svg, web/public/**, web/docs/a.html, backend/app/x.py"
+        self.assertNotIn("既不算", said(quiet))
+        text = said(quiet + ", backend/run.py, backend/alembic/versions/003.py, web/orders.service.ts, worker/a.py, worker/jobs/b.py")
+        self.assertIn("也不算哪一层测试：backend/、backend/alembic/versions/、web/、worker/。", text)
 
     def test_page_rules_that_only_remind(self):
         self.planning()

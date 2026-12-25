@@ -553,32 +553,27 @@ def need_code_after_test(project, state, task, ident):
     """早就成立，还是代码先写了：拿现在的测试去跑以前的业务代码。
 
     先失败过的，跑那次 red 时的代码：不过，说明当时真的还没做；都过，说明那次只是测试写错了。只有过 proof 的不用再查。
-    从没先失败过的，跑这张卡开始时的代码：过，才是早就成立。"""
-    again = f"撤掉让它成立的那段代码，运行 {project.command(f'red {task.id} {ident}')} 看到断言失败，再写回来"
+    从没先失败过的，和失败都不算数的，跑这张卡开始时的代码：过，才是早就成立。"""
+    void = ""
     if ident in state.failed_once:
-        reds, where, recorder = state.failed_once[ident], "", None
-        for event in reds:
+        reds = []
+        for event in state.failed_once[ident]:
             commit = red_commit(project, event)
             if not commit:
                 project.remind(f"找不到 {event['run']} 那次 red 的提交（历史合并过或改写过），没法核对 {ident} 当时是不是真的没做")
                 return
-            why, where, _, recorder = try_old_code(project, state, task, ident, commit)
-            if why:
+            if try_old_code(project, state, task, ident, commit)[0]:
                 return
-        if reds:
-            which = "、".join(f"{e['run']}（{red_commit(project, e)[:12]}）" for e in reds)
-            wrong = Refuse("没先失败", f"{ident} 以前那次 red 不算数：{which}，拿现在的测试跑当时的业务代码，已经过了。那次失败只是测试写错了，代码早就写好了",
-                           where or f"construction/{reds[-1]['run']}", again)
-            if recorder:
-                finish(recorder, [wrong])
-            raise wrong
-        return
+            reds.append(f"{event['run']}（{commit[:12]}）")
+        if not reds:
+            return
+        void = f"{ident} 以前那次 red 不算数：{'、'.join(reds)}，拿现在的测试跑当时的业务代码，已经过了，那次失败只是测试写错了。"
     base = start_commit(project, state, task)
     why, where, moved, recorder = try_old_code(project, state, task, ident, base)
     if why:
-        finish(recorder, [Refuse("没先失败", f"代码先写了：业务代码换回 {task.id} 开始时的样子（{base[:12]}），{ident} 就不过（{why}）。它不是早就成立，是这张卡里先写了代码、后补的测试",
+        finish(recorder, [Refuse("没先失败", f"{void}代码先写了：业务代码换回 {task.id} 开始时的样子（{base[:12]}），{ident} 就不过（{why}）。它不是早就成立，是这张卡里先写了代码、后补的测试",
                                  f"{where}；这张卡动过的业务代码：{'、'.join(moved[:6])}" + ("…" if len(moved) > 6 else ""),
-                                 again + "。同一段代码会一起做出来的行为，下次放进同一次 red")])
+                                 f"撤掉让它成立的那段代码，运行 {project.command(f'red {task.id} {ident}')} 看到断言失败，再写回来。同一段代码会一起做出来的行为，下次放进同一次 red")])
 
 
 def proof(project, ident, patch_file):

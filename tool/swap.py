@@ -12,15 +12,14 @@ from base import Usage, sha, to_json
 
 
 def snapshot(root, names):
-    """这些文件现在的样子：{名字: (内容, 权限, 修改时间)}；链接是 (指向哪, None, None)；没有的是 None。"""
+    """这些文件现在的样子：{名字: (内容, 权限)}；链接是 (指向哪, None)；没有的是 None。"""
     out = {}
     for name in names:
         path = Path(root) / name
         if path.is_symlink():
-            out[name] = (os.readlink(path).encode("utf-8", "surrogateescape"), None, None)
+            out[name] = (os.readlink(path).encode("utf-8", "surrogateescape"), None)
         elif path.is_file():
-            stat = path.stat()
-            out[name] = (path.read_bytes(), stat.st_mode & 0o7777, stat.st_mtime_ns)
+            out[name] = (path.read_bytes(), path.stat().st_mode & 0o7777)
         else:
             out[name] = None
     return out
@@ -34,7 +33,8 @@ def mark(item):
 def put_back(root, saved):
     """让这些文件变成 snapshot 记下的样子：先都拿开，再放回去。返回放不回去的（那个位置被别的东西占了）。
 
-    每个文件先在旁边写好再换名，断在哪里都不会留下半个文件。"""
+    每个文件先在旁边写好再换名，断在哪里都不会留下半个文件。
+    时间就是现在，不写回原来的：tsc -b、make 靠时间认改动，写回旧时间，它们会留着照弄坏的代码编译出来的东西。"""
     root, stuck = Path(root), []
     for name in saved:
         path = root / name
@@ -46,7 +46,7 @@ def put_back(root, saved):
             folder.rmdir()
     for number, (name, item) in enumerate(saved.items()):
         if item:
-            path, (data, mode, mtime) = root / name, item
+            path, (data, mode) = root / name, item
             beside = path.with_name(f".ordexa-swap-{number}")
             try:
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -55,7 +55,6 @@ def put_back(root, saved):
                 else:
                     beside.write_bytes(data)
                     beside.chmod(mode)
-                    os.utime(beside, ns=(mtime, mtime))
                 os.replace(beside, path)
             except OSError:
                 stuck.append(name)
@@ -91,7 +90,7 @@ def store(folder, now, new):
                 stream.write(item[0])
                 stream.flush()
                 os.fsync(stream.fileno())
-        rows.append({"name": name, "file": str(number) if item else None, "mode": item and item[1], "mtime": item and item[2], "was": mark(item), "new": mark(new[name])})
+        rows.append({"name": name, "file": str(number) if item else None, "mode": item and item[1], "was": mark(item), "new": mark(new[name])})
     (draft / "list.json").write_text(to_json(rows), encoding="utf-8")
     os.replace(draft, folder)
 
@@ -139,7 +138,7 @@ def recover(project):
             if now == row["was"]:
                 continue
             if now in (row["new"], None):  # 没有了：断在拿开和放回之间
-                back[row["name"]] = row["file"] and ((folder / row["file"]).read_bytes(), row["mode"], row["mtime"])
+                back[row["name"]] = row["file"] and ((folder / row["file"]).read_bytes(), row["mode"])
             else:
                 touched.append(row["name"])
         touched += put_back(project.root, back)

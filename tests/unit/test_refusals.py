@@ -45,12 +45,12 @@ class Red(Case):
         return str(self.box / name)
 
     def everything(self):
-        """工作区每个文件和目录的样子，不看记录。"""
+        """工作区每个文件的内容和权限、每个目录，不看记录。"""
         out = {}
         for path in sorted(self.root.rglob("*")):
             name = path.relative_to(self.root).as_posix()
             if not name.startswith((".git/", "construction", "report.xml")):
-                out[name] = os.readlink(path) if path.is_symlink() else (path.read_bytes(), path.stat().st_mode, path.stat().st_mtime_ns) if path.is_file() else "目录"
+                out[name] = os.readlink(path) if path.is_symlink() else (path.read_bytes(), path.stat().st_mode) if path.is_file() else "目录"
         return out
 
     BROKEN = {"src/app.py": "stock = 5\ndef take(n): return stock\n"}
@@ -117,6 +117,30 @@ class Red(Case):
         write(self.root, {"tests/two.check": right["tests/two.check"] + "B-002 拿走 1 剩 4 | app.take(1) == 4\n"})
         self.ordexa("proof", "B-002", "--break", self.patch(self.BROKEN), says="代码弄坏时测试会失败")  # 有一次是真的就行
 
+    def test_wrong_test_on_something_already_true(self):
+        """前面的卡就做成了，这张卡第一次把期望值写错，red 过了；改对以后 proof 放行，这张卡动过别的代码也一样。"""
+        self.early()
+        right, wrong = ({"tests/two.check": f"B-002 拿走 2 剩 3 | app.take(2) == {n}\n"} for n in (3, 4))
+        write(self.root, wrong)
+        self.ordexa("red", "T-02", "B-002")
+        write(self.root, {**right, "src/app.py": self.T2[1]["src/app.py"] + "low = 0\n"})
+        before = self.everything()
+        self.ordexa("proof", "B-002", "--break", self.patch({"src/app.py": self.BROKEN["src/app.py"] + "low = 0\n"}), says="代码弄坏时测试会失败")
+        self.assertEqual(self.everything(), before)
+
+    def test_files_come_back_newer_than_the_broken_ones(self):
+        """tsc -b、make 靠时间认改动：放回来的比弄坏的那份旧，它们就留着照弄坏的代码编译出来的东西。"""
+        self.early()
+        app, seen = self.root / "src/app.py", self.box / "时间"
+        write(self.root, {"tests/two.check": f"B-002 拿走 2 剩 3 | open({str(seen)!r}, 'a').write(str(os.stat('src/app.py').st_mtime_ns) + ' ') and app.take(2) == 3\n"})
+        os.utime(app, (1, 1))
+        started = time.time_ns()
+        self.ordexa("proof", "B-002", "--break", self.patch(self.BROKEN), says="代码弄坏时测试会失败")
+        first, broken = map(int, seen.read_text().split())
+        self.assertEqual(first, 10 ** 9)
+        self.assertGreaterEqual(broken, started)
+        self.assertGreaterEqual(app.stat().st_mtime_ns, broken)
+
     def test_one_more_case_after_an_honest_red(self):
         """先红后绿，再给同一条行为加一组数据，一上来就过：放行。关了又重开、代码早已改了很多，也放行。"""
         self.load("carded")
@@ -178,6 +202,7 @@ class Red(Case):
             self.assertTrue(process.poll() is None and time.monotonic() < end, "没有停在换掉业务代码的时候")
             time.sleep(0.05)
         self.assertNotEqual(self.everything(), before)
+        self.swapped_at = (self.root / "src/app.py").stat().st_mtime_ns
         self.ordexa("status", ok=2, says="另一条 proof 正在跑")
         process.kill()  # SIGKILL
         process.wait()
@@ -213,6 +238,7 @@ class Red(Case):
         self.assertTrue((self.root / ".git").is_file())
         self.ordexa("next", says=self.PUT_BACK)
         self.assertEqual(self.everything(), before)
+        self.assertGreaterEqual((self.root / "src/app.py").stat().st_mtime_ns, self.swapped_at)
         self.assertFalse(self.stored().exists())
 
     def test_edited_after_the_kill(self):
