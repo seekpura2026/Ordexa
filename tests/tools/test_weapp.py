@@ -318,6 +318,69 @@ class Backend(Weapp):
         self.opened(signal.SIGKILL)
 
 
+class Rehearse(Case):
+    """只有小程序时的部署演练：拿工具的 rehearse 真走一遍。卡和行为用最小包里的，走得快；部署的是首屏那个小程序。"""
+
+    def begin(self):
+        shutil.copytree(str(STARTER), str(self.root), ignore=JUNK)
+        shutil.copytree(str(CASES / "hero"), str(self.root), dirs_exist_ok=True)
+        shutil.rmtree(str(self.root / "miniprogram/pages/home"))
+        plan = json.loads((STARTER / "deploy.json").read_text(encoding="utf-8"))
+        for step in ("mark", "read"):
+            del plan["not_needed"][step]
+            plan["steps"][step] = f"node scripts/rehearse.mjs {step} {{dir}} {{port}}"
+        ignore = (self.root / ".gitignore").read_text(encoding="utf-8")
+        self.build({"deploy.json": plan}, exam=False)
+        write(self.root, {".gitignore": ignore + "report.xml\n"})
+        git(self.root, "commit", "-qam", "小程序")
+        self.env = {**self.env, "HOME": os.environ["HOME"], "ORDEXA_WORKERS": "2"}
+        self.ordexa("exam")
+        self.first_start()
+
+    def outputs(self):
+        folder = sorted((self.root / "construction/rehearse").iterdir(), key=lambda p: int(p.name))[-1]
+        return {p.name.split(".")[0]: p.read_text(encoding="utf-8") for p in folder.glob("*output.txt")}
+
+    def nothing_left(self):
+        left = subprocess.run(["ps", "-axo", "pid,command"], stdout=subprocess.PIPE, text=True).stdout
+        self.assertEqual([line for line in left.splitlines() if "ordexa-" in line and str(self.box.name) in line and "serve.mjs" in line], [])
+        self.assertEqual([p for p in (self.box / "tmp").rglob("weapp") if p.is_dir()], [])
+
+    def later(self, old, new, name="miniprogram/pages/hero/index.wxml"):
+        path = self.root / name
+        text = path.read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new), encoding="utf-8")
+
+    def test_whole(self):
+        """换了首屏的字以后演练：装、开、看、停、升、退都走到，手机里存的没变；没上传、没发布写在报告里。"""
+        self.begin()
+        self.later("这个月领了", "本月领了")
+        self.card_two()
+        print("\n" + self.ordexa("rehearse", says=["试演", "上一版（S-0）", "真正的上传、提审、发布没跑，要负责人给 AppID 和上传密钥"]))
+        said = self.outputs()
+        order = [name.split("-")[1] for name in sorted(said)]
+        self.assertEqual(order, "build up smoke mark read restart read read down build up smoke build upgrade smoke rollback smoke stop smoke down".split())
+        by = {name: next(text for key, text in sorted(said.items(), reverse=True) if key.endswith(name)) for name in ("upgrade", "rollback")}
+        for text in by.values():
+            self.assertIn("手机里存的没有变：以后送到 二楼行政部", text)
+        self.assertIn("没跑：真正的上传、提审、发布", said["02-up"])
+        smokes = [said[key] for key in sorted(said) if key.endswith("smoke")]
+        self.assertEqual(["本月领了" in text for text in smokes], [True, False, True, False, False])
+        self.assertEqual(["这个月领了" in text for text in smokes], [False, True, False, True, False])
+        self.assertIn("ERR_CONNECTION_REFUSED", smokes[-1])
+        self.nothing_left()
+
+    def test_lost(self):
+        """新版换了存的名字，没管旧的：升级那一步红，说出之前之后，也收拾干净。"""
+        self.begin()
+        for name in ("hero", "place"):
+            self.later("StorageSync('place'", "StorageSync('address'", f"miniprogram/pages/{name}/index.ts")
+        self.card_two()
+        print("\n" + self.ordexa("rehearse", ok=1, says=["演练失败", "upgrade 没成", "手机里存的不一样了。之前：以后送到 二楼行政部；之后：没有了"]))
+        self.nothing_left()
+
+
 class OneCard(Case):
     """用 ordexa.py 真走一张卡。工具还不认 375、320、430，只在这份副本里换掉那三个数。"""
 

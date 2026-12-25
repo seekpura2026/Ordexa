@@ -6,13 +6,13 @@
 
 | 层 | 命令 | 说明什么 | 不说明什么 |
 |---|---|---|---|
-| 1 浏览器替身 | `pnpm exec playwright test` | 真代码跑起来：绑定、跳转、请求、每个状态、对比度、字号、点不点得到 | 微信里的真样子、授权、键盘、iOS 和安卓的差别 |
+| 1 浏览器替身 | `pnpm exec playwright test` | 真代码跑起来：绑定、跳转、请求、画布、每个状态、对比度、字号、点不点得到、有没有被胶囊挡住 | 微信里的真样子、扫码付款授权、键盘、震动、卡不卡、iOS 和安卓的差别 |
 | 2 微信官方编译 | `node scripts/compile.cjs`，不联网、不登录 | 微信的编译器收这份代码；体积没超 | 跑起来对不对 |
 | 3 开发者工具和真机 | `node scripts/upload.mjs preview` 出二维码，人看完填 `device-check.json`，`node scripts/device.mjs` 核对 | 微信里真的走得通 | |
 
 第 3 层要负责人的 AppID 和上传密钥。没有就报“没做”、退出 1，交付时照写“没做”。三层不合成一句“通过”。截图右上角印着“浏览器替身”，不叫它小程序截图。
 
-`preview/` 里的 `view`、`button`、`wx.request` 都是我们写的替身（连编译和服务器约 1300 行）。用到没写过的内置组件、属性、事件、`wx` 接口，编译或运行时停下来报名字：补一个替身，或者把这个状态放到第 3 层去看，**不要写一个空的骗过去**。升级 glass-easel 三个包时，把页面测试全跑一遍。
+`preview/` 里的 `view`、`button`、`wx.request` 都是我们写的替身（连编译和服务器约 1200 行）。用到没写过的内置组件、属性、事件、`wx` 接口，编译或运行时停下来报名字：补一个替身，或者把这个状态放到第 3 层去看，**不要写一个空的骗过去**。升级 glass-easel 三个包时，把页面测试全跑一遍。
 
 ## 写页面
 
@@ -112,12 +112,18 @@ await phone(page, 'chooseMedia', { tempFiles: [{ tempFilePath: file('tests/files
 3. `package/deploy.json` 照后端的写，只在 `build` 后面接上 ` && pnpm --dir weapp install --frozen-lockfile && node weapp/scripts/compile.cjs`。
 4. 打开看：`node weapp/scripts/open.mjs`，后端带演示数据和账号一起开。
 
-只有小程序、没有后端的，`deploy.json` 就用这里这份：`build` 是官方编译，其余 13 步没有服务器可以演练，理由写在 `not_needed`。
+## 只有小程序时的部署演练
+
+后端是别人的、或者没有后端，`deploy.json` 就用这里这份，步骤都在 `scripts/rehearse.mjs`。演练的是装得上、停得掉、升得了、退得回：`up` 用编译好的那份在 `{port}` 上开浏览器替身；“手机”是 `{dir}` 里一份浏览器的用户目录，`wx.setStorage` 存的都在里面，换版本不动它；`smoke` 用这只手机打开首页，看到有字的 `data-main` 才算过，停掉以后它必须失败。
+
+- 手机里存东西的（草稿、送货地址、登录），写 `scripts/stored.mjs`：`export async function mark(page)` 从页面写一样，`export async function read(page)` 从页面读出来返回一句话，没存过返回空的。`deploy.json` 里把 `mark`、`read` 从 `not_needed` 挪到 `steps`：`"mark": "node scripts/rehearse.mjs mark {dir} {port}"`，`read` 一样。例子在 skill 的 `tests/tools/cases/weapp/hero/scripts/stored.mjs`。
+- `upgrade`、`rollback` 自己在换版本前后各读一遍，不一样就不过。新版改了存的名字或样子，要认得旧的；退回去时旧版也要读得了新版存过的。
+- **没跑的**：真正的上传、提审、发布，要负责人给账号，照下面的清单做。微信里旧版本换新版本、用户手机里存的还在不在，也只有真机才知道。
 
 ## 上线清单
 
 1. `node scripts/compile.cjs` 过。单个包 2 MB、合计 30 MB（服务商代开发 20 MB，设 `WEAPP_TOTAL_MB=20`）。
-2. 后端照它自己的 `deploy.json` 演练过。
+2. 部署演练过了：有后端的照后端的 `deploy.json`，只有小程序的照上一节。
 3. **旧小程序配新后端**：`node scripts/old-weapp.mjs <上一次发布的标签>`。用户手机里的旧版本不会马上换，后端先上线的那段时间是旧小程序在调新接口。它取出旧提交，用旧的小程序和旧的页面测试对着现在的后端跑名字里写着“主旅程”的那几条。第一次发布不用跑。
 4. 负责人给：AppID、代码上传密钥、（开了白名单的）这台机器的出口 IP、登记好的域名、类目、《用户隐私保护指引》、备案。密钥放在仓库外面。
 5. `WEAPP_APPID=… WEAPP_KEY_FILE=… node scripts/upload.mjs preview`，照 `device-check.json` 在真机上走，看完填上谁、哪天、什么手机、哪个提交；`node scripts/device.mjs` 过。看过以后又改了小程序，要重看。

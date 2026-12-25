@@ -1,4 +1,4 @@
-// 先把小程序编成网页，再开网站：E2E_PORTS 里每个端口一个，各有各的后端和数据。由 playwright.config.ts 启动。
+// 先把小程序编成网页，再开网站：E2E_PORTS 里每个端口一个，各有各的后端和数据。由 playwright.config.ts 启动。设了 WEAPP_BUILT 就用上次编好的，部署演练用。
 // node scripts/open.mjs：给人看，挑一个空端口，后端带演示数据，按 Ctrl-C 停。
 import fs from 'node:fs'
 import http from 'node:http'
@@ -31,7 +31,8 @@ let behind, code = 0
 try {
   const ports = []
   for (const port of wanted.length ? wanted : [0]) ports.push(await claim(Number(port)))
-  await build()
+  if (process.env.WEAPP_BUILT) { if (!fs.existsSync(path.join(out, 'index.html'))) throw new Error('WEAPP_BUILT 是用编好的那份，可是还没编：先 node scripts/rehearse.mjs build') }
+  else await build()
   behind = await backends(ports.length, opening, stopper.signal)
   if (!stopper.signal.aborted) {
     // 第一个最后开：它能访问时全部都好了

@@ -1,20 +1,20 @@
 {
   "steps": {
-    "build": "pnpm install --frozen-lockfile && node scripts/compile.cjs"
+    "build": "pnpm install --frozen-lockfile && node scripts/compile.cjs && node scripts/rehearse.mjs build",
+    "up": "node scripts/rehearse.mjs up {dir} {port} {here}",
+    "smoke": "node scripts/rehearse.mjs smoke {dir} {port}",
+    "restart": "node scripts/rehearse.mjs restart {dir} {port}",
+    "upgrade": "node scripts/rehearse.mjs upgrade {dir} {port} {here}",
+    "rollback": "node scripts/rehearse.mjs rollback {dir} {port} {prev}",
+    "stop": "node scripts/rehearse.mjs stop {dir}",
+    "down": "node scripts/rehearse.mjs down {dir}"
   },
   "not_needed": {
-    "up": "没有服务器；代码由微信分发，要账号才能上传，见 README 的上线清单",
-    "migrate": "没有服务器；代码由微信分发，要账号才能上传，见 README 的上线清单",
-    "smoke": "没有服务器；代码由微信分发，要账号才能上传，见 README 的上线清单",
-    "mark": "没有服务器；代码由微信分发，要账号才能上传，见 README 的上线清单",
-    "read": "没有服务器；代码由微信分发，要账号才能上传，见 README 的上线清单",
-    "restart": "没有服务器；代码由微信分发，要账号才能上传，见 README 的上线清单",
-    "backup": "没有服务器；代码由微信分发，要账号才能上传，见 README 的上线清单",
-    "wipe": "没有服务器；代码由微信分发，要账号才能上传，见 README 的上线清单",
-    "restore": "没有服务器；代码由微信分发，要账号才能上传，见 README 的上线清单",
-    "upgrade": "没有服务器；代码由微信分发，要账号才能上传，见 README 的上线清单",
-    "rollback": "没有服务器；代码由微信分发，要账号才能上传，见 README 的上线清单",
-    "stop": "没有服务器；代码由微信分发，要账号才能上传，见 README 的上线清单",
-    "down": "没有服务器；代码由微信分发，要账号才能上传，见 README 的上线清单"
+    "migrate": "没有库。演练用的是浏览器替身：真正的上传、提审、发布没跑，要负责人给 AppID 和上传密钥",
+    "mark": "骨架在手机里什么都不存。存了东西就写 scripts/stored.mjs，把 mark、read 挪到 steps",
+    "read": "同 mark",
+    "backup": "手机里存的我们拿不到，备份不了；丢不得的要存在后端",
+    "wipe": "同 backup",
+    "restore": "同 backup"
   }
 }
