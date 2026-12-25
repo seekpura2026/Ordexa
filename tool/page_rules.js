@@ -14,15 +14,38 @@ function pageRules(config) {
   // ---- 报出来 ----
   const attr = (el, name) => el.getAttribute?.(name) ?? ''
   const short = (text, max = 40) => { const t = text.replace(/\s+/g, ' ').trim(); return [...t].length > max ? [...t].slice(0, max).join('') + '…' : t }
-  const cls = (el) => (typeof el.className === 'string' ? el.className : '').split(/\s+/).filter((c) => /^[A-Za-z][\w-]{1,30}$/.test(c)).slice(0, 2).map((c) => '.' + c).join('')
-  /** 自己有名字就用名字；框架随手生成的 id（带冒号、下划线包着的）每次都变，不用。 */
+  /** 像乱码的一截：字母数字来回混着，或者一长串十六进制。room-2、step3、q4 这种人起的不算。 */
+  const jumble = (t) => {
+    const parts = t.match(/\d+|[A-Za-z]+/g) ?? [], mixed = parts.length > 1
+    if (/^r\d+c\d+$/i.test(t)) return false // 第几行第几列
+    return (parts.length >= 4 && t.length >= 5) || (mixed && /^[0-9a-f]{8,}$/i.test(t)) || (mixed && t.length >= 8 && parts.some((p) => /^[^\daeiouy]{4,}$/i.test(p))) || /^\d{13,}$/.test(t)
+  }
+  /** 框架和界面库随手起的名字，每次打开都变，不能拿来认元素。 */
+  const random = (t) => !/^[A-Za-z][\w-]*$/.test(t) || /^mantine-|^(radix|headlessui|react-aria|react-select|floating-ui|base-ui|mui|chakra|rc|el-id|downshift|cdk|mat)[-_].*\d|^ember\d|_r_\w+_/.test(t) || t.split(/[-_]+/).some(jumble)
+  const isField = (el) => /^(SELECT|TEXTAREA)$/.test(el.tagName) || (el.tagName === 'INPUT' && !/^(hidden|button|submit|reset|image)$/.test(el.type)) || /^(checkbox|radio|switch|combobox|textbox|searchbox|spinbutton)$/.test(attr(el, 'role'))
+  /** 输入框、勾选框旁边写的名字。label 里面套着的下拉、按钮的字不算。 */
+  const labels = new Map()
+  const labelOf = (el) => {
+    if (labels.has(el)) return labels.get(el)
+    const read = (node) => node.nodeType === 3 ? node.data : node.nodeType !== 1 || node === el || /^(SELECT|TEXTAREA|BUTTON|STYLE|SCRIPT)$/.test(node.tagName) ? '' : [...node.childNodes].map(read).join('')
+    const tidy = (t) => t.replace(/\s+/g, ' ').replace(/^[\s*＊]+|[\s*＊:：]+$/g, '')
+    const said = tidy([...(el.labels ?? [])].map(read).join(' ')) || tidy(attr(el, 'aria-labelledby').split(/\s+/).map((id) => (id && el.getRootNode().getElementById?.(id)?.textContent) || '').join(' ')) || tidy(attr(el, 'aria-label'))
+    labels.set(el, said)
+    return said
+  }
+  const cls = (el) => (typeof el.className === 'string' ? el.className : '').split(/\s+/).filter((c) => /^[A-Za-z][\w-]{1,30}$/.test(c) && !c.split(/[-_]+/).some(jumble)).slice(0, 2).map((c) => '.' + c).join('')
+  /** 自己有名字就用名字。输入框先写它的 label，人才认得出是哪一个。 */
   const own = (el) => {
-    const tag = el.tagName.toLowerCase()
-    if (/^[A-Za-z][\w-]*$/.test(el.id)) return { name: `${tag}#${el.id}`, sure: true }
-    const test = attr(el, 'data-testid') || attr(el, 'name')
-    if (test) return { name: `${tag}[${attr(el, 'data-testid') ? 'data-testid' : 'name'}=${test}]`, sure: true }
-    const label = attr(el, 'aria-label')
-    return { name: tag + cls(el) + (label ? `[aria-label=${short(label, 20)}]` : ''), sure: false }
+    const tag = el.tagName.toLowerCase(), id = el.id && !random(el.id) ? `#${el.id}` : ''
+    const label = isField(el) ? labelOf(el) : ''
+    if (label) return { name: `${tag}[label=${short(label, 20)}]${id}`, sure: true }
+    if (id) return { name: tag + id, sure: true }
+    const test = attr(el, 'data-testid'), name = attr(el, 'name')
+    if (test) return { name: `${tag}[data-testid=${test}]`, sure: true }
+    if (name && !name.split(/[-_]+/).some(jumble)) return { name: `${tag}[name=${name}]`, sure: true }
+    const said = attr(el, 'aria-label'), hint = isField(el) && attr(el, 'placeholder')
+    const nth = /^T[DH]$/.test(tag.toUpperCase()) && el.parentElement ? `:nth-child(${[...el.parentElement.children].indexOf(el) + 1})` : ''
+    return { name: tag + cls(el) + nth + (said ? `[aria-label=${short(said, 20)}]` : hint ? `[placeholder=${short(hint, 20)}]` : ''), sure: false }
   }
   const named = (el) => {
     const me = own(el)
@@ -35,13 +58,23 @@ function pageRules(config) {
     return near + me.name
   }
   const parentOf = (el) => el.parentElement ?? el.getRootNode().host ?? null
+  /** 在表格的哪一列；不在表格里就是 null。 */
+  const column = (el) => {
+    const cell = climb(el, (e) => /^T[DH]$/.test(e.tagName) || /^(cell|gridcell|columnheader|rowheader)$/.test(attr(e, 'role')), 8)
+    if (!cell?.parentElement) return null
+    const grid = climb(cell, (e) => e.tagName === 'TABLE' || /^(table|grid|treegrid)$/.test(attr(e, 'role')))
+    return { cell, grid, at: [...cell.parentElement.children].indexOf(cell) }
+  }
   function report(level, rule, el, text, why) {
     const element = named(el)
-    // 两百行里同一列的同一个毛病只说一次：名字和说明里的数字、编号不算不同
-    const key = [level, rule, element.replace(/\d+/g, '0'), rule === 'words' ? why : why.replace(/“[^”]*”|[\x21-\x7e]+/g, '0')].join('|')
+    // 两百行里同一列的同一个毛病只说一次：名字和说明里的数字、编号不算不同，“选择 张三”“选择 李四”也不算
+    const col = element.includes('label=') && column(el)
+    const place = col ? `${named(col.grid ?? col.cell)} ${el.tagName} 第${'一'.repeat(col.at + 1)}列 ${'一'.repeat([...parentOf(el).children].indexOf(el))}` : element.replace(/(?<!nth-child\(\d*)\d+/g, '0')
+    const key = [level, rule, place, rule === 'words' ? why : why.replace(/“[^”]*”|[\x21-\x7e]+/g, '0')].join('|')
     const seen = found.get(key)
     if (seen) seen.count += 1
-    else found.set(key, { level, rule, width, element, text: short(text), why, count: 1 })
+    else found.set(key, { level, rule, width, element, text: short(text.trim() || (isField(el) ? labelOf(el) : '')), why, count: 1 })
+    return found.get(key)
   }
   const stop = (...rest) => report('stop', ...rest)
   const note = (...rest) => report('note', ...rest)
@@ -133,7 +166,7 @@ function pageRules(config) {
     range.setEnd(nodes.at(-1), nodes.at(-1).length)
     const rects = [...range.getClientRects()].map(box).filter((r) => big(r, 0.5))
     const seen = rects.map((r) => cross(r, area.clip)).filter((r) => big(r) && onPage(r, me.fixed))
-    if (seen.length && alpha(me.style.color) * me.opacity > 0.3) items.push({ me, el: me.el, text: value, rects, seen, cut: area.cut, size: parseFloat(me.style.fontSize) })
+    if (seen.length && alpha(me.style.color) * me.opacity > 0.3) items.push({ me, el: me.el, nodes, text: value, rects, seen, cut: area.cut, size: parseFloat(me.style.fontSize) })
   }
 
   const start = { clip: WHOLE, cut: { ...WHOLE, byX: null, byY: null } }
@@ -279,6 +312,7 @@ function pageRules(config) {
 
   const bans = words.filter((w) => w?.no).map((w) => ({ ...w, re: new RegExp(/^[\x20-\x7e]+$/.test(w.no) ? `(?<![A-Za-z0-9_])${quote(w.no)}(?![A-Za-z0-9_])` : quote(w.no)) }))
   const inButton = new Map()
+  const squeezed = new Set() // one-char-lines 报过的那段字、那个按钮
   for (const i of items) {
     const { me } = i
     const real = /[\p{L}\p{N}]/u.test(i.text)
@@ -296,7 +330,10 @@ function pageRules(config) {
     const n = lines(i.rects), size = letters(i.text)
     // 段落里两个字的链接正好赶上折行，不算挤
     const alone = n >= 3 || flat(blockOf(i.el)) === flat(i.text)
-    if (n >= 2 && flow(me) && !me.turned && !breaks(i) && ((n >= 3 && size / n <= 2) || (size === n && alone))) stop('one-char-lines', i.el, i.text, `${size} 个字挤成了 ${n} 行：给它留够宽度，或者不许折行`)
+    if (n >= 2 && flow(me) && !me.turned && !breaks(i) && ((n >= 3 && size / n <= 2) || (size === n && alone))) {
+      squeezed.add(i.el)
+      stop('one-char-lines', i.el, i.text, `${size} 个字挤成了 ${n} 行：给它留够宽度，或者不许折行`)
+    }
     else if (weight(bare(i.text)) > 80 && !button && /^(P|DIV|SPAN|SMALL|LABEL)$/.test(i.el.tagName) && !climb(i.el, (e) => e.tagName === 'ARTICLE')) note('long-text', i.el, i.text, `一段说明有 ${Math.round(weight(bare(i.text)))} 个字，超过 80`)
   }
   for (const [button, own_] of inButton) {
@@ -306,7 +343,153 @@ function pageRules(config) {
     // 上下排着几块字的是卡片，不是一句话折了行
     if (parts.length !== 1 || breaks(parts[0]) || !flow(parts[0].me) || lines(parts[0].rects) < 2) continue
     if (letters(words_) === lines(parts[0].rects) || (lines(parts[0].rects) >= 3 && letters(words_) / lines(parts[0].rects) <= 2)) continue // 上面已经报过
+    squeezed.add(button)
     ;(size <= 12 ? stop : note)('one-char-lines', button, words_, '按钮的字折行了')
+  }
+
+  // ---- line-start、short-wrap：只提醒 ----
+  /** 表格里同一列只说一次，表头和格子算一起。 */
+  const perColumn = new Map()
+  function once(rule, el, text, why) {
+    const col = column(el)
+    if (!col?.grid) return note(rule, el, text, why)
+    if (!perColumn.has(col.grid)) perColumn.set(col.grid, new Map())
+    const cols = perColumn.get(col.grid), key = rule + col.at
+    if (cols.has(key)) cols.get(key).count += 1
+    else cols.set(key, note(rule, col.cell, text, why))
+  }
+  const middle = (r) => (r.t + r.b) / 2
+  const spot = document.createRange()
+  /** 一段字里第 at 个字的位置。 */
+  const place = (i, at) => {
+    for (const n of i.nodes) {
+      if (at < n.length) { spot.setStart(n, at); spot.setEnd(n, at + 1); const r = spot.getClientRects(); return r.length ? box(r[r.length - 1]) : null }
+      at -= n.length
+    }
+    return null
+  }
+  // 同一块里的几段字放在一起看：<b>复印纸</b>、文件夹 是一句话
+  const blocks = new Map()
+  for (const i of items) {
+    if (i.control || i.me.svg || i.me.code || i.me.turned || !flow(i.me)) continue
+    const el = climb(i.el, (e) => !/^(inline|contents)$/.test(info.get(e)?.style.display ?? 'inline')) ?? document.body
+    blocks.set(el, [...(blocks.get(el) ?? []), i])
+  }
+  const inlineTo = (el, box_) => { for (; el && el !== box_; el = parentOf(el)) if (!/^(inline|contents)/.test(info.get(el)?.style.display ?? '')) return false; return !!el }
+  const isBreak = (i) => i.nodes[0].previousSibling?.nodeName === 'BR'
+  const order = new Map(items.map((i, n) => [i, n]))
+  const starts = new Set()
+  for (const [el, own_] of blocks) for (const i of own_) {
+    if (squeezed.has(i.el) || starts.has(el)) continue
+    const many = i.rects.length > 1 && lines(i.rects) > 1
+    const marks = [...i.text.matchAll(/[、，。；：！？）」』”’》】〉]/g)].filter((m) => !(m[0] === '’' && /^\w/.test(i.text.slice(m.index + 1)))).slice(0, 20) // it’s 里的不是标点
+    for (const m of marks) {
+      const lead = i.text.slice(0, m.index)
+      if (lead.trim() ? !many : isBreak(i)) continue
+      const from = lead.trim() ? i : items[order.get(i) - 1] // 这段字的头一个，就和前一段的最后一个字比
+      if (!from?.nodes || (from !== i && !inlineTo(from.el, el))) continue
+      const before = from === i ? lead : from.text, gap = before.slice(before.trimEnd().length)
+      if (/\n/.test(gap) && /pre|break-spaces/.test(i.me.style.whiteSpace)) continue
+      const r = place(i, m.index), p = r && place(from, before.trimEnd().length - 1)
+      if (!p || middle(r) <= p.b || !i.seen.some((q) => middle(r) > q.t && middle(r) < q.b)) continue
+      const { wordBreak, overflowWrap, lineBreak } = i.me.style
+      const by = wordBreak === 'break-all' ? 'word-break: break-all 弄的，中文不用写它' : lineBreak === 'anywhere' ? 'line-break: anywhere 弄的，去掉它' : overflowWrap === 'anywhere' ? '多半是 overflow-wrap: anywhere 弄的，换成 break-word' : '看一下 word-break、overflow-wrap 和这一块的宽度'
+      once('line-start', el, el.textContent, `有一行开头是标点“${short(i.text.slice(m.index), 8)}”：${by}`)
+      starts.add(el)
+      break
+    }
+  }
+
+  const SHORT = 6
+  for (const [el, own_] of blocks) {
+    const whole = own_.map((i) => i.text).join('')
+    if (letters(whole) > SHORT || letters(whole) < 2 || !/[\p{Script=Han}\d]/u.test(whole) || starts.has(el) || own_.some((i) => squeezed.has(i.el) || breaks(i))) continue
+    if (lines(own_.flatMap((i) => i.rects)) < 2 || el.querySelector('br')) continue
+    const m = info.get(el), button = climb(el, (e) => buttons.has(e), 4)
+    if (button && squeezed.has(button)) continue
+    const tag = m && painted(m) && parseFloat(m.style.borderTopLeftRadius) > 0 && m.rect.b - m.rect.t < 80
+    const kind = button ?? climb(el, (e) => /^(TD|TH|LABEL)$/.test(e.tagName) || /^(cell|gridcell|columnheader|rowheader)$/.test(role(e)), 4) ?? (tag ? el : null)
+    if (!kind) continue
+    // 一个字一个字找断在哪：断在顿号、斜杠后面，或者“张三 李四”两个词中间，是正常折行
+    const rows = ['']
+    let last = null
+    for (const i of own_) for (let at = 0; at < i.text.length; at++) {
+      if (!i.text[at].trim()) { rows[rows.length - 1] += ' '; continue }
+      const r = place(i, at)
+      if (!r) continue
+      if (last && middle(r) > last.b) rows.push('')
+      rows[rows.length - 1] += i.text[at]
+      last = r
+    }
+    const bad = rows.slice(1).some((next, n) => !/[、，；,;/·|]\s*$/.test(rows[n]) && !(/(^|\s)\p{Script=Han}{2,}\s+$/u.test(rows[n]) && /^\p{Script=Han}{2,}(\s|$)/u.test(next)))
+    if (bad) once('short-wrap', kind, whole, `${letters(whole)} 个字折成了 ${rows.length} 行“${rows.map((t) => t.trim()).join(' / ')}”：留够宽度，或者写 white-space: nowrap`)
+  }
+
+  // ---- scrolled-actions：框能滚没关系，动作不滚就看不见才说 ----
+  const present = (m) => m.style.visibility === 'visible' && !m.mute && big(m.rect)
+  const scrollers = new Map() // 能左右滚的框 → 不滚就看不见的动作
+  for (const m of all) {
+    const { el, style } = m
+    if (!/auto|scroll/.test(style.overflowX) || style.direction === 'rtl' || el === document.body || el === root || m.code || !present(m)) continue
+    if (el.scrollWidth <= el.clientWidth + 1 || !onPage(m.rect, m.fixed) || Math.min(m.rect.r, m.clip.r) - Math.max(m.rect.l, m.clip.l) < 2 || (top && !inside(el, top.el))) continue
+    if (style.scrollSnapType !== 'none' || /carousel|轮播/i.test(attr(el, 'aria-roledescription')) || el.querySelector(':scope > pre, :scope > code')) continue
+    scrollers.set(el, { m, out: [], strip: null, cards: new Map() })
+  }
+  const isAction = (m) => isButton(m) || isField(m.el) || (m.el.tagName === 'A' && m.el.hasAttribute('href'))
+  const textOf = (el) => (el.innerText ?? el.textContent ?? '').replace(/\s+/g, ' ').trim()
+  if (scrollers.size) for (const m of all) {
+    if (!isAction(m) || !present(m)) continue
+    let pinned = false, frame = null, outer = false
+    for (let e = m; e; e = e.parent) {
+      if (e !== m && scrollers.has(e.el)) { frame = scrollers.get(e.el); break }
+      if (e !== m && isAction(e)) outer = true // 套在别的动作里的，算外面那个
+      if (e.style.position === 'fixed') break
+      if (e.style.position === 'sticky' && (e.style.left !== 'auto' || e.style.right !== 'auto')) pinned = true // 钉在边上的操作列一直看得见
+    }
+    if (!frame || outer || climb(m.el, (e) => e.tagName === 'TH' || role(e) === 'columnheader')) continue // 表头上的排序跟着那一列走
+    const { el, rect } = frame.m, left = rect.l + el.clientLeft, edge = left + el.clientWidth + 2
+    const shift = (r) => r + (pinned ? 0 : el.scrollLeft)
+    if (shift(m.rect.r) <= edge) { frame.near = true; continue }
+    if (m.rect.r - m.rect.l > el.clientWidth * 0.6 && shift(m.rect.l) < edge - 40) continue // 整行都能点的，左边已经看得见
+    frame.out.push(m)
+  }
+  for (const [el, { m, out, near: some }] of scrollers) {
+    if (!out.length) continue
+    const called = (a) => short(isField(a.el) ? labelOf(a.el) || attr(a.el, 'placeholder') : textOf(a.el) || attr(a.el, 'aria-label') || attr(a.el, 'title') || a.el.value || a.el.querySelector('img[alt]')?.alt || '', 12)
+    // 标签条、筛选条：框里除了动作没别的字，露出来的几个已经说明后面还有。写着“删除、导出”的一排按钮不是标签条
+    const DO = /^(新建|新增|添加|编辑|修改|删除|停用|启用|导出|导入|打印|下载|保存|提交|撤回|批准|驳回|作废)/
+    const strip = role(el) === 'tablist' || el.querySelector(':scope [role=tablist]') && !el.querySelector('table')
+      || (some && !el.querySelector('table, [role=row], [role=toolbar]') && role(el) !== 'toolbar' && !out.some((a) => DO.test(called(a)))
+        && items.every((i) => !inside(i.el, el) || climb(i.el, (e) => info.get(e) && isAction(info.get(e)))))
+    if (strip) continue
+    // 看板、一排卡片：动作在自己的卡片里，卡片滚进来就一起看见
+    const inCard = (a) => {
+      if (column(a.el)) return false
+      const view = m.rect.l + el.clientLeft + el.clientWidth
+      let card = null
+      for (let e = a.parent; e && e.el !== el; e = e.parent) if (e.rect.r - e.rect.l <= el.clientWidth && e.rect.r >= a.rect.r - 1 && e.rect.r + el.scrollLeft > view + 2) card = e
+      return card && weight(textOf(card.el)) - [...card.el.querySelectorAll('a[href], button, [role=button]')].reduce((n, b) => n + weight(textOf(b)), 0) > SHORT
+    }
+    const left = out.filter((a) => !inCard(a))
+    if (!left.length) continue
+    // 同一列、同一个位置上每行都不一样的（人名、单号），用表头叫它
+    const slots = new Map(), taken = new Map()
+    for (const a of left) {
+      const col = column(a.el), nth = col ? taken.get(col.cell) ?? 0 : 0, key = col ? `${col.at}.${nth}` : ''
+      if (col) taken.set(col.cell, nth + 1)
+      if (!slots.has(key)) slots.set(key, [])
+      slots.get(key).push({ a, col, name: called(a) })
+    }
+    const names = new Set()
+    for (const [key, list] of slots) {
+      const kinds = new Set(list.map((x) => x.name))
+      const top_ = key && kinds.size >= 3 && kinds.size > list.length / 2 && list[0].col.grid?.querySelector('tr, [role=row]')?.children[list[0].col.at]
+      const head = top_ ? textOf(top_) : ''
+      if (head) names.add(`${short(head, 12)}（这一列）`)
+      else for (const x of list) names.add(x.name || (isField(x.a.el) ? '没名字的输入框' : '没名字的按钮'))
+    }
+    const list = [...names], listed = list.slice(0, 5).join('、') + (list.length > 5 ? '等' : '')
+    note('scrolled-actions', el, listed, `要往右滚才看得见 ${list.length} 种动作（共 ${left.length} 个）：${listed}。把它们挪到看得见的地方，或者把操作列钉在右边`)
   }
 
   // ---- clipped ----
@@ -364,7 +547,7 @@ function pageRules(config) {
     if (seen >= 43.5) continue
     // 真正的框画在外面一层，或者外面套着够大的 label：点那里多半也行，但说不准
     const frame = typed && !bordered(m) && !painted(m) && climb(parentOf(el), (e) => { const q = info.get(e); return q && (bordered(q) || painted(q)) && least(q.rect) >= 39.5 }, 2)
-    const what = el.value && !field ? el.value : el.innerText?.trim() || attr(el, 'aria-label') || attr(el, 'placeholder') || attr(el, 'name')
+    const what = field || tick ? labelOf(el) || attr(el, 'placeholder') || attr(el, 'name') : el.value ? el.value : el.innerText?.trim() || attr(el, 'aria-label') || attr(el, 'placeholder') || attr(el, 'name')
     const why = `点得到的地方只有 ${size(typed ? m.rect : areas.find((q) => least(q) === best))}，手机上至少 40×40`
     if (seen >= 39.5) note('touch', el, what, `点得到的地方 ${size(typed ? m.rect : areas.find((q) => least(q) === best))}，最好到 44×44`)
     else (frame || link || (typed && best >= 39.5) ? note : stop)('touch', el, what, why)
