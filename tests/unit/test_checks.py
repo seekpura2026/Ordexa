@@ -6,11 +6,12 @@ import re
 import tempfile
 import unittest
 import zipfile
+from datetime import date
 from pathlib import Path
 
 import context  # noqa: F401
 from release import secrets
-from support import Case, behavior, card, git, make_skill, package_files, three_starts, write
+from support import REPO, Case, behavior, card, git, make_skill, package_files, three_starts, write
 
 
 def full():
@@ -34,6 +35,10 @@ def full():
     files["plan.json"]["handoffs"] = [{"id": "H-01", "from": "T-01", "to": "T-02", "what": "库存数，按件算", "behaviors": ["B-002"]}]
     files["plan.json"]["needs"] = [{"id": "N-01", "what": "公司邮箱账号", "who": "负责人", "before": "T-02", "until": "用本机的假邮箱"}]
     files["DECISIONS.md"] = "# 给负责人\n## 要您给的\n- 公司邮箱账号，做 T-02 之前要\n\n## 做法说明\n- 别的\n"
+    files["design/rules.json"] = {"words": [{"no": "后端", "use": "系统", "from": "默认"}], "formats": {"date": ["YYYY-MM-DD"], "money": ["¥#,##0.00"]},
+                                  "rules": [{"id": "G-01", "text": "显示名字", "check": "raw-id", "from": "默认"}, {"id": "G-02", "text": "说清还剩几支", "check": "B-007", "from": "默认"},
+                                            {"id": "G-03", "text": "一个说法", "check": "review", "from": "默认"}],
+                                  "except": [{"rule": "touch", "page": "P-01", "state": "默认", "why": "老设备", "by": "负责人 12-24：“先这样”", "until": "2999-01-31"}]}
     files["commands.json"]["test"]["e2e"] = {"run": "x", "kind": "playwright", "files": ["tests/e2e/*.spec.ts"]}
     return files
 
@@ -72,6 +77,7 @@ def set_in(name, *path):
     return edit(name, change)
 
 
+RULES = "design/rules.json"
 API = ("design/api.json", "paths", "/api/items", "post")
 CASES = [
     ("格式不对", set_in("acceptance.json", 3, "covers", [{"take": 201}]), "B-004 的 covers 第 1 项应该是文字"),
@@ -137,6 +143,23 @@ CASES = [
     ("出处不对", edit("requirements.json", lambda d: d[0].update(source=["PRD.md:2"])), "是空的"),
     ("出处不对", edit("requirements.json", lambda d: d[0].update(source=["别的.md:1"])), "文件不存在"),
     ("出处不对", edit("decisions.json", lambda d: d[0].update(source=[])), "没有写出处"),
+    ("格式不对", lambda f: f.update({RULES: "{坏的"}), "rules.json 读不出来"),
+    ("格式不对", set_in(RULES, "excepts", []), "不认识 excepts"),
+    ("格式不对", set_in(RULES, "formats", "time", []), "不认识 formats 的 time"),
+    ("格式不对", set_in(RULES, "words", 0, "no", ""), "words 第 1 条没有写 no"),
+    ("格式不对", set_in(RULES, "words", ["后端"]), "words 第 1 项应该是对象"),
+    ("格式不对", set_in(RULES, "formats", "date", ["年月日"]), "formats 的 date 写的是“年月日”"),
+    ("格式不对", set_in(RULES, "formats", "money", ["元"]), "formats 的 money 写的是“元”"),
+    ("格式不对", set_in(RULES, "rules", 1, "id", "G-01"), "rules 第 2 条（G-01）的编号不对、用了两次"),
+    ("断链", set_in(RULES, "rules", 0, "check", "raw-ids"), "G-01 的 check 写的是“raw-ids”"),
+    ("断链", set_in(RULES, "rules", 1, "check", "B-404"), "行为 B-404 不存在"),
+    *(("格式不对", set_in(RULES, "except", 0, k, ""), f"except 第 1 条缺 {k}") for k in ("rule", "page", "why", "by", "until")),
+    ("断链", set_in(RULES, "except", 0, "rule", "tuoch"), "rule 写的是“tuoch”"),
+    ("断链", set_in(RULES, "except", 0, "page", "P-09"), "页面 P-09 不存在"),
+    ("断链", set_in(RULES, "except", 0, "state", "没有这个"), "P-01 的状态"),
+    ("格式不对", set_in(RULES, "except", 0, "by", "负责人同意了"), "没有负责人的原话"),
+    ("格式不对", set_in(RULES, "except", 0, "until", "2999-02-31"), "不是日期"),
+    ("格式不对", set_in(RULES, "except", 0, "until", "明年"), "不是日期"),
 ]
 
 
@@ -290,6 +313,30 @@ class Checks(Case):
         files["commands.json"]["code"] = ["src/**/*.py", "main.py"]
         text = said("src/a.css, src/**/*.sql, src/**, src/a.py, main.py")
         self.assertIn("也不算哪一层测试：src/。", text)
+
+    def test_page_rules_that_only_remind(self):
+        self.planning()
+        files = full()
+        self.fill(files)
+        self.assertNotIn("rules.json", self.plan("check", "8"))
+        self.plan("status", says="- touch：P-01 的“默认”，到 2999-01-31。老设备（负责人 12-24：“先这样”）")
+        files["design/rules.json"]["except"][0]["until"] = date.today().isoformat()
+        self.fill(files)
+        self.plan("check", "8", says=f"提醒：rules.json 的 except 第 1 条（P-01 的 touch）{date.today().isoformat()} 到期了")
+        self.assertNotIn("老设备", self.plan("status"))
+        files["design/rules.json"] = None
+        self.fill(files)
+        self.plan("check", "8", says="提醒：没有 design/rules.json")
+        files["design/rules.json"] = json.loads((REPO / "templates/design/rules.json").read_text(encoding="utf-8"))
+        self.fill(files)
+        self.assertNotIn("rules.json", self.plan("check", "8"), "模板里的默认规则自己要过")
+
+    def test_behaviors_in_rules_wait_for_step_seven(self):
+        self.planning()
+        files = full()
+        files["acceptance.json"] = None
+        self.fill(files)
+        self.plan("check", "5")
 
     def test_handoffs_and_needs_that_were_forgotten(self):
         self.planning()

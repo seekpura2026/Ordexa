@@ -5,6 +5,7 @@ import hashlib
 import itertools
 import json
 import re
+from datetime import date
 
 import match
 import modules
@@ -16,6 +17,9 @@ STEPS = {1: "对齐真源", 2: "双轴探索", 3: "定规格", 4: "建模", 5: "
 GUIDES = {1: "1-sources", 2: "2-explore", 3: "3-spec", 4: "4-model", 5: "5-pages", 6: "6-contracts", 7: "7-tasks", 8: "8-pack"}
 DEPLOY_STEPS = ["build", "up", "migrate", "smoke", "mark", "read", "restart", "backup", "wipe", "restore", "upgrade",
                 "rollback", "stop", "down"]
+RULES = ("overflow", "tiny-text", "touch", "clipped", "one-char-lines", "overlap", "raw-id", "raw-time", "raw-enum", "placeholder", "broken-image",
+         "dialog-focus", "lost-input", "first-screen", "console", "requests", "words", "date-format", "money-format",
+         "long-text", "many-actions", "many-filters", "disabled", "wide-dialog", "twice-in-nav", "scrolled-actions", "short-wrap", "line-start")  # page_rules.js 和 checkState 会报的名字
 METHODS = ("get", "put", "post", "delete", "patch", "head", "options", "trace")
 LISTS = ("requirements", "operations", "states", "roles", "depends", "pages", "tables", "behaviors", "files")
 
@@ -36,6 +40,8 @@ SHAPES = {
     "commands.json": {**dict.fromkeys(("install", "services", "check", "build", "start", "open", "starter"), str), "code": [str],
                       "test": {"*": {"run": str, "kind": str, "files": [str], "report": str}}},
     "deploy.json": {"steps": {"*": str}, "not_needed": {"*": str}},
+    "design/rules.json": {"words": [dict.fromkeys(("no", "use", "from"), str)], "formats": {"date": [str], "money": [str]},
+                          "rules": [dict.fromkeys(("id", "text", "check", "from"), str)], "except": [dict.fromkeys(("rule", "page", "state", "why", "by", "until"), str)]},
     "design/api.json": {"openapi": str, "paths": {"*": dict.fromkeys(METHODS, OPERATION)}},
 }
 DOCS = {"md", "mdx", "txt", "rst", "adoc"}
@@ -186,6 +192,14 @@ class Package(Parts):
         return out
 
     # ---- 各份内容 ----
+    def page_rules(self):
+        """项目自己的页面规则；没有这个文件就是空的，照默认的查。"""
+        return self.json("design/rules.json", need=False)
+
+    def excepts(self):
+        """还在用的例外：到期那天起就不算了。"""
+        return [x for x in self.page_rules().get("except") or [] if str(x.get("until", "")) > date.today().isoformat()]
+
     def decisions(self, need=True):
         return self.rows("decisions.json", ["topic", "choice"], {"status": ("written", "code", "proposed", "conflict")}, "D", need)
 
@@ -391,6 +405,56 @@ class Package(Parts):
                 self.bad("格式不对", f"{ident} 没有写状态", spot, "states 至少写一个，第一个是默认状态")
             if not str(page.get("route", "")).startswith("/"):
                 self.bad("格式不对", f"{ident} 的 route 要以 / 开头", spot, "写成 /requests 这样")
+        self.check_page_rules(pages)
+
+    def check_page_rules(self, pages):
+        name = "design/rules.json"
+        if not (self.dir / name).is_file():
+            self.project.remind("没有 design/rules.json：页面照默认的规则查，不查禁用词、日期和金额的写法")
+            return
+        rules, spot = self.page_rules(), self.where(name)
+        odd = [k for k in rules if k not in SHAPES[name]] + [f"formats 的 {k}" for k in rules.get("formats") or {} if k not in ("date", "money")]
+        if odd:
+            self.bad("格式不对", f"rules.json 里不认识 {'、'.join(odd)}", spot, "只有 words、formats（date、money）、rules、except，照模板写")
+        for number, word in enumerate(rules.get("words") or [], 1):
+            if not word.get("no", "").strip():
+                self.bad("格式不对", f"words 第 {number} 条没有写 no", spot, '写成 {"no": "不许出现的词", "use": "改成什么", "from": "谁说的"}')
+        for kind, good, example in (("date", r"[YMDHhms]", "YYYY-MM-DD"), ("money", r"[#0]", "¥#,##0.00")):
+            for one in (rules.get("formats") or {}).get(kind) or []:
+                if not re.search(good, one):
+                    self.bad("格式不对", f"formats 的 {kind} 写的是“{one}”，看不出是什么写法", spot, f"写成 {example} 这样")
+        seen = set()
+        for number, rule in enumerate(rules.get("rules") or [], 1):
+            ident, check = rule.get("id", ""), rule.get("check", "")
+            if not re.fullmatch(r"G-\d{2,}", ident) or ident in seen or not rule.get("text", "").strip():
+                self.bad("格式不对", f"rules 第 {number} 条（{ident or '没写编号'}）的编号不对、用了两次，或者没写 text", spot, "编号写成 G-01 这样，不重复；text 写一句话")
+            seen.add(ident)
+            if check not in RULES and check != "review" and not re.fullmatch(r"B-\d{2,}", check):  # 行为真不真有，第 7 步查
+                self.bad("断链", f"{ident} 的 check 写的是“{check}”，没有这条机器规则", self.where(name, ident), f"写机器规则的名字（{'、'.join(RULES)}）、行为编号，或者 review")
+        for number, one in enumerate(rules.get("except") or [], 1):
+            self.check_except(one, f"except 第 {number} 条", pages, spot)
+
+    def check_except(self, one, name, pages, spot):
+        """只有负责人能批的例外：五样齐全，指得到真的页面和状态，写着原话。"""
+        missing = [k for k in ("rule", "page", "why", "by", "until") if not one.get(k, "").strip()]
+        if missing:
+            self.bad("格式不对", f"{name}缺 {'、'.join(missing)}", spot, "写全 rule、page、why、by、until；没有负责人批就删掉这条，去改页面")
+            return
+        if one["rule"] not in RULES:
+            self.bad("断链", f"{name}的 rule 写的是“{one['rule']}”，没有这条机器规则", spot, "写对名字：" + "、".join(RULES))
+        if self.link(one["page"], pages, "页面", f"{spot} 的 {name}") and one.get("state"):
+            self.link(one["state"], pages[one["page"]]["states"], f"{one['page']} 的状态", f"{spot} 的 {name}")
+        if not re.search(r"“[^”]+”|「[^」]+」|\"[^\"]+\"", one["by"]):
+            self.bad("格式不对", f"{name}的 by 没有负责人的原话：{one['by']}", spot, "写成 负责人 12-24：“原话”")
+        try:
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", one["until"]):
+                raise ValueError
+            due = date(*map(int, one["until"].split("-")))
+        except ValueError:
+            self.bad("格式不对", f"{name}的 until 写的是“{one['until']}”，不是日期", spot, "写成 2027-01-31 这样")
+            return
+        if due <= date.today():
+            self.project.remind(f"rules.json 的 {name}（{one['page']} 的 {one['rule']}）{one['until']} 到期了，页面重新拦：改好页面，或者请负责人再定")
 
     def check_6(self):
         self.text("design/architecture.md")
@@ -428,6 +492,9 @@ class Package(Parts):
         rows, pages, ops, tables = by_id(self.requirements()), self.pages(), self.operations(), self.tables()
         journeys, layers = self.journeys(), self.layers()
         self.check_behaviors(behaviors, rows, pages, ops, journeys, layers)
+        for rule in self.page_rules().get("rules") or [] if pages else []:
+            if re.fullmatch(r"B-\d{2,}", rule.get("check", "")):
+                self.link(rule["check"], behaviors, "行为", self.where("design/rules.json", rule.get("id", "")))
         self.check_tasks(tasks, rows, pages, ops, tables, behaviors)
         self.check_order(tasks, journeys, behaviors)
         self.check_handoffs(tasks, behaviors)

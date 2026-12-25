@@ -5,6 +5,7 @@
 """
 import argparse
 import collections
+import gzip
 import json
 import os
 import re
@@ -26,7 +27,7 @@ from support import make_skill  # noqa: E402
 
 PLAN_FILES = {
     1: ["decisions.json", "requirements.json", "explore/background.json"], 2: ["explore"], 3: ["spec.md", "DECISIONS.md"], 4: ["model.md"],
-    5: ["design/pages", "design/system.md", "design/tokens.css", "demo"],
+    5: ["design/pages", "design/system.md", "design/tokens.css", "design/rules.json", "demo"],
     6: ["design/architecture.md", "design/external.md", "design/data.sql", "design/api.json"],
     7: ["acceptance.json", "tasks", "plan.json"], 8: ["START.md"]}
 
@@ -149,7 +150,7 @@ class Walk:
         self.step("refactor T-01", ["t01-refactor"])
         self.step("done T-01", says="1 条浏览器的结果引用")
         self.step("close U-01")
-        self.step("close S-0", says="axe 扫了 1 页 1 个状态，违规 0")
+        self.step("close S-0", says="axe 扫了 1 页 1 个状态，违规 0。页面规则查了 1 页 1 个状态，三种宽度，要改的 0，提醒 0 条")
 
     def break_it(self, marker, old, new):
         """把写着 marker 的代码里的返回码换掉，做成补丁，再还原。"""
@@ -210,9 +211,19 @@ class Walk:
         text, _ = self.next()
         assert "等评审" in text, text
         self.step("review S-1", [self.verdict()])
-        self.step("close S-1", says="axe 扫了 2 页 3 个状态，违规 0")
+        self.step("close S-1", says="axe 扫了 2 页 3 个状态，违规 0。页面规则查了 2 页 3 个状态，三种宽度，要改的 0，提醒 ")
+        self.shots()
         self.open_site()
         self.step("verify", says="S-2 也收口了")
+
+    def shots(self):
+        """每个状态三张图，在 construction/shots，不在 git 里，也不在存下的报告里。"""
+        names = sorted(p.relative_to(self.root / "construction/shots").as_posix() for p in (self.root / "construction/shots").rglob("*.jpg"))
+        assert names == [f"{state}-{width}.jpg" for state in ("P-01/默认", "P-02/库存不足", "P-02/默认") for width in ("1280", "390", "768")], names
+        assert "shots" not in self.sh("git ls-files construction")
+        assert not [p for p in (self.root / "construction").rglob("*report.json.gz") if b"shot-390" in gzip.decompress(p.read_bytes())]
+        request = (self.root / "construction/reviews/S-1/1-product/REQUEST.md").read_text(encoding="utf-8")
+        assert "## 页面规则" in request and "construction/shots" in request, request
 
     def open_site(self):
         """照评审请求里写的环境变量和命令打开网站，看一眼，按 Ctrl-C。"""

@@ -221,7 +221,28 @@ def request(project, state, subject, role, number, head, target, folder, starts,
             lines += start_lines(project, state, fresh, head, asked[-1]["commit"] if asked else first_commit(project))
         if subject == "audit":
             lines += later_lines(project, state, head)
+    if project.building and role != "engineering" and state.package.pages():
+        seen = state.tasks if subject == "audit" else [t for s in starts if s in state.starts for t in state.cards(state.starts[s])]
+        lines += page_lines(project, state, {p for t in seen for p in state.tasks[t].card["pages"]})
     return "\n".join(lines) + "\n\n" + how_to(project, state, role, head, target, folder)
+
+
+def page_lines(project, state, pages):
+    """页面规则的提醒，每页每个状态只看最近一次查的；同一条规则、同一页一行。截图不在 git 里，克隆里没有，写主仓库的位置。"""
+    latest = {}
+    for e in state.events:
+        if e.get("ok") and e.get("rules"):
+            latest.update({tuple(key): [] for key in e["rules"]["checked"]})
+            for row in e["rules"]["rows"]:
+                latest[row["page"], row["state"]].append(row)
+    merged = {}
+    for (page, _), rows in sorted(latest.items()):
+        for row in rows if page in pages else ():
+            merged.setdefault((page, row["rule"]), []).append(row)
+    lines = ["", "## 页面规则", "", f"- 截图：`{project.construction / 'shots'}/<页面编号>/<状态>-<宽度>.jpg`，三种宽度 390、768、1280，只留最近一次",
+             "- 要改的都改完了。下面是只提醒、没有拦的，对着截图看哪些该改：" if merged else "- 要改的都改完了，也没有提醒"]
+    lines += [f"  - {page} [{rule}] " + "、".join(f"{r['state']} {r['count']} 处" for r in rows) + f"。例如 {rows[0]['what']}" for (page, rule), rows in list(merged.items())[:30]]
+    return lines + ([f"  - 还有 {len(merged) - 30} 行"] if len(merged) > 30 else [])
 
 
 def start_lines(project, state, starts, head, base, which=""):

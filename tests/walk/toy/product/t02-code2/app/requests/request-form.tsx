@@ -1,11 +1,14 @@
 'use client'
 
-import { useState } from 'react'
+import { type SyntheticEvent, useState } from 'react'
 
 export function RequestForm({ item }: { item: string }) {
   const [message, setMessage] = useState('')
 
-  async function submit(form: FormData) {
+  // 用 onSubmit，不用 action：React 会在 action 做完以后清空表单，没成的时候填过的就没了
+  async function submit(event: SyntheticEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
     const response = await fetch('/api/requests', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -18,7 +21,7 @@ export function RequestForm({ item }: { item: string }) {
   }
 
   return (
-    <form action={submit}>
+    <form onSubmit={submit}>
       <label htmlFor="quantity">数量</label>{' '}
       <input id="quantity" name="quantity" type="number" min={1} max={99} defaultValue={1} required />{' '}
       <button type="submit">提交申领</button>

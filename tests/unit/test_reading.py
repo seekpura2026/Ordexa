@@ -1,12 +1,17 @@
 """读报告和认文件的小规则。"""
+import re
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 import context  # noqa: F401
 import base
+import plan
 import reports
+import review
 import work
+from support import REPO
 
 
 class Reading(unittest.TestCase):
@@ -31,6 +36,31 @@ class Reading(unittest.TestCase):
     def test_numbers(self):
         for title, good in [("B-012 拒绝", True), ("组 › B-012", True), ("B-0123", False), ("SUB-012", False), ("[B-012]", True), ("测试B-012，", True)]:
             self.assertEqual(base.mentions(title, "B-012"), good, title)
+
+    def test_rule_names(self):
+        """工具认识的规则名，和 page_rules.js、checkState 会报的一样多。"""
+        script = (REPO / "tool/page_rules.js").read_text(encoding="utf-8")
+        helper = (REPO / "starters/node-next/tests/support/page.ts").read_text(encoding="utf-8")
+        said = re.findall(r"(?:stop|note|once)\)?\('([a-z-]+)'", script) + re.findall(r"rule: '([a-z-]+)'", helper)
+        self.assertEqual(set(said), set(plan.RULES))
+
+    def test_shot_names(self):
+        for state, name in [("库存不足", "库存不足"), ("出错/超时", "出错-超时"), ("../../x", "x"), ('a:b*?"<c>|d', "a-b-c-d"), ("///", "没写状态名"), ("有 空格", "有-空格")]:
+            self.assertEqual(work.file_name(state), name)
+
+    def test_page_notes_in_the_request(self):
+        """每个状态只看最近一次查的；同一条规则、同一页一行；最多三十行。"""
+        def event(states, rows):
+            return {"ok": True, "rules": {"checked": [["P-01", s] for s in states], "rows": [{"page": "P-01", "state": s, "rule": r, "count": 2, "what": f"b：{r}"} for s, r in rows]}}
+        project = SimpleNamespace(construction=Path("/主仓库/construction"))
+        state = SimpleNamespace(events=[event(["默认", "空"], [("默认", "touch"), ("空", "touch"), ("默认", "disabled")]), {"ok": True}, event(["默认"], [("默认", "touch")])])
+        lines = review.page_lines(project, state, {"P-01"})
+        self.assertIn("/主仓库/construction/shots/<页面编号>/<状态>-<宽度>.jpg", "\n".join(lines).replace("`", ""))
+        self.assertEqual([x for x in lines if x.startswith("  - ")], ["  - P-01 [touch] 空 2 处、默认 2 处。例如 b：touch"])
+        self.assertIn("也没有提醒", "\n".join(review.page_lines(project, state, {"P-02"})))
+        state.events.append(event(["默认"], [("默认", f"r{n:02}") for n in range(40)]))
+        lines = review.page_lines(project, state, {"P-01"})
+        self.assertEqual((len([x for x in lines if x.startswith("  - ")]), lines[-1]), (31, "  - 还有 11 行"))
 
     def test_junit(self):
         cases = {
