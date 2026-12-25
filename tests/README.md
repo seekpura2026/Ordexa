@@ -45,6 +45,7 @@ S-2 的卡里还有一条上一张卡就做成了的行为：`red` 拦下来，�
 | 评审没过，和评审、终审、收口的顺序 | `unit/test_order.py`；评审结果的格式在 `unit/test_refusals.py` 的 `Review` |
 | `exam` 考 axe 助手和 `checkState`，十四种坏助手 | `tools/test_real_tools.py` 的 `AxeHelper` |
 | 考过以后把助手改松：跑测试的命令都拦，`next` 指到 `exam`，再考就行 | `tools/test_real_tools.py` 的 `AxeFlow`：`test_rules` 改 `page.ts`，`test_loose_axe` 改 `axe.ts` |
+| 哪块业务派哪几路评审、收口就评还是阶段末评；`risk` 和“要防什么” | `unit/test_reviewers.py`；拦人的在 `unit/test_checks.py` |
 | 页面打分：少一页、少一项、写了 6 分、两份取低的、核心页面不够分、普通页面三轮以后记账 | `unit/test_score.py` |
 | 页面没过：少状态、少宽度、别的页、有要改的却过了；截图挪到 `construction/shots/` | `tools/test_real_tools.py` 的 `AxeFlow.test_rules` |
 | 页面规则自己准不准；`checkState` | `tools/test_page_rules.py` |
