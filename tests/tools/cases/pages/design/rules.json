@@ -1,0 +1,7 @@
+{"words": [{"no": "后端", "use": "系统", "from": "负责人 12-24"}],
+ "formats": {"date": ["YYYY-MM-DD", "YYYY-MM-DD HH:mm"], "money": ["¥#,##0.00"]},
+ "rules": [{"id": "G-01", "text": "引用别的对象，显示它的名字，不显示内部编号", "check": "raw-id", "from": "默认"}],
+ "except": [
+  {"rule": "touch", "page": "P-07", "state": "默认", "why": "旧键盘只能这么小", "by": "负责人 12-24：“先这样”", "until": "2999-01-31"},
+  {"rule": "tiny-text", "page": "P-07", "why": "x", "by": "负责人 11-24：“下月改”", "until": "2020-01-31"},
+  {"rule": "raw-id", "page": "P-07", "why": "没写谁批的"}]}

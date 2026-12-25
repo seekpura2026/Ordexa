@@ -1,0 +1,12 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>body{margin:0;font:16px/1.6 system-ui,sans-serif;color:#222;background:#fff}main{padding:16px}button,input,select,textarea,.btn{font:inherit;min-height:44px;min-width:44px;box-sizing:border-box}h1,h2{font-size:20px;margin:8px 0} table{width:100%}</style><title>只提醒</title>
+<header id="head" data-note="many-actions"><button>一</button><button>二</button><button>三</button><button>四</button><button>五</button></header>
+<nav aria-label="主导航"><a href="#a" style="display:block;line-height:44px">库存</a><a id="twice" data-note="twice-in-nav" href="#b" style="display:block;line-height:44px">库存</a><a href="/other" style="display:block;line-height:44px">申领</a></nav>
+<main data-main><h1>提醒</h1>
+<div style="overflow:auto"><table><tr id="row" data-note="many-actions"><td>笔</td><td style="white-space:nowrap"><button>看</button><button>改</button><button>删</button></td></tr><tr><td>纸</td><td><button>看</button><button>改</button></td></tr></table></div>
+<form role="search" id="find" data-note="many-filters"><input aria-label="一"><input aria-label="二"><input aria-label="三"><input aria-label="四"><input aria-label="五"><input aria-label="六"><input aria-label="七"></form>
+<p id="talk" data-note="long-text">申领办公用品之前请先看一下库存，库存不够的时候可以先提交，仓库补货之后会按提交的先后顺序发出来，急用的请在备注里写清楚用途和最晚要用的日期，主管会优先审批，审批通过以后系统会通知你到三楼仓库领取，领取时请带上工牌。</p>
+<button id="dead" data-note="disabled" disabled>提交申领</button>
+<div><button disabled aria-describedby="why">批准</button><span id="why">只有主管能批</span></div>
+<button disabled>上一页</button><button disabled title="先选一件">删除</button><button disabled aria-busy="true">提交中</button>
+<nav aria-label="面包屑"><a href="#a">库存</a> / <a href="#a">库存</a></nav>
+</main></html>
