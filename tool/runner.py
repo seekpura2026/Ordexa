@@ -103,12 +103,18 @@ def worker_count():
     return max(1, int(os.environ.get("ORDEXA_WORKERS") or min(4, (os.cpu_count() or 1) // 2)))
 
 
-def site_ports(count):
-    """浏览器测试一路一个网站，一个网站一个端口。第一个等到有为止，其余的当场有空才拿。"""
-    first, more = free_port(), count - 1
-    others = itertools.islice(idle_ports(), more) if port_range() else (free_port() for _ in range(more))
-    ports = [str(p) for p in (first, *others)]
-    return {"E2E_PORT": ports[0], "E2E_PORTS": ",".join(ports)}
+def site_ports(count, spare=0):
+    """浏览器测试一路一个网站，一个网站一个端口。第一个等到有为止，其余的当场有空才拿；spare：拿的时候要给别人剩下几个。"""
+    ports = [free_port()]
+    if port_range():
+        more = list(itertools.islice(idle_ports(), count - 1 + spare))
+        keep = max(0, len(more) - spare)
+        ports += more[:keep]
+        for port in more[keep:]:
+            release(port)
+    else:
+        ports += [free_port() for _ in range(count - 1)]
+    return {"E2E_PORT": str(ports[0]), "E2E_PORTS": ",".join(map(str, ports))}
 
 
 def release_ports(env):
@@ -131,8 +137,8 @@ def new_run():
 
 
 def environment(project):
-    """端口一直占着，到 release 或命令结束：同时写两份评审请求时不会给出同一个。"""
-    return {"COMPOSE_PROJECT_NAME": project_name(project), **site_ports(worker_count()), "ORDEXA_RUN": new_run()}
+    """端口一直占着，到 release 或命令结束：同时写两份评审请求时不会给出同一个；范围窄也要给第二份剩一个。"""
+    return {"COMPOSE_PROJECT_NAME": project_name(project), **site_ports(worker_count(), spare=1), "ORDEXA_RUN": new_run()}
 
 
 # ---- 一条命令 ----

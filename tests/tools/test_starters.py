@@ -52,7 +52,9 @@ class Ports(unittest.TestCase):
             with self.subTest(given), mock.patch.dict(os.environ, {"ORDEXA_PORTS": given, "ORDEXA_WORKERS": "4"}):
                 envs = [runner.environment(project) for _ in range(3)]
                 ports = [p for env in envs for p in env["E2E_PORTS"].split(",")]
-                self.assertEqual(len(set(ports)), 12 if not given else len(ports))
+                self.assertEqual(len(set(ports)), len(ports))
+                if not given:  # 限定了范围时，别人可能正占着几个
+                    self.assertEqual(len(ports), 12)
                 self.assertTrue(all(env["E2E_PORT"] == env["E2E_PORTS"].split(",")[0] for env in envs))
                 for env in envs:
                     runner.release_ports(env)
@@ -69,6 +71,8 @@ class Ports(unittest.TestCase):
             self.assertEqual({*env["E2E_PORTS"].split(","), str(busy)}, {str(first + n) for n in range(3)})
             runner.release_ports(env)
             self.assertEqual(list(runner.HELD), [busy])
+            requests = [runner.environment(Project(REPO)) for _ in range(2)]  # 只剩两个，两份评审请求各一个
+            self.assertEqual({env["E2E_PORTS"] for env in requests}, {str(first + n) for n in range(3)} - {str(busy)})
 
 
 class Starter(Case):
