@@ -3,6 +3,7 @@ id: P-03
 route: /requests/:id
 title: 申请详情
 roles: 员工, 主管, 仓库
+core: yes
 requirements: R-004, R-005
 operations: getRequest, approveRequest, rejectRequest
 states: 默认, 加载失败, 对话框打开, 库存不够, 已被别人处理, 登录过期
@@ -15,21 +16,26 @@ states: 默认, 加载失败, 对话框打开, 库存不够, 已被别人处理,
 
 ## 布局
 - 1280：左边三分之二是物品表，右边是申请人和操作，操作区固定在视口里。
-- 375：上下排；“批准”“驳回”固定在底部，高 48px。
+- 390：上下排；“批准”“驳回”固定在底部，高 48px。
 - 第一眼看到：要几件、还剩几件。不够的那行用 `--color-danger` 加“不够”两个字，不只靠颜色。
 
 ## 字段
 | 显示 | 来自 | 格式和空值 |
 |---|---|---|
 | 物品 | `getRequest.lines[].itemName` | 超过两行截断，悬停看全 |
-| 申请数 / 可用 | `lines[].quantity`、`lines[].available` | “5 / 3 包” |
+| 申请数 / 可用 | `getRequest.lines[].quantity`、`getRequest.lines[].available` | “5 / 3 包” |
 | 事由 | `getRequest.reason` | 空时写“没有填” |
+
+## 表单
+| 填什么 | 提交到 | 要求 | 填错时 |
+|---|---|---|---|
+| 驳回原因 | `rejectRequest.reason` | 必填，2 到 200 字 | “请写明原因，至少 2 个字” |
 
 ## 动作
 | 按钮 | 谁看得见 | 什么时候不能点 | 点了之后 | 失败时 |
 |---|---|---|---|---|
 | 批准 | 本部门主管，待审批时 | 提交中 | 打开对话框，写“批准后会占用 A4 纸 5 包”；确认后 `approveRequest`，回列表，提示“已批准李雷的申请” | 见状态 |
-| 驳回 | 同上 | 原因不足 2 个字 | 对话框里填原因（2 到 200 字），`rejectRequest` | “请写明原因，至少 2 个字” |
+| 驳回 | 同上 | 原因不足 2 个字 | 用 `system.md` 的“写原因”弹窗，标题“驳回这张申请”；`rejectRequest`，回列表 | 见表单 |
 
 键盘：对话框打开时焦点在“取消”，Esc 关闭，关闭后焦点回到“批准”。
 

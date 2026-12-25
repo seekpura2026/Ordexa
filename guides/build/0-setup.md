@@ -6,7 +6,7 @@
 
 在项目根目录做，跟第一张卡 `T-01` 一起。
 
-**有 `package/starter/` 时**：把里面的全部内容（连同点开头的文件）复制到项目根目录，安装，在它上面做。测试配置、每次运行自己的库、axe 助手、Dockerfile 它都有，不要重写，也不要改掉。`package/commands.json` 和 `deploy.json` 以包里的为准。还缺的是健康检查、第一个页面、建表的迁移、`deploy/mark.sh` 和 `deploy/read.sh`：前三样等测试先红，后两样在做部署的那张卡写。然后做下面第 1、2、5 点。
+**有 `package/starter/` 时**：把里面的全部内容（连同点开头的文件）复制到项目根目录，安装，在它上面做。测试配置、每次运行自己的库、页面检查的两个助手、Dockerfile 它都有，不要重写，也不要改掉。`package/commands.json` 和 `deploy.json` 以包里的为准。还缺的是健康检查、第一个页面、建表的迁移、`deploy/mark.sh` 和 `deploy/read.sh`：前三样等测试先红，后两样在做部署的那张卡写。然后做下面第 1、2、5 点。
 
 **没有时**，照下面从头搭。
 
@@ -39,7 +39,7 @@ webServer: {
 }
 ```
 
-axe 助手，放 `tests/support/axe.ts`。页面测试走到一个状态就调用它，把状态名传进去。工具逐个状态核对两份附件：官方 axe 的原始结果，和这一页自己的网址、状态码（不然 404 的页面也会“没有违规”）；两份里都要有状态名：
+页面检查有两个助手。`tests/support/axe.ts` 扫 axe，由 `checkState` 调用，测试里不单独用。工具逐个状态核对它的两份附件：官方 axe 的原始结果，和这一页自己的网址、状态码（不然 404 的页面也会“没有违规”）；两份里都要有状态名：
 
 ```ts
 import AxeBuilder from '@axe-core/playwright'
@@ -56,7 +56,9 @@ export async function expectNoA11yViolations(page: Page, testInfo: TestInfo, sta
 }
 ```
 
-不关规则，不排除元素，不只挑几组标签，不吞掉断言。违规就改页面。函数名就叫 `expectNoA11yViolations`，从测试目录里的文件导出，`exam` 靠它找到助手。
+`tests/support/page.ts` 导出 `test`、`expect` 和 `checkState(page, testInfo, 状态名, { role, fails })`，页面测试只用它。它从打开页面起记着控制台报错和失败的请求；调用时先扫 axe，再在 390、768、1280 三种宽度各跑一遍 `package/tool/page_rules.js`，各附一张截图 `shot-390` 这样的 JPEG；然后附上 `rules`：`{state, role, url, page, widths: {"390": {stop, note}, …}, stop, note}`；最后断言要改的是 0 条。
+
+两个助手都不关规则，不排除元素，不只挑几组标签，不吞掉断言。报出来就改页面。函数名不要改，从测试目录里的文件导出，`exam` 靠名字找到它们。
 
 做完提交一次，工作区要干净：`git add -A && git commit -m "T-01 setup"`。
 
@@ -68,14 +70,14 @@ export async function expectNoA11yViolations(page: Page, testInfo: TestInfo, sta
 python3 package/tool/ordexa.py exam
 ```
 
-它往每一层放四个小测试：会过的、会失败的、跳过的、重试才过的，看读出来对不对。读不对就不能开工。有页面的，还拿你的 axe 助手扫两页：没毛病的一页要过；有个没名字按钮的一页，测试要失败，附上的原始结果里也要有 `button-name`。常见原因：
+它往每一层放四个小测试：会过的、会失败的、跳过的、重试才过的，看读出来对不对。读不对就不能开工。有页面的，还拿你的 axe 助手扫两页：没毛病的一页要过；有个没名字按钮的一页，测试要失败，附上的原始结果里也要有 `button-name`。`checkState` 也考两页：没毛病的要过，附得出三张截图；露出 `undefined` 的要失败，三种宽度都报得出。常见原因：
 
 | 看到 | 多半是 |
 |---|---|
 | 一条测试都没找到 | `commands.json` 的 `files` 和测试配置里的目录不一致 |
 | 失败的那条读成通过 | 命令后面接了 `|| true`，或脚本吃掉了退出码 |
 | 浏览器层全部出错 | 浏览器没装，或网站没起来；先手动运行 `build`、`start` 看报错 |
-| axe 助手没过 | 照它说的改助手：少查了规则、违规没断言，或结果没原样附上 |
+| axe 助手或 `checkState` 没过 | 照它说的改助手：少查了规则、违规没断言，或结果没原样附上。有现成的一套就重新抄一份 |
 | 重试的读不出来 | 配置里写了自己的 `retries` 或报告格式，去掉，由工具加 |
 
 不要为了过考试去改工具。单条命令最多跑 1800 秒，不够就设环境变量 `ORDEXA_TIMEOUT`（秒）。

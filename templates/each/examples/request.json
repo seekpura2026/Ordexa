@@ -1,0 +1,7 @@
+[
+  {"id": 1, "employee_id": 11, "reason": "新同事入职", "status": "pending", "created_at": "2026-03-02T09:10:00+08:00"},
+  {"id": 2, "employee_id": 12, "reason": "", "status": "approved", "created_at": "2026-03-01T15:40:00+08:00"},
+  {"id": 3, "employee_id": 11, "reason": "季度培训资料打印，四个会场各一份，另备十份给临时参加的人", "status": "shipped", "created_at": "2026-02-24T11:05:00+08:00"},
+  {"id": 4, "employee_id": 13, "reason": "填错了数量", "status": "withdrawn", "created_at": "2026-02-20T17:58:00+08:00"},
+  {"id": 5, "employee_id": 12, "reason": "备用", "status": "rejected", "created_at": "2025-12-31T23:59:00+08:00"}
+]
