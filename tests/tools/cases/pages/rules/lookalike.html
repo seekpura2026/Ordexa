@@ -1,0 +1,44 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>长得像、其实没问题</title>
+<style>body{margin:0;font:15px/1.5 system-ui,sans-serif;color:#222}*{box-sizing:border-box}main{padding:16px 16px 90px;display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}h2,p{margin:0}h2{font-size:16px}
+button,.b{font:inherit;min-width:44px;min-height:44px;border:1px solid #888;background:#fff;border-radius:6px}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+.scroll{overflow:auto;max-height:140px}table{border-collapse:collapse;min-width:900px}th,td{padding:6px 10px;text-align:left;white-space:nowrap}thead th{position:sticky;top:0;background:#f3f3f3;z-index:1}.pin{position:sticky;left:0;background:#fff}
+.slides{overflow:hidden;width:260px}.slides>div{display:flex;transform:translateX(-260px)}.slides h2{flex:0 0 260px}
+.face{display:inline-grid;place-items:center;width:36px;height:36px;border-radius:50%;background:#dde;border:2px solid #fff;margin-left:-14px}
+.wrap{position:relative;display:inline-block}.dot{position:absolute;top:-6px;right:-6px;background:#b00;color:#fff;border-radius:9px;padding:0 6px;font-size:12px;line-height:18px}
+.menu{position:absolute;top:46px;left:0;background:#fff;border:1px solid #888;z-index:3;width:160px}.menu [role=menuitem]{min-height:44px;padding:10px}
+.bar{position:relative;height:24px;background:#eee}.bar i{position:absolute;inset:0 40% 0 0;background:#bcd}.bar span{position:absolute;left:8px}
+.days{display:grid;grid-template-columns:repeat(7,44px)}.tile{display:grid;justify-items:center;padding:8px;width:88px}
+.float{position:relative}.float input{font:inherit;width:100%;min-height:44px;padding:12px 8px 4px}.float label{position:absolute;left:8px;top:-8px;background:#fff;font-size:12px}
+.foot{position:fixed;left:0;right:0;bottom:0;padding:8px 16px;background:rgb(255 255 255 / 80%);backdrop-filter:blur(8px)}
+.grad{background:linear-gradient(90deg,#06c,#c06);-webkit-background-clip:text;color:transparent}
+.board{display:flex;gap:12px;overflow-x:auto}.board>div{flex:0 0 220px;border:1px solid #ccc;padding:8px}</style>
+<main data-main>
+<h2>表格：表头和第一列都钉住</h2>
+<div class="scroll" id="grid"><table><thead><tr><th class="pin" style="z-index:2">单号</th><th>用品</th><th>规格</th><th>数量</th><th>备注</th><th>提交人</th></tr></thead><tbody id="tb"></tbody></table></div>
+<div class="slides"><div><h2>第一张：申领规定更新了</h2><h2>第二张：年底盘点</h2><h2>第三张：新到的白板笔</h2></div></div>
+<p style="padding-left:14px"><span class="face">张</span><span class="face">李</span><span class="face">王</span><span class="face" style="font-size:12px">+12</span></p>
+<p><span class="wrap"><button>消息</button><span class="dot">12</span></span></p>
+<div class="wrap" style="height:180px"><button aria-expanded="true" aria-haspopup="menu">更多操作</button><div class="menu" role="menu"><div role="menuitem" tabindex="0">复制一份</div><div role="menuitem" tabindex="-1">导出成表格</div></div><p>菜单底下盖着的一段说明，长一点</p><p>菜单底下盖着的第二段说明</p></div>
+<div class="bar"><i></i><span>已用 60%</span></div>
+<div class="days"><b>一</b><b>二</b><b>三</b><b>四</b><b>五</b><b>六</b><b>日</b><button>1</button><button>2</button><button aria-current="date">24</button></div>
+<button class="tile"><svg width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor"/></svg><span>办公用品</span></button>
+<button><span aria-hidden="true">×</span><span class="sr">关闭这个窗口，不保存已经填好的内容</span></button>
+<div class="float"><input id="who" value="欧阳娜娜"><label for="who">申领人</label></div>
+<p class="grad">渐变的大字标题</p>
+<div class="board"><div><h2>待审批</h2>签字笔 × 2</div><div><h2>已批准</h2>打印纸 × 1</div><div><h2>已发货</h2>白板笔 × 4</div></div>
+<svg width="300" height="80" role="img" aria-label="每月用量"><text id="ax" data-note="tiny-text" x="10" y="20" font-size="9">120</text><text x="12" y="22" font-size="12">110</text><text x="60" y="70" font-size="12" transform="rotate(-45 60 70)">十二月</text></svg>
+<p><small style="font-size:12px">¥</small>1,234.50　3 天前　02:30　12:00–13:30　1:2.5　60%　+86 571-8888 6666　3×4　5 GB</p>
+<p>zhang_san　li.lei　iPad mini　eBay　macOS　GB/T 9704-2012　#3　第 12 号　ABC-001-XYZ</p>
+<div role="tablist"><button role="tab" aria-selected="true">全部 128</button><button role="tab">待审批 3</button></div>
+<p style="letter-spacing:.5em">办公用品</p>
+<p>备注：客户原话是“先要两箱，剩下的等通知”。A long English remark written by a colleague, with punctuation, numbers 1,234 and a dash — fine.</p>
+<p style="width:12em">办公用品申领的具体规定请大家都先看<a href="#">此处</a>，然后再提交。</p>
+<p style="width:11.5em">办公用品申领的具体规定请大家都先看<a href="#">此处</a>，然后再提交。</p><p style="width:5em">先看前面<a href="#">此处</a></p>
+<ul><li>第一项</li><li>第二项</li></ul>
+<div style="position:relative;height:60px;background:#345"><p style="position:absolute;left:8px;bottom:8px;color:#fff">图上的字</p></div>
+<button role="combobox" aria-expanded="false" style="width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="得力牌彩色长尾夹十二只装">得力牌彩色长尾夹十二只装</button>
+<div style="display:flex;gap:8px"><button aria-label="减一">−</button><span style="align-self:center">2</span><button aria-label="加一">+</button></div>
+<p><span style="position:absolute;left:0;top:0;pointer-events:none;opacity:.08;font-size:40px">内部资料</span></p>
+</main>
+<div class="foot"><button>提交申领</button></div>
+<script>tb.innerHTML=Array.from({length:200},(_,n)=>`<tr><td class="pin">SO-20261224-${String(n).padStart(4,'0')}</td><td>签字笔（黑色 0.5mm）</td><td>十二支一盒，外面有塑封</td><td>${n%9+1}</td><td>给三楼会议室，和上次那批一起送</td><td>欧阳娜娜</td></tr>`).join('');grid.scrollTop=333;grid.scrollLeft=120</script></html>

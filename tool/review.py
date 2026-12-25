@@ -293,6 +293,7 @@ def work_lines(project, state, cards, after, spans):
     lines = ["- 改了哪些文件：" + ("、".join(f"`{f}`" for f in dict.fromkeys(name for name, _, _ in files)) or "没有")]
     lines += [f"- 重开 {e['task']} 的原因：{e['why']}" + ("（只改写法）" if e.get("tidy") else "") for e in work if e["event"] == "reopen"]
     lines += [f"- {e['task']} 改了旧测试，理由：{e['tests_changed']}" for e in work if e.get("tests_changed")]
+    lines += [f"- {e['task']} 动了卡里 files 没写的文件：" + "、".join(f"`{f}`" for f in e["extra_files"]) for e in work if e.get("extra_files")]
     early = Counter()
     for e in work:
         early.update(e.get("touched_code") or {})
