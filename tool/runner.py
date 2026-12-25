@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import fcntl
 import gzip
+import itertools
 import os
 import random
 import re
@@ -11,6 +12,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -26,7 +28,7 @@ def limit_seconds():
     return int(os.environ.get("ORDEXA_TIMEOUT") or 1800)
 
 
-HELD = {}  # 正在用的端口：锁着的文件
+HELD = {}  # 正在用的端口：锁着的文件；系统挑的没有文件
 
 
 def hold(port):
@@ -44,8 +46,9 @@ def hold(port):
 
 
 def release(port):
-    if port in HELD:
-        HELD.pop(port).close()
+    stream = HELD.pop(port, None)
+    if stream:
+        stream.close()
 
 
 def taken(port):
@@ -62,22 +65,55 @@ def taken(port):
     return False
 
 
-def free_port():
-    """用完要 release。默认由系统挑；ORDEXA_PORTS=4200-4239 可以限定范围，都忙就等一会儿。"""
+def port_range():
+    """ORDEXA_PORTS=4200-4239 可以限定范围；没设就由系统挑。"""
     wanted = os.environ.get("ORDEXA_PORTS")
-    if not wanted:
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            return probe.getsockname()[1]
-    low, high = (int(x) for x in wanted.split("-"))
+    return [int(x) for x in wanted.split("-")] if wanted else None
+
+
+def idle_ports():
+    """范围里现在空着的，拿一个占一个。"""
+    low, high = port_range()
+    for port in random.sample(range(low, high + 1), high - low + 1):
+        if port not in HELD and not taken(port) and hold(port):
+            yield port
+
+
+def free_port():
+    """用完要 release。限定了范围又都忙，就等一会儿。"""
+    if not port_range():
+        while True:
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", 0))
+                port = probe.getsockname()[1]
+            if port not in HELD:
+                HELD[port] = None
+                return port
     end = time.monotonic() + 30
     while True:
-        for port in random.sample(range(low, high + 1), high - low + 1):
-            if port not in HELD and not taken(port) and hold(port):
-                return port
+        for port in idle_ports():
+            return port
         if time.monotonic() > end:
-            raise Usage(f"ORDEXA_PORTS={wanted} 里等了 30 秒也没有空闲端口：关掉占着它们的程序，或者把范围放大")
+            raise Usage(f"ORDEXA_PORTS={os.environ['ORDEXA_PORTS']} 里等了 30 秒也没有空闲端口：关掉占着它们的程序，或者把范围放大")
         time.sleep(0.3)
+
+
+def worker_count():
+    """测试分几路同时跑。"""
+    return max(1, int(os.environ.get("ORDEXA_WORKERS") or min(4, (os.cpu_count() or 1) // 2)))
+
+
+def site_ports(count):
+    """浏览器测试一路一个网站，一个网站一个端口。第一个等到有为止，其余的当场有空才拿。"""
+    first, more = free_port(), count - 1
+    others = itertools.islice(idle_ports(), more) if port_range() else (free_port() for _ in range(more))
+    ports = [str(p) for p in (first, *others)]
+    return {"E2E_PORT": ports[0], "E2E_PORTS": ",".join(ports)}
+
+
+def release_ports(env):
+    for port in env["E2E_PORTS"].split(","):
+        release(int(port))
 
 
 def project_name(project):
@@ -96,7 +132,7 @@ def new_run():
 
 def environment(project):
     """端口一直占着，到 release 或命令结束：同时写两份评审请求时不会给出同一个。"""
-    return {"COMPOSE_PROJECT_NAME": project_name(project), "E2E_PORT": str(free_port()), "ORDEXA_RUN": new_run()}
+    return {"COMPOSE_PROJECT_NAME": project_name(project), **site_ports(worker_count()), "ORDEXA_RUN": new_run()}
 
 
 # ---- 一条命令 ----
@@ -137,6 +173,11 @@ def alive(pid):
         return True
 
 
+def hear_sigint():
+    """工具被放在后台（&）跑时，shell 让它忽略 SIGINT，还会一路传下去，pnpm 就不会把停的信号转给 Playwright。"""
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+
 def stop_all(process):
     """先发 SIGINT（Playwright 靠它关掉网站），再把还活着的子子孙孙都停掉。"""
     family = descendants(process.pid)
@@ -173,7 +214,7 @@ class Recorder:
         self.project, self.folder, self.cwd = project, Path(folder), Path(cwd or project.root)
         self.only_layer = only_layer  # 只跑一层时，文件就叫 output.txt 和 report.json.gz
         self.env = env or environment(project)
-        release(int(self.env["E2E_PORT"]))  # 安装、构建这些命令用不到它；真要占端口的，每层测试另外挑
+        release_ports(self.env)  # 安装、构建这些命令用不到它；真要占端口的，每层测试另外挑
         self.rows = []
 
     def file(self, name, kind):
@@ -189,8 +230,9 @@ class Recorder:
         with tempfile.TemporaryFile() as output:
             # 输出写进文件而不是管道：有子进程不退出时也不会卡住
             process = subprocess.Popen(["/bin/sh", "-c", command], cwd=str(cwd), stdin=subprocess.DEVNULL, stdout=output,
-                                       stderr=subprocess.STDOUT, start_new_session=True,
+                                       stderr=subprocess.STDOUT, start_new_session=True, preexec_fn=hear_sigint,
                                        env={**os.environ, "PWD": str(cwd), **self.env, **(env or {})})
+            usual = signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # 叫工具停，也要先把它跑着的都停掉
             try:
                 code = process.wait(timeout=limit_seconds())
             except subprocess.TimeoutExpired:
@@ -199,6 +241,8 @@ class Recorder:
             except BaseException:
                 stop_all(process)
                 raise
+            finally:
+                signal.signal(signal.SIGTERM, usual)
             output.seek(0)
             data = output.read()
         target = self.folder / self.file(name, "output.txt")
@@ -257,10 +301,11 @@ def files_with(root, files, idents):
 
 def run_layer(recorder, name, layer, files):
     """只跑给出的文件，关掉重试，读原始报告。返回 (Report, 退出码)。"""
-    kind, port = layer["kind"], free_port()
+    kind = layer["kind"]
     with tempfile.TemporaryDirectory(prefix="ordexa-report-") as folder:
         report_file = Path(folder) / ("report.xml" if kind == "junit" else "report.json")
-        env = {"E2E_PORT": str(port), "ORDEXA_RUN": new_run()}  # 每一层都用新端口和新名字
+        # 每一层都用新端口和新名字
+        env = {**site_ports(worker_count() if kind == "playwright" else 1), "ORDEXA_RUN": new_run(), "ORDEXA_WORKERS": str(worker_count())}
         if kind == "vitest":
             extra = f" --reporter=json --outputFile={shlex.quote(str(report_file))} --retry=0"
             chosen = files
@@ -284,7 +329,7 @@ def run_layer(recorder, name, layer, files):
             recorder.project.write(saved, gzip.compress(data, mtime=0))
             recorder.rows[-1].update(report=saved.name, report_sha256=sha(data))
             recorder.save()
-    release(port)
+    release_ports(env)
     if code is None:
         report.problems.insert(0, f"超过 {limit_seconds()} 秒没跑完，已停掉")
     elif code != 0 and not report.failed() and not report.problems:

@@ -111,7 +111,9 @@ plan.json          {starts:[{id:"S-0", title, goal, units:[{id:"U-01", title, jo
 - 层的名字由项目定；有页面就必须有 `e2e` 和 `a11y` 两层。
 - `kind`：`vitest`、`playwright` 由工具自己加报告和“不重试”的参数；别的测试工具写 `junit`，另给 `report`（报告路径）。
 - 工具把要跑的文件加在命令后面。每次跑测试前先跑 `services`（要能重复运行）。
-- 工具给命令加三个环境变量：`COMPOSE_PROJECT_NAME`（按主仓库定，干净克隆和主仓库共用同一套开发用数据库容器）、`E2E_PORT`（每次一个空闲端口）、`ORDEXA_RUN`（每次一个新名字，测试拿它建自己的库，跑完删）。
+- 工具给命令加这些环境变量：`COMPOSE_PROJECT_NAME`（按主仓库定，干净克隆和主仓库共用同一套开发用数据库容器）、`E2E_PORT`（每次一个空闲端口）、`E2E_PORTS`（几个空闲端口，逗号隔开，第一个就是 `E2E_PORT`）、`ORDEXA_RUN`（每次一个新名字，测试拿它建自己的库，跑完删）。评审请求里也写着它们。
+- 测试分几路同时跑，几路由 `ORDEXA_WORKERS` 定；没设就是 4，但不超过处理器个数的一半，至少 1。`playwright` 的层照它给 `E2E_PORTS`：第一个端口等到有为止，其余的当场有空才拿，少了就少跑几路；别的层只有一个端口，路数看 `ORDEXA_WORKERS`。
+- 一个测试进程就是一次自己的运行：在它里面，`E2E_PORT`、`DATABASE_URL`、`ORDEXA_RUN`（后面加 `_w<n>`）说的都是它自己的网站和库。
 - `code` 是业务代码的位置。red 的时候动了哪些业务代码、各加了几行，写进评审请求；屏幕上不说。
 
 ### 3.5 deploy.json
