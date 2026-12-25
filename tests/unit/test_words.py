@@ -11,7 +11,6 @@ import ordexa  # noqa: E402
 import surfaces  # noqa: E402
 
 LONGEST = 7000   # 一份说明不超过这么多字
-COMING = {"tool/look.cjs"}   # 说明先写了、另一路正在做的；合进来就把这里清空
 PLAN = sorted((REPO / "guides/plan").glob("*.md"))
 BUILD = sorted((REPO / "guides/build").glob("*.md"))
 WORDS = [REPO / "SKILL.md", *PLAN, *BUILD, *sorted((REPO / "roles").glob("*.md"))]
@@ -46,7 +45,7 @@ class Words(unittest.TestCase):
         lost = []
         for path in WORDS:
             for m in re.finditer(r"<skill>/([\w./-]+)", read(path)):
-                if m.group(1) not in COMING and not (REPO / m.group(1).rstrip(".")).exists():
+                if not (REPO / m.group(1).rstrip(".")).exists():
                     lost.append(f"{spot(path, read(path), m.start())} {m.group(1)}")
         self.assertEqual(lost, [])
 
