@@ -202,6 +202,9 @@ def pack(project):
     with tempfile.TemporaryDirectory(prefix="ordexa-pack-") as folder:
         stage = Path(folder) / "stage"
         shutil.copytree(str(project.package), str(stage / "package"), ignore=lambda _, names: [n for n in names if n in SKIP])
+        for name, text in package.merged().items():  # 施工方用合好的一份
+            shutil.rmtree(str(stage / "package" / name.rsplit(".", 1)[0]))
+            (stage / "package" / name).write_text(text, encoding="utf-8")
         shutil.move(str(stage / "package/START.md"), str(stage / "START.md"))
         (stage / "AGENTS.md").write_text(AGENTS, encoding="utf-8")
         copy_part(TOOL, stage / "package/tool", "tool/")

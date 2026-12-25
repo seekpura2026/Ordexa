@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from collections import OrderedDict
 
+import modules
 from base import TOOL, Refuse
 from plan import GUIDES, STEPS, Package, changed_files
 
@@ -253,15 +254,18 @@ def next_planning(project):
     tree = project.tree() if project.has_repo() else ""
     for step in range(1, 9):
         now, read = f"出包第 {step} 步，共 8 步：{STEPS[step]}", plan_guide(step)
+        if step in modules.PUBLIC and step not in state.steps and modules.big(state.package):
+            what, section, ready = modules.turn(state.package, step)
+            return say(now, what, f"{modules.GUIDE} 的“{section}”，{read}", cmd(f"check {step}" if ready else "next"))
         if step < 8 and step not in state.steps:
-            return say(now, f"写出这一步的文件，写完查漏。查出问题就照着改，再查", read, cmd(f"check {step}"))
+            return say(now, f"写出这一步的文件，写完查漏。查出问题就照着改，再查", read, cmd(f"check {step}"), modules.hint(state.package, step))
         subject = {4: "model", 8: "package"}.get(step)
         got = state.review_state(subject, tree)
         # 需求不多时，模型由成包前的评审一起看
-        if not subject or got == "pass" or (subject == "model" and got == "none" and len(state.package.in_scope()) <= 60):
+        if not subject or got == "pass" or (subject == "model" and got == "none" and len(state.package.in_scope()) <= 60 and not modules.big(state.package)):
             continue
         if got == "waiting":
-            return say(now, "把评审请求交给另一个新会话，等它写出 RESULT.json：" + "、".join(request_paths(state, subject)), read, cmd(f"review {subject}"))
+            return say(now, "把评审请求各交给一个新会话，等它们写出 RESULT.json：" + "、".join(request_paths(state, subject)), read, cmd(f"review {subject}"))
         if got == "changes":
             return say(now, "照评审的发现改包，再送一轮：" + "、".join(result_paths(state, subject)), read, cmd(f"review {subject}"))
         what = "照发现改过了，再送一轮" if got == "again" else "把 START.md、DECISIONS.md 写完，全部查漏通过后送评审" if step == 8 else "送评审"
