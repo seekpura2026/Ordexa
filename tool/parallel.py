@@ -9,7 +9,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from base import Project, Refusals, Refuse, Usage, matches, sha, write_file
+from base import Project, Refusals, Refuse, Usage, matches, records, sha, write_file
 from lines import WHOLE
 from lines import of as lines_of_plan
 from plan import changed_files
@@ -74,7 +74,7 @@ def main_rows(project):
     if not project.line:
         return project.events()
     name = main_branch(project)
-    return parse(project.blob(name, LOG)) if name else []
+    return project.records(project.blob(name, LOG), "主线的 ") if name else []
 
 
 def lines_of(rows):
@@ -144,11 +144,7 @@ def merging(project, only_look=False):
 # ---- 日志 ----
 
 def parse(data):
-    out = []
-    for row in (data or b"").decode("utf-8", "replace").splitlines():
-        with contextlib.suppress(ValueError):
-            out.append(json.loads(row))
-    return out
+    return records(data)[0]
 
 
 def own_rows(rows, unit, known=()):

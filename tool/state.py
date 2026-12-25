@@ -675,6 +675,9 @@ def next_in_task(project, state, start, unit, task, also):
     red, none, waits = state.due(task.pending("red")), task.pending("none"), [b for b in task.pending("red") if state.waits(b)]
     if waits:
         also = [*also, f"接头测试 {waits_line(state, waits)}：对方没合进来以前不催它"]
+    if red and task.reopened:  # 重开以前就红着的接头测试，对方到了：先看着它失败一次，才算有了能重现的测试
+        return say(at(1), f"{task.id} 重开了：{task.reopened}。{'、'.join(red)} 等的对方到了，先拿它当红灯，测试不改。它一上来就过，说明毛病不在这里：加强能重现它的那条行为的测试，改成 red 那一条",
+                   f"{card}，" + guide("6-change", "重开一张卡"), cmd(f"red {task.id} {' '.join(red)}"), also)
     if red:
         return say(at(2), f"写业务代码，让 {'、'.join(red)} 通过。测试文件不要再动", f"{card}，" + guide("1-task", "再通过"), cmd(f"green {task.id}"), also)
     if none:

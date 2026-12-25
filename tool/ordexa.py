@@ -163,8 +163,6 @@ def main(argv):
     print(text)
     for note in project.notes if project else []:
         print("提醒：" + note)
-    if project and project.skipped_log_lines:
-        print(f"提醒：日志里有 {project.skipped_log_lines} 行读不出来，跳过了")
     return code
 
 

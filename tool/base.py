@@ -121,6 +121,23 @@ def mentions(text, ident):
     return re.search(r"(?<![A-Za-z0-9-])" + re.escape(ident) + r"(?![0-9])", text) is not None
 
 
+def records(data):
+    """日志里的记录，和不是工具写的那几行是第几行：(记录, 行号)。写了一半的、不是对象的、没有编号和事件的，都不算记录。"""
+    out, bad = [], []
+    for number, line in enumerate((data or b"").decode("utf-8", "replace").split("\n"), 1):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            row = None
+        if isinstance(row, dict) and type(row.get("n")) is int and isinstance(row.get("event"), str):
+            out.append(row)
+        else:
+            bad.append(number)
+    return out, bad
+
+
 class Project:
     """一个工作目录。有 package/MANIFEST.json 的是施工项目，没有的是出包的工作目录。"""
 
@@ -130,7 +147,6 @@ class Project:
         self.construction = self.root / "construction"
         self.log_file = self.construction / "log.jsonl"
         self.building = (self.package / "MANIFEST.json").is_file()
-        self.skipped_log_lines = 0
         self.notes = []
         self._line = None
         self.main = None    # 合并用的干净克隆里：主线那份。开着哪几路要问它，克隆里没有那些分支
@@ -165,16 +181,14 @@ class Project:
 
     # ---- 日志 ----
     def events(self):
-        if not self.log_file.is_file():
-            return []
-        out, self.skipped_log_lines = [], 0
-        for line in self.log_file.read_text(encoding="utf-8", errors="replace").splitlines():
-            if not line.strip():
-                continue
-            try:
-                out.append(json.loads(line))
-            except ValueError:
-                self.skipped_log_lines += 1
+        return self.records(self.log_file.read_bytes()) if self.log_file.is_file() else []
+
+    def records(self, data, whose=""):
+        """读一份日志；有几行不是记录，提醒是第几行。whose：不是这里这一份的时候，说是谁的。"""
+        out, bad = records(data)
+        if bad:
+            self.remind(f"{whose}construction/log.jsonl 第 {'、'.join(map(str, bad[:8]))}{' 等' if bad[8:] else ''} 行不是一条完整的记录，跳过了，别的行照算。"
+                        "多半是写到一半断了，或者手改过：是手改的就还原，不是就只删掉这几行，别的一个字不动")
         return out
 
     def log(self, event, ok=True, **fields):

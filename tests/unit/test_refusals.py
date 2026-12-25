@@ -871,7 +871,7 @@ class Machine(Case):
         with open(self.root / "construction/log.jsonl", "a", encoding="utf-8") as stream:
             stream.write('{"n":999,"ev')
         self.ordexa("reopen", "T-01", "x")
-        self.assertIn("有 1 行读不出来", self.ordexa("next"))
+        self.ordexa("next", says=["log.jsonl 第 8 行", "跳过了"])
 
     def test_symlinked_records_are_not_followed(self):
         self.load("fresh")
