@@ -5,7 +5,7 @@ if (!port) throw new Error('缺少环境变量 E2E_PORT：用 ordexa.py 跑，�
 
 export default defineConfig({
   testDir: 'tests',
-  testMatch: ['e2e/**/*.spec.ts', 'a11y/**/*.spec.ts'],
+  testMatch: '**/*.spec.ts',
   retries: 0, // 重试才过不算过
   workers: 2,
   timeout: 20_000,

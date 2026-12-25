@@ -12,6 +12,7 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+import zlib
 from pathlib import Path
 
 from base import TOOL, Project, Refusals, Refuse, Usage, sha, to_json
@@ -78,7 +79,11 @@ def check(project, step=None):
         for number in range(1, upto + 1):
             if number not in state.steps:
                 project.log("check", step=number)
-    return f"查到第 {upto} 步，没有漏的。"
+    text = f"查到第 {upto} 步，没有漏的。"
+    asked = [d for d in pack.decisions() if d.get("ask") and not d.get("answer")] if upto == 1 else []
+    if asked:
+        text += "\n现在就把这几条发给负责人，不等答复，照建议接着做：" + "".join(f"\n- {d['id']} {d['topic']}：建议 {d['choice']}" for d in asked)
+    return text
 
 
 SECRET_FILE = re.compile(r"(^|/)(\.env(\.(?!example$|sample$|template$)[^/]*)?|id_(rsa|dsa|ecdsa|ed25519)|\.npmrc|\.pgpass)$|\.(pem|key|p12|pfx|jks|keystore)$", re.I)
@@ -101,27 +106,68 @@ def looks_secret(value):
 
 def secrets(folder):
     """[(文件:行, 哪种)]。只说位置，不把密钥本身打印出来。"""
-    out = []
-    for path in sorted(Path(folder).rglob("*")):
-        if not path.is_file() or ".git" in path.relative_to(folder).parts:
-            continue
-        name = path.relative_to(folder).as_posix()
-        if SECRET_FILE.search(name):
-            out.append((name, "这种文件本身就是放密钥的"))
-            continue
-        data = path.read_bytes()
-        text = data.decode("utf-16", "replace") if data[:2] in (b"\xff\xfe", b"\xfe\xff") else data.decode("utf-8", "replace")
+    return [x for path in sorted(Path(folder).rglob("*")) if path.is_file() and ".git" not in path.relative_to(folder).parts
+            for x in secrets_in(path.relative_to(folder).as_posix(), path.read_bytes())]
+
+
+def secrets_in(name, data):
+    if SECRET_FILE.search(name):
+        return [(name, "这种文件本身就是放密钥的")]
+    if data[:4] == b"PK\x03\x04":  # Word、Excel 也是压缩文件
+        return secrets_in_zip(name, data)
+    lines = {}
+    for text in readings(data):
         for number, line in enumerate(text.splitlines(), 1):
-            line = re.sub(r"\$\{\w+(:?\?[^}]*)?\}", "$X", line)  # 只是引用环境变量
-            pair, url = SECRET_PAIR.search(line), SECRET_URL.search(line)
-            if any(p.search(line) for p in SECRET_TEXT):
-                out.append((f"{name}:{number}", "像真的访问令牌或私钥"))
-            elif pair and looks_secret(next(g for g in pair.groups() if g)):
-                out.append((f"{name}:{number}", "像真的密码或密钥"))
-            elif url and not PLACEHOLDER.search(url.group(2)) and url.group(1) != url.group(2) \
-                    and url.group(3) not in ("localhost", "127.0.0.1", "db", "postgres", "host.docker.internal"):
-                out.append((f"{name}:{number}", "连接地址里带着密码"))
+            # 只是引用环境变量的不算
+            lines.setdefault(number, secret_in_line(re.sub(r"\$\{\w+(:?\?[^}]*)?\}", "$X", line)))
+            lines[number] = lines[number] or secret_in_line(re.sub(r"\$\{\w+(:?\?[^}]*)?\}", "$X", unescape(line)))
+    return [(f"{name}:{number}", kind) for number, kind in sorted(lines.items()) if kind]
+
+
+def secrets_in_zip(name, data):
+    out = []
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            members = [m for m in archive.infolist() if not m.is_dir()]
+            for member in members:
+                try:
+                    inside = archive.read(member)
+                except (RuntimeError, NotImplementedError, OSError, EOFError, ValueError, zipfile.BadZipFile, zlib.error):
+                    out.append((f"{name} › {member.filename}", "读不了，没法查里面有没有密钥"))
+                    continue
+                out += [(f"{name} › {where}", kind) for where, kind in secrets_in(member.filename, inside)]
+    except (zipfile.BadZipFile, ValueError, OSError):
+        out.append((name, "读不了，没法查里面有没有密钥"))
     return out
+
+
+def readings(data):
+    """同一份内容可能的几种读法。"""
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return [data.decode("utf-16", "replace")]
+    out = [data.decode("utf-8", "replace")]
+    if b"\0" in data:  # 没有 BOM 的 UTF-16：英文字母的空字节总在同一边
+        odd, even = data[1::2].count(0), data[::2].count(0)
+        out.append(data.decode("utf-16-le" if odd > even else "utf-16-be", "replace"))
+    if out[0].lstrip()[:5] == "<?xml":  # Word 会把一句话拆进几个标签里
+        out.append(re.sub(r"<[^>]+>", "", re.sub(r"</(?:\w+:p|si|row)>", "\n", out[0])))
+    return out
+
+
+def unescape(line):
+    """JSON 文字里的 \\n、\\t 紧贴着密钥时，会让它看起来像别的词的一部分。"""
+    return re.sub(r"\\(?:u([0-9a-fA-F]{4})|.)", lambda m: chr(int(m.group(1), 16)) if m.group(1) else " ", line)
+
+
+def secret_in_line(line):
+    pair, url = SECRET_PAIR.search(line), SECRET_URL.search(line)
+    if any(p.search(line) for p in SECRET_TEXT):
+        return "像真的访问令牌或私钥"
+    if pair and looks_secret(next(g for g in pair.groups() if g)):
+        return "像真的密码或密钥"
+    if url and not PLACEHOLDER.search(url.group(2)) and url.group(1) != url.group(2) and url.group(3) not in ("localhost", "127.0.0.1", "db", "postgres", "host.docker.internal"):
+        return "连接地址里带着密码"
+    return ""
 
 
 def copy_part(source, target, what):
@@ -148,6 +194,7 @@ def pack(project):
         raise Refusals(package.problems)
     from review import need_review
     need_review(project, state, "package")
+    later = after_review(project, state.reviews["package"]["asked"]["commit"])
     links = [project.rel(p) for p in (*project.package.rglob("*"), *(project.root / "sources").rglob("*")) if p.is_symlink()]
     if links:
         raise Refuse("格式不对", "包里有符号链接，解压到别处会断", "、".join(links[:5]), "换成真的文件")
@@ -163,7 +210,7 @@ def pack(project):
         if package.commands().get("starter"):
             copy_starter(package.commands()["starter"], stage / "package/starter")
         shutil.copytree(str(project.root / "sources"), str(stage / "package/sources"), copy_function=shutil.copyfile, ignore=lambda _, names: [n for n in names if n in SKIP])
-        (stage / "package/MANIFEST.json").write_text(to_json({"files": manifest(stage / "package")}), encoding="utf-8")
+        (stage / "package/MANIFEST.json").write_text(to_json({"after_review": later, "files": manifest(stage / "package")}), encoding="utf-8")
         found = secrets(stage)
         if found:
             raise Refusals([Refuse("有密钥", why, where, "删掉它，换成说明“从哪个环境变量来”；只是例子就写成 <密码> 这样。真的泄露过的要作废重发") for where, why in found])
@@ -176,9 +223,15 @@ def pack(project):
         recheck(temporary, Path(folder) / "again")
         shutil.copyfile(str(temporary), str(out))
     digest = sha(out.read_bytes())
-    project.log("pack", zip=out.name, sha256=digest, tree=project.tree(), commit=project.head())
+    project.log("pack", zip=out.name, sha256=digest, after_review=later, tree=project.tree(), commit=project.head())
     project.save_records("成包")
-    return f"成包了：{out}\nsha256 {digest}\n解到空目录重查过一遍，没有漏的。"
+    return f"成包了：{out}\nsha256 {digest}\n解到空目录重查过一遍，没有漏的。" + (f"\n评审通过之后又改过：{'、'.join(later)}" if later else "")
+
+
+def after_review(project, commit):
+    """最后一轮评审请求写出以后又改过的文件。改了不用再评，但要如实说。"""
+    names = project.git("diff", "--name-only", "--no-renames", "-z", commit, "--", "package", "sources").text + project.git("ls-files", "-o", "-z", "--", "package", "sources").text
+    return sorted({n for n in names.split("\0") if n and n.rsplit("/", 1)[-1] not in SKIP})
 
 
 def recheck(archive, folder):

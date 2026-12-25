@@ -4,6 +4,7 @@
 用法：python3 tests/walk/walk.py --work <空目录> [--starter node-next] [--until verify]
 """
 import argparse
+import collections
 import json
 import os
 import re
@@ -40,7 +41,7 @@ def put(source, target):
 
 class Walk:
     def __init__(self, work, starter):
-        self.work, self.starter, self.root, self.lines = work, REPO / "starters" / starter, None, []
+        self.work, self.starter, self.root, self.times = work, REPO / "starters" / starter, None, collections.defaultdict(list)
         self.own = TOY / f"product-{starter}"  # 这个起步模板有自己写法的文件
         self.begin = time.monotonic()
 
@@ -50,6 +51,7 @@ class Walk:
         short = re.sub(r"python3 \S*ordexa\.py( --root ('[^']*'|\S+))?", "ordexa", command)
         line = f"{time.monotonic() - self.begin:6.1f}s  +{time.monotonic() - started:5.1f}s  {short[:90]}  → {done.returncode}"
         print(line, flush=True)
+        self.times[(short.split()[1:2] or [""])[0] if short.startswith("ordexa") else ""].append(time.monotonic() - started)
         if done.returncode != ok:
             print(done.stdout)
             raise SystemExit(f"应该返回 {ok}：{command}")
@@ -121,13 +123,13 @@ class Walk:
 
         for step in range(1, 5):
             self.step(f"check {step}", [plan(step)])
-        self.step("review model")
-        self.step("review model", [self.verdict()])
-        for step in range(5, 8):
+        for step in range(5, 8):  # 需求只有几条，模型由成包前的评审一起看
             self.step(f"check {step}", [plan(step)])
         self.step("review package", [plan(8)])
         self.step("review package", [self.verdict()])
-        self.step("pack")
+        with open(self.plan / "package/spec.md", "a", encoding="utf-8") as stream:
+            stream.write("\n没写姓名也能申领。\n")
+        self.step("pack", says="评审通过之后又改过：package/spec.md")
         archive, = self.plan.glob("*.zip")
         self.root = self.work / "施工 项目"
         with zipfile.ZipFile(archive) as stream:
@@ -139,20 +141,15 @@ class Walk:
         put(self.root / "package/starter", self.root)
         self.sh("pnpm install --frozen-lockfile")
 
-    def unit(self, unit):
-        self.step(f"review {unit}")
-        self.step(f"review {unit}", [self.verdict()])
-        self.step(f"close {unit}")
-
     def start_0(self):
         self.step("git init")
         self.step("exam", [self.skeleton])
         self.step("red T-01", ["t01-tests", "t01-stub"])
         self.step("green T-01", ["t01-code"])
         self.step("refactor T-01", ["t01-refactor"])
-        self.step("done T-01")
-        self.unit("U-01")
-        self.step("close S-0")
+        self.step("done T-01", says="1 条浏览器的结果引用")
+        self.step("close U-01")
+        self.step("close S-0", says="axe 扫了 1 页 1 个状态，违规 0")
 
     def break_it(self):
         """弄坏“数量不对返回 400”，做成补丁，再还原。"""
@@ -176,22 +173,40 @@ class Walk:
         self.step("refactor T-02", extra="--none '刚写完，没有重复'")
         self.step("done T-02")
         assert "createRequest" in self.sh("python3 package/tool/ordexa.py show U-02")
-        self.step("review U-02")
+        self.step("close U-02")
+
+    def start_2(self):
+        """S-1 的评审在跑，先做 S-2 的卡；交回来了，手上这张做完就处理。"""
+        self.step("review S-1")
+        text, _ = self.next()
+        assert "S-1 在等评审" in text and "1-engineering/REQUEST.md" in text and "1-product/REQUEST.md" in text, text
+        self.step("red T-03", ["t03-tests"])
         finding = {"id": "F1", "level": "must", "where": "migrations/001-items.sql:4", "what": "数据库没有拦住负数库存", "repro": "update item set stock = -1", "expected": "被约束拒绝"}
-        self.step("review U-02", [self.verdict(("engineering", finding))], ok=1, says="数据库没有拦住负数库存")
+        self.verdict(("engineering", finding))()
+        text, _ = self.next()
+        assert "S-1 的评审交回来了，这张关了就处理" in text, text
+        self.step("green T-03", ["t03-code"])
+        self.step("refactor T-03", extra="--none '只多了一列'")
+        self.step("done T-03")
+        self.step("review S-1", ok=1, says="数据库没有拦住负数库存")
         _, command = self.next()
         assert "reopen T-…" in command, command
         self.sh("python3 package/tool/ordexa.py reopen T-02 'F1 数据库没有拦住负数库存' --tidy")
         self.step("refactor T-02", ["t02-fix"])
         self.step("done T-02")
-        self.unit("U-02")
-        self.step("close S-1")
+        self.step("review S-1", says="第 2 轮")
+        assert not (self.root / "construction/reviews/S-1/2-product").exists(), "product 上一轮过了，不用再看"
+        self.step("close U-03")
+        text, _ = self.next()
+        assert "等评审" in text, text
+        self.step("review S-1", [self.verdict()])
+        self.step("close S-1", says="axe 扫了 2 页 3 个状态，违规 0")
         self.open_site()
-        self.step("verify")
+        self.step("verify", says="S-2 也收口了")
 
     def open_site(self):
         """照评审请求里写的环境变量和命令打开网站，看一眼，按 Ctrl-C。"""
-        request = max((self.root / "construction/reviews/U-02").glob("*-engineering/REQUEST.md")).read_text(encoding="utf-8")
+        request = max((self.root / "construction/reviews/S-1").glob("*-engineering/REQUEST.md")).read_text(encoding="utf-8")
         env = {**os.environ, **dict(re.findall(r"^export (\w+)=(.*)$", request, re.M))}
         command = re.search(r"^(.*?)    # 打开系统自己用", request, re.M).group(1)
         list_databases = """import pg from 'pg'; import { execSync } from 'node:child_process'
@@ -203,8 +218,8 @@ class Walk:
             out = subprocess.run(["node", "--input-type=module", "-e", list_databases], cwd=str(self.root), env=env, stdout=subprocess.PIPE, text=True, check=True).stdout
             return [name for name in out.split() if name.startswith(env["ORDEXA_RUN"])]
         started, log = time.monotonic(), self.work / "open.txt"
-        with open(log, "w", encoding="utf-8") as stream:
-            process = subprocess.Popen(command, shell=True, cwd=str(self.root), env=env, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
+        with open(log, "w", encoding="utf-8") as stream:  # exec：Linux 的 sh 自己也会被 Ctrl-C 停掉，拿到的就不是 open 的退出码
+            process = subprocess.Popen("exec " + command, shell=True, cwd=str(self.root), env=env, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
         try:
             while "系统开着" not in log.read_text(encoding="utf-8"):
                 assert process.poll() is None and time.monotonic() - started < 120, log.read_text(encoding="utf-8")
@@ -225,38 +240,24 @@ class Walk:
         assert databases() == [], databases()
         print(f"{time.monotonic() - self.begin:6.1f}s  +{time.monotonic() - started:5.1f}s  open：打开、访问、停掉，端口和数据库都收走了", flush=True)
 
-    def add_card(self):
-        """终审的发现写成新卡：T-03，放进新的 S-2。"""
-        package = self.root / "package"
-
-        def edit(name, change):
-            data = json.loads((package / name).read_text(encoding="utf-8"))
-            change(data)
-            (package / name).write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-        edit("requirements.json", lambda d: d.append({"id": "R-007", "text": "记下是谁申领的", "source": [], "origin": "added", "scope": "in"}))
-        edit("acceptance.json", lambda d: d.append({
-            "id": "B-013", "title": "申领时写了姓名，列表里能读到是谁要的", "requirements": ["R-007"], "layer": "api", "covers": ["createRequest:201"],
-            "given": "库存 5", "when": "李雷申领 1 支", "then": "列表里这条的 requester 是 李雷"}))
-        edit("plan.json", lambda d: d["starts"].append({"id": "S-2", "title": "记下申领人", "goal": "查得到是谁要的", "units": [
-            {"id": "U-03", "title": "申领人", "journeys": [], "tasks": ["T-03"]}]}))
-        (package / "tasks/T-03.md").write_text(
-            "---\nid: T-03\ntitle: 记下是谁申领的\ndepends: T-02\nrequirements: R-007\npages:\noperations: createRequest\ntables: request\nbehaviors: B-013\nrisk: normal\n---\n结果：列表里读得到申领人。\n",
-            encoding="utf-8")
-
     def finish(self):
-        self.step("rehearse", says="没有写数据的接口")
+        self.step("rehearse", says="上一版（S-0）")  # S-2 的卡在 S-1 等评审时就做完了，S-1 收口时的代码和现在一样，只好再往前取
         self.step("audit")
-        finding = {"id": "F1", "level": "must", "where": "package/spec.md:3", "what": "没有记下是谁申领的", "repro": "看列表接口", "expected": "能读到申领人"}
-        self.step("audit", [self.verdict(("final-auditor", finding))], ok=1, says="没有记下是谁申领的")
-        self.step("change begin")
-        self.step("change end", [self.add_card], says="T-03")
-        self.step("red T-03", ["t03-tests"])
-        self.step("green T-03", ["t03-code"])
-        self.step("refactor T-03", extra="--none '只多了一列'")
+        assert sorted(p.name for p in (self.root / "construction/audit").iterdir()) == ["1-engineering", "1-final-auditor", "1-product"]
+        finding = {"id": "F1", "level": "must", "where": "package/spec.md:3", "what": "姓名只写空格，也被当成写了", "repro": "requester 传两个空格", "expected": "当没写"}
+        self.step("audit", [self.verdict(("final-auditor", finding))], ok=1, says="姓名只写空格")
+        self.sh("python3 package/tool/ordexa.py reopen T-03 'F1 姓名只写空格，也被当成写了'")
+        _, command = self.next()
+        assert "red T-03 B-…" in command, command
+        self.copy("t03-fix-tests")
+        assert "1 个一上来就过了" in self.sh("python3 package/tool/ordexa.py red T-03 B-013")
+        self.step("green T-03", ["t03-fix-code"])
+        self.step("refactor T-03", extra="--none '只多了去空格'")
         self.step("done T-03")
-        self.unit("U-03")
-        for command in ("close S-2", "verify", "rehearse", "audit"):
-            self.step(command)
+        self.step("verify")
+        assert "如实列出" not in self.step("rehearse"), "这次的上一版是 S-1，能写数据，要真的比过"
+        self.step("audit")
+        assert [p.name for p in (self.root / "construction/audit").glob("2-*")] == ["2-final-auditor"]
         self.step("audit", [self.verdict()])
         text, _ = self.next()
         assert "全部完成" in text, text
@@ -272,9 +273,10 @@ def main():
     args.work.mkdir(parents=True)
     walk = Walk(args.work.absolute(), args.starter)
     try:
-        for part in (walk.planning, walk.start_0, walk.start_1, *(() if args.until else (walk.finish,))):
+        for part in (walk.planning, walk.start_0, walk.start_1, walk.start_2, *(() if args.until else (walk.finish,))):
             part()
         print(walk.sh("git log --oneline | cat"))
+        print("平均几秒：" + "，".join(f"{k} {sum(walk.times[k]) / len(walk.times[k]):.1f}（{len(walk.times[k])} 次）" for k in ("red", "green", "refactor", "done") if walk.times[k]))
         print(f"走完了，用时 {time.monotonic() - walk.begin:.0f} 秒")
     finally:
         if walk.root and "DATABASE_URL" not in os.environ:

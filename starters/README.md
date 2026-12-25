@@ -18,7 +18,7 @@
 要留住的几处，改了工具就读不对：
 
 - `playwright.config.ts`：端口用 `E2E_PORT`；`reuseExistingServer: false`，端口上有旧网站时报错而不是拿来测；不开重试。
-- `tests/support/axe.ts`：完整结果用 `testInfo.attach('axe', …)` 附上。它不关 CSP，登录后的页面直接用测试里的 `page`。另外附一份 `page`（网址和状态码），404 的页面不会被当成扫过；没附 `page` 工具不认。
+- `tests/support/axe.ts`：页面测试走到一个状态、断言看到了它，就在原地调用 `expectNoA11yViolations(page, testInfo, '库存不足')`，状态名和 `acceptance.json` 的 `states` 一字不差。它用 `testInfo.attach` 附上两份：`axe`（完整结果）和 `page`（网址和状态码），里面都写着状态名 `state`；少一份、名字对不上，工具都不认。它不关 CSP，登录后的页面直接用测试里的 `page`。
 - `scripts/site.mjs`：浏览器测试的网站和 `open` 共用这一份，构建、启动、停止、删库都在里面。
 - `scripts/test-db.mjs`：每次跑测试用 `ORDEXA_RUN` 起名建一个库，跑完删。设了 `DATABASE_URL` 就用那台数据库，不起 Docker。
 - `compose.dev.yml`：端口由 Docker 挑；要限定范围就设 `DEV_DB_PORTS=4230-4239`。
