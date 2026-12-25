@@ -349,9 +349,10 @@ def check_files(pack, sources, other, rows, split, background):
         shut = opaque(sources.files[name])
         whole = (1, max(len(sources.lines(name)), 1)) in background.get(name, [])
         if not (f"{name}.md" in turned or whole or (not shut and (name in named or name in background))):
-            lost.append((f"没人读过：{name}", f"sources/{name}"))
-    tell(pack, "没去处", lost, "打开看完。Word、PDF、表格、图片、原型：转成文字，存成同一目录的“原名.md”（原型.html → 原型.html.md），按它登记；接口、库表、代码：出处直接写 openapi.yaml:12；"
-         '真用不上的写进 explore/background.json，说明为什么：{"at": "旧代码/", "why": "…"}')
+            lost.append(f"\n  sources/{name}")
+    if lost:  # 合成一条，不把后面没去处的段落挤掉
+        pack.bad("没去处", f"{len(lost)} 份资料没人读过", "".join(lost[:MOST]) + (f"\n  ……共 {len(lost)} 份" if lost[MOST:] else ""), "打开看完。Word、PDF、表格、图片、原型：转成文字，存成同一目录的“原名.md”（原型.html → 原型.html.md），按它登记；接口、库表、代码：出处直接写 openapi.yaml:12；"
+                 '真用不上的写进 explore/background.json，说明为什么：{"at": "旧代码/", "why": "…"}')
 
 
 def covered_lines(count, ranges):

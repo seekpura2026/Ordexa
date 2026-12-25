@@ -182,7 +182,7 @@ class Files(Bench):
         return self.check(1, {"decisions.json": [], "requirements.json": list(rows), "explore/background.json": [{"at": at, "why": "用不上"} for at in background]}, sources)
 
     def unread(self, sources, *rows, **more):
-        return [b.split("｜")[2] for b in self.look(sources, *rows, **more)[0] if b.startswith("没去处｜没人读过")]
+        return [name for b in self.look(sources, *rows, **more)[0] if "没人读过" in b for name in b.split("｜")[2].split()]
 
     def test_only_the_prd_was_read(self):
         sources = {"PRD.md": "员工提申请。\n", "原型.html": self.PROTO, "物品清单.xlsx": b"PK\x03\x04\0", "发货页.png": b"\x89PNG\0", "制度.docx": b"PK\x03\x04\0", "openapi.yaml": "a: 1\nb: 2\n", "旧代码/app.ts": "x\n"}
@@ -214,7 +214,7 @@ class Files(Bench):
     def test_many_become_one(self):
         bad, _ = self.look({f"旧代码/{n}.ts": "x\n" for n in range(30)})
         self.assertEqual(len(bad), 1)
-        self.found("共 30 处", bad)
+        self.found(["30 份资料没人读过", "共 30 份"], bad)
 
 
 # ---- 原文的数没丢 ----
