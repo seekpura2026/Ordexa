@@ -33,7 +33,7 @@ def table(pack):
             else:
                 good[ident] = row
         if not good and not pack.shapes:
-            pack.bad("格式不对", "modules.json 里一个模块都没有", spot, "照模板写出模块；小包不用它，删掉")
+            pack.bad("格式不对", "modules.json 里一个模块都没有", spot, f"{pack.example('modules.json')}，写出模块；小包不用它，删掉")
         pack._read["modules",], pack._read["modules", "sound"] = good, len(pack.problems) == before and bool(good)
     return pack._read["modules",]
 
@@ -204,7 +204,7 @@ def check_writes(pack):
         homes = home_of(pack, op_name, op, cards)
         for t in op["writes"]:
             to = owner.get(t, "00")
-            if homes and to != "00" and to not in homes and not any(frozenset((mine, to)) in met for mine in homes):
+            if homes and to != "00" and to not in homes and not pack.tables().get(t, {}).get("append") and not any(frozenset((mine, to)) in met for mine in homes):
                 wrong.append((f"{'、'.join(name(pack, m) for m in sorted(homes))} 的接口 {op_name} 写了 {name(pack, to)} 的表 {t}，没有一条交接写着这两个模块的卡", pack.where("design/api.json", op_name)))
     tell(pack, "断链", wrong, "改成调对方模块的函数，在 plan.json 的 handoffs 里写一条：from 是做这个函数的卡，to 是用它的卡；不该写的就从 x-tables 的 write 里去掉")
 

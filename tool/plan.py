@@ -8,6 +8,7 @@ import re
 import textwrap
 from datetime import date
 
+import lines
 import match
 import modules
 import named
@@ -41,7 +42,7 @@ SHAPES = {
     "explore/compare.json": [{**dict.fromkeys(("id", "found_by", "what", "class", "decided", "why"), str), "goes_to": [str]}],
     "acceptance.json": [{**dict.fromkeys(("id", "title", "layer", "journey", "page", "given", "when", "then"), str), "requirements": [str], "covers": [str], "states": [str]}],
     "plan.json": {"starts": [{"id": str, "title": str, "goal": str, "units": [{"id": str, "title": str, "journeys": [str], "tasks": [str]}]}],
-                  "handoffs": [{**dict.fromkeys(("id", "from", "to", "what"), str), "behaviors": [str]}],
+                  "handoffs": [{**dict.fromkeys(("id", "kind", "from", "to", "what"), str), "behaviors": [str]}], "lines": int,
                   "needs": [dict.fromkeys(("id", "what", "who", "before", "until"), str)]},
     "commands.json": {**dict.fromkeys(("install", "services", "check", "build", "start", "open", "starter"), str), "code": [str],
                       "test": {"*": {"run": str, "kind": str, "files": [str], "report": str}}},
@@ -65,7 +66,7 @@ def is_config(name):
     return kind_of(name) in CONFIG or plain and ("." not in name or name.startswith(".")) or bool(re.search(r"(^|[._-])(config|setup|conftest)\.\w+$", name))
 
 
-NAMES = {str: "文字", bool: "true 或 false", list: "数组", dict: "对象"}
+NAMES = {str: "文字", int: "整数", bool: "true 或 false", list: "数组", dict: "对象"}
 
 
 def fit(value, shape, path, wrong):
@@ -159,10 +160,17 @@ class Package(Parts):
             value = fit(json.loads(text), shape, [], wrong) if text else value
         except ValueError as error:
             wrong = [f"{part} 读不出来：{error}"]
-        found = [Refuse("格式不对", what, f"package/{part}", "改成合法的 JSON，格式照模板里的例子") for what in wrong]
+        found = [Refuse("格式不对", what, f"package/{part}", "改成合法的 JSON，" + self.example(part)) for what in wrong]
         self.shapes += found
         self.problems += found
         return value
+
+    def example(self, part):
+        """样子在哪看：出包时有模板，施工的包里没有。"""
+        for name in (part, f"each/{part}"):
+            if (TOOL.parent / "templates" / name).is_file():
+                return f"格式照 {TOOL.parent / 'templates' / name}"
+        return "字段和类型照 package/tool/plan.py 的 SHAPES"
 
     def rows(self, name, fields, choices=None, prefix="", need=True):
         """一个数组文件：查编号、必填字段、可选值。只返回能用的行。"""
@@ -581,6 +589,7 @@ class Package(Parts):
         self.check_coverage(in_scope, behaviors, pages, ops, journeys)
         match.check_examples(self)
         named.check(self)
+        lines.check(self)
 
     def check_behaviors(self, behaviors, rows, pages, ops, journeys, layers):
         for ident, b in behaviors.items():
@@ -618,7 +627,7 @@ class Package(Parts):
             if not card["behaviors"]:
                 self.bad("没归属", f"{ident} 没有行为，没法先写失败的测试", spot, "给它行为，或者并进别的卡")
             if not card["files"] and not self.project.building:
-                self.bad("格式不对", f"{ident} 的 files 是空的", spot, "写上这张卡会动的文件，路径或通配，测试也算；T-01 搭骨架，写 **")
+                self.bad("格式不对", f"{ident} 的 files 是空的", spot, "写上这张卡会动的文件，路径或通配，测试也算；S-0 的那张卡搭骨架，写 **")
             if len(card["behaviors"]) > 20:
                 self.project.remind(f"{ident} 有 {len(card['behaviors'])} 条行为，超过 20 条，考虑拆开")
 
@@ -689,14 +698,16 @@ class Package(Parts):
             spot = self.where("plan.json", h["id"])
             if not all([self.link(h[end], tasks, "任务", spot) for end in ("from", "to")]):
                 continue
-            if h["from"] not in upstream(h["to"], set()):
+            if h.get("kind") != "data" and h["from"] not in upstream(h["to"], set()):
                 self.bad("断链", f"{h['id']}：{h['to']} 没有直接或间接依赖 {h['from']}，轮到它时东西可能还没做出来", spot, f"在 {h['to']} 的 depends 里写上 {h['from']}，或者改 from、to")
             for b in h["behaviors"]:
                 if self.link(b, behaviors, "行为", spot) and h["to"] in order and self.owner(b) not in order[order.index(h["to"]):]:
                     self.bad("断链", f"{h['id']} 的 {b} 归 {self.owner(b) or '没有卡'}，排在 {h['to']} 前面：那时还没接，证明不了接得上", spot, f"写一条归 {h['to']} 或它后面的卡管的行为")
         first = [t for u in self.plan()[0]["units"] for t in u["tasks"]] if self.plan() else []  # 人人都用骨架，不算交接
         told = {(h["from"], h["to"]) for h in self.handoffs()}
-        lost = [f"{t} 用 {d}" for t, card in tasks.items() for d in card["depends"] if t in units and d in units and units[t] != units[d] and d not in first and (d, t) not in told]
+        schedule = lines.of(self)
+        vague = {(t, d) for t, d in lines.across(self, schedule)[0]} if lines.planned(schedule) else set()  # 看不出用了什么的，排班那边说
+        lost = [f"{t} 用 {d}" for t, card in tasks.items() for d in card["depends"] if t in units and d in units and units[t] != units[d] and d not in first and (d, t) not in told | {(d, t) for t, d in vague}]
         if lost:
             self.project.remind("跨了块的依赖，plan.json 的 handoffs 里没写交的是什么：" + "、".join(lost))
 
@@ -785,7 +796,7 @@ class Package(Parts):
             self.not_template(path.relative_to(templates).as_posix())
         for path in sorted(self.dir.rglob("*")):
             name = path.relative_to(self.dir).as_posix()
-            if path.suffix in (".md", ".json", ".sql") and path.is_file() and not re.match(r"(guide|roles|tool|starter|sources)/|MANIFEST", name):
+            if path.suffix in (".md", ".json", ".sql") and path.is_file() and not re.match(r"(guide|roles|tool|starter|sources|lines)/|MANIFEST|LINES", name):
                 for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
                     if re.search(r"\bTODO\b|\bTBD\b|待定|待补", line):
                         self.project.remind(f"像没写完：package/{name}:{number} {line.strip()[:40]}")

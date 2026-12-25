@@ -1,6 +1,7 @@
 """施工的各步：考测试工具、red、green、refactor、proof、done、收口、最后的全量。"""
 from __future__ import annotations
 
+import difflib
 import json
 import os
 import re
@@ -11,9 +12,9 @@ from pathlib import Path
 import reports
 from base import Refusals, Refuse, Usage, matches, sha
 from plan import changed_files
-from runner import Recorder, clone, discard, files_with, layer_files, run_layer, scratch, start_services, turn
+from runner import Recorder, clone, discard, environment, files_with, layer_files, run_layer, scratch, start_services, turn
 from state import HELPERS, State, axe_line, need_task, rules_line, way_back
-from swap import put_back, snapshot, swapped
+from swap import mark, put_back, snapshot, swapped
 
 EVERYTHING = [".", ":(exclude)construction"]
 WORDS = {"passed": "通过", "failed:assertion": "断言失败", "failed:error": "出错（不是断言失败）", "skipped": "被跳过或没跑到",
@@ -23,13 +24,15 @@ WORDS = {"passed": "通过", "failed:assertion": "断言失败", "failed:error":
 def ready(project):
     """施工命令共同的前提：有仓库、包没被悄悄改过、没有改到一半的包。"""
     project.need_repo()
+    if project.git("rev-parse", "-q", "--verify", "MERGE_HEAD", check=False).returncode == 0:
+        raise Refuse("没提交", "这里有一次合并做到一半", "git status 列出来的文件", "解好冲突，git add 它们，再运行 " + project.command("line") if project.line else "收尾它，或者 git merge --abort")
     state = State(project)
     if state.change:
         raise Refuse("包被改了", f"正在改包：{state.change['why']}，还没收尾", "package/", "改完运行 " + project.command("change end"))
     changed = changed_files(project.package)
     if changed:
         raise Refuse("包被改了", "包和清单对不上，又没有走 change", "、".join("package/" + c for c in changed[:8]),
-                     f"不该改：{way_back(project)}；真要改：" + project.command('change begin "为什么"'))
+                     f"不该改：{way_back(project)}；" + ("真要改，写进交回的话，由主线改包" if project.line else "真要改：" + project.command('change begin "为什么"')))
     if state.package.pages():
         ignore_shots(project)
     return state
@@ -415,8 +418,9 @@ def red(project, ident, idents):
     touched = {f: added[f] for f in code_files(state.package, added)}  # 写进评审请求
     if sum(touched.values()) > 60:
         project.remind(f"红灯的时候业务代码加了 {sum(touched.values())} 行。空壳只要能让测试走到断言就行；真写了功能的，撤掉，看着测试失败再写")
+    start = start_commit(project, state, task)
     project.log("red", task=ident, behaviors={i: results[i][0] for i in idents}, cases=cases, **seen_tests(project, runs), touched_code=touched,
-                base=base, commit=base, run=run_name(project, recorder))
+                base=base, start=start, commit=base, run=run_name(project, recorder))
     project.commit(f"{ident} red: {' '.join(idents)}")
     return f"{'、'.join(idents)} {'都' if idents[1:] else ''}因为断言失败了，测试已提交。"
 
@@ -533,6 +537,13 @@ def try_old_code(project, state, task, ident, commit):
         there = set(project.git("ls-files", "-z", env=env).text.split("\0"))
         project.git("checkout-index", "-z", "--stdin", f"--prefix={folder}/old/", env=env, data="".join(f + "\0" for f in moved if f in there).encode())
         before = snapshot(Path(folder) / "old", moved)
+    for name, data in with_main(project, state, commit, moved).items():
+        before[name] = None if data is None else (data, before[name][1] if before[name] and before[name][1] is not None else 0o644)
+    now = snapshot(project.root, moved)
+    before = {f: item for f, item in before.items() if mark(item) != mark(now[f])}
+    moved = sorted(before)
+    if not moved:
+        return "", "", [], None
     with swapped(project, before):
         recorder, runs = run_behaviors(project, state, f"{task.id}-proof-before", [ident], keep_shots=False)
     (layer, (_, files, report)), = runs.items()
@@ -542,9 +553,29 @@ def try_old_code(project, state, task, ident, commit):
     return f"{WORDS.get(status, status)}：{first_lines(message or ' '.join(report.problems))}", spot(recorder, layer, files), moved, recorder
 
 
-def red_commit(project, event):
+def with_main(project, state, commit, names):
+    """在一路里：commit 之后才合进来的主线改动，不是这张卡写的，要算在“以前”里。返回 {文件: 以前加上主线改动的内容}，只有主线动过的。"""
+    if not state.theirs or project.ancestor(state.theirs, commit):
+        return {}
+    base = project.git("merge-base", commit, state.theirs).text.strip()
+    theirs = set(project.git("diff", "--name-only", "--no-renames", "-z", base, state.theirs).text.split("\0"))
+    out = {}
+    for name in (n for n in names if n in theirs):
+        was, old, new = (project.blob(c, name) for c in (base, commit, state.theirs))
+        if old != was and old is not None and new is not None:  # 两边都改过：合一次，合不拢就用主线的
+            with tempfile.TemporaryDirectory(prefix="ordexa-three-") as folder:
+                paths = [Path(folder) / n for n in ("old", "was", "new")]
+                for path, data in zip(paths, (old, was or b"", new)):
+                    path.write_bytes(data)
+                done = project.git("merge-file", "-p", *map(str, paths), check=False)
+                new = done.stdout if done.returncode == 0 else new
+        out[name] = new
+    return out
+
+
+def red_commit(project, event, span="HEAD"):
     """那次 red 之后工具自己做的提交：第一个带着这行记录的。合并过、改写过历史，找不到就是空的。"""
-    rows = project.git("log", "--reverse", "--format=%H %s", "-S" + json.dumps(event["run"]), "--", "construction/log.jsonl").text.splitlines()
+    rows = project.git("log", "--reverse", "--format=%H %s", "-S" + json.dumps(event["run"]), span, "--", "construction/log.jsonl").text.splitlines()
     commit, _, subject = (rows or [" "])[0].partition(" ")
     return commit if subject.startswith(f"{event['task']} red: ") else ""
 
@@ -611,28 +642,39 @@ def proof(project, ident, patch_file):
     if status not in ("failed:assertion", "axe", "rules"):
         finish(recorder2, [Refuse("没先失败", f"打上补丁后，{ident} 不是断言失败，是{WORDS[status]}：{first_lines(message)}", spot(recorder2, layer, files),
                                   "测试抓不住这个毛病：改强测试，或者换一个真正弄坏这条行为的补丁")])
-    project.log("proof", task=owner, behaviors={ident: status}, **seen_tests(project, runs), base=commit, commit=commit, run=run_name(project, recorder2))
+    project.log("proof", task=owner, behaviors={ident: status}, **seen_tests(project, runs), base=commit, start=start_commit(project, state, task), commit=commit, run=run_name(project, recorder2))
     project.commit(f"{owner} proof: {ident}")
     return f"{ident}：代码弄坏时测试会失败，还原后通过。已提交。"
 
 
 # ---- 关卡 ----
 
-def weakened_tests(project, state, task):
-    """上次关卡以来，已关任务的测试里被改掉或删掉的行。"""
-    if not state.last_done:
+def weakened_tests(project, state, closed, since):
+    """since 这个提交以来，已关任务的测试（closed 这些行为的）里被改掉或删掉的行：[(文件, 行)]。"""
+    if not since:
         return []
-    closed = [b for t in state.tasks.values() if t.closed and t is not task for b in t.behaviors]
-    names = project.git("diff", "--name-only", "--no-renames", "-z", state.last_done, "HEAD").text.split("\0")
-    out = []
-    for name in sorted({f for layer in state.package.layers().values() for f in layer_files([n for n in names if n], layer)}):
-        old = project.git("show", f"{state.last_done}:{name}", check=False)
-        if old.returncode == 0 and any(reports.mentions(old.text, b) for b in closed):
-            diff = project.git("diff", "-U0", "--no-renames", state.last_done, "HEAD", "--", name).text
-            removed = [line[1:].strip() for line in diff.splitlines() if line.startswith("-") and not line.startswith("---") and line[1:].strip()]
+    names = [n for n in project.git("diff", "--name-only", "--no-renames", "-z", since, "HEAD").text.split("\0") if n]
+    names = sorted({f for layer in state.package.layers().values() for f in layer_files(names, layer)})
+    main, out = with_main(project, state, since, names), []
+    for name in names:
+        old, new = (main[name] if name in main else project.blob(since, name)), project.blob("HEAD", name)
+        old, new = (data and data.decode("utf-8", "replace") for data in (old, new))
+        if old and any(reports.mentions(old, b) for b in closed):
+            rows = list(difflib.unified_diff(old.splitlines(), (new or "").splitlines(), n=0, lineterm=""))[2:]
+            removed = [row[1:].strip() for row in rows if row.startswith("-") and row[1:].strip()]
             if removed:
                 out.append((name, removed))
     return out
+
+
+def closed_behaviors(state, but=()):
+    return [b for t in state.tasks.values() if t.closed and t.id not in but for b in t.behaviors]
+
+
+def every_test(project, package, expected):
+    """此刻全部测试文件的指纹，和 expected 这些行为写在哪几个里。done 和 merge 记下它。"""
+    every = {name: sha((project.root / name).read_bytes()) for layer in package.layers().values() for name in layer_files(project.files(), layer)}
+    return {"files": every, "tests": pick_files(package, list(every), project.root, expected)[1]}
 
 
 def extra_files(project, task):
@@ -654,7 +696,7 @@ def done(project, ident, reason=None):
     if not task.refactor or task.refactor["tree"] != project.tree():
         raise Refuse("没通过", f"{ident} 的代码在最近一次 refactor 之后又变了，或者还没跑过 refactor", "construction/log.jsonl", "先运行 " + project.command(f"refactor {ident}"))
     need_same_tests(project, state, task, list(task.behaviors))
-    weak = weakened_tests(project, state, task)
+    weak = weakened_tests(project, state, closed_behaviors(state, [ident]), state.last_done)
     if weak and not reason:
         raise Refuse("测试变了", "已关任务的旧测试被改掉或删掉了 " + str(sum(len(r) for _, r in weak)) + " 行",
                      "；".join(f"{n}：{r[0][:80]}" for n, r in weak[:4]), f"还原它们；真该改就写理由：{project.command(f'done {ident} --tests-changed 理由')}")
@@ -676,24 +718,26 @@ def done(project, ident, reason=None):
     extra = extra_files(project, task)
     if extra:
         project.remind(f"{ident} 还动了卡里 files 没写的文件：{'、'.join(extra[:8])}" + ("…" if len(extra) > 8 else "") + "。不拦，会写进评审请求")
-    every = {name: sha((project.root / name).read_bytes()) for layer in package.layers().values() for name in layer_files(project.files(), layer)}
-    project.log("done", task=ident, behaviors={**results, **browser}, browser_from=task.refactor["run"] if browser else None, extra_files=extra, files=every,
-                tests=pick_files(package, list(every), project.root, expected)[1], tree=project.tree(), tests_changed=reason, weakened=[f"{n}: {line}" for n, rows in weak for line in rows], commit=commit, run=run_name(project, recorder))
+    project.log("done", task=ident, behaviors={**results, **browser}, browser_from=task.refactor["run"] if browser else None, extra_files=extra, **every_test(project, package, expected),
+                tree=project.tree(), tests_changed=reason, weakened=[f"{n}: {line}" for n, rows in weak for line in rows], commit=commit, run=run_name(project, recorder))
     project.save_records(f"{ident} done")
     return f"{ident} 关了。这次跑了 {len(results)} 条行为" + (f"，另外 {len(browser)} 条浏览器的结果引用 construction/{task.refactor['run']}。" if browser else "。")
 
 
 # ---- 收口和最后的全量 ----
 
-def full_run(project, state, folder, expected):
-    """干净克隆里：安装、起服务、检查、构建、全部测试。返回 (recorder, 结果, axe, 页面规则)。"""
+def full_run(project, state, folder, expected, main=None, name="复验不一致"):
+    """干净克隆里：安装、起服务、检查、构建、全部测试。返回 (recorder, 结果, axe, 页面规则)。
+
+    合并的时候 project 自己就是那份干净克隆，直接在里面跑；main 是主线，容器和截图用它的。"""
+    refusal, main = name, main or project
     package, commands = state.package, state.package.commands()
-    target = clone(project, project.head(), scratch(project, f"full-{folder.parent.name}-{folder.name}"))
-    recorder = Recorder(project, folder, cwd=target)
+    target = clone(project, project.head(), scratch(project, f"full-{folder.parent.name}-{folder.name}")) if main is project else project.root
+    recorder = Recorder(project, folder, cwd=target, env=environment(main, lending=False))
     try:
         for name in ("install", "services", "check", "build"):
             if commands.get(name):
-                recorder.must(name, commands[name], "复验不一致", "干净克隆里没有你机器上的现成东西：把缺的文件提交，把缺的步骤写进命令")
+                recorder.must(name, commands[name], refusal, "干净克隆里没有你机器上的现成东西：把缺的文件提交，把缺的步骤写进命令")
         tracked = [f for f in project.git("ls-files", "-z", cwd=target).text.split("\0") if f]
         runs = {}
         for name, layer in package.layers().items():
@@ -701,8 +745,8 @@ def full_run(project, state, folder, expected):
             files = layer_files(tracked, layer)
             if files or mine:
                 runs[name] = (mine, files, run_layer(recorder, name, layer, files)[0])
-        save_shots(project, package, runs, fresh=True)
-        problems, results = judge_pass(state, recorder, runs, name="复验不一致")
+        save_shots(main, package, runs, fresh=True)
+        problems, results = judge_pass(state, recorder, runs, name=refusal)
         for name, (_, files, report) in runs.items():
             quiet = [t["title"] for t in report.tests if t["status"] == "skipped"]
             if quiet:
@@ -712,7 +756,8 @@ def full_run(project, state, folder, expected):
         finish(recorder, problems, commit=project.head(), behaviors=results, axe=axe, rules=rules)
         return recorder, results, axe, rules
     finally:
-        discard(target)
+        if main is project:
+            discard(target)
 
 
 def axe_count(package, results):
@@ -775,6 +820,8 @@ def close_start(project, state, start, commit):
     project.log("close", what=start["id"], behaviors=results, axe=axe, rules=rules, tag=tag, commit=commit, run=run_name(project, recorder))
     project.save_records(f"{start['id']} close")
     project.git("tag", tag)
+    from parallel import sweep
+    sweep(project, start)
     return f"{start['id']} 收口了：干净克隆里 {len(results)} 条行为全过，打了标签 {tag}。" + pages_line(axe, rules)
 
 

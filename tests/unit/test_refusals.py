@@ -684,7 +684,7 @@ class Gate(Case):
         self.assertNotIn("files 没写", self.tidy("T-02", "名字不清楚", {"src/app.py": self.T2[1]["src/app.py"] + "# 清楚了\n"}), "上次说过的不再说")
 
     def test_old_package_without_files(self):
-        self.load("s0", {f"tasks/{t}.md": card(t, b, d).replace("files: **\n", "") for t, b, d in (("T-01", "B-001", ""), ("T-02", "B-002, B-003", "T-01"))})
+        self.load("s0", {f"tasks/{t}.md": re.sub(r"files: .*\n", "", card(t, b, d)) for t, b, d in (("T-01", "B-001", ""), ("T-02", "B-002, B-003", "T-01"))})
         self.ordexa("check", says="没写会动哪些文件（表头的 files）：T-01、T-02")
         self.ordexa("show", "T-02")
         self.assertNotIn("files 没写", self.card_two() or "")
