@@ -414,6 +414,7 @@ class Catching(Several):
 class Orders(Several):
     def test_every_order(self):
         """三路按六种先后合，重放出来都一样，也和一张一张做出来的一样。"""
+        self.passed("U-02")  # 样板块评过了才开路
         self.both("U-03", "U-04", "U-05")
         ready, seen = self.box / "都写好了", []
         shutil.copytree(str(self.root.resolve().parent), str(ready), symlinks=True)
@@ -435,6 +436,7 @@ class Orders(Several):
                 self.assertEqual(self.without_base(mine), self.without_base(first))
         shutil.rmtree(str(self.root.resolve().parent))
         shutil.copytree(str(Case._saved["lines"]), str(self.root.resolve()), symlinks=True)
+        self.passed("U-02")
         for unit in ("U-03", "U-04", "U-05"):  # 不开路，一张一张做
             main = self.place
             self.place = lambda _: self.root
