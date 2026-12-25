@@ -4,8 +4,8 @@
 
 动笔前先读：
 
-- 成品里有命令行、库、静态网站、装在电脑上的程序：`6a-noserver.md`。不读，不知道怎么算“部署”，会漏掉另一种系统的安装包。
-- 有一直开着的服务：`6b-server.md`。不读，`x-roles` 会写错，每个角色的拒绝和备份会漏测。
+- 成品里有命令行、库、静态网站、装在电脑上的程序：`6a-noserver.md`。不读，会漏掉另一种系统的安装包。
+- 有一直开着的服务：`6b-server.md`。不读，每个角色的拒绝和备份会漏测。
 
 ## 做
 
@@ -45,7 +45,7 @@
    - `run` 里不写测试目录，工具会把要跑的文件接在后面。`start` 的端口从环境变量来，测试时等于 `E2E_PORT`。
 8. **要从老系统搬数据的**，照 `<skill>/templates/each/migration.md` 写 `design/migration.md`：老字段逐个对应、怎么转、转不了的怎么办、搬完怎么对数。
 9. **`deploy.json`**：十四步，每步一条命令，例子见 `6a-noserver.md`、`6b-server.md`。每一版带着提交号。没有的写进 `not_needed`，带上理由：
-   - `build` `up` `smoke` `stop` `down` `upgrade` `rollback` 哪种项目都要：打得出、装得上、用得了、停得掉、卸得掉、升得了、退得回。
+   - `build` `up` `smoke` `stop` `down` `upgrade` `rollback` 哪种项目都要。
    - `mark` `read` `restart` `backup` `wipe` `restore` 看第 10 条的 `keeps`：有一个面的东西存在我们这里，或有接口在写表（页面调本机代码的也算），六步都要；只存在用户自己那里的，后三步可以写不需要，规格里定了备份的照做；都不存的，六步都不要。`migrate` 可以写“程序启动时自己做”。
 10. **补齐 `surfaces.json`**，照 `<skill>/templates/surfaces.json`：
    - `first` 平时先在哪一层看到红；`walk` 用成品从 `enter` 进去走到尾的那一层，不许直接调内部函数。真环境这里没有的（微信里、手边没有的系统），`enter` 仍照真用户写；`walk` 用最接近的跑（浏览器替身、本机系统打的包），差的那一遍写进 `not_run`。两个面共用一层，`sizes` 要一样，不一样就分两层，两层的 `files` 不盖到同一批文件。
