@@ -5,6 +5,7 @@ import hashlib
 import itertools
 import json
 import re
+import textwrap
 from datetime import date
 
 import lines
@@ -24,6 +25,10 @@ RULES = ("overflow", "tiny-text", "touch", "clipped", "one-char-lines", "overlap
          "long-text", "many-actions", "many-filters", "disabled", "wide-dialog", "twice-in-nav", "scrolled-actions", "short-wrap", "line-start")  # page_rules.js 和 checkState 会报的名字
 METHODS = ("get", "put", "post", "delete", "patch", "head", "options", "trace")
 LISTS = ("requirements", "operations", "states", "roles", "depends", "pages", "tables", "behaviors", "files")
+
+RISKS = ("money", "access", "data", "outside", "speed")
+ATTACKED = set(RISKS[:4])  # 写了其中一样就派 security
+OLD_RISKS = {"high": ATTACKED, "normal": set()}    # 旧包的写法
 
 TRACED = r"(tasks|design/pages|requirements|acceptance)/|(requirements|acceptance|design/api)\.json$|design/data\.sql$"  # 改了能算出影响哪张卡的文件
 
@@ -83,6 +88,25 @@ def fit(value, shape, path, wrong):
     if kind is dict:
         return {k: fit(v, shape.get(k, shape.get("*")), path + [k], wrong) for k, v in value.items() if v is not None}
     return value
+
+
+def risk_words(card):
+    return [w.strip() for w in re.split(r"[,，、]", card.get("risk", "")) if w.strip()]
+
+
+def bullets(text, title):
+    """这个标题下面的每一条，折行的接成一条；注释不算，小标题里的算。"""
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    found = re.search(rf"^(#+)[ \t]*{title}[^\n]*\n(.*?)(?=^(?!\1#)#+[ \t]|\Z)", text, re.M | re.S)
+    out, open_ = [], False
+    for line in textwrap.dedent(found.group(2)).splitlines() if found else ():
+        item = re.match(r"(?:[-*+][ \t]+|\d+[.)、](?!\d)[ \t]*)(.*)", line)
+        if item:
+            out.append(item.group(1).strip())
+        elif open_ and out and line.strip():
+            out[-1] += " " + line.strip()
+        open_ = bool(line.strip()) and (bool(item) or open_)
+    return [x for x in out if x]
 
 
 def by_id(rows):
@@ -243,21 +267,30 @@ class Package(Parts):
         return self.headers("tasks", "T", ["id", "title", "depends", "requirements", "pages", "operations", "tables", "behaviors", "files", "risk"])
 
     def risks(self):
-        """每张卡碰了哪几样。旧写法 high 算要攻的四样都有。"""
-        return {t: {"money", "access", "data", "outside"} if card["risk"] == "high" else set() for t, card in self.tasks().items()}
+        """每张卡碰了哪几样：{"T-05": {"money", "access"}}，没有就是空的。旧包的 high 算要攻的四样都有。"""
+        return {t: set(OLD_RISKS.get(card["risk"], set())) | {r for r in risk_words(card) if r in RISKS} for t, card in self.tasks().items()}
+
+    def dangers(self, task):
+        """卡里“要防什么”的每一条，原文。"""
+        return bullets(self.text(f"tasks/{task}.md"), "要防什么")
 
     def sample(self):
         """样板块：S-0 之后的第一块业务；只有 S-0 就是空的。"""
         return next((u["id"] for s in self.plan()[1:] for u in s["units"]), "")
 
     def reviewers(self, unit):
-        """这块业务派哪几路，什么时候：now 是收口就评，stage 是阶段末。S-0 跟样板块一起看，它自己是空的。"""
-        if unit in [u["id"] for s in self.plan()[:1] for u in s["units"]]:
+        """这块业务派哪几路，什么时候：{"product": "now", "look": "stage"}。now 是收口就评，stage 是阶段末。
+
+        S-0 不单独评，跟样板块一起看，所以它碰了什么算在样板块头上，它自己是空的。"""
+        first, sample = [u for s in self.plan()[:1] for u in s["units"]], self.sample()
+        if unit in [u["id"] for u in first]:
             return {}
-        cards = [t for _, u in self.units() if u["id"] == unit for t in u["tasks"] if t in self.tasks()]
-        attacked = any(self.risks()[t] for t in cards)
-        now = "now" if unit == self.sample() or attacked else "stage"
-        return {role: now for role, wanted in (("product", any(self.tasks()[t]["pages"] for t in cards)), ("engineering", True), ("security", attacked)) if wanted}
+        cards = [t for u in [u for _, u in self.units() if u["id"] == unit] + (first if unit == sample else []) for t in u["tasks"] if t in self.tasks()]
+        pages, risks = {p for t in cards for p in self.tasks()[t]["pages"]}, set().union(*(self.risks()[t] for t in cards))
+        now = "now" if unit == sample or risks & ATTACKED else "stage"
+        rows = [("product", pages, now), ("look", pages & self.core(), "now" if unit == sample else "stage"), ("engineering", True, now),
+                ("security", risks & ATTACKED, now), ("performance", "speed" in risks, "stage")]
+        return {role: when for role, wanted, when in rows if wanted}
 
     def journeys(self):
         return self.read_journeys()
@@ -439,6 +472,8 @@ class Package(Parts):
                 self.link(r, rows, "需求", spot)
             if not page["states"]:
                 self.bad("格式不对", f"{ident} 没有写状态", spot, "states 至少写一个，第一个是默认状态")
+            if page.get("core", "no") not in ("yes", "no"):
+                self.bad("格式不对", f"{ident} 的 core 写的是 {page['core']!r}", spot, "只能写 yes 或 no；写别的会被当成普通页面，打分不够也拦不住")
             if not str(page.get("route", "")).startswith("/"):
                 self.bad("格式不对", f"{ident} 的 route 要以 / 开头", spot, "写成 /requests 这样")
         self.check_page_rules(pages)
@@ -582,8 +617,7 @@ class Package(Parts):
             for field, (what, values) in known.items():
                 for value in card[field]:
                     self.link(value, values, what, spot)
-            if card.get("risk") not in ("normal", "high"):
-                self.bad("格式不对", f"{ident} 的 risk 要写 normal 或 high", spot, "涉及钱、权限、库存、并发、删除的写 high")
+            self.check_risk(ident, card, spot)
             if not card["behaviors"]:
                 self.bad("没归属", f"{ident} 没有行为，没法先写失败的测试", spot, "给它行为，或者并进别的卡")
             if not card["files"] and not self.project.building:
@@ -594,6 +628,26 @@ class Package(Parts):
         bare = [ident for ident, card in tasks.items() if not card["files"]]
         if bare and self.project.building:
             self.project.remind("没写会动哪些文件（表头的 files）：" + "、".join(bare))
+
+        risks, ops = self.risks(), self.operations()
+        for word, why, touched in (("outside", "x-caller 是 external 的接口", lambda op: op["caller"] == "external"), ("data", "DELETE 接口", lambda op: op["method"] == "delete")):
+            lost = [f"{t} 的 {name}" for t, card in tasks.items() if word not in risks[t] for name in card["operations"] if name in ops and touched(ops[name])]
+            if lost:
+                self.project.remind(f"{why}，卡的 risk 没写 {word}：" + "、".join(lost))
+
+    def check_risk(self, ident, card, spot):
+        """risk 写 none，或者五样里的几样；不是 none 的，要防什么写够三条，专项审照着攻。施工时旧包的写法照收。"""
+        words, old = risk_words(card), self.project.building
+        if not (old and card["risk"] in OLD_RISKS) and (not words or [w for w in words if w not in RISKS]) and words != ["none"]:
+            self.bad("格式不对", f"{ident} 的 risk 写的是“{card['risk']}”", spot, f"写碰了哪几样，逗号隔开：{'、'.join(RISKS)}；没有就写 none")
+            return
+        count = len(self.dangers(ident))
+        if self.risks()[ident] and count < 3:
+            what = f"{ident} 的 risk 是 {card['risk']}，“要防什么”只有 {count} 条"
+            if old:
+                self.project.remind(what)
+            else:
+                self.bad("格式不对", what, spot, "正文加一节“## 要防什么”，至少三条，一条一种攻法和应当看到的结果，数写死：“同一张单批两次：第二次拒绝，库存只扣一次”")
 
     def check_order(self, tasks, journeys, behaviors):
         spot, place, units = self.where("plan.json"), {}, self.units()

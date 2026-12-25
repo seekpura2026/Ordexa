@@ -17,6 +17,7 @@ import named
 import plan
 from big import big, by_module, scheduled
 from globs import overlap
+from office import office
 from support import Case, behavior, card, make_skill, package_files, write
 
 BIG, FILES = big()
@@ -131,6 +132,30 @@ class Schedule(unittest.TestCase):
         self.assertEqual(got.files("U-03"), {"src/orders/**", "tests/a/**"})
         plain = lines.of(package({**files, "design/data.sql": files["design/data.sql"].replace("-- append: 每个写操作\n", "")}))
         self.assertEqual(plain.clash("U-07", "U-08"), "都写表 log")
+
+    def test_one_table_through_a_third_block(self):
+        """两块都写库存，可改数只调第三块交来的函数：不撞。"""
+        def told(third=("stock",), kinds=("code", "code"), sides=("T-05", "T-06"), giver="T-03"):
+            files = units(row("U-02", writes=["own_02", *(third if giver == "T-02" else ())]), row("U-03", writes=["own_03", *(third if giver == "T-03" else ())]), row("U-05", writes=["stock"], waits=["U-03"]), row("U-06", writes=["stock"], waits=["U-03"]),
+                          row("U-07", writes=["stock"]), handoffs=[{"id": f"H-{n:02}", "kind": kind, "from": giver, "to": to, "what": "adjustStock(tx, id, delta)", "behaviors": [f"B-{to[2:]}01"]} for n, (kind, to) in enumerate(zip(kinds, sides), 1)])
+            for h in files["plan.json"]["handoffs"]:
+                if h["kind"] == "none":
+                    del h["kind"]
+            return lines.of(package(files))
+        self.assertEqual(told().clash("U-05", "U-06"), "")
+        self.assertEqual(told(kinds=("none", "code")).clash("U-06", "U-05"), "", "不写 kind 就是 code")
+        self.assertEqual(told(giver="T-02").clash("U-05", "U-06"), "", "第三块可以就是样板块")
+        self.assertEqual(told().startable({"U-01", "U-02", "U-03"}, ["U-05"])[1].get("U-06"), "最多同时 1 路，满了", "不是因为撞")
+        for wrong in (told(sides=("T-05",), kinds=("code",)), told(third=()), told(kinds=("code", "data"))):
+            self.assertEqual(wrong.clash("U-05", "U-06"), "都写表 stock")
+        self.assertEqual(told().clash("U-05", "U-07"), "都写表 stock", "没有交接的那块照旧撞")
+
+    def test_how_many_looks_past_a_plateau(self):
+        got = lines.of(package(units(row("U-02"), *(row(f"U-{n}") for n in range(30, 42)))))
+        for times, count in (((146, 86, 62, 50, 50, 38), 6), ((100, 50, 50, 50, 50, 50), 2), ((100, 95, 60, 58, 57, 56), 3), ((100, 85, 84, 84, 84, 84), 1), ((100,) * 6, 1), ((152, 87, 67, 57, 50, 47), 5)):
+            got.times = dict(enumerate(times, 1))
+            self.assertEqual(got._pick()[0], count, times)
+        self.assertEqual(got._pick()[1], "5 路比一张一张做省 67% 的时间，再往上，平均每多开一路省不出一成")
 
     def test_what_can_start(self):
         files = units(row("U-02"), row("U-03"), row("U-04", waits=["U-03"]), row("U-05", files="src/x/**"), row("U-06", files="src/x/a.ts"), row("U-07", 9), row("U-08"), starts={"U-08": 2}, lines=3)
@@ -302,11 +327,13 @@ class Sheets(unittest.TestCase):
     def setUpClass(cls):
         cls.pack = package(SCHEDULED, BIG)
         cls.lines = lines.of(cls.pack)
+        sources, files = office()
+        cls.office = lines.of(package(files, sources))
 
     def test_one_that_borrows(self):
         text = self.lines.sheet("U-01008")
         for wanted in ("`line/U-01008`", "package/roles/implementer.md", "`python3 package/tool/ordexa.py show T-01008`", "- `src/form_007/**`", "- `src/menu/index.ts`", "先用 U-02006 盘点单 的样例", "`package/examples/form_005.json`",
-                       "接头测试 B-0100601", "不许拿样例顶", "标着“等 U-02006”", "N-01 常用清单的真实样例", "- `package/spec/01.md` 全文（T-01008）", "- T-01008：改盘点单的数（T-02006）", "red T-01008 B-0100602 B-0100603", "git status --short", "动了单子以外的文件"):
+                       "接头测试 B-0100601", "不许拿样例顶", "标着“等 U-02006”", "N-01 常用清单的真实样例", "- `package/spec/01.md` 全文（T-01008）", "- T-01008：改盘点单的数（T-02006）", "red T-01008 B-0100601 B-0100602", "green T-01008 B-0100602 B-0100603", "git status --short", "动了单子以外的文件"):
             self.assertIn(wanted, text)
         self.assertNotIn("一次最多 26 件", text, "卡里别的节不抄")
         beside = text.split("可能和你同时在做的块")[1].split("## 接谁的")[0]
@@ -319,6 +346,26 @@ class Sheets(unittest.TestCase):
         self.assertIn("**用 U-01002 申请单 做的**（H-02", self.lines.sheet("U-01005"))
         self.assertIn("它等你合进去才开工", self.lines.sheet("U-01002"))
         self.assertIn("没有：不等谁，也没有谁等你", self.lines.sheet("U-03013"))
+
+    def test_pages_are_done_on_the_spot(self):
+        text = self.office.sheet("U-10")
+        for wanted in ("有页面的卡（T-11）分两轮：先接口和规则，再页面", "不留到收口", "`states` 里的每一个状态", "`checkState`", "扫 axe；在 390、768、1280 三种宽度", "T-11、T-12 写了 risk", "这块一合进来，就有安全专项审",
+                       "red T-11 B-1109 B-1110\n", "照 `package/examples/supplier.json` 往库里放", "它的代码已经在你这份里"):
+            self.assertIn(wanted, text)
+        self.assertLess(text.index("red T-11 B-1101 "), text.index("red T-11 B-1109"), "页面在后")
+        self.assertNotIn("green T-11 B-1101", text, "接头测试先不催")
+        self.assertNotIn("安全专项审", self.office.sheet("U-08"))
+        self.assertIn("性能专项审灌进大数据量", self.office.sheet("U-12"))
+        self.assertNotIn("安全专项审", self.office.sheet("U-12"))
+        plain = lines.of(package(units(row("U-02"), row("U-03"), lines=2))).sheet("U-03")
+        for word in ("checkState", "axe", "页面那一轮", "专项审"):
+            self.assertNotIn(word, plain, "没有页面、没有 risk 的块不写")
+
+    def test_a_package_in_plain_words(self):
+        """tests/office.py：给人看样子的那份，自己也没有漏的。"""
+        sources, files = office()
+        self.assertEqual([(p.what, p.where) for p in package(files, sources).check(8)], [])
+        self.assertEqual((self.office.count, self.office.clash("U-03", "U-05"), self.office.clash("U-07", "U-10")), (5, "", "都写表 item"))
 
     def test_every_named_file_is_there(self):
         """派工单、排班里点名的 package/ 文件，包里都有。"""

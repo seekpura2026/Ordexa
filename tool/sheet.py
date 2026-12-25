@@ -79,22 +79,18 @@ def sheet(lines, unit):
            f"3. 读下面“先看哪几节”。\n4. 运行 `{RUN} next`，它说从哪张卡的哪一步开始。没做过的话，就是 `{RUN} show {one['tasks'][0]}`，读完写这张卡的第一条测试。" if cards else "", "",
            "## 做什么", ""]
     if one["start"].get("goal"):
-        out.append(f"这个阶段（{one['start']['id']} {one['start'].get('title', '')}）要做到：{one['start']['goal']}")
+        out.append(f"这个阶段（{one['start']['id']} {one['start'].get('title', '')}）要做到：{one['start']['goal'].rstrip('。')}。")
     names = pack.journeys()
     if one.get("journeys"):
         out.append("这块收口时要走通的旅程：" + "、".join(f"{j} {names.get(j, '')}".strip() for j in one["journeys"]))
-    out += ["", "照这个先后，一张关了再做下一张：", "", "| 卡 | 做什么 | 行为 | risk |", "|---|---|---|---|"]
+    out += ["", "照这个先后，一张关了再做下一张：", "", "| 卡 | 做什么 | 行为 | 碰到什么（risk） |", "|---|---|---|---|"]
     out += [f"| `package/tasks/{t}.md` | {card['title']} | {joined(card['behaviors'])} | {card['risk']} |" for t, card in cards]
     out += ["", "**不做的**", ""]
     out += [f"- {t}：{re.sub(r'^[-*] *', '', x)}" for t, _ in cards for x in section(pack.raw(f"tasks/{t}.md"), "不做的")]
     out += ["- 别的块的卡，看到毛病也不改，写进交回。"]
     out += files(lines, unit) + meets(lines, unit) + places(lines, unit, cards)
-    later = {b for h, _ in handoffs(lines, unit, "to") if h.get("kind") == "data" for b in h["behaviors"]}  # 接头测试一时过不了，不拿来当例子
-    first, some = (cards[0][0], " ".join([b for b in cards[0][1]["behaviors"] if b not in later][:2] or cards[0][1]["behaviors"][:2])) if cards else ("T-…", "B-…")
-    out += ["", "## 每张卡怎么走", "", "```sh", f"{RUN} show {first}          # 这张卡的行为、接口、库表",
-            f"{RUN} red {first} {some}    # 只写了测试，看着它因为断言失败", f"{RUN} green {first} {some}  # 写刚好够的代码，测试一个字不改",
-            f"{RUN} refactor {first}      # 整理完再跑一遍", f"{RUN} done {first}", "```", "",
-            "一张卡分一到两组，每组先 `red` 后 `green`。每一步工具自己提交，不用你提交。拿不准下一步，就运行 `next`。",
+    out += ["", "## 每张卡怎么走", ""] + rounds(lines, unit, cards)
+    out += [
             "", "## 规矩", "",
             "- 只在这份代码里干活：不切分支，不去改主线那一份。环境变量，发给你的人没另外说就是没有。",
             "- 没看到测试失败，不写业务代码；`red` 以后不改测试。",
@@ -103,11 +99,43 @@ def sheet(lines, unit):
             "- 端口、库都由工具每次分新的，不写死，不停别人的容器，不运行 `docker compose down`。",
             f"- 主线的命令在这里不能用：`review` `merge` `close` `verify` `change`。要主线的新东西，运行 `{RUN} line`（后面不带编号），它把主线合进来。",
             "- 不开别的会话，不推送，不部署。"]
-    risky = [t for t, card in cards if card["risk"] not in ("none", "normal", "")]
+    risks, roles = pack.risks(), pack.reviewers(unit)
+    risky = [t for t, _ in cards if risks[t]]
     if risky:
-        out.append(f"- {'、'.join(risky)} 写了 risk：卡里“要防什么”的每一条都要有测试，评审会照着一条一条真攻。")
+        out.append(f"- {'、'.join(risky)} 写了 risk：卡里“要防什么”的每一条都要有测试。")
+    if "security" in roles:
+        out.append(f"- {'这块一合进来' if roles['security'] == 'now' else '这个阶段的块都合完'}，就有安全专项审照着“要防什么”一条一条真攻。你先攻一遍，别等它攻出来。")
+    if "performance" in roles:
+        out.append("- 这个阶段的块都合完，有性能专项审灌进大数据量真的量。")
     out += back(lines, unit)
     return "\n".join(out) + "\n"
+
+
+def rounds(lines, unit, cards):
+    """每张卡的命令，照头一张卡写；有页面的卡分两轮。"""
+    if not cards:
+        return ["这块还没有卡。"]
+    pack = lines.pack
+    known = pack.behaviors()
+    later = {b for h, _ in handoffs(lines, unit, "to") if h.get("kind") == "data" for b in h["behaviors"]}  # 对方没合进来以前过不了
+    paged = [t for t, card in cards if card["pages"]]
+    first, card = next(((t, c) for t, c in cards if c["pages"]), cards[0])
+    on_page = [b for b in card["behaviors"] if known.get(b, {}).get("page") or known.get(b, {}).get("layer") == "e2e"]
+    rows = [(said, ids) for said, ids in (("接口和规则", [b for b in card["behaviors"] if b not in on_page]), ("页面", on_page)) if ids]
+    out = [f"拿 {first} 作例子，编号都是它的：", "", "```sh", f"{RUN} show {first}   # 这张卡的行为、接口、库表"]
+    for said, ids in rows:
+        done = [b for b in ids if b not in later]
+        out += ["", f"# {said}：这一轮的测试一次写全，看着每一条都因为断言失败", f"{RUN} red {first} {' '.join(ids)}"]
+        out += ["# 写刚好够的代码，测试一个字不改" + ("；接头测试对方没合进来以前过不了，先不点名" if len(done) < len(ids) else ""), f"{RUN} green {first} {' '.join(done)}"] if done else []
+    out += ["", f"{RUN} refactor {first}   # 整理完再跑一遍", f"{RUN} done {first}", "```", "",
+            "每一轮先 `red` 后 `green`。没把握的（算法、锁、外部服务）可以单独先做一小组。每一步工具自己提交，不用你提交。拿不准下一步，就运行 `next`。"]
+    if paged:
+        out += ["", f"**有页面的卡（{'、'.join(paged)}）分两轮：先接口和规则，再页面。页面那一轮当场做完，不留到收口，也不留给别人。**", "",
+                "- 先写浏览器测试（E2E），看着它失败，再写页面。",
+                "- 测试走到 `states` 里的每一个状态，断言看到了它，就在原地调用 `checkState`（`tests/support/page.ts`）。它一次做完三件：扫 axe；在 390、768、1280 三种宽度查页面规则；各截一张图。",
+                "- 有一个状态没调用它，或者它报了要改的，`green` 和 `refactor` 都不过。改页面，不改助手。",
+                "- `green` 以后打开 `construction/shots/` 里这几页的截图，自己看一遍好不好看、好不好用。"]
+    return out
 
 
 def files(lines, unit):
@@ -134,7 +162,7 @@ def meets(lines, unit):
             out.append(f"- **用 {lines.title(other)} 做的**（{h['id']}，{h['to']} 开始用）：{h['what']}。它的代码已经在你这份里，直接调，不另写一份。{proof} 证明接上了。")
             continue
         read = {x for t in lines.units[unit]["tasks"] for x in lines.cards[t]["tables"]} | {x for t in lines.units[unit]["tasks"] for op in lines.cards[t]["operations"] if op in pack.operations() for x in pack.operations()[op]["reads"]}
-        wrote = {x for t in lines.units[other]["tasks"] for x in lines.cards[t]["tables"]} | lines.writes(other)
+        wrote = {x for t in lines.units[other]["tasks"] for x in lines.cards[t]["tables"] if not pack.tables().get(x, {}).get("append")} | lines.writes(other)
         found = [f"`package/examples/{x}.json`" for x in sorted(read & wrote) if (pack.dir / f"examples/{x}.json").is_file()]
         out.append(f"- **先用 {lines.title(other)} 的样例**（{h['id']}，{h['to']} 开始用）：{h['what']}。不等它的代码；测试里照 {joined(found, '`package/examples/` 里的样例')} 往库里放数据，照样先红后绿。")
         if not mine:

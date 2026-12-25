@@ -115,6 +115,16 @@ class Lines:
         ops, tables = self.pack.operations(), self.pack.tables()
         return {w for t in self.units[unit]["tasks"] for op in self.cards[t]["operations"] if op in ops for w in ops[op]["writes"] if not tables.get(w, {}).get("append")}
 
+    def _keeper(self, a, b, table):
+        """这张表归第三块写，两块都有一条 code 的交接从它来，改数只调它的函数：是哪一块。没有就是空的。"""
+        if ("from",) not in self._shared:
+            self._shared["from",] = {u: set() for u in self.units}
+            for h in self.pack.handoffs():
+                if h.get("kind", "code") == "code" and h["to"] in self.home and h["from"] in self.home:
+                    self._shared["from",][self.home[h["to"]]].add(self.home[h["from"]])
+        given = self._shared["from",]
+        return next((c for c in self.units if c in given[a] & given[b] - {a, b} and table in self.writes(c)), "")
+
     def shared(self, a, b):
         """两块都要动的：[("文件" 或 "表", 怎么说)]。"""
         key = (a, b) if self.place[a] < self.place[b] else (b, a)
@@ -130,7 +140,7 @@ class Lines:
                     how = overlap(f, g)
                     if how:
                         out.append(("文件", (f"`{f}`" if f == g else f"`{f}` 和 `{g}`") + ("（说不准是不是同一处，当撞）" if how == "maybe" else "")))
-            self._shared[key] = out + [("表", t) for t in sorted(self._shared["tables", a] & self._shared["tables", b])]
+            self._shared[key] = out + [("表", t) for t in sorted(self._shared["tables", a] & self._shared["tables", b]) if not self._keeper(a, b, t)]
         return self._shared[key]
 
     def told(self, a, b):
@@ -200,12 +210,15 @@ class Lines:
         cards = len(self.home)
         if cards <= SMALL:
             return 1, f"一共 {cards} 张卡，不超过 {SMALL} 张，不开路"
-        best = next((n for n in range(1, MOST) if self.times[n + 1] > self.times[n] * 0.9), MOST)
+        best = 1
+        for n in range(2, MOST + 1):
+            if self.times[n] <= self.times[best] * 0.9 ** (n - best):  # 平均每多开一路，能再省一成
+                best = n
         if self.times[best] > self.times[1] * 0.8:
             least = min(self.times.values())
             most = self.saved(min(self.times, key=self.times.get))
-            return 1, "开几路都一样快，不开" if least == self.times[1] else f"开到 {MOST} 路也只省 {most}% 的时间，不到两成，不开" if most < 20 else "每加一路都省不出一成，不开"
-        return best, f"{best} 路比一张一张做省 {self.saved(best)}% 的时间" + ("" if best == MOST else "，再加一路省不出一成")
+            return 1, "开几路都一样快，不开" if least == self.times[1] else f"开到 {MOST} 路也只省 {most}% 的时间，不到两成，不开" if most < 20 else "平均每多开一路省不出一成，不开"
+        return best, f"{best} 路比一张一张做省 {self.saved(best)}% 的时间" + ("" if best == MOST else "，再往上，平均每多开一路省不出一成")
 
     def saved(self, lines):
         return round(100 - 100 * self.times[lines] / self.times[1]) if self.times[1] else 0
@@ -334,7 +347,7 @@ def advise(pack, lines):
     if same:
         worst = sorted(same.items(), key=lambda x: -len(x[1]))
         pack.project.remind(f"有 {len(lines.pairs())} 对块本来能同时做，因为动同一处只能排队：" + "；".join(f"{what}（{'、'.join(us)}）" for what, us in worst[:10]) + (f"……共 {len(worst)} 处" if worst[10:] else "")
-                            + "。文件拆成一块一个，由公共部分自动收集；表只归一块写，别的块调它的函数；谁都往里加的表，上一行写 -- append: 谁在写")
+                            + "。文件拆成一块一个，由公共部分自动收集；一张表归一块写，别的块改它只调那块交来的函数，各写一条从那块来的 code 交接，这样写同一张表就不算撞；谁都往里加的表，上一行写 -- append: 谁在写")
     order, data = across(pack, lines)
     if order:
         pack.project.remind(f"跨块的依赖，没看出用了对方什么，多半只是先后顺序：{listed(f'{t} 依赖 {d}' for t, d in order)}。没用到就去掉 depends；用到了就在 handoffs 里写清楚")

@@ -257,12 +257,12 @@ def page_lines(project, state, pages):
 
 def start_lines(project, state, starts, head, base, which=""):
     """第一次看这几个 START：全部块、卡、旅程，和从 base（上一次评审）以来的改动。"""
-    lines = ["", f"## {which}要看的块和卡", ""]
+    lines, risks = ["", f"## {which}要看的块和卡", ""], state.package.risks()
     for unit in [u for s in starts for u in state.starts[s]["units"]]:
         lines.append(f"- {unit['id']}「{unit.get('title', '')}」，旅程 {'、'.join(unit.get('journeys', [])) or '没有'}（全部行为、接口、库表用 `{project.command('show ' + unit['id'])}` 打印）")
-        for t in sorted(unit["tasks"], key=lambda t: state.tasks[t].card["risk"] != "high"):
+        for t in sorted(unit["tasks"], key=lambda t: not risks[t]):
             card = state.tasks[t].card
-            lines.append(f"  - `package/tasks/{t}.md` {card['title']}" + ("（risk: high，先亲手攻击它）" if card["risk"] == "high" else ""))
+            lines.append(f"  - `package/tasks/{t}.md` {card['title']}" + (f"（risk: {card['risk']}，先亲手攻击它）" if risks[t] else ""))
     lines += ["", f"## {which}改动", "", f"- 提交范围：`git diff {base[:12]} {head[:12]}`"]
     return lines + work_lines(project, state, [t for s in starts for t in state.cards(state.starts[s])], 0, [(base, head)])
 

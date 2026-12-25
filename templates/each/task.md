@@ -8,7 +8,7 @@ operations: getRequest, listPending, approveRequest, rejectRequest
 tables: request, request_line, stock, stock_move
 behaviors: B-021, B-022, B-023, B-024, B-025, B-029, B-030
 files: src/requests/approve.ts, app/requests/[id]/**, src/demo/requests.ts, tests/api/approve.test.ts, tests/e2e/request-detail.spec.ts
-risk: high
+risk: money, access
 ---
 
 <!-- 整份都是例子。照着换成你的卡，删掉这行。 -->
@@ -35,6 +35,13 @@ risk: high
 - 可用 = 在库 − 占用。批准只加占用，不减在库；在库到发货时才减。
 - 一张申请里有一种不够，整张都不批，已占用的一件都不留。
 - 主管不能批自己提的申请：403。
+
+## 要防什么
+- 两位主管同时批准最后 5 包：一个 200、一个 409，占用是 5，不是 10（B-022）。
+- 同一张连点两次批准：占用只加一次（B-023）。
+- 别的部门的主管把网址里的编号换成这一张：403，不露出物品和事由，状态不变（B-021）。
+- 批准的请求里多带 `"status":"shipped"` 或 `"quantity":1`：不认，占用照申请里的 5 包算（B-021）。
+- 两种物品，A4 纸够、订书钉没货：整张不批，A4 纸的占用还是 0（B-021）。
 
 ## 不做的
 - 发货（T-05）、发邮件（T-06）
