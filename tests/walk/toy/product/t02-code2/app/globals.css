@@ -1,0 +1,4 @@
+/* 颜色和间距从 package/design/tokens.css 抄过来，别在组件里写死。 */
+body { margin: 0; font-family: system-ui, sans-serif; color: #1a1a1a; background: #ffffff; }
+main { max-width: 48rem; margin: 0 auto; padding: 2rem 1rem; }
+button, input { min-height: 44px; min-width: 44px; box-sizing: border-box; font: inherit; } /* 手机上点得准 */
