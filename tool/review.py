@@ -16,14 +16,22 @@ EXAMPLE = {"role": "", "commit": "", "verdict": "pass 或 changes",
 
 
 def roles_for(state, subject):
-    """第 2 轮起只派上一轮有 must 的；终审过了以后代码又变，只请 final-auditor 看改动。"""
+    """第 2 轮起只派上一轮有 must 的；终审过了以后代码又变，只请 final-auditor 看改动。
+
+    终审以后又加了整个 START，再加上看它的那几路。"""
     if subject in state.reviews:
-        return state.failed_roles(subject) or ["final-auditor"]
+        roles = state.failed_roles(subject) or ["final-auditor"]
+        fresh = state.fresh_starts() if subject == "audit" else []
+        return [r for r in ("product", "engineering", "final-auditor", "package-auditor") if r in roles or (fresh and r in roles_of(state, fresh))]
     if subject in ("model", "package"):
         return ["package-auditor"]
     if subject == "audit":
         return [*(["product"] if state.package.pages() else []), "engineering", "final-auditor"]
-    return ["product", "engineering"] if any(state.tasks[t].card["pages"] for t in state.cards(state.starts[subject])) else ["engineering"]
+    return roles_of(state, [state.starts[subject]])
+
+
+def roles_of(state, starts):
+    return ["product", "engineering"] if any(state.tasks[t].card["pages"] for s in starts for t in state.cards(s)) else ["engineering"]
 
 
 def role_file(project, role):
@@ -113,11 +121,13 @@ def ask(project, state, subject):
     if number > 3:
         project.remind(f"{subject} 这是第 {number} 轮评审了。看看是不是卡太大，或者规格本身没说清")
     head, dirs = project.head(), {role: folder_name(subject, number, role) for role in roles}
-    starts = previous["asked"].get("starts", []) if previous else [s["id"] for s in state.fresh_starts(state.starts.get(subject))] if project.building else []
+    # 第 1 轮，和终审以后又加的：还没有哪次评审看过的 START
+    fresh = [s["id"] for s in state.fresh_starts(state.starts.get(subject))] if project.building and (not previous or subject == "audit") else []
+    starts = (previous["asked"].get("starts", []) if previous else []) + fresh
     drop_clones(project, subject)
     for role in roles:
         target = clone(project, head, scratch(project, f"review-{subject}-{number}-{role}"))
-        project.write(project.construction / dirs[role] / "REQUEST.md", request(project, state, subject, role, number, head, target, dirs[role], starts))
+        project.write(project.construction / dirs[role] / "REQUEST.md", request(project, state, subject, role, number, head, target, dirs[role], starts, fresh if role in ("product", "engineering") else []))
     project.log("review-asked", task=subject, round=number, roles=roles, dirs=dirs, starts=starts, tree=project.tree(), commit=head)
     where = "\n".join(f"  construction/{d}/REQUEST.md" for d in dirs.values())
     return f"第 {number} 轮评审请求写好了，每份交给一个新会话：\n{where}\n它们写出 RESULT.json 之后，再运行一次这条命令。"
@@ -169,7 +179,8 @@ def how_to(project, state, role, head, target, folder):
 """
 
 
-def request(project, state, subject, role, number, head, target, folder, starts):
+def request(project, state, subject, role, number, head, target, folder, starts, fresh):
+    """fresh：这一路要从头看的 START；starts：这个对象一共看哪些。"""
     lines = [f"# 评审请求：{subject}（第 {number} 轮，{role}）", "", f"- 你的话术：`{role_file(project, role)}`，先读它"]
     if subject == "model":
         lines += ["- 评什么：`package/model.md`，对照 `package/spec.md`、`package/requirements.json` 和 `sources/`"]
@@ -180,37 +191,39 @@ def request(project, state, subject, role, number, head, target, folder, starts)
     elif role == "final-auditor":
         lines += ["- 评什么：整个系统，依次对照 `package/sources/`（负责人的原话）、`package/spec.md`、`package/acceptance.json`"]
     else:
-        lines += [f"- 评什么：{'、'.join(s + '「' + state.starts[s].get('title', '') + '」' for s in starts if s in state.starts) or '后来的改动'}"]
+        lines += [f"- 评什么：{'、'.join(s + '「' + state.starts[s].get('title', '') + '」' for s in fresh or starts if s in state.starts) or '后来的改动'}"]
     if subject == "audit":
-        lines += [f"- 最后的全量：`construction/{state.verify['run']}`；部署演练：`construction/{state.rehearse['run']}`"]
+        lines += [f"- 最后的全量：`construction/{state.verify['run']}`；部署演练：`construction/{state.rehearse['run']}`" + (f"（上一版：{state.rehearse['previous_name']}）" if state.rehearse.get("previous_name") else "")]
         lines += [f"  - {note}" for note in state.rehearse.get("notes") or []]
     lines.append(f"- 提交：`{head}`")
     if number > 1:
-        lines += again_lines(project, state, subject, role, head, starts)
+        if not fresh or role in state.failed_roles(subject):
+            lines += again_lines(project, state, subject, role, head, starts, fresh)
+        if fresh:
+            lines += start_lines(project, state, fresh, head, state.reviews[subject]["asked"]["commit"], "新加的 START：")
     elif project.building:
         if role != "final-auditor":
-            lines += start_lines(project, state, starts, head)
+            asked = [e for e in state.events if e["event"] == "review-asked" and e.get("starts") and e["round"] == 1]
+            lines += start_lines(project, state, fresh, head, asked[-1]["commit"] if asked else first_commit(project))
         if subject == "audit":
             lines += later_lines(project, state, head)
     return "\n".join(lines) + "\n\n" + how_to(project, state, role, head, target, folder)
 
 
-def start_lines(project, state, starts, head):
-    """第一轮：这几个 START 的全部块、卡、旅程，和从上一次评审以来的改动。"""
-    asked = [e for e in state.events if e["event"] == "review-asked" and e.get("starts") and e["round"] == 1]
-    base = asked[-1]["commit"] if asked else first_commit(project)
-    lines = ["", "## 要看的块和卡", ""]
+def start_lines(project, state, starts, head, base, which=""):
+    """第一次看这几个 START：全部块、卡、旅程，和从 base（上一次评审）以来的改动。"""
+    lines = ["", f"## {which}要看的块和卡", ""]
     for unit in [u for s in starts for u in state.starts[s]["units"]]:
         lines.append(f"- {unit['id']}「{unit.get('title', '')}」，旅程 {'、'.join(unit.get('journeys', [])) or '没有'}（全部行为、接口、库表用 `{project.command('show ' + unit['id'])}` 打印）")
         for t in sorted(unit["tasks"], key=lambda t: state.tasks[t].card["risk"] != "high"):
             card = state.tasks[t].card
             lines.append(f"  - `package/tasks/{t}.md` {card['title']}" + ("（risk: high，先亲手攻击它）" if card["risk"] == "high" else ""))
-    lines += ["", "## 改动", "", f"- 提交范围：`git diff {base[:12]} {head[:12]}`"]
+    lines += ["", f"## {which}改动", "", f"- 提交范围：`git diff {base[:12]} {head[:12]}`"]
     return lines + work_lines(project, state, [t for s in starts for t in state.cards(state.starts[s])], 0, [(base, head)])
 
 
-def again_lines(project, state, subject, role, head, starts):
-    """第 2 轮起：只核对。改动从这一路上次看的那一刻算起，按提交列，不混进别的 START 的。"""
+def again_lines(project, state, subject, role, head, starts, fresh):
+    """第 2 轮起：只核对。改动从这一路上次看的那一刻算起，按提交列，不混进别的 START 的，也不混进 fresh：它们另有一段。"""
     since, result = state.asked.get((subject, role)), state.answered.get((subject, role))
     if role in state.failed_roles(subject):
         lines = ["", "## 这一轮只核对上一轮的 must", "", *(f"- {m}" for m in result["must"]), f"- 上轮结果：`{project.construction / result['dir'] / 'RESULT.json'}`",
@@ -221,8 +234,9 @@ def again_lines(project, state, subject, role, head, starts):
     if not project.building:
         return lines + [f"- `git diff {since['commit'][:12]} {head[:12]} -- package`"]
     everything = subject == "audit"
+    apart = [t for s in fresh for t in state.cards(state.starts[s])]
     cards = [t for t in (state.tasks if everything else [t for s in starts if s in state.starts for t in state.cards(state.starts[s])])
-             if any(e["n"] > since["n"] for e in state.work_of(t))]
+             if t not in apart and any(e["n"] > since["n"] for e in state.work_of(t))]
     commits = commits_of(project, since["commit"], head, cards)
     lines += [f"- `git show {commit[:12]}` {title}" for commit, title in commits] or ["- 没有代码改动"]
     return lines + work_lines(project, state, cards, since["n"], [(commit + "^", commit) for commit, _ in commits])
@@ -232,7 +246,7 @@ def later_lines(project, state, head):
     """已经评过的 START，请求写出以后又改过的卡：过了就是过了，留到终审一起看。"""
     lines = ["", "## 前面各 START 评审之后又改过的", ""]
     for start in state.plan:
-        by = state.covered.get(start["id"])
+        by = state.covered[start["id"]]["task"] if start["id"] in state.covered else ""
         for t in state.cards(start) if by else ():
             asked = state.reviews[by]["asked"]
             work = [e for e in state.work_of(t) if e["n"] > asked["n"]]

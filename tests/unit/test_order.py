@@ -3,7 +3,7 @@ import json
 import unittest
 
 import context  # noqa: F401
-from support import Case, card, git, package_files, three_starts, write
+from support import Case, behavior, card, git, package_files, three_starts, write
 
 MUST = {"id": "F1", "level": "must", "where": "src/app.py:2", "what": "会变负数", "repro": "take(9)", "expected": "拒绝"}
 SHOULD = {**MUST, "id": "F2", "level": "should", "what": "名字可以更清楚"}
@@ -208,6 +208,23 @@ class Stage(Case):
         self.ordexa("close", "S-1")
 
 
+class Previous(Case):
+    def test_as_it_was_when_sent_to_review(self):
+        """S-1 等评审时 S-2 全做完了：S-1 收口时的代码和现在一样，上一版用它送评审时的，不退到只有骨架的 S-0。"""
+        self.load("asked")
+        self.card_three()
+        self.card_four()
+        self.ordexa("close", "U-03")
+        self.answer()
+        self.ordexa("review", "S-1")
+        self.ordexa("close", "S-1")
+        self.ordexa("verify")
+        self.ordexa("rehearse", says="上一版：S-1 第 1 轮送评审时的提交")
+        self.assertEqual(self.log_rows("rehearse")[-1]["previous"], self.log_rows("review-asked")[-1]["commit"])
+        self.ordexa("audit")
+        self.assertIn("上一版：S-1 第 1 轮送评审时的提交", self.request("audit/1-final-auditor"))
+
+
 class Audit(Case):
     """终审三路一起；评审之后又改过的，终审一起看。"""
 
@@ -263,6 +280,28 @@ class Audit(Case):
         self.answer()
         self.assertIn("全部完成", self.ordexa("audit"))
 
+    def test_suggestions_are_listed(self):
+        self.load("asked")
+        self.answer(SHOULD)
+        self.ordexa("review", "S-1")
+        said = self.ordexa("status").split("## 评审的建议")[1]
+        for text in ("F2", "src/app.py:2", "名字可以更清楚", "S-1 第 1 轮 engineering"):
+            self.assertIn(text, said)
+        self.ordexa("close", "S-1")
+        self.card_three()
+        self.assertNotIn("1 条建议", self.ordexa("next"))
+        self.card_four()
+        self.ordexa("close", "U-03")
+        said = self.ordexa("next")
+        for text in ("1 条建议", "已知问题", "ordexa.py verify"):
+            self.assertIn(text, said)
+
+
+class AfterAudit(Case):
+    """终审以后又加的：整个 START 要有工程评审看过，一两张卡照旧。"""
+
+    ready = Audit.ready
+
     def test_starts_added_after_the_audit_are_not_reviewed_alone(self):
         self.load("all")
         self.ordexa("rehearse")
@@ -288,23 +327,97 @@ class Audit(Case):
         self.ordexa("verify", says="S-3 也收口了")
         self.ordexa("rehearse", says="上一版（S-2）")
         self.ordexa("audit", says="第 2 轮")
+        self.assertEqual(self.round(2), ["2-engineering", "2-final-auditor"])
         self.assertIn("T-04", self.request("audit/2-final-auditor"))
+        for text in ("S-2「", "S-3「", "T-03.md", "T-04.md"):
+            self.assertIn(text, self.request("audit/2-engineering"))
 
-    def test_suggestions_are_listed(self):
-        self.load("asked")
-        self.answer(SHOULD)
-        self.ordexa("review", "S-1")
-        said = self.ordexa("status").split("## 评审的建议")[1]
-        for text in ("F2", "src/app.py:2", "名字可以更清楚", "S-1 第 1 轮 engineering"):
-            self.assertIn(text, said)
-        self.ordexa("close", "S-1")
-        self.card_three()
-        self.assertNotIn("1 条建议", self.ordexa("next"))
-        self.card_four()
-        self.ordexa("close", "U-03")
-        said = self.ordexa("next")
-        for text in ("1 条建议", "已知问题", "ordexa.py verify"):
-            self.assertIn(text, said)
+    def round(self, number):
+        return sorted(p.name for p in (self.root / "construction/audit").glob(f"{number}-*"))
+
+    def add_card_five(self, start, page=""):
+        """终审以后加一张卡：放进新的 START，或者塞进已经评过的。"""
+        def add(package):
+            for name, edit in (("acceptance.json", lambda d: d.append(behavior("B-006"))), ("plan.json", lambda d: self.place(d, start))):
+                data = json.loads((package / name).read_text(encoding="utf-8"))
+                edit(data)
+                write(package, {name: data})
+            write(package, {"tasks/T-05.md": card("T-05", "B-006", "T-04", pages=page)})
+        if page:  # 测试用的假页面过不了查漏，直接摆好
+            add(self.root / "package")
+            self.stamp()
+            git(self.root, "add", "-A")
+            git(self.root, "commit", "-qm", "change: 再要一期")
+        else:
+            self.change("再要一期", add)
+        code = (self.root / "src/app.py").read_text(encoding="utf-8")
+        write(self.root, {"src/app.py": code + "high = 0\n"})
+        self.card_done("T-05", {"tests/five.check": "B-006 上沿 | app.high == 7\n"}, {"src/app.py": code + "high = 7\n"})
+        if start == "S-3":
+            self.ordexa("close", "U-04")
+        self.ready()
+
+    def place(self, plan, start):
+        if start == "S-3":
+            plan["starts"].append({"id": "S-3", "title": "上沿", "goal": "g", "units": [{"id": "U-04", "title": "上沿", "journeys": [], "tasks": ["T-05"]}]})
+        else:
+            plan["starts"][2]["units"][0]["tasks"].append("T-05")
+
+    def test_a_whole_start_added_after_passing_is_reviewed(self):
+        self.load("audit")
+        self.ordexa("audit")
+        self.answer()
+        self.ordexa("audit")
+        first = self.log_rows("review-asked")[-1]["commit"]
+        self.add_card_five("S-3")
+        self.ordexa("audit", says="第 2 轮")
+        self.assertEqual(self.round(2), ["2-engineering", "2-final-auditor"])
+        request = self.request("audit/2-engineering")
+        for text in ("S-3「上沿」", "U-04", "T-05.md", f"git diff {first[:12]}", "five.check"):
+            self.assertIn(text, request)
+        for text in ("T-01.md", "T-02.md", "T-03.md", "three.check", "只核对", "只看改动"):
+            self.assertNotIn(text, request, "早评过的不再列")
+        self.assertIn("只看改动", self.request("audit/2-final-auditor"))
+        self.answer()
+        self.assertIn("全部完成", self.ordexa("audit"))
+        status = self.ordexa("status")
+        self.assertIn("由 audit 第 2 轮评审看，通过", status.split("## S-3")[1])
+        self.assertIn("由 audit 第 1 轮评审看，现在是第 2 轮，通过", status.split("## S-2")[1].split("## S-3")[0])
+        code = (self.root / "src/app.py").read_text(encoding="utf-8")
+        self.tidy("T-05", "名字不清楚", {"src/app.py": code + "# 清楚了\n"})
+        self.ready()
+        self.ordexa("audit", says="第 3 轮")
+        self.assertEqual(self.round(3), ["3-final-auditor"], "S-3 看过了")
+
+    def test_one_more_card_in_a_reviewed_start(self):
+        self.load("audit")
+        self.ordexa("audit")
+        self.answer()
+        self.ordexa("audit")
+        self.add_card_five("S-2")
+        self.ordexa("audit", says="第 2 轮")
+        self.assertEqual(self.round(2), ["2-final-auditor"])
+
+    def test_a_must_and_a_new_start_in_one_request(self):
+        self.load("audit", pages(three_starts()))
+        self.ordexa("audit")
+        self.answer(MUST, only="1-product")
+        self.answer()
+        self.ordexa("audit", ok=1)
+        first = self.log_rows("review-asked")[-1]["commit"]
+        self.tidy("T-03", "F1 会变负数", {"src/app.py": (self.root / "src/app.py").read_text(encoding="utf-8") + "# 不会了\n"})
+        self.add_card_five("S-3", page="P-01")
+        self.ordexa("audit", says="第 2 轮")
+        self.assertEqual(self.round(2), ["2-engineering", "2-product"])
+        both, new = self.request("audit/2-product"), self.request("audit/2-engineering")
+        check, _, added = both.partition("新加的 START")
+        for text in ("只核对上一轮的 must", "F1 会变负数", "T-03 refactor"):
+            self.assertIn(text, check)
+        self.assertNotIn("T-05 green", check, "新 START 的改动只在它那一段里")
+        for text in ("U-04", "T-05.md", f"git diff {first[:12]}"):
+            self.assertIn(text, added)
+            self.assertIn(text, new)
+        self.assertNotIn("只核对", new)
 
 
 if __name__ == "__main__":
