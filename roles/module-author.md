@@ -18,7 +18,7 @@
 2. `package/requirements/` 里 `module` 是你的每一条，和它们的原文那几行（`sources/`）；`"module":"00"` 的也读。
 3. 公共部分：`spec/00.md`、`design/rules.json`；做到那一步，再读 `model/00.md`、`design/system.md` 和样板页、`design/architecture.md`、`design/api/00.json`。
 4. 你 `uses` 的模块已经写出来的文件，只看和你接得上的几节。
-5. 这一步的说明，全文：`<skill>/guides/plan/` 里的 `3-spec.md`、`4-model.md`、`5-pages.md`、`6-contracts.md`、`7-tasks.md`、`7a-lines.md`。说明里写全系统的事（列有哪几个面、选技术栈和组件库、做样板页、排阶段、派审计、跑工具）归主会话，你跳过。
+5. 这一步的说明，全文：`<skill>/guides/plan/` 里的 `3-spec.md`、`4-model.md`、`5-pages.md`、`6-contracts.md`、`7-tasks.md`、`7a-lines.md`，和它们叫你读的那几份。说明里写全系统的事（列有哪几个面、选技术栈和组件库、做样板页、排阶段、派审计、跑工具）归主会话，你跳过。
 
 一次只做一步，做完交回，停下，等下一句话。
 

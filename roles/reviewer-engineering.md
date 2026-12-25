@@ -61,7 +61,7 @@
  "checked":[{"what":"去掉“不能批自己的”，测试会不会红","command":"删 approve.ts:30 后跑 tests/api/approve.test.ts","result":"没有红"},
             {"what":"发货和盘点都改在库数，走不走同一个函数","command":"rg \"on_hand\" src","result":"盘点自己写了一条 UPDATE，没查占用"}],
  "findings":[{"id":"F1","level":"must","where":"src/stock/count.ts:52","what":"盘点能把在库改到比占用还小，绕过了 adjustStock 的检查",
-   "repro":"在库 5、占用 5，盘点填 3：200，在库 3、占用 5","expected":"409 BELOW_RESERVED，在库还是 5"}]}
+   "repro":"在库 5、占用 5（李雷 3 个、王芳 2 个），盘点填 3：200，在库 3、占用 5","expected":"409 BELOW_RESERVED，返回李雷、王芳那两张申请，在库还是 5；退回王芳那张再填 3，存进去，在库 3、占用 3"}]}
 ```
 
 - `must`：算错、丢数据、越权；资料写明的要求没做到；最重要的规则（钱、库存、权限、同时做）弄坏了测试却不红；同一条规则写了两份，已经不一样了。`should`：其余的，包括写法、更细的测试。拿不准就问：不改就交付，负责人会退货吗？不会，就是 `should`。
