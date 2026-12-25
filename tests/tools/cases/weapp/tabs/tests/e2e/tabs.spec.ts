@@ -1,0 +1,21 @@
+import { checkState, expect, test } from '../support/page'
+
+test('B-040 底部栏切来切去，页面留着；到底加载；大图通顶的页没有导航栏', async ({ page }, info) => {
+  await page.goto('/')
+  await expect(page.getByText('看了 1 次')).toBeVisible()
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight))
+  await expect(page.getByText('第 40 样')).toBeAttached()
+  await page.getByRole('button', { name: '我的' }).tap()
+  await expect(page.getByText('我领过的')).toBeVisible()
+  await expect(page.getByRole('heading', { name: '我的' })).toBeVisible()
+  await checkState(page, info, '我的')
+  await page.getByRole('button', { name: '用品' }).tap()
+  await expect(page.getByText('看了 2 次')).toBeAttached()
+  await expect(page.getByText('第 40 样')).toBeAttached()
+  await page.getByRole('link', { name: '封面' }).tap()
+  await expect(page.getByText('大图通顶')).toBeVisible()
+  await expect(page.getByRole('heading')).toHaveCount(0)
+  await expect(page.getByRole('navigation')).toHaveCount(0)
+  await page.goBack()
+  await expect(page.getByText('看了 3 次')).toBeAttached()
+})

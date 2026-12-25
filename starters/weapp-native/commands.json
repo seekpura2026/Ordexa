@@ -1,0 +1,13 @@
+{
+  "starter": "weapp-native",
+  "install": "pnpm install --frozen-lockfile",
+  "check": "pnpm check",
+  "build": "node scripts/compile.cjs",
+  "start": "node scripts/open.mjs",
+  "open": "node scripts/open.mjs",
+  "code": ["miniprogram/**"],
+  "test": {
+    "unit": {"run": "pnpm exec vitest run", "kind": "vitest", "files": ["tests/unit/**/*.test.ts"]},
+    "e2e": {"run": "pnpm exec playwright test", "kind": "playwright", "files": ["tests/e2e/**/*.spec.ts"], "widths": [375, 320, 430]}
+  }
+}

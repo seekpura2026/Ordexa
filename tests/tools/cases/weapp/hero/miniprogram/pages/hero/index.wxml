@@ -1,0 +1,22 @@
+<view class="hero" style="padding-top: {{top}}px">
+  <canvas wx:if="{{state === 'ready'}}" type="2d" id="chain" class="chain" aria-role="img" aria-label="{{said}}" bind:touchstart="touch" bind:touchmove="swing" />
+  <view class="bar" style="height: {{tall}}px; padding-right: {{right}}px">办公用品</view>
+  <view wx:if="{{state === 'loading'}}" class="tip" data-main>正在数你这个月领的…</view>
+  <view wx:elif="{{state === 'failed'}}" class="tip" data-main>
+    <view>没能打开。检查网络后再试。</view>
+    <view class="again" aria-role="button" hover-class="down" bind:tap="load">再试一次</view>
+  </view>
+  <view wx:else class="count" data-main>
+    <view class="lead" aria-role="heading" aria-level="1">这个月领了</view>
+    <view class="number">{{items.length}}<text class="unit">样</text></view>
+    <view wx:if="{{waiting}}" class="waiting">{{waiting}} 样等主管点头</view>
+  </view>
+</view>
+<view wx:if="{{state === 'ready'}}" id="sheet" class="sheet">
+  <view wx:for="{{latest}}" wx:key="id" class="row">
+    <text class="name">{{item.name}}</text><text class="amount">{{item.amount}}</text>
+  </view>
+  <view class="place" aria-role="button" hover-class="down" bind:tap="where"><text>{{place ? '送到 ' + place : '还没说送到哪'}}</text><text class="change">{{place ? '换' : '填'}}</text></view>
+  <view class="scan" aria-role="button" hover-class="down" bind:tap="scan">扫柜子，再领一样</view>
+  <view wx:if="{{told}}" class="told" aria-role="status">{{told}}</view>
+</view>

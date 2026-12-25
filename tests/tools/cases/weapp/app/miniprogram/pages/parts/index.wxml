@@ -1,0 +1,21 @@
+<!-- 每一种内置组件都用一次。 -->
+<view class="page" data-main>
+  <swiper indicator-dots circular bind:change="turn">
+    <swiper-item wx:for="{{slides}}" wx:key="*this"><view class="slide">{{item}}</view></swiper-item>
+  </swiper>
+  <view class="said">第 {{slide + 1}} 张</view>
+  <form bind:submit="send" bind:reset="clear">
+    <input class="line" name="item" placeholder="物品" aria-label="物品" />
+    <textarea class="much" name="why" placeholder="事由" aria-label="事由" maxlength="50" />
+    <picker name="kind" range="{{kinds}}" range-key="text" value="{{kind}}" bind:change="setKind"><view class="line" aria-role="button">类别：{{kinds[kind].text}}</view></picker>
+    <picker mode="multiSelector" range="{{places}}" value="{{place}}" bind:change="setPlace" bind:columnchange="movePlace"><view class="line" aria-role="button">送到：{{places[0][place[0]]}} {{places[1][place[1]]}}</view></picker>
+    <picker mode="date" value="{{day}}" start="2026-01-01" end="2026-12-31" header-text="哪天要" bind:change="setDay" bind:cancel="left"><view class="line" aria-role="button">哪天要：{{day || '没选'}}</view></picker>
+    <label class="line flex"><text>要加急</text><switch name="urgent" color="#0b6b4a" aria-label="要加急" bind:change="setUrgent" /></label>
+    <button class="line" form-type="submit">交</button>
+    <button class="line" form-type="reset">清空</button>
+  </form>
+  <view class="said" aria-role="status">{{said}}</view>
+  <rich-text nodes="{{html}}" />
+  <navigator class="line" url="/pages/login/index?from=%E7%9B%AE%E5%BD%95">去登录</navigator>
+  <scroll-view class="box" scroll-y bind:scrolltolower="more"><view wx:for="{{rows}}" wx:key="*this" class="line">第 {{item}} 样</view></scroll-view>
+</view>

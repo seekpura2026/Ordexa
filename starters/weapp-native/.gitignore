@@ -1,0 +1,12 @@
+node_modules/
+.preview/
+dist/
+miniprogram/miniprogram_npm/
+test-results/
+playwright-report/
+construction/shots/
+# 上传密钥永远不进 git
+*.key
+.env
+.env.*
+!.env.example

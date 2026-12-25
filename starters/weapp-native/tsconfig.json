@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "target": "es2022", "module": "esnext", "moduleResolution": "bundler", "strict": true, "noEmit": true, "erasableSyntaxOnly": true,
+    "noUncheckedIndexedAccess": true, "skipLibCheck": true, "lib": ["es2022"], "types": ["miniprogram-api-typings"]
+  },
+  "include": ["miniprogram/**/*.ts"],
+  "exclude": ["miniprogram/miniprogram_npm"]
+}

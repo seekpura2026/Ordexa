@@ -1,0 +1,8 @@
+.page { padding: 24rpx 32rpx calc(160rpx + env(safe-area-inset-bottom)); }
+.tip { padding: 160rpx 32rpx; text-align: center; }
+.row { display: flex; align-items: center; gap: 24rpx; padding: 28rpx 32rpx; margin-bottom: 16rpx; background: var(--color-surface); border-radius: 16rpx; }
+.what { flex: 1; min-width: 0; }
+.name, .count { display: block; white-space: normal; overflow-wrap: anywhere; }
+.name { font-weight: 600; }
+.count { color: var(--color-muted); font-size: var(--text-sm); }
+.bottom { position: fixed; left: 0; right: 0; bottom: 0; padding: 16rpx 32rpx calc(16rpx + env(safe-area-inset-bottom)); background: var(--color-surface); border-top: 1rpx solid var(--color-border); }

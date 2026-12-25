@@ -1,0 +1,18 @@
+<view class="page">
+  <view wx:if="{{state === 'loading'}}" class="tip" data-main>正在打开你的申请…</view>
+  <view wx:elif="{{state === 'failed'}}" class="tip" data-main>
+    <view>没能打开你的申请。检查网络后再试。</view>
+    <t-button theme="primary" bind:tap="load">再试一次</t-button>
+  </view>
+  <view wx:elif="{{items.length === 0}}" class="tip" data-main>还没有申请。点下面的按钮，填第一张。</view>
+  <view wx:else data-main>
+    <view wx:for="{{items}}" wx:key="id" class="row">
+      <view class="what">
+        <text class="name">{{item.item}}</text>
+        <text class="count">{{item.name}} {{item.amount}}</text>
+      </view>
+      <t-tag wx:if="{{item.bulk}}" variant="light" theme="warning">大宗</t-tag>
+    </view>
+  </view>
+  <view class="bottom"><t-button block theme="primary" size="large" bind:tap="add">新建申请</t-button></view>
+</view>

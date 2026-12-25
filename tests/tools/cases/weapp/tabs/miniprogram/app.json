@@ -1,0 +1,8 @@
+{
+  "pages": ["pages/home/index", "pages/mine/index", "pages/cover/index"],
+  "window": { "navigationBarTitleText": "用品", "navigationBarBackgroundColor": "#ffffff", "navigationBarTextStyle": "black" },
+  "tabBar": { "color": "#55605b", "selectedColor": "#0b6b4a", "list": [{ "pagePath": "pages/home/index", "text": "用品" }, { "pagePath": "pages/mine/index", "text": "我的" }] },
+  "componentFramework": "glass-easel",
+  "lazyCodeLoading": "requiredComponents",
+  "sitemapLocation": "sitemap.json"
+}

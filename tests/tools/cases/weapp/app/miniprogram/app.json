@@ -1,0 +1,7 @@
+{
+  "pages": ["pages/requests/index", "pages/new/index", "pages/login/index", "pages/parts/index"],
+  "window": { "navigationBarTitleText": "我的申请", "navigationBarBackgroundColor": "#ffffff", "navigationBarTextStyle": "black" },
+  "componentFramework": "glass-easel",
+  "lazyCodeLoading": "requiredComponents",
+  "sitemapLocation": "sitemap.json"
+}
