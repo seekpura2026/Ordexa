@@ -467,15 +467,17 @@ class NoPages(Case):
         plan["steps"].update(steps)
         return {**cli("配置存在用户目录里"), "deploy.json": plan}
 
-    def rehearse(self, files, *says):
+    READ = "test -f $1/site && cat $1/data\n"
+
+    def rehearse(self, files, *says, ok=0):
         self.build(files, exam=False)
-        write(self.root, {**FOUR, "deploy/smoke.sh": "test -f $1/site\n"})
+        write(self.root, {**FOUR, "deploy/smoke.sh": "test -f $1/site\n", "deploy/read.sh": self.READ})
         self.ordexa("exam")
         self.first_start()
-        # 新版的冒烟多查一样旧版没有的
-        write(self.root, {"deploy/smoke.sh": "test -f $1/site && grep -q take $1/site\n"})
+        # 新版的冒烟多查一样旧版没有的，读法也用了旧版没有的功能
+        write(self.root, {"deploy/smoke.sh": "test -f $1/site && grep -q take $1/site\n", "deploy/read.sh": "grep -q take $1/site && " + self.READ})
         self.card_two()
-        return self.ordexa("rehearse", says=["试演", *says])
+        return self.ordexa("rehearse", ok=ok, says=[*([] if ok else ["试演"]), *says])
 
     APP = "$HOME/{name}"
 
@@ -487,6 +489,31 @@ class NoPages(Case):
         order = [p.name.split(".")[0].split("-")[1] for p in sorted(folder.glob("*output.txt"))]
         self.assertEqual(order, ("build up migrate smoke mark read restart read backup wipe restore read down "
                                  "build up migrate smoke mark read build upgrade smoke read rollback smoke read stop smoke down").split())
+
+    BACK = f"sh -c 'git show {{prev}}:src/app.py > {APP}/site'"
+
+    def test_old_version_is_read_its_own_way(self):
+        """退回旧版以后，用旧版自己的读法读。"""
+        self.rehearse(self.deploys(smoke=f"sh deploy/smoke.sh {self.APP}", read=f"sh deploy/read.sh {self.APP}", rollback=self.BACK))
+
+    def test_stop_that_does_nothing(self):
+        """最后装着的是旧版：停了以后拿旧版的冒烟看，stop 什么都不做就露馅。"""
+        self.rehearse(self.deploys(smoke=f"sh deploy/smoke.sh {self.APP}", rollback=self.BACK, stop="true"), "已经 stop 了，smoke 还是通过", ok=1)
+
+    def test_nothing_to_compare(self):
+        """计划说旧版会写数据，读出来却是空的，就是没过；没有 read，如实说没比。"""
+        def old(plan, steps=("mark", "read"), got=""):
+            one = release.Rehearsal.__new__(release.Rehearsal)
+            one.steps, one.last, one.count, one.recorder = {"steps": dict.fromkeys(steps, "x")}, None, 7, SimpleNamespace(where=lambda label: label)
+            one.can_write, one.step = lambda before: plan, lambda name, **_: got if name in steps else None
+            return one.mark_old({"what": "S-0"}, {})
+        with self.assertRaises(base.Refuse) as caught:
+            old(True)
+        self.assertIn("旧版写进去的读不出来", caught.exception.text())
+        self.assertEqual(old(True, got="pen-3"), (True, ""))
+        self.assertEqual(old(None), (False, "写进去的读不出来（read 什么都没打印）"))
+        self.assertEqual(old(True, ("mark",)), (False, "没有写 read 的命令"))
+        self.assertEqual(old(False), (False, "按计划没有写数据的接口"))
 
     def test_data_lost_on_upgrade(self):
         self.build(self.deploys(upgrade=f"cp src/app.py {self.APP}/site && rm {self.APP}/data && touch {self.APP}/data"), exam=False)

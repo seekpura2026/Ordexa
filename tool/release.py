@@ -341,6 +341,7 @@ class Rehearsal:
         self.data = scratch(project, f"rehearse-{folder.name}")
         self.new, self.old, self.last = None, None, None
         self.previous, self.previous_name = None, None
+        self.on = {}   # 现在装着的是哪一版：空的是这一版；旧版是它的目录和提交，看它、读它都用它自己的
 
     def step(self, name, where=None, here=None, must_fail=False):
         """跑一步，返回标准输出。not_needed 的步骤跳过，理由写进报告。"""
@@ -367,7 +368,7 @@ class Rehearsal:
         return saved.read_text(encoding="utf-8", errors="replace").strip() if saved.is_file() else ""
 
     def same(self, when):
-        got = self.step("read")
+        got = self.step("read", **self.on)
         if got is not None and got != self.last:
             raise Refuse("演练失败", f"{when}，读回来的不一样", f"{self.recorder.where(f'{self.count:02d}-read')}\n    之前：{str(self.last)[:300]}\n    之后：{got[:300]}",
                          "数据丢了就查卷和备份；只是输出里有时间之类会变的东西，就让 read 只打印不变的字段")
@@ -396,7 +397,17 @@ class Rehearsal:
         else:
             self.notes.append("没有上一版（收口过、送评审过的 START 里，没有哪个的代码和现在不同），升级和回滚没有演练")
         self.step("stop")
-        self.step("smoke", must_fail=True)
+        try:
+            self.step("smoke", must_fail=True, **self.on)
+        except Refuse:
+            if not self.on:
+                raise
+            # 是没停掉，还是旧版那份冒烟本来就不看东西（改不了它了）：拿这一版再装、再停一次就知道
+            self.on = {}
+            for name in ("down", "up", "migrate", "smoke", "stop"):
+                self.step(name)
+            self.step("smoke", must_fail=True)
+            self.notes.append("上一版自己那份冒烟停了以后还是通过，它没有真的在看装上的那一份；换成这一版的又装了一次、停了一次，停得掉")
         self.step("down")
         self.started = False
 
@@ -407,22 +418,26 @@ class Rehearsal:
         old = {"where": self.old, "here": self.previous}
         for name in ("build", "up", "migrate", "smoke"):
             self.step(name, **old)
+        self.on = old
         writable, why = self.mark_old(before, old)
         if not writable:
             self.notes.append(f"上一版（{before['what']}）{why}：{self.only_looked()}没有比数据")
         for action, when in (("upgrade", "升级之后"), ("rollback", "回滚之后")):
             if action == "upgrade":
                 self.step("build")
-            self.step(action)
-            self.step("smoke", **(old if action == "rollback" else {}))  # 退回去的是旧版，用它自己那份冒烟：新版的会去找它没有的功能
+            if self.step(action) is not None:
+                self.on = old if action == "rollback" else {}
+            self.step("smoke", **self.on)  # 退回去的是旧版，用它自己那份冒烟：新版的会去找它没有的功能
             if writable:
                 self.same(when)
 
     def mark_old(self, before, old):
         """在上一版里写进一条，升级和退回以后拿它比。返回 (写成了没有, 没写成是为什么)。"""
-        plan = self.can_write(before)
-        if plan is False or not (self.steps.get("steps") or {}).get("mark"):
-            return bool(plan), "按计划没有写数据的接口"
+        plan, lost = self.can_write(before), [n for n in ("mark", "read") if not (self.steps.get("steps") or {}).get(n)]
+        if plan is False or not plan and lost:
+            return False, "按计划没有写数据的接口"
+        if lost:
+            return False, f"没有写 {'、'.join(lost)} 的命令"
         try:
             self.step("mark", **old)
             self.last = self.step("read", **old)
@@ -430,7 +445,9 @@ class Rehearsal:
             if plan:
                 raise
             return False, "还写不进东西（mark 没成）"
-        return bool(plan or self.last), "写进去的读不出来（read 什么都没打印）"
+        if plan and not self.last:
+            raise Refuse("演练失败", "旧版写进去的读不出来：read 什么都没打印，升级和退回以后没有东西可比", self.recorder.where(f"{self.count:02d}-read"), "计划里这一版已经会写数据：看 mark 在旧版上真的写进去了没有，read 要打印出它")
+        return bool(self.last), "" if self.last else "写进去的读不出来（read 什么都没打印）"
 
     def only_looked(self):
         """升级和回滚里真跑过什么，就说什么。"""

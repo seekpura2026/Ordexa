@@ -743,7 +743,7 @@ class Rehearse(Case):
         self.with_script("smoke", "true\n")
         self.ordexa("rehearse", ok=1, says=["演练失败", "没有真的在看装上的那一份"])
         self.fix("smoke")
-        self.ordexa("rehearse")
+        self.ordexa("rehearse", says="上一版自己那份冒烟停了以后还是通过")  # 旧版那份改不了了，不能一直卡在它上面
         self.assertIn("verify", self.ordexa("next"), "代码变了，最后的全量要重跑")
 
     def test_trial_after_the_first_start(self):
