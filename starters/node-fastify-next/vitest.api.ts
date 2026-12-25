@@ -6,7 +6,8 @@ export default defineConfig({
   test: {
     include: ['tests/api/**/*.test.ts'],
     globalSetup: ['tests/support/api-database.ts'],
-    fileParallelism: false, // 各文件共用这一次的库，一个一个来
+    setupFiles: ['tests/support/worker-database.ts'], // 每个测试进程有自己的库
+    maxWorkers: Number(process.env.ORDEXA_WORKERS) || 4,
     retry: 0,
   },
 })
