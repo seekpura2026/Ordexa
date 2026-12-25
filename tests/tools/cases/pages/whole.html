@@ -15,7 +15,7 @@ main{max-width:1100px;margin:0 auto;padding:16px;display:grid;gap:12px}
 .head{display:flex;align-items:center;justify-content:space-between;gap:12px}
 [role=search]{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}[role=search] label{display:grid;gap:4px}[role=search] input,[role=search] select{width:100%}
 .panel{background:#fff;border:1px solid #d5d9e0;border-radius:10px;overflow:auto;max-height:60vh}
-table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 12px;border-bottom:1px solid #e6e9ee;white-space:nowrap}th{position:sticky;top:0;background:#f0f2f5}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 12px;border-bottom:1px solid #e6e9ee;white-space:nowrap}th{position:sticky;top:0;background:#f0f2f5;z-index:1}th:last-child,td:last-child{position:sticky;right:0;background:#fff}th:last-child{background:#f0f2f5;z-index:2}
 td.name{max-width:220px;overflow:hidden;text-overflow:ellipsis}td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .tag{display:inline-block;padding:0 8px;border-radius:99px;font-size:13px;background:#e8eef7;color:#123e74;white-space:nowrap}.tag.no{background:#fbe9e7;color:#8c1d18}
 .empty{padding:32px 16px;text-align:center}
