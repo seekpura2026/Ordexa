@@ -1,0 +1,13 @@
+{
+  "starter": "electron",
+  "install": "pnpm install --frozen-lockfile && pnpm exec install-electron",
+  "check": "pnpm typecheck && pnpm lint",
+  "build": "pnpm pack:dir && pnpm test:packed",
+  "start": "pnpm start",
+  "open": "node scripts/open.mjs",
+  "code": ["src/**"],
+  "test": {
+    "unit": {"run": "pnpm exec vitest run", "kind": "vitest", "files": ["tests/unit/**/*.test.ts"]},
+    "e2e": {"run": "pnpm exec playwright test", "kind": "playwright", "files": ["tests/e2e/**/*.spec.ts"]}
+  }
+}

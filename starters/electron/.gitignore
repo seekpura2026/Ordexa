@@ -1,0 +1,9 @@
+node_modules/
+dist/
+*.tsbuildinfo
+test-results/
+playwright-report/
+construction/shots/
+.env
+.env.*
+!.env.example
