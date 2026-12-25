@@ -143,7 +143,8 @@ const layers = (page: Page, first = false) => page.evaluate((first_) => {
     const box = shown(el) && float(el), size = box ? box.getBoundingClientRect() : null
     if (box && size!.height < innerHeight * 0.9 && size!.width < innerWidth * 0.9 && (box as HTMLElement).innerText.trim().length <= (el as HTMLElement).innerText.trim().length + 2) add(el, () => true)
   }
-  for (const el of document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog]')) add(el, () => false)
+  // 提示条过几秒自己收起来，有的组件库也给它 role=dialog：放在 aria-live 里的不算弹层
+  for (const el of document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog]')) if (!el.closest('[aria-live=polite], [aria-live=assertive], [role=status], [role=alert], [role=log]')) add(el, () => false)
   kept.ordexaNow = now
   if (first_) kept.ordexaLayers = now
   const old = kept.ordexaLayers ?? []

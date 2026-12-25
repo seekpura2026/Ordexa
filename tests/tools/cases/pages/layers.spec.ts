@@ -36,3 +36,12 @@ test('宽的时候连按钮都没有的菜单：不拦，说一句', async ({ pa
   expect(rules(testInfo).widths[390].note).toEqual([])
   expect(rules(testInfo).widths[768].note).toEqual([expect.objectContaining({ rule: 'closed', why: expect.stringContaining('连打开它的按钮也没有') })])
 })
+
+test('过几秒自己收起来的提示条，组件库给它 role=dialog 的，不算弹层关了', async ({ page }, testInfo) => {
+  const toast = (live: string) => `<div role="region" aria-label="通知" ${live}><div id="toast" role="dialog" aria-label="已提交" style="position:fixed;right:8px;bottom:8px;background:#fff">已提交</div></div>`
+  const away = 'addEventListener("resize",()=>setTimeout(()=>document.getElementById("toast")?.remove(),300))'
+  await open(page, toast('aria-live="polite"'), away)
+  await checkState(page, testInfo, '已提交')
+  await open(page, toast(''), away)
+  await expect(checkState(page, testInfo, '已提交')).rejects.toThrow(/\[closed\] .*“已提交”/)
+})
