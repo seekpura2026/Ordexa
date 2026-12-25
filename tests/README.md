@@ -25,7 +25,8 @@
 
 产品是“办公用品申领”，包写在 `walk/toy/package/`，每一步的代码和测试写在 `walk/toy/product/`（Fastify 不同的部分在 `product-node-fastify-next/`）。
 脚本每一步先运行 `next`，核对它指到了该去的地方，再照它打印的命令运行；评审结果由脚本预先写好。
-S-0 搭环境，S-1 做申领。第一轮终审故意提一条发现，变成 S-2 的新卡，这样第二次演练时上一版已经能写数据，升级和回滚前后真的比了数据。
+三个 START：S-0 搭环境，S-1 申领，S-2 记下申领人。S-1 的评审在跑时先做 S-2 的卡；评审中途交回一条 must，手上的卡做完就回去改，第 2 轮只派那一路。终审三路一起，也放一条 must 走第 2 轮。演练的上一版是 S-1，已经能写数据，升级和回滚前后真的比了数据。
+最后打印 red、green、refactor、done 各平均几秒。
 
 容器名都以 `ordexa-dev-` 开头，走完或出错都会清掉。`--work` 目录留着给人看，自己删。
 
@@ -34,8 +35,9 @@ S-0 搭环境，S-1 做申领。第一轮终审故意提一条发现，变成 S-
 | 设计第 8 节的行 | 测试 |
 |---|---|
 | 缺文件、断链、没归属、没覆盖、出处不对、有密钥 | `unit/test_checks.py` |
-| 包被改了、没先失败、测试变了、没通过、评审没过、没提交、复验不一致、演练失败 | `unit/test_refusals.py` |
-| 无障碍 | `tools/test_real_tools.py` 的 `AxeFlow` |
+| 包被改了、没先失败、测试变了、没通过、没提交、复验不一致、演练失败 | `unit/test_refusals.py` |
+| 评审没过，和评审、终审、收口的顺序 | `unit/test_order.py`；评审结果的格式在 `unit/test_refusals.py` 的 `Review` |
+| 无障碍；`done` 引用 `refactor` 的浏览器结果 | `tools/test_real_tools.py` 的 `AxeFlow` |
 
 `unit/test_checks.py` 的 `Shapes` 把包里每个 JSON 的每个位置换成 8 种别的类型，工具都要说“不行”，不许抛错。
 
