@@ -193,7 +193,32 @@ class Looks(unittest.TestCase):
         bad, _, pack = self.look(files)
         self.assertEqual((bad, list(pack.browser_pages()), list(pack.seen_pages())), ([], ["P-01"], ["P-01", "P-02"]))
 
+    def test_misspelt_or_left_as_the_template(self):
+        """字段名写错、还留着模板的〔……〕、只写了空格，都算没写，点名是哪个面的哪个字段。"""
+        self.refused(self.surface(1, size=[320]), "面 weapp 里不认识 size", "sizes", "not_run")
+        self.refused(self.surface(1, notRun=[]), "面 weapp 里不认识 notRun")
+        self.refused(self.surface(1, not_run=[{"what": "真机里走一遍", "need": "N-01"}]), "面 weapp 里不认识 not_run 的 need")
+        self.refused(self.surface(0, look="〔按什么算好看〕", ship="〔怎么交到人手里〕"), "面 admin 缺 look")
+        self.refused(self.surface(0, ship="〔怎么交到人手里〕"), "面 admin 缺 ship")
+        self.refused(self.surface(0, enter="〔从哪进来〕"), "面 admin 缺 enter")
+        for what in ("   ", "〔该做、这里没条件做的〕"):
+            self.refused(self.surface(1, not_run=[{"what": what, "needs": "N-01"}]), "面 weapp 的 not_run 有一条没写全 what 和 needs")
+        self.refused(self.surface(1, sizes=["９００x640"]), "'９００x640' 看不懂")
+
+    def test_the_file_that_was_there_when_the_package_came(self):
+        """收到的包里有 surfaces.json，施工中删掉，要拦；从来没有它的旧包照旧。"""
+        files = two()
+        del files["surfaces.json"]
+        with tempfile.TemporaryDirectory() as folder:
+            write(Path(folder) / "package", files)
+            for had, wanted in ((True, True), (False, False)):
+                write(folder, {"package/MANIFEST.json": {"files": {"surfaces.json": "x"} if had else {}}, "START.md": "开始"})
+                bad = [p.text() for p in plan.Package(base.Project(folder)).check(8)]
+                self.assertEqual(any("缺 surfaces.json：收到的包里有它" in b and "git" in b for b in bad), wanted, bad)
+
     def test_where_a_layer_runs(self):
+        for place in ("./weapp", "."):
+            self.refused(lambda f: f["commands.json"]["test"]["weapp"].update({"in": place, "files": [f"{place}/tests/**"]}), f"test.weapp 在 {place} 里跑", "不带 ./" if place == "." else "比如 weapp/tests/**")
         self.refused(lambda f: f["commands.json"]["test"]["weapp"].update(files=["tests/e2e/*.page"]), "test.weapp 在 weapp 里跑，files 却不都在它下面", "weapp/tests/**")
         self.refused(lambda f: f["commands.json"].update(starter=["node-next"]), "starter 写法不对", '"weapp": "weapp-native"')
         self.refused(lambda f: f["commands.json"].update(starter={"weapp": "nothing"}), "没有 nothing 这个起步模板")

@@ -364,8 +364,8 @@ class Package(Parts, Surfaces):
             if layer.get("when") not in (None, "stage"):
                 self.bad("格式不对", f"test.{name} 的 when 写的是“{layer['when']}”", spot, '量快慢的写 "stage"：平时只有它自己那张卡跑，阶段收口和最后全量时单独跑；别的层去掉 when')
             place = layer.get("in", "")
-            if place and (place != place.strip("/") or ".." in place.split("/") or not all(f.startswith(place + "/") for f in layer["files"])):
-                self.bad("格式不对", f"test.{name} 在 {place} 里跑，files 却不都在它下面：{'、'.join(layer['files'])}", spot, f"in 写仓库里的目录，前后不带 /；files 从仓库根写起，比如 {place.strip('/')}/tests/**；report 从 in 那个目录写起")
+            if place and (place != place.strip("/") or {"..", "."} & set(place.split("/")) or not all(f.startswith(place + "/") for f in layer["files"])):
+                self.bad("格式不对", f"test.{name} 在 {place} 里跑，files 却不都在它下面：{'、'.join(layer['files'])}", spot, f"in 写仓库里的目录，前后不带 /，不带 ./，就是根目录的不写 in；files 从仓库根写起，比如 {'/'.join(p for p in place.split('/') if p not in ('', '.', '..')) or 'weapp'}/tests/**；report 从 in 那个目录写起")
         self._read["commands"] = {**value, "test": good}
         return self._read["commands"]
 

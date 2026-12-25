@@ -1,6 +1,7 @@
 """面：一种人（或程序）从一个地方进来用它，写在 surfaces.json 里。读它、查它、说出尺寸和没跑的。设计 3.9。"""
 from __future__ import annotations
 
+import json
 import re
 from collections import namedtuple
 
@@ -22,7 +23,7 @@ Size = namedtuple("Size", "text name width zoomed")   # 写的原文、截图和
 
 def size_of(value):
     """390、"900x640"、"900x640@2"（放大到 200%，页面能用的只剩一半）。看不懂的是 None。"""
-    found = re.fullmatch(r"(\d+)" if type(value) is int else r"(\d+)x(\d+)(?:@(\d(?:\.\d+)?))?", str(value))
+    found = re.fullmatch(r"(\d+)" if type(value) is int else r"(\d+)x(\d+)(?:@(\d(?:\.\d+)?))?", str(value), re.ASCII)
     if not found or type(value) is bool:
         return None
     width, zoom = int(found.group(1)), found.group(3) if found.re.groups > 1 else None
@@ -40,6 +41,12 @@ def told(sizes):
 def narrowest(sizes):
     """最窄的那种，放大过的不算；都放大过就都算。"""
     return min([s for s in sizes if not s.zoomed] or sizes, key=lambda s: s.width)
+
+
+def written(value):
+    """真的写了：不是空的，也不是模板里的〔……〕原话。"""
+    text = str(value or "").strip()
+    return bool(text) and not (text.startswith("〔") and text.endswith("〕"))
 
 
 class Surfaces:
@@ -144,7 +151,7 @@ class Surfaces:
                 break
 
     def lacks(self, row, fields, step):
-        missing = [f for f in fields if not row.get(f) or not str(row[f]).strip()]
+        missing = [f for f in fields if not written(row.get(f))]
         if missing:
             self.bad("格式不对", f"面 {row['id']} 缺 {'、'.join(missing)}", self.where(NAME, row["id"]), f"第 {step} 步补上；每样写到什么程度照模板")
         return missing
@@ -154,11 +161,14 @@ class Surfaces:
         if not self.has_surfaces():
             if step == 1 and not self.project.building:
                 self.bad("缺文件", f"缺 {NAME}：没写谁从哪进来用它", self.where(NAME), f"写出 package/{NAME}，一种人（或程序）从一个地方进来用它就是一个面，先写 id、title、used（看、敲、调）、who、enter。{self.example(NAME)}")
+            elif step == 1 and self.project.building and NAME in (json.loads((self.dir / "MANIFEST.json").read_text(encoding="utf-8")).get("files") or {}):
+                self.bad("缺文件", f"缺 {NAME}：收到的包里有它，现在没了", self.where(NAME), f"从 git 里还原：git checkout HEAD -- package/{NAME}；已经提交了删除，就从删掉它之前的那次提交里取。不要这个面了，就在文件里删那一个面")
             return
         getattr(self, f"surfaces_{step}", lambda: None)()
 
     def surfaces_1(self):
-        rows, spot, seen = self.json(NAME), self.where(NAME), set()
+        from plan import SHAPES  # plan 引着这个文件，只能用到时再引
+        rows, spot, seen, known = self.json(NAME), self.where(NAME), set(), SHAPES[NAME][0]
         self.text(NAME)
         if not rows:
             self.bad("格式不对", f"{NAME} 里一个面都没有", spot, "至少一个：命令行、接口、库也各是一个面")
@@ -168,6 +178,9 @@ class Surfaces:
                 self.bad("格式不对", f"第 {number} 个面的 id {ident!r} " + ("用了两次" if ident in seen else "不对"), spot, "用英文小写起一个名字，比如 admin、weapp、cli，不重复；页面表头的 surface 写的就是它")
                 continue
             seen.add(ident)
+            odd = [k for k in row if k not in known] + [f"not_run 的 {k}" for x in row.get("not_run") or [] for k in x if k not in known["not_run"][0]]
+            if odd:
+                self.bad("格式不对", f"面 {ident} 里不认识 {'、'.join(dict.fromkeys(odd))}", self.where(NAME, ident), f"字段名只有 {'、'.join(known)}；not_run 里每条是 what 和 needs。写错了名字的，等于没写")
             self.lacks(row, ("title", "used", "who", "enter"), 1)
             if row.get("used") and row["used"] not in USED:
                 self.bad("格式不对", f"面 {ident} 的 used 写的是“{row['used']}”", self.where(NAME, ident), "只能写 看（人看屏幕）、敲（人或脚本敲命令，定时任务也算）、调（别的程序来调）")
@@ -221,7 +234,7 @@ class Surfaces:
             elif how and how not in ("axe", "没人看") and not re.fullmatch(r"B-\d{2,}", how):
                 self.bad("格式不对", f"面 {ident} 的 a11y 写的是“{how}”", spot, "只能写 axe、一条行为的编号 B-…，或者“没人看”")
             for x in row.get("not_run") or []:
-                if not x.get("what") or not x.get("needs"):
+                if not written(x.get("what")) or not written(x.get("needs")):
                     self.bad("格式不对", f"面 {ident} 的 not_run 有一条没写全 what 和 needs", spot, "what 写没跑什么，needs 写 plan.json 里要负责人给的那条的编号 N-…")
         for walk, mine in groups.items():
             if walk in layers and len({tuple(sorted(sizes)) for _, sizes in mine}) > 1:
