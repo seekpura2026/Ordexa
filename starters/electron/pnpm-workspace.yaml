@@ -1,0 +1,3 @@
+# electron-winstaller 只有做 Squirrel 安装包才用得到，我们做的是 NSIS，它的安装脚本不用跑
+allowBuilds:
+  electron-winstaller: false

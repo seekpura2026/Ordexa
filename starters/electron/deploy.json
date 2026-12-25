@@ -1,0 +1,20 @@
+{
+  "steps": {
+    "build": "pnpm install --frozen-lockfile && pnpm exec install-electron && pnpm pack:dir && node deploy/app.mjs keep {dir} {here}",
+    "up": "node deploy/app.mjs install {dir} {here}",
+    "smoke": "node deploy/app.mjs smoke {dir}",
+    "mark": "node deploy/app.mjs mark {dir}",
+    "read": "node deploy/app.mjs read {dir}",
+    "restart": "node deploy/app.mjs restart {dir}",
+    "backup": "node deploy/app.mjs backup {dir}",
+    "wipe": "node deploy/app.mjs wipe {dir}",
+    "restore": "node deploy/app.mjs restore {dir}",
+    "upgrade": "node deploy/app.mjs install {dir} {here}",
+    "rollback": "node deploy/app.mjs install {dir} {prev}",
+    "stop": "node deploy/app.mjs uninstall {dir}",
+    "down": "node deploy/app.mjs clear {dir}"
+  },
+  "not_needed": {
+    "migrate": "没有单独的一步：程序第一次打开时自己升级数据"
+  }
+}

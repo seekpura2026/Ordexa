@@ -1,0 +1,32 @@
+{
+  "name": "supplies",
+  "productName": "Supplies",
+  "version": "0.1.0",
+  "private": true,
+  "description": "办公用品申领",
+  "author": "填公司的名字",
+  "type": "module",
+  "main": "src/main.js",
+  "packageManager": "pnpm@12.30.1",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "electron .",
+    "typecheck": "tsc",
+    "lint": "oxlint --deny-warnings src scripts deploy tests",
+    "pack:dir": "electron-builder --dir",
+    "test:packed": "ORDEXA_APP=dist playwright test",
+    "dist": "electron-builder --mac --win"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.66.1",
+    "@types/node": "26.6.12",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "oxlint": "1.99.0",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
+  }
+}
