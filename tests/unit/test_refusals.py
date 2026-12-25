@@ -347,8 +347,8 @@ class Red(Case):
         for step in ("green", "refactor", "done"):
             self.ordexa(step, "T-02")
         self.ordexa("close", "U-02")
-        self.ordexa("review", "S-1")
-        request = self.request("reviews/S-1/1-engineering")
+        self.ordexa("review", "U-02")
+        request = self.request("reviews/U-02/1-engineering")
         self.assertIn("业务代码也动了：`src/app.py`（加了", request)
         self.assertRegex(request, "B-002 有 1 个情形在红灯时一上来就过了.*一直就对")
 
@@ -488,6 +488,7 @@ class Package(Case):
     def test_first_commit_when_git_does_not_know_who(self):
         """新电脑上 git 没有名字和邮箱：第一条命令也要能跑通，而且只写在这个仓库里。"""
         self.load("s0")
+        self.env = {k: v for k, v in self.env.items() if not re.match(r"GIT_(AUTHOR|COMMITTER)_|EMAIL$", k)}  # 跑测试的人自己设的，不清掉 git 就知道是谁了
         shutil.rmtree(self.root / ".git")
         config = self.box / "gitconfig"
         for known, text in ((True, "[user]\nname = t\nemail = t@t\n"), (False, "[user]\nuseConfigOnly = true\n")):
@@ -576,20 +577,20 @@ class Review(Case):
 
     def test_results_that_do_not_count(self):
         self.load("asked")
-        self.ordexa("review", "S-1", ok=1, says="还没交回结果")
+        self.ordexa("review", "U-02", ok=1, says="还没交回结果")
         bad = [({"checked": []}, "至少要三条"), ({"commit": "0" * 40}, "要评的是"), ({"verdict": "pass", "findings": [MUST]}, "却写了 pass"),
                ({"findings": [{**MUST, "where": "src/app.py:99"}]}, "位置不存在"), ({"role": "product"}, "应该是 engineering"), ({"verdict": "ok"}, "只能写 pass 或 changes")]
         for change, says in bad:
             self.answer(**change)
-            self.ordexa("review", "S-1", ok=1, says=["评审没过", says])
-            (self.root / "construction/reviews/S-1/1-engineering/RESULT.json").unlink()
+            self.ordexa("review", "U-02", ok=1, says=["评审没过", says])
+            (self.root / "construction/reviews/U-02/1-engineering/RESULT.json").unlink()
         self.answer(MUST)
-        self.ordexa("review", "S-1", ok=1, says=["会变负数", "DISPUTE.md", "reopen T-…", "--tidy"])
+        self.ordexa("review", "U-02", ok=1, says=["会变负数", "DISPUTE.md", "reopen T-…", "--tidy"])
 
     def test_fixed_with_a_new_test(self):
         self.load("asked")
         self.answer(MUST)
-        self.ordexa("review", "S-1", ok=1)
+        self.ordexa("review", "U-02", ok=1)
         self.ordexa("reopen", "T-02", "F1 会变负数")
         write(self.root, {"tests/two.check": self.T2[0]["tests/two.check"] + "B-002 不会变负数 | app.take(9) == 0\n"})
         self.ordexa("red", "T-02", "B-002")
@@ -610,23 +611,19 @@ class Review(Case):
         self.ordexa("refactor", "T-02")
         self.ordexa("done", "T-02")
 
-    def test_request_lists_high_risk_first_and_who_reviews(self):
+    def test_request_lists_high_risk_first(self):
         import review
         from base import Project
         from state import State
-        cards = {"tasks/T-02.md": card("T-02", "B-002", "T-01", pages="P-01"), "tasks/T-03.md": card("T-03", "B-003", "T-01", risk="high")}
+        cards = {"tasks/T-02.md": card("T-02", "B-002", "T-01", risk="speed"), "tasks/T-03.md": card("T-03", "B-003", "T-01", risk="money")}
         plan = package_files()["plan.json"]
         plan["starts"][1]["units"][0]["tasks"] = ["T-02", "T-03"]
-        plan["starts"].append({"id": "S-2", "title": "x", "units": [{"id": "U-03", "title": "x", "tasks": ["T-04"]}]})
-        self.build({**cards, "tasks/T-04.md": card("T-04", "B-009"), "plan.json": plan}, exam=False)
+        self.build({**cards, "plan.json": plan}, exam=False)
         project = Project(self.root)
-        state = State(project)
-        self.assertEqual(review.roles_for(state, "S-1"), ["product", "engineering"])
-        self.assertEqual(review.roles_for(state, "S-2"), ["engineering"])
-        lines = [line for line in review.start_lines(project, state, ["S-1"], project.head(), project.head()) if "package/tasks/" in line]
+        lines = [line for line in review.unit_lines(project, State(project), ["U-02"], project.head()) if "package/tasks/" in line]
         self.assertIn("T-03", lines[0])
-        self.assertIn("risk: high", lines[0])
-        self.assertIn("T-02", lines[1])
+        self.assertTrue(lines[0].endswith("（risk: money）"), "只写碰了哪几样，不催着先攻：先看代码")
+        self.assertTrue(lines[1].endswith("（risk: speed）"))
 
     def test_request_tells_how_to_open_the_site(self):
         import review
@@ -666,9 +663,9 @@ class Gate(Case):
         self.ordexa("done", "T-02", ok=1, says=["测试变了", "app.stock == 5", "--tests-changed"])
         self.ordexa("done", "T-02", "--tests-changed", "库存数以后会变")
         self.ordexa("close", "U-02")
-        self.ordexa("review", "S-1")
+        self.ordexa("review", "U-02")
         for text in ("tests/one.check: B-001 库存是 5 | app.stock == 5", "理由：库存数以后会变"):
-            self.assertIn(text, self.request("reviews/S-1/1-engineering"))
+            self.assertIn(text, self.request("reviews/U-02/1-engineering"))
 
     def test_files_the_card_did_not_mention(self):
         """只算这张卡自己的提交；旧包没有 files，不拦也不说。"""
@@ -682,8 +679,8 @@ class Gate(Case):
         self.assertNotIn("手工.txt", said)
         self.assertEqual(self.log_rows("done")[-1]["extra_files"], ["lib/多的.py"])
         self.ordexa("close", "U-02")
-        self.ordexa("review", "S-1")
-        self.assertIn("- T-02 动了卡里 files 没写的文件：`lib/多的.py`", self.request("reviews/S-1/1-engineering"))
+        self.ordexa("review", "U-02")
+        self.assertIn("- T-02 动了卡里 files 没写的文件：`lib/多的.py`", self.request("reviews/U-02/1-engineering"))
         self.assertNotIn("files 没写", self.tidy("T-02", "名字不清楚", {"src/app.py": self.T2[1]["src/app.py"] + "# 清楚了\n"}), "上次说过的不再说")
 
     def test_old_package_without_files(self):
@@ -704,6 +701,7 @@ class Gate(Case):
         self.card_done("T-02", self.T2[0], {"src/app.py": "from extra import stock\ndef take(n): return stock - n\n", "src/extra.py": "stock = 5\n"})
         self.ordexa("verify", ok=1, says="还有没收口的块：U-02")
         self.ordexa("close", "U-02")
+        self.passed("U-02")
         self.ordexa("verify", ok=1, says=["复验不一致", "No module named"])
         write(self.root, {".gitignore": "report.xml\n"})
         self.ordexa("verify", ok=1, says="没提交")
@@ -722,6 +720,7 @@ class Rehearse(Case):
         self.build({"deploy.json": plan})
         write(self.root, {f"deploy/{step}.sh": bad})
         self.two_starts()
+        self.passed("U-02")
         self.ordexa("verify")
 
     def fix(self, step):
@@ -752,6 +751,7 @@ class Rehearse(Case):
         self.card_two()
         self.ordexa("rehearse", says=["试演", "上一版（S-0）"])
         self.ordexa("close", "U-02")
+        self.passed("U-02")
         self.assertIn("ordexa.py rehearse", self.ordexa("verify"), "试演不算数")
         self.assertNotIn("试演", self.ordexa("rehearse", says="上一版（S-0）"))
 

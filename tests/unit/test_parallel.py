@@ -8,10 +8,13 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 
 import context  # noqa: F401
 from support import Case, git, lines_package, write
 
+import review
+import settled
 from base import Project
 from state import State, progress
 
@@ -156,6 +159,57 @@ class Together(Several):
         self.ordexa("merge", "U-04", says="合进主线了")
         self.assertEqual((self.root / "src/shared.py").read_text(), "a = 7\n")
         self.assertEqual([r["event"] for r in self.one_log() if r.get("line") == "U-04" and r["ok"]], ["red", "green", "refactor", "done", "synced"])
+
+    def test_reviewers_see_what_was_settled_by_hand(self):
+        """解冲突时手工改的只在合并提交里：请求里列出来，丢掉的测试旧行也算；git 自己合上的不列。"""
+        near = "a = 1\nb = 1\nc = 1\nd = 1\n"
+        write(self.root, {"src/shared.py": "a = 1\n", "src/side.py": "a = 1\n", "src/near.py": near, "tests/rules.txt": "数要对\n单子不动\n库存 1\n"})
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "共用的")
+        self.passed("U-02")
+        self.both("U-03", "U-04", "U-05")
+        for unit, n in (("U-03", 3), ("U-04", 4)):
+            write(self.place(unit), {"src/shared.py": f"a = {n}\n", "src/side.py": f"a = {n}\n", "tests/rules.txt": f"数要对\n单子不动\n库存 {n}\n"})
+            git(self.place(unit), "commit", "-qam", "T-0%d 顺手改了共用的" % n)
+        for unit, new in (("U-03", near.replace("a = 1", "a = 3")), ("U-05", near.replace("c = 1", "c = 5"))):
+            write(self.place(unit), {"src/near.py": new})
+            git(self.place(unit), "commit", "-qam", f"T-0{unit[-1]} 挨着改")
+        self.ordexa("merge", "U-03")
+        self.at("U-04", "line", ok=1, says="3 个文件要手工解")
+        write(self.place("U-04"), {"src/shared.py": "a = 7\nsneaked = 1\n", "src/side.py": "a = 4\n", "tests/rules.txt": "数要对\n库存 4\n"})
+        git(self.place("U-04"), "add", "-A", "src", "tests")
+        self.at("U-04", "line")
+        hand = git(self.place("U-04"), "log", "--merges", "-1", "--format=%H").strip()
+        self.ordexa("merge", "U-04")
+        self.at("U-05", "line", says="合进来了")
+        auto = git(self.place("U-05"), "log", "--merges", "--first-parent", "-1", "--format=%H").strip()
+        self.ordexa("merge", "U-05")
+        self.ordexa("review", "S-1")
+        request = self.request("reviews/S-1/1-engineering")
+        show = f"`git show --cc {hand[:12]} -- . ':(exclude)construction'` U-04 合进主线时解冲突，手工改的"
+        dropped = f"`git diff {hand[:12]}^2 {hand[:12]} -- src/side.py` U-04 解冲突时丢了主线的几行，上一条里看不到"
+        for text in (show, dropped, "tests/rules.txt: 单子不动\n", "tests/rules.txt: 库存 3\n"):
+            self.assertIn(text, request)
+        self.assertNotIn(auto[:12], request)
+        self.assertIn("+sneaked = 1", git(self.root, "show", "--cc", "--format=", hand, "--", ".", ":(exclude)construction").replace("++", "+"))
+
+        project = Project(self.root)
+        state, head = State(project), project.head()
+        four, five = ("\n".join(review.unit_lines(project, state, [u], head)) for u in ("U-04", "U-05"))
+        for text in ("要看的是这些：", "  - " + show, "  - " + dropped, "`src/shared.py`", "tests/rules.txt: 单子不动"):
+            self.assertIn(text, four)
+        for text in ("解冲突", "单子不动", auto[:12]):
+            self.assertNotIn(text, five)
+        state.looked["U-04"] = state.reviews["U-02"]["asked"]
+        late = "\n".join(review.later_lines(project, state, head, "又改过的", ["U-04"]))
+        for text in (show, "测试里没了的旧行：`tests/rules.txt: 单子不动`"):
+            self.assertIn(text, late)
+
+        real = Project.git
+        with mock.patch.object(Project, "git", lambda self, *args, **more: real(self, "no-such-command" if args[0] == "merge-tree" else args[0], *args[1:], **more)):
+            old = settled.Hand(project, "U-04", hand, ["tests/rules.txt"])  # 旧的 git：看得见的加上日志里记的
+        self.assertEqual(old.files, ["src/shared.py", "tests/rules.txt"])
+        self.assertIn(("tests/rules.txt", "单子不动"), old.lost)
 
     def test_broken_together(self):
         """两块各自都好，合在一起别的块的测试坏了：主线一步没动，日志只多一条没过的；修好再合。"""
@@ -360,6 +414,7 @@ class Catching(Several):
 class Orders(Several):
     def test_every_order(self):
         """三路按六种先后合，重放出来都一样，也和一张一张做出来的一样。"""
+        self.passed("U-02")  # 样板块评过了才开路
         self.both("U-03", "U-04", "U-05")
         ready, seen = self.box / "都写好了", []
         shutil.copytree(str(self.root.resolve().parent), str(ready), symlinks=True)
@@ -381,6 +436,7 @@ class Orders(Several):
                 self.assertEqual(self.without_base(mine), self.without_base(first))
         shutil.rmtree(str(self.root.resolve().parent))
         shutil.copytree(str(Case._saved["lines"]), str(self.root.resolve()), symlinks=True)
+        self.passed("U-02")
         for unit in ("U-03", "U-04", "U-05"):  # 不开路，一张一张做
             main = self.place
             self.place = lambda _: self.root

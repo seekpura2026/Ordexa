@@ -190,6 +190,11 @@ class Case(unittest.TestCase):
                 result = json.loads(re.search(r"```json\n(.*?)```", path.read_text(encoding="utf-8"), re.S).group(1))
                 result.update(verdict="changes" if any(f["level"] == "must" for f in findings) else "pass", findings=list(findings),
                               checked=[{"what": "x", "command": "y", "result": "z"}] * 3)
+                sheet = path.with_name("CHECKLIST.md")  # 一定要试的都说试过了
+                asked = re.findall(r"^- (A\d+) ", sheet.read_text(encoding="utf-8"), re.M) if sheet.is_file() else []
+                if asked:
+                    result["checked"][0] = {**result["checked"][0], "covers": asked}
+                result.pop("not_tried", None)
                 result.update({**scored(self.root, result, scores), **change})
                 path.with_name("RESULT.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
 
@@ -270,9 +275,9 @@ class Case(unittest.TestCase):
     _saved = {}
 
     def load(self, name, files=None):
-        """fresh：考过测试工具；s0：S-0 收口了；ready：T-02 等着 done；carded：T-02 关了，U-02 等着收口；all：最后的全量也过了。
+        """fresh：考过测试工具；s0：S-0 收口了；ready：T-02 等着 done；carded：T-02 关了，U-02 等着收口；all：U-02 评过了，最后的全量也过了。
 
-        下面三种用三个 START 的包。closed：S-1 的块都收口了，等着送评审；asked：S-1 在等评审；audit：S-1 过了，S-2 也做完，等着终审。"""
+        下面三种用三个 START 的包。closed：样板块 U-02 收口了，等着送评审；asked：它在等评审；audit：它过了，S-2 也做完，等着终审。"""
         if name in ("closed", "asked", "audit"):
             files = {**three_starts(), **(files or {})}
         key = name + json.dumps(files or {}, sort_keys=True)
@@ -289,13 +294,14 @@ class Case(unittest.TestCase):
                 self.card_two()
             elif name == "all":
                 self.two_starts()
+                self.passed("U-02")
                 self.ordexa("verify")
             elif name != "fresh":
                 self.two_starts()
                 if name == "asked":
-                    self.ordexa("review", "S-1")
+                    self.ordexa("review", "U-02")
                 elif name == "audit":
-                    self.passed("S-1")
+                    self.passed("U-02")
                     self.ordexa("close", "S-1")
                     self.card_three()
                     self.card_four()
