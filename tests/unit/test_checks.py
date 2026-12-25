@@ -2,6 +2,7 @@
 import copy
 import io
 import json
+import re
 import tempfile
 import unittest
 import zipfile
@@ -269,6 +270,26 @@ class Checks(Case):
         self.fill(files)
         said = self.plan("check", "8", says="提醒：像没写完：package/spec.md:1")
         self.assertNotIn("采购", said, "“以后再说”是决定，不是没写完")
+
+    def test_files_that_are_neither_code_nor_tests(self):
+        """业务代码没写进 commands.json 的 code，提醒一句；同一个目录一条。"""
+        self.planning()
+        files = full()
+
+        def said(listed):
+            files["tasks/T-02.md"] = re.sub(r"(?m)^files: .*$", "files: " + listed, files["tasks/T-02.md"])
+            self.fill(files)
+            return self.plan("check", "7")
+        quiet = "src/**, src/pages/*, src/a.py, src/[id]/x.py, tests/**, tests/unit/a.check, tests/helpers.py, public/logo.svg, docs/how.md, docs/**, lib/README.md, vite.config.ts, vitest.api.ts, package.json, compose.dev.yml, Dockerfile, .env.example, **, **/*.css"
+        self.assertNotIn("既不算", said(quiet))
+        text = said(quiet + ", server/routes/a.ts, server/routes/b.ts, server/**, lib/*.py, main.py, 前端/x y/a.ts")
+        self.assertIn("也不算哪一层测试：lib/、main.py、server/、前端/x y/。里面有业务代码，就把它写进 commands.json 的 code", text)
+        text = said(", ".join(f"mod{n:02}/a.py" for n in range(12)))
+        self.assertIn("mod09/…（共 12 处）", text)
+        self.assertNotIn("mod10/", text)
+        files["commands.json"]["code"] = ["src/**/*.py", "main.py"]
+        text = said("src/a.css, src/**/*.sql, src/**, src/a.py, main.py")
+        self.assertIn("也不算哪一层测试：src/。", text)
 
     def test_handoffs_and_needs_that_were_forgotten(self):
         self.planning()

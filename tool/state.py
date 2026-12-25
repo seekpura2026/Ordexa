@@ -42,7 +42,7 @@ class State:
         self.asked, self.answered = {}, {}   # (对象, 角色) 最近一次请求、最近一次结果
         self.suggestions = []     # 评审里不拦的建议
         self.accepted = {}        # 整个项目每个测试文件认可的内容：最近一次 red、proof、done 看到的
-        self.failed_once = set()  # 有过成功的 red 或 proof 的行为
+        self.failed_once = {}    # 有过成功的 red 或 proof 的行为：{编号: [每次成功的 red 的记录]}，只有过 proof 的是空的
         self.where = {}           # 每条行为的测试写在哪几个文件里
         self.exam = self.verify = self.rehearse = None
         self.changed_n = 0        # 最近一次改完包
@@ -66,7 +66,8 @@ class State:
             if name in ("red", "proof"):
                 task.reopened = task.tidy = ""
                 task.base = (self.last_done or "") if task.base is None else task.base
-                self.failed_once.update(e["behaviors"])
+                for b in e["behaviors"]:
+                    self.failed_once.setdefault(b, []).extend([e] if name == "red" else [])
             if name in ("red", "green", "proof"):
                 for b in e.get("behaviors") or {}:
                     if b in task.behaviors:
@@ -92,6 +93,8 @@ class State:
             self.change = e
         elif name == "change-end":
             self.change, self.changed_n = None, e["n"]
+            for b in e.get("behaviors") or []:  # 意思改了，以前那次失败说的是旧的意思
+                self.failed_once.pop(b, None)
             for t in e.get("reopened") or []:
                 if t in self.tasks:
                     self.reopen(self.tasks[t], "")

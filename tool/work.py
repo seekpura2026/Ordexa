@@ -1,6 +1,7 @@
 """施工的各步：考测试工具、red、green、refactor、proof、done、收口、最后的全量。"""
 from __future__ import annotations
 
+import json
 import os
 import re
 import tempfile
@@ -11,6 +12,7 @@ from base import Refusals, Refuse, Usage, matches, sha
 from plan import changed_files
 from runner import Recorder, clone, discard, files_with, layer_files, run_layer, scratch, start_services, turn
 from state import State, axe_line, need_task, way_back
+from swap import put_back, snapshot, swapped
 
 EVERYTHING = [".", ":(exclude)construction"]
 WORDS = {"passed": "通过", "failed:assertion": "断言失败", "failed:error": "出错（不是断言失败）", "skipped": "被跳过或没跑到",
@@ -424,67 +426,73 @@ def start_commit(project, state, task):
     return (state.last_done if task.base is None else task.base) or first_commit(project)
 
 
-def snapshot(root, names):
-    """这些文件现在的样子，没有的记 None。"""
-    out = {}
-    for name in names:
-        path = Path(root) / name
-        if path.is_symlink():
-            out[name] = (os.readlink(path), None)
-        else:
-            out[name] = (path.read_bytes(), path.stat()) if path.is_file() else None
-    return out
+def broken_by(project, patch, ours, names):
+    """这些文件打上补丁以后的样子。在临时目录里打，不动工作区。打不上返回 None。"""
+    with tempfile.TemporaryDirectory(prefix="ordexa-patch-") as folder:
+        folder = Path(folder).resolve()
+        put_back(folder, snapshot(project.root, names))
+        done = project.git("apply", ours, "-", data=patch, check=False, cwd=folder, env={"GIT_CEILING_DIRECTORIES": str(folder.parent)})
+        return None if done.returncode else snapshot(folder, names)
 
 
-def put_back(root, saved):
-    """让这些文件变成 snapshot 记下的样子：先都拿开，再放回去。"""
-    root = Path(root)
-    for name in saved:
-        path = root / name
-        if path.is_symlink() or path.is_file():
-            path.unlink()
-        for folder in path.parents:  # 空出来的目录也收走，别挡住同名的文件
-            if folder == root or not folder.is_dir() or folder.is_symlink() or any(folder.iterdir()):
-                break
-            folder.rmdir()
-    for name, item in saved.items():
-        if item:
-            path, (data, stat) = root / name, item
-            path.parent.mkdir(parents=True, exist_ok=True)
-            if stat is None:
-                path.symlink_to(data)
-            else:
-                path.write_bytes(data)
-                path.chmod(stat.st_mode & 0o7777)
-                os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-
-
-def need_code_after_test(project, state, task, ident):
-    """从没先失败过的行为：业务代码换回这张卡开始时的样子，它的测试也要过，才是早就成立；不过就是代码先写了。"""
-    base = start_commit(project, state, task)
-    names = project.git("diff", "--name-only", "--no-renames", "-z", base).text + project.git("ls-files", "-o", "--exclude-standard", "-z").text
+def try_old_code(project, state, task, ident, commit):
+    """业务代码换回那个提交的样子，拿现在的测试跑一次。返回 (为什么不过, 在哪, 换了哪些文件, recorder)；过了，第一样是空的。"""
+    names = project.git("diff", "--name-only", "--no-renames", "-z", commit).text + project.git("ls-files", "-o", "--exclude-standard", "-z").text
     moved = code_files(state.package, {f for f in names.split("\0") if f})
-    if ident in state.failed_once or not moved:
-        return
+    if not moved:
+        return "", "", [], None  # 和现在一样，现在的刚跑过
     with tempfile.TemporaryDirectory(prefix="ordexa-before-") as folder:
         env = {"GIT_INDEX_FILE": os.path.join(folder, "index")}
-        project.git("read-tree", base, env=env)
+        project.git("read-tree", commit, env=env)
         there = set(project.git("ls-files", "-z", env=env).text.split("\0"))
         project.git("checkout-index", "-z", "--stdin", f"--prefix={folder}/old/", env=env, data="".join(f + "\0" for f in moved if f in there).encode())
         before = snapshot(Path(folder) / "old", moved)
-    now = snapshot(project.root, moved)
-    try:
-        put_back(project.root, before)
+    with swapped(project, before):
         recorder, runs = run_behaviors(project, state, f"{task.id}-proof-before", [ident])
-    finally:
-        put_back(project.root, now)
     (layer, (_, files, report)), = runs.items()
     status, message = results_of(state.package, runs)[ident]
-    if status != "passed" or report.problems:
-        why = f"{WORDS.get(status, '无障碍没过' if status == 'axe' else status)}：{first_lines(message or ' '.join(report.problems))}"
+    if status == "passed" and not report.problems:
+        return "", spot(recorder, layer, files), moved, recorder
+    return f"{WORDS.get(status, '无障碍没过' if status == 'axe' else status)}：{first_lines(message or ' '.join(report.problems))}", spot(recorder, layer, files), moved, recorder
+
+
+def red_commit(project, event):
+    """那次 red 之后工具自己做的提交：第一个带着这行记录的。合并过、改写过历史，找不到就是空的。"""
+    rows = project.git("log", "--reverse", "--format=%H %s", "-S" + json.dumps(event["run"]), "--", "construction/log.jsonl").text.splitlines()
+    commit, _, subject = (rows or [" "])[0].partition(" ")
+    return commit if subject.startswith(f"{event['task']} red: ") else ""
+
+
+def need_code_after_test(project, state, task, ident):
+    """早就成立，还是代码先写了：拿现在的测试去跑以前的业务代码。
+
+    先失败过的，跑那次 red 时的代码：不过，说明当时真的还没做；都过，说明那次只是测试写错了。只有过 proof 的不用再查。
+    从没先失败过的，跑这张卡开始时的代码：过，才是早就成立。"""
+    again = f"撤掉让它成立的那段代码，运行 {project.command(f'red {task.id} {ident}')} 看到断言失败，再写回来"
+    if ident in state.failed_once:
+        reds, where, recorder = state.failed_once[ident], "", None
+        for event in reds:
+            commit = red_commit(project, event)
+            if not commit:
+                project.remind(f"找不到 {event['run']} 那次 red 的提交（历史合并过或改写过），没法核对 {ident} 当时是不是真的没做")
+                return
+            why, where, _, recorder = try_old_code(project, state, task, ident, commit)
+            if why:
+                return
+        if reds:
+            which = "、".join(f"{e['run']}（{red_commit(project, e)[:12]}）" for e in reds)
+            wrong = Refuse("没先失败", f"{ident} 以前那次 red 不算数：{which}，拿现在的测试跑当时的业务代码，已经过了。那次失败只是测试写错了，代码早就写好了",
+                           where or f"construction/{reds[-1]['run']}", again)
+            if recorder:
+                finish(recorder, [wrong])
+            raise wrong
+        return
+    base = start_commit(project, state, task)
+    why, where, moved, recorder = try_old_code(project, state, task, ident, base)
+    if why:
         finish(recorder, [Refuse("没先失败", f"代码先写了：业务代码换回 {task.id} 开始时的样子（{base[:12]}），{ident} 就不过（{why}）。它不是早就成立，是这张卡里先写了代码、后补的测试",
-                                 f"{spot(recorder, layer, files)}；这张卡动过的业务代码：{'、'.join(moved[:6])}" + ("…" if len(moved) > 6 else ""),
-                                 f"撤掉让它成立的那段代码，运行 {project.command(f'red {task.id} {ident}')} 看到断言失败，再写回来。同一段代码会一起做出来的行为，下次放进同一次 red")])
+                                 f"{where}；这张卡动过的业务代码：{'、'.join(moved[:6])}" + ("…" if len(moved) > 6 else ""),
+                                 again + "。同一段代码会一起做出来的行为，下次放进同一次 red")])
 
 
 def proof(project, ident, patch_file):
@@ -506,20 +514,17 @@ def proof(project, ident, patch_file):
     bad = tests + [f for f in touched if f.startswith("package/")]
     if bad:
         raise Refuse("测试变了", "弄坏它的补丁只能改业务代码", "、".join(bad), "把补丁改成只动业务代码")
-    if not touched or project.git("apply", ours, "--check", "-", data=patch, check=False).returncode != 0:
-        raise Refuse("没先失败", "这个补丁打不上", str(patch_file), "在当前代码上改坏它，运行 git diff -- 改的文件 > 补丁文件，再 git checkout -- 改的文件 还原")
+    spoiled = broken_by(project, patch, ours, touched) if touched else None
+    if not spoiled:
+        raise Refuse("没先失败", "这个补丁打不上", str(patch_file), "在当前代码上改坏它，运行 git diff --no-renames -- 改的文件 > 补丁文件，再 git checkout -- 改的文件 还原")
     commit = project.head()
     recorder, runs = run_behaviors(project, state, f"{owner}-proof", [ident])
     problems, _ = judge_pass(state, recorder, runs, [i for i, s in task.behaviors.items() if s != "green"])
     finish(recorder, problems)
     need_code_after_test(project, state, task, ident)
     project.write(recorder.folder / "break.patch", patch)
-    saved = snapshot(project.root, touched)
-    try:
-        project.git("apply", ours, "-", data=patch)
+    with swapped(project, spoiled):
         recorder2, broken_runs = run_behaviors(project, state, f"{owner}-proof-broken", [ident])
-    finally:
-        put_back(project.root, saved)
     status, message = results_of(state.package, broken_runs)[ident]
     (layer, (_, files, _)), = broken_runs.items()
     if status not in ("failed:assertion", "axe"):
