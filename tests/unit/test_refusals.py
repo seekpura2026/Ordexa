@@ -125,6 +125,10 @@ class Red(Case):
         write(self.root, {"tests/two.check": more})
         self.ordexa("red", "T-02", "B-002", ok=1, says="一上来就过了")
         self.ordexa("proof", "B-002", "--break", self.patch(self.BROKEN), says="代码弄坏时测试会失败")
+        write(self.root, {"tests/two.check": more.replace("== 4", "== 5")})  # 后来有一次是测试写错了；头一次是真的，还算数
+        self.ordexa("red", "T-02", "B-002")
+        write(self.root, {"tests/two.check": more})
+        self.ordexa("proof", "B-002", "--break", self.patch(self.BROKEN), says="代码弄坏时测试会失败")
         write(self.root, {"src/app.py": "from rule import take\nstock = 5\n", "src/rule.py": "def take(n): return 5 - n\n", "tests/two.check": more + "B-002 拿走 0 剩 5 | app.take(0) == 5\n"})
         self.ordexa("proof", "B-002", "--break", self.patch({"src/rule.py": "def take(n): return 5\n"}), says="代码弄坏时测试会失败")
 
@@ -190,7 +194,7 @@ class Red(Case):
     def test_killed_while_the_old_code_is_in_place(self):
         before = self.cut("not hasattr(app, 'low')", self.BROKEN)
         self.assertFalse((self.root / "src/新 的").exists())
-        write(self.root, {"src/.ordexa-swap-0": "写了一半"})  # 再早一点断：旧的刚拿开，新的写了一半
+        write(self.root, {"src/.ordexa-swap-7": "写了一半"})  # 再早一点断：旧的刚拿开，新的写了一半
         (self.root / "src/app.py").unlink()
         self.assertNotIn("又改过", self.ordexa("next", says=self.PUT_BACK))
         self.assertEqual(self.everything(), before)
