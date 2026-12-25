@@ -1,0 +1,485 @@
+"""几路同时写：开一路、在一路里跟上主线、合进来。一路是一块业务，一个分支 line/U-03，一份 git worktree。"""
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import json
+import shutil
+import tempfile
+from pathlib import Path
+
+from base import Project, Refusals, Refuse, Usage, matches, sha, write_file
+from lines import Lines
+from plan import changed_files
+from runner import Recorder, clone, discard, scratch
+from state import State, result_paths
+
+LOG, PAGE = "construction/log.jsonl", "construction/PROGRESS.md"
+QUIET = ("-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false")   # 合并是工具做的，不跑项目自己的钩子
+MAIN_ONLY = {"review", "merge", "close", "verify", "rehearse", "audit", "change", "pack"}
+WORKING = {"red", "green", "refactor", "done", "proof", "reopen"}
+READING = {"next", "status", "show", "check"}
+
+
+def branch(unit):
+    return f"line/{unit}"
+
+
+def home(project, unit):
+    return project.root.parent / f"{project.root.name}-lines" / unit
+
+
+def head_of(project, name):
+    """分支指着的提交；没有这个分支是空的。"""
+    return project.git("rev-parse", "-q", "--verify", f"refs/heads/{name}", check=False).text.strip()
+
+
+def worktrees(project):
+    """{分支: 那份代码在哪}。"""
+    out, path = {}, ""
+    for row in project.git("worktree", "list", "--porcelain").text.splitlines():
+        key, _, value = row.partition(" ")
+        path = value if key == "worktree" else path
+        if key == "branch":
+            out[value[len("refs/heads/"):]] = Path(path)
+    return out
+
+
+def open_lines(project, state):
+    """开着的路：日志里开了还没合，分支也还在。删掉分支就是不要它了。"""
+    return [u for u in state.units if u in state.opened and head_of(project, branch(u))]
+
+
+def main_place(project, state):
+    """在一路里问：主线那份代码在哪。"""
+    name = state.opened[project.line]["branch"] if project.line in state.opened else ""
+    return worktrees(project).get(name, "主线那份代码")
+
+
+def right_place(project, command, task, behavior):
+    """主线的命令在一路里不能用；一路里只认自己那一块的卡；开着的那块，主线不碰它的卡；正在合的时候主线先别动。"""
+    if not project.line:
+        if command not in READING | {"merge"} and project.has_repo():
+            with merging(project, only_look=True):
+                pass
+        if command in WORKING:
+            state = State(project)
+            task = task or state.package.owner(behavior)
+            mine = next((u for u in open_lines(project, state) if task in state.units[u]["tasks"]), None)
+            if mine:
+                raise Usage(f"{task} 在 {mine} 那一路里做：到 {home(project, mine)} 去运行")
+        return
+    if command in MAIN_ONLY:
+        raise Usage(f"{command} 是主线的命令，这里是 {project.line} 这一路。到 {main_place(project, State(project))} 去运行" + ("；包里哪里不对，写进交回的话，由主线改" if command == "change" else ""))
+    if command in WORKING:
+        state = State(project)
+        mine = state.units.get(project.line, {"tasks": []})["tasks"]
+        task = task or state.package.owner(behavior)
+        if task not in mine:
+            raise Refuse("断链", f"这里是 {project.line} 这一路，{task or behavior} 不归它", "package/plan.json", "只做这一块的卡：" + "、".join(mine))
+
+
+@contextlib.contextmanager
+def merging(project, only_look=False):
+    """一次只合一路，合的时候主线不许动。进程被杀掉，锁自己就放了。"""
+    path = project.root / project.git("rev-parse", "--git-path", "ordexa-merge.lock").text.strip()
+    with open(path, "w") as stream:
+        try:
+            fcntl.flock(stream, (fcntl.LOCK_SH if only_look else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+        except OSError:
+            raise Usage("主线上正在合一路，等它合完再来")
+        yield
+
+
+# ---- 日志 ----
+
+def parse(data):
+    out = []
+    for row in (data or b"").decode("utf-8", "replace").splitlines():
+        with contextlib.suppress(ValueError):
+            out.append(json.loads(row))
+    return out
+
+
+def own_rows(rows, unit, known=()):
+    """rows 里这一路自己写的，known（主线的日志）里已经有的不算。靠 id 认：n 每合一次都重排，id 不变。"""
+    seen = {r.get("id") for r in known}
+    return [r for r in {r["id"]: r for r in rows if r.get("line") == unit and r.get("id")}.values() if r["id"] not in seen]
+
+
+def join_log(main, own):
+    """合好的日志：主线的一字不动，后面接上这一路自己的，n 接着排。"""
+    top = max([r["n"] for r in parse(main)], default=0)
+    main = main if not main or main.endswith(b"\n") else main + b"\n"
+    return main + b"".join((json.dumps({**row, "n": top + k}, ensure_ascii=False) + "\n").encode() for k, row in enumerate(own, 1))
+
+
+def bring(project, commit, log, title):
+    """把 commit 合进当前分支，不提交。日志用工具合好的 log；返回解不开的文件。"""
+    done = project.git(*QUIET, *project.who(), "merge", "--no-ff", "--no-commit", "-m", title, commit, check=False)
+    if project.git("rev-parse", "-q", "--verify", "MERGE_HEAD", check=False).returncode:
+        raise Usage(f"git 合不了：{(done.stderr or done.stdout).decode('utf-8', 'replace').strip()[:600]}")
+    project.write(project.log_file, log)
+    if project.blob(commit, PAGE) is not None:
+        project.write(project.root / PAGE, project.blob(commit, PAGE))
+    project.git("add", "-A", "--", "construction")
+    return unmerged(project)
+
+
+def unmerged(project):
+    return [f for f in project.git("diff", "--name-only", "--diff-filter=U", "-z").text.split("\0") if f]
+
+
+def conclude(project, title):
+    project.git(*QUIET, *project.who(), "commit", "--no-verify", "-q", "-m", title)
+    return project.head()
+
+
+def keep_records(project):
+    """还没提交的记录（没过的那几次、写好的评审请求）先提交。"""
+    if project.construction.is_dir():
+        project.commit("记录", ["construction"])
+
+
+# ---- line ----
+
+def line(project, units):
+    if project.line:
+        if units:
+            raise Usage(f"开路要在主线上；这里是 {project.line} 这一路，line 后面不带编号，是把主线合进来")
+        return follow(project)
+    if not units:
+        raise Usage("写上要开哪几块：line U-03 U-04。不带编号是在一路里用的")
+    return start(project, list(dict.fromkeys(units)))
+
+
+def start(project, units):
+    from work import ready_to_test
+    state = ready_to_test(project)
+    project.need_clean()
+    main = project.git("symbolic-ref", "-q", "--short", "HEAD", check=False).text.strip()
+    if not main:
+        raise Refuse("开不了路", "主线不在任何分支上", "git status", "先切回主线的分支，或者 git switch -c main")
+    plan, opened = Lines(state.package), open_lines(project, state)
+    allowed(state, plan, units, opened, project)
+    fresh = [u for u in units if u not in opened]
+    for unit in fresh:
+        project.log("line", what=unit, branch=main, commit=project.head())
+    if fresh:
+        project.save_records("开路：" + "、".join(fresh))
+    out = [open_one(project, unit) for unit in units]
+    state = State(project)
+    for unit in open_lines(project, state):  # 每一路的派工单都写着此刻还开着谁
+        write_sheet(project, state, plan, unit)
+    project.save_records("开路：" + "、".join(units))
+    return "\n".join(out) + "\n每一份派工单全文发给一个新会话。它做完交回来，在主线上运行 " + project.command("merge U-…")
+
+
+def allowed(state, plan, units, opened, project):
+    """都能开才开，一块不行就一块都不开。"""
+    problems, opened = [], list(opened)
+    if plan.count < 2 and any(u not in opened for u in units):
+        raise Refuse("开不了路", "这个计划不开路，一张一张做", "package/plan.json", project.command("next"))
+    begun = state.begun()
+    if begun and begun[1]["id"] not in {*units, *opened}:
+        raise Refuse("开不了路", f"主线上 {begun[2].id} 做到一半", f"package/tasks/{begun[2].id}.md", "先做完它。" + project.command("next"))
+    for unit in units:
+        if unit not in state.units:
+            raise Refuse("断链", f"计划里没有 {unit}", "package/plan.json", "写计划里有的 U-…：" + "、".join(state.units))
+        if unit in opened:
+            continue
+        merged = {u for u in state.units if u in state.closes}
+        if unit in merged:  # 合过又重开了卡的
+            left = any(not state.tasks[t].closed for t in state.units[unit]["tasks"])
+            hit = next((f"和开着的 {o} 不能同时做：{plan.clash(unit, o)}" for o in opened if plan.clash(unit, o)), "")
+            why = "已经合完了，没有重开的卡" if not left else hit or (f"最多同时开 {plan.count} 路" if len(opened) >= plan.count else "")
+        else:
+            can, reasons = plan.startable(merged, set(opened))
+            why = "" if unit in can else reasons.get(unit) or "现在还不能开"
+        if why:
+            problems.append(Refuse("开不了路", f"{unit}：{why}", "package/plan.json 和各卡的 files", "等它好了再开，先开别的。" + project.command("next")))
+        else:
+            opened.append(unit)
+    if problems:
+        raise Refusals(problems)
+
+
+def open_one(project, unit):
+    """备好这一路的代码：新开的从主线现在的提交开出；重开的用原来那一份，先跟上主线。断在中间，再运行一次接着来。"""
+    path, name = home(project, unit), branch(unit)
+    project.git("worktree", "prune")
+    if name not in worktrees(project):
+        if path.exists() and any(path.iterdir()):
+            raise Refuse("开不了路", f"{unit} 那份代码要放的地方已经有东西了", str(path), "挪开它再开")
+        project.git(*QUIET, "worktree", "add", "-q", *([str(path), name] if head_of(project, name) else ["-b", name, str(path), "HEAD"]))
+    there = Project(worktrees(project)[name])
+    if project.head() != there.head() and there.ancestor(there.head(), project.head()) and not there.dirty(["."]):
+        there.git(*QUIET, "merge", "-q", "--ff-only", project.head())
+    install(project, there, unit)
+    return f"{unit} 开好了：代码在 {there.root}，派工单在 {there.root.with_suffix('.md')}"
+
+
+def install(project, there, unit):
+    command = there.package.is_dir() and State(there).package.commands().get("install")
+    if command:
+        recorder = Recorder(project, project.new_dir("runs", f"{unit}-install" if project is not there else "install"), cwd=there.root)
+        recorder.must("install", command, "没通过", f"修好它，再运行 {project.command('line ' + unit if project is not there else 'line')}")
+
+
+def write_sheet(project, state, plan, unit):
+    path = home(project, unit)
+    others = [u for u in open_lines(project, state) if u != unit]
+    lines = [plan.sheet(unit).rstrip(), "", "## 现在", "", f"- 你的代码在 `{path}`，分支 `{branch(unit)}`，依赖装好了。主线在 `{project.root}`，不要动它",
+             f"- 开工：`cd '{path}' && {project.command('next')}`"]
+    lines += [f"- 还开着 {u}，它占着：{'、'.join(f'`{f}`' for f in sorted(plan.files(u)))}" for u in others] or ["- 现在没有别的路开着"]
+    subjects = [s for s in (unit, next(s["id"] for s in state.plan if state.units[unit] in s["units"])) if s in state.reviews]
+    found = [path for s in subjects for path in result_paths(state, s)]
+    if found:
+        lines.append("- 评审的结果，要改的都在里面：" + "、".join(f"`{f}`" for f in found))
+    write_file(path.parent, path.with_suffix(".md"), "\n".join(lines) + "\n")
+
+
+# ---- 在一路里跟上主线 ----
+
+def follow(project):
+    """把主线的新东西合进来。有冲突就停在那里，解好了再运行一次接着来。"""
+    unit, halfway = project.line, project.git("rev-parse", "-q", "--verify", "MERGE_HEAD", check=False).text.strip()
+    state = State(project)
+    main = state.opened[unit]["branch"] if unit in state.opened else ""
+    target = head_of(project, main)
+    if not target:
+        raise Usage(f"找不到主线的分支 {main or '（日志里没有开这一路的记录）'}")
+    if not halfway:
+        dirty = project.dirty()
+        if dirty:
+            raise Refuse("没提交", "合主线之前，这里不能有没提交的改动", "、".join(dirty[:8]), "做到一半的，跑过 red 或 green 就会提交；不想现在跑，自己 git commit；不要的就还原")
+        keep_records(project)
+        if not project.ancestor(target, "HEAD"):
+            if project.ancestor("HEAD", target):
+                project.git(*QUIET, "merge", "-q", "--ff-only", target)
+                install(project, project, unit)
+                project.save_records(f"{unit} 跟上主线")
+                return "跟上主线了，这一路自己还没有新东西。"
+            theirs, ours = project.blob(target, LOG) or b"", parse(project.blob("HEAD", LOG))
+            bring(project, target, join_log(theirs, own_rows(ours, unit, parse(theirs))), f"{unit} 合进主线的新东西")
+            halfway = target
+        elif not unrecorded(project, state, target):
+            install(project, project, unit)  # 上次可能断在装依赖
+            return "主线的东西这里都有了。"
+    if halfway:
+        clash = unmerged(project)
+        if clash:
+            raise Refuse("合不进来", f"和主线冲突，{len(clash)} 个文件要手工解", "、".join(clash), "两边的意思都留下，改好以后 git add 它们，再运行 " + project.command("line") + "。日志不用管，工具合好了")
+        left = [r.split(":")[0] for r in project.git("diff", "--cached", "--check", check=False).text.splitlines() if "leftover conflict marker" in r]
+        if left:
+            raise Refuse("合不进来", "冲突的记号还留在文件里", "、".join(dict.fromkeys(left)), "解好它，git add，再运行 " + project.command("line"))
+        loose = [f for f in project.git("diff", "--name-only", "-z", "--", ".", ":(exclude)construction").text.split("\0") if f]
+        if loose:
+            raise Refuse("没提交", "有改动还没 git add", "、".join(loose[:8]), "解冲突改的就 git add；别的还原，再运行 " + project.command("line"))
+        project.git("add", "-A", "--", "construction")  # 停在冲突里的时候，没过的那几次也记了日志
+        conclude(project, f"{unit} 合进主线的新东西")
+    install(project, project, unit)
+    settled = record(project, unit, target)
+    project.save_records(f"{unit} 跟上主线")
+    return "主线的新东西合进来了。" + (f"手工解过冲突的测试：{'、'.join(settled)}，合进主线时会再看一遍有没有改弱。" if settled else "")
+
+
+def unrecorded(project, state, target):
+    """自己的合并提交里还没记下来的，从早到晚：解完冲突有人直接 git commit，或者自己运行了 git merge。"""
+    told = {e["commit"] for e in state.events if e["event"] == "synced"}
+    rows = project.git("rev-list", "--reverse", "--merges", "--first-parent", f"{target}..HEAD").text.split()
+    return [c for c in rows if c not in told and project.git("rev-parse", "-q", "--verify", f"{c}^2", check=False).returncode == 0]
+
+
+def record(project, unit, target):
+    """合完以后记一笔 synced：现在认可的测试是哪些；主线改过包的，对这一路已经做了的卡在这里生效。
+
+    只在这一路里动过的测试，还认原来认可的样子：改了没再 red 的，合一次主线也洗不白。"""
+    from work import closed_behaviors, every_test
+    commits = unrecorded(project, State(project), target)
+    ours, theirs = project.git("rev-parse", commits[0] + "^1").text.strip(), project.git("rev-parse", commits[-1] + "^2").text.strip()
+    main, before = project.blob(theirs, LOG) or b"", parse(project.blob(ours, LOG))
+    own = own_rows([*before, *project.events()], unit, parse(main))
+    project.write(project.log_file, join_log(main, own))
+    was, state = State(project, before), State(project)
+    base = project.git("merge-base", ours, theirs).text.strip()
+    known = {r.get("id") for r in parse(main) if r.get("id")}
+    seen = len([r for r in before if r.get("line") != unit or r.get("id") in known])  # 主线的日志只追加：以前看过前面这么多条
+    changes = [r for r in parse(main)[seen:] if r["event"] == "change-end" and r.get("ok")]
+    mine = state.units.get(unit, {"tasks": []})["tasks"]
+    files, settled = {}, []
+    now = every_test(project, state.package, closed_behaviors(state, mine))
+    for name, digest in now["files"].items():
+        a, o, t = (data if data is None else sha(data) for data in (project.blob(c, name) for c in (base, ours, theirs)))
+        sneaked = o is not None and o != a and was.accepted.get(name) != o   # 这一路改过，又没有红过
+        if t == a or sneaked:
+            if o == a and digest == o:
+                files[name] = digest
+            elif name in was.accepted:
+                files[name] = was.accepted[name]
+            continue
+        files[name] = digest
+        if digest != (t if o == a else joined(project, name, base, ours, theirs)):
+            settled.append(name)
+    project.log("synced", what=unit, main=theirs, commit=commits[-1], files=files, tests=now["tests"], settled=settled,
+                reopened=[t for t in mine if state.tasks[t].closed and any(t in e["tasks"] for e in changes)],
+                behaviors=[b for t in mine for b in state.tasks[t].behaviors if any(b in e["behaviors"] for e in changes)])
+    return settled
+
+
+def joined(project, name, base, ours, theirs):
+    """git 自己会把这个文件合成什么样；合不拢是空的。"""
+    with tempfile.TemporaryDirectory(prefix="ordexa-three-") as folder:
+        paths = [Path(folder) / n for n in ("ours", "base", "theirs")]
+        for path, commit in zip(paths, (ours, base, theirs)):
+            path.write_bytes(project.blob(commit, name) or b"")
+        done = project.git("merge-file", "-p", *map(str, paths), check=False)
+        return sha(done.stdout) if done.returncode == 0 else ""
+
+
+# ---- merge ----
+
+def merge(project, unit):
+    from work import ready_to_test
+    with merging(project):
+        state = ready_to_test(project)
+        if unit not in state.units:
+            raise Refuse("断链", f"计划里没有 {unit}", "package/plan.json", "写计划里有的 U-…：" + "、".join(state.units))
+        project.need_clean()
+        if unit not in open_lines(project, state):
+            done = unit in state.closes
+            raise Refuse("合不进来", f"{unit} " + ("已经合进来了" if done else "没有开着的路"), "construction/log.jsonl", project.command("next") if done else "先开路：" + project.command(f"line {unit}"))
+        place = worktrees(project).get(branch(unit))
+        if not place or not place.is_dir():
+            raise Refuse("合不进来", f"{unit} 那份代码不见了，分支还在", str(home(project, unit)), f"运行 {project.command('line ' + unit)}，工具照分支再摆一份出来")
+        there = Project(place)
+        problems, strangers = facts(project, state, unit, there)
+        if problems:
+            raise Refusals(problems)
+        keep_records(project)
+        keep_records(there)
+        return land(project, state, unit, there, strangers)
+
+
+def facts(project, state, unit, there):
+    """合之前先对事实，不听口头说完成。返回 (不行的, 动了的没人占着的文件)。"""
+    from work import need_same_tests, red_commit
+    problems, inside, base = [], State(there), project.git("merge-base", "HEAD", branch(unit)).text.strip()
+
+    def bad(what, where, fix):
+        problems.append(Refuse("合不进来", what, where, fix))
+    if there.git("rev-parse", "-q", "--verify", "MERGE_HEAD", check=False).returncode == 0:
+        return [Refuse("合不进来", f"{unit} 那边把主线合进来，合到一半", str(there.root), "在那边解好冲突，运行 " + there.command("line"))], []
+    dirty = there.dirty()
+    if dirty:
+        bad(f"{unit} 那边还有没提交的改动", f"{there.root} 里的 " + "、".join(dirty[:8]), "在那边做完：重新运行 refactor 和 done，或者还原")
+    touched = [f for f in there.git("diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--", ".", ":(exclude)construction").text.split("\0") if f]
+    packed = [f for f in touched if f.startswith("package/")] or ["package/" + f for f in changed_files(there.package)]
+    if packed:
+        bad(f"{unit} 那一路动了 package/", "、".join(packed[:5]), f"在 {there.root} 里 git checkout {base[:12]} -- package 再提交。包真的不对，写进交回的话，在主线上走 change")
+    elif project.git("diff", "--quiet", "HEAD", branch(unit), "--", "package", check=False).returncode:
+        bad(f"主线改过包，{unit} 那边还是旧的", "package/", f"在 {there.root} 里运行 {there.command('line')}，照新的包改好")
+    left = [t for t in state.units[unit]["tasks"] if t not in inside.tasks or not inside.tasks[t].closed]
+    if left:
+        bad(f"{unit} 还有卡没关：{'、'.join(left)}", f"{there.root} 里的 {LOG}", f"在那边做完：{there.command('next')}")
+    known, span = project.events(), f"{base}..HEAD"
+    for e in own_rows(inside.events, unit, known):
+        if e["event"] == "red" and e.get("ok"):
+            commit = red_commit(there, e, span) if there.ancestor(e["commit"], "HEAD") else ""
+            if not commit:
+                bad(f"{e['task']} 有一次 red（{e['run']}）的提交不在这一路的历史里", f"{there.root} 里的 git log", "历史被改写过。用 git reflog 找回原来的提交，git reset 回去；要合并、整理提交，等合进主线以后")
+            else:
+                wrong = [f for f, digest in e["files"].items() if sha(there.blob(commit, f) or b"") != digest]
+                if wrong:
+                    bad(f"{e['task']} 那次 red（{e['run']}）记的测试，和提交里的不一样", "、".join(wrong), "日志被改过，或者历史被改写过。用 git reflog 找回原来的提交")
+    if not left:
+        for t in state.units[unit]["tasks"]:
+            try:
+                need_same_tests(there, inside, inside.tasks[t], list(inside.tasks[t].behaviors))
+            except Refuse as error:
+                bad(f"{t} 关了以后，{error.what}", f"{there.root} 里的 {error.where}", f"还原它；真要改，在那边 {there.command('reopen ' + t + ' …')}，再走一遍")
+    if not problems:
+        try:
+            if not inside.exam_ok() or inside.helpers_changed():
+                bad(f"{unit} 那边的测试工具要再考一次", str(there.root), f"在那边运行 {there.command('exam')}")
+        except Refuse as error:
+            problems.append(error)
+    plan = Lines(state.package)
+
+    def fits(name, who):
+        return matches(name, [f + "**" if f.endswith("/") else f for f in plan.files(who)])
+    outside = [f for f in touched if not f.startswith("package/") and not fits(f, unit)]
+    for other in open_lines(project, state):
+        taken = [f for f in outside if other != unit and fits(f, other)]
+        if taken:
+            bad(f"{unit} 动了 {other} 正占着的文件", "、".join(taken[:8]), f"在 {there.root} 里还原它们；真要改，写进交回的话，等 {other} 合完再改")
+    return problems, outside
+
+
+def land(project, state, unit, there, strangers):
+    """在干净克隆里合好、从安装开始全跑，全过了主线才往前走一步。断在哪里，主线都没动过。"""
+    from work import closed_behaviors, every_test, finish, full_run, pages_line, ready_to_test, run_name, weakened_tests
+    before, tip = project.head(), there.head()
+    target = clone(project, before, scratch(project, f"merge-{unit}"))
+    try:
+        for key in ("user.name", "user.email"):
+            value = project.git("config", key, check=False).text.strip()
+            if value:
+                project.git("config", key, value, cwd=target)
+        fresh = Project(target)
+        main = fresh.blob("HEAD", LOG) or b""
+        own = own_rows(parse(there.blob(tip, LOG)), unit, parse(main))
+        clash = bring(fresh, tip, join_log(main, own), f"merge {unit}")
+        if clash:
+            raise Refuse("合不进来", f"{unit} 和主线冲突", "、".join(clash), f"在 {there.root} 里运行 {there.command('line')}，把主线合进来，改好，再回来 {project.command('merge ' + unit)}")
+        merged = conclude(fresh, f"merge {unit}")
+        now = ready_to_test(fresh)
+        told = {row for e in own for row in e.get("weakened") or []}
+        weak = [(n, r) for n, rows in weakened_tests(fresh, now, closed_behaviors(state, state.units[unit]["tasks"]), before) for r in rows if f"{n}: {r}" not in told]
+        if weak:
+            raise Refuse("合不进来", f"{unit} 改掉或删掉了别的块的旧测试 {len(weak)} 行，又没写过理由", "；".join(f"{n}：{r[:80]}" for n, r in weak[:4]),
+                         f"多半是解冲突时丢的。在 {there.root} 里还原它们；真该改，在那边重开一张卡，done 的时候用 --tests-changed 写理由")
+        expected = closed_behaviors(now)
+        folder = fresh.new_dir("runs", f"{unit}-merge")
+        try:
+            recorder, results, axe, rules = full_run(fresh, now, folder, expected, main=project, name="合不进来")
+        except (Refuse, Refusals):
+            shutil.copytree(str(folder), str(project.construction / "runs" / folder.name), dirs_exist_ok=True)  # 主线上看得到为什么没过
+            project.remind(f"主线一步没动。到 {there.root} 里运行 {there.command('line')}，把主线合进来，重开自己的卡改好，再回来合")
+            raise
+        finally:
+            for note in fresh.notes:
+                project.remind(note)
+        fresh.log("merge", what=unit, behaviors=results, axe=axe, rules=rules, **every_test(fresh, now.package, expected), others=strangers, tip=tip,
+                  settled=[f for e in own if e["event"] == "synced" for f in e["settled"]], commit=merged, run=run_name(fresh, recorder))
+        fresh.save_records(f"{unit} 合进主线")
+        step(project, target, before, fresh.head())
+    finally:
+        discard(target)
+    return f"{unit} 合进主线了，也收口了：合好的代码从安装开始跑，{len(results)} 条行为全过。" + pages_line(axe, rules) \
+        + (f"\n它还动了没有哪一路占着的文件：{'、'.join(strangers[:8])}" + ("…" if strangers[8:] else "") if strangers else "")
+
+
+def step(project, source, before, after):
+    """主线往前走一步。合的这几分钟里主线要是动过，就不走。"""
+    project.git("checkout", "-q", "--", PAGE, check=False)  # status 随时会重写它
+    if project.head() != before or project.dirty(["construction"]) or project.dirty():
+        raise Refuse("合不进来", "合的时候主线动过了，刚才跑的不算", str(project.root), "提交或还原主线上的改动，再合一次")
+    project.git("fetch", "-q", "--no-tags", str(source), "HEAD")
+    project.git(*QUIET, "merge", "-q", "--ff-only", after, alone=True)
+
+
+def sweep(project, start):
+    """这个 START 收口了：合完的那几路，代码和分支收走。里面还有没提交的东西就留着。"""
+    state, places = State(project), worktrees(project)
+    for unit in (u["id"] for u in start["units"]):
+        name = branch(unit)
+        if head_of(project, name) and unit not in state.opened and project.ancestor(name, "HEAD"):
+            if name in places and project.git("worktree", "remove", str(places[name]), check=False).returncode:
+                project.remind(f"{unit} 合完了，可 {places[name]} 里还有没提交的东西，没有收走")
+                continue
+            project.git("branch", "-q", "-D", name)
+            with contextlib.suppress(OSError):
+                home(project, unit).with_suffix(".md").unlink()
+    with contextlib.suppress(OSError):
+        home(project, "x").parent.rmdir()

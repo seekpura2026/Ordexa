@@ -9,6 +9,7 @@ import re
 import shlex
 import subprocess
 import tempfile
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -131,6 +132,15 @@ class Project:
         self.building = (self.package / "MANIFEST.json").is_file()
         self.skipped_log_lines = 0
         self.notes = []
+        self._line = None
+
+    @property
+    def line(self):
+        """在哪一路里：看分支名，line/U-03 就是 U-03。主线、干净克隆里是空的。"""
+        if self._line is None:
+            name = self.git("symbolic-ref", "-q", "--short", "HEAD", check=False).text.strip() if (self.root / ".git").exists() else ""
+            self._line = name[len("line/"):] if name.startswith("line/") else ""
+        return self._line
 
     # ---- 给人看的 ----
     def rel(self, path):
@@ -167,7 +177,8 @@ class Project:
         return out
 
     def log(self, event, ok=True, **fields):
-        """加锁追加一行。两个进程同时写，编号也不会重。"""
+        """加锁追加一行。两个进程同时写，编号也不会重。一路里写的带 line 和 id：合进主线时 n 要重排，id 不变。"""
+        mine = {"line": self.line, "id": uuid.uuid4().hex[:12]} if self.line else {}
         safe_path(self.root, self.log_file)
         self.construction.mkdir(parents=True, exist_ok=True)
         with open(self.log_file, "a+b") as stream:
@@ -175,7 +186,7 @@ class Project:
             stream.seek(0)
             data = stream.read()
             numbers = [int(x) for x in re.findall(rb'^\{"n": ?(\d+)', data, re.M)]
-            row = {"n": max(numbers, default=0) + 1, "time": now(), "event": event}
+            row = {"n": max(numbers, default=0) + 1, "time": now(), "event": event, **mine}
             row.update(fields)
             row["ok"] = ok
             line = (json.dumps(row, ensure_ascii=False) + "\n").encode("utf-8")
@@ -193,6 +204,7 @@ class Project:
             fcntl.flock(handle, fcntl.LOCK_EX)
             used = [int(m.group(1)) for m in (re.match(r"(\d+)", p.name) for p in base.iterdir()) if m]
             number = max(used, default=0) + 1
+            suffix = f"{self.line}-{suffix}" if self.line and suffix else suffix  # 几路各自取号，带上是哪一路就不会撞
             path = base / (f"{number:04d}-{suffix}" if suffix else str(number))
             path.mkdir()
             return path
@@ -200,10 +212,11 @@ class Project:
             os.close(handle)
 
     # ---- git ----
-    def git(self, *args, check=True, env=None, cwd=None, data=None):
+    def git(self, *args, check=True, env=None, cwd=None, data=None, alone=False):
+        """alone：自己一个进程组，工具整组被杀掉时它也做完手上这一步。"""
         full = dict(os.environ, LC_ALL="C", **(env or {}))
         done = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=str(cwd or self.root), env=full,
-                              input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                              input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=alone)
         if check and done.returncode != 0:
             raise Usage(f"git {' '.join(args[:3])} 出错：{done.stderr.decode('utf-8', 'replace').strip()[:600]}")
         done.text = done.stdout.decode("utf-8", "replace")
@@ -257,11 +270,20 @@ class Project:
         paths = only or [".", *(f":(exclude,glob)**/{name}" for name in (".env", ".env.local", ".env.production", "*.pem", "node_modules/**"))]
         self.git("add", "-A", "--", *paths)
         if self.git("diff", "--cached", "--quiet", "--", *paths, check=False).returncode != 0:
-            who = []
-            if not self.git("config", "user.email", check=False).text.strip():
-                who = ["-c", "user.name=ordexa", "-c", "user.email=ordexa@localhost"]
-            self.git(*who, "-c", "commit.gpgsign=false", "commit", "--no-verify", "-q", "-m", message, "--", *paths)
+            self.git(*self.who(), "-c", "commit.gpgsign=false", "commit", "--no-verify", "-q", "-m", message, "--", *paths)
         return self.head()
+
+    def who(self):
+        """git 不知道是谁在提交时，给一个名字。"""
+        return [] if self.git("config", "user.email", check=False).text.strip() else ["-c", "user.name=ordexa", "-c", "user.email=ordexa@localhost"]
+
+    def ancestor(self, old, new):
+        return self.git("merge-base", "--is-ancestor", old, new, check=False).returncode == 0
+
+    def blob(self, commit, name):
+        """那个提交里这个文件的内容；没有是 None。"""
+        done = self.git("show", f"{commit}:{name}", check=False)
+        return done.stdout if done.returncode == 0 else None
 
     def save_records(self, message):
         if self.has_repo() and self.construction.is_dir():

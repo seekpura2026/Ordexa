@@ -97,6 +97,18 @@ def three_starts():
     return {**{k: files[k] for k in ("plan.json", "acceptance.json")}, "tasks/T-03.md": card("T-03", "B-004", "T-02"), "tasks/T-04.md": card("T-04", "B-005", "T-03")}
 
 
+def lines_package():
+    """S-0，样板块 U-02，后面三块各占一个文件，能同时做；U-06 等 U-03 的代码。"""
+    names = {"T-03": "three", "T-04": "four", "T-05": "five", "T-06": "six"}
+    files = package_files()
+    files["acceptance.json"] += [behavior(f"B-0{n}") for n in range(13, 17)]
+    files["plan.json"]["starts"][1]["units"] += [{"id": f"U-0{n}", "title": f"第 {n} 块", "journeys": [], "tasks": [f"T-0{n}"]} for n in (3, 4, 5)]
+    files["plan.json"]["starts"].append({"id": "S-2", "title": "后面的", "goal": "g", "units": [{"id": "U-06", "title": "第 6 块", "journeys": [], "tasks": ["T-06"]}]})
+    for n, (task, name) in enumerate(names.items(), 13):
+        files[f"tasks/{task}.md"] = card(task, f"B-0{n}", "T-02, T-03" if task == "T-06" else "T-02", files=f"src/{name}.py, tests/{name}.check")
+    return files
+
+
 def deploy_plan():
     """用一个文件夹冒充部署：网站是一个文件，数据是另一个文件。"""
     app = "$HOME/{name}"

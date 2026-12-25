@@ -16,6 +16,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # 包里的 tool/ 也在清单里，不能多出缓存文件
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import parallel  # noqa: E402
 import release  # noqa: E402
 import review  # noqa: E402
 import show  # noqa: E402
@@ -24,7 +25,7 @@ import work  # noqa: E402
 from base import TOOL, Project, Refusals, Refuse, Usage  # noqa: E402
 from state import next_step, progress  # noqa: E402
 
-RECORDED = {"exam", "red", "green", "refactor", "proof", "done", "close", "verify", "rehearse"}
+RECORDED = {"exam", "red", "green", "refactor", "proof", "done", "close", "verify", "rehearse", "merge"}
 
 
 def parser():
@@ -52,6 +53,8 @@ def parser():
     add("done", "关卡", task, (["--tests-changed"], {"dest": "reason", "metavar": "理由"}))
     add("close", "收口", (["what"], {"metavar": "U-…|S-…"}))
     add("verify", "最后的全量")
+    add("line", "主线上：开一路或几路；在一路里：把主线的新东西合进来", (["units"], {"nargs": "*", "metavar": "U-…"}))
+    add("merge", "把写完的一路合进主线", (["what"], {"metavar": "U-…"}))
     add("rehearse", "部署演练")
     add("audit", "终审")
     add("change", "改包", (["phase"], {"choices": ["begin", "end"]}), (["why"], {"nargs": "?", "metavar": "为什么"}))
@@ -71,9 +74,11 @@ def find_root(given):
 
 def run(project, args):
     name = args.command
-    building_only = RECORDED | {"audit", "change", "reopen"}
+    building_only = RECORDED | {"audit", "change", "reopen", "line"}
     if name in building_only and not project.building:
         raise Usage(f"{name} 要在解压出来的包里用；这里没有 package/MANIFEST.json")
+    if project.building:
+        parallel.right_place(project, name, getattr(args, "task", None), getattr(args, "behavior", None))
     if name == "next":
         return next_step(project)
     if name == "check":
@@ -92,6 +97,10 @@ def run(project, args):
         return review.review(project, args.subject)
     if name == "close":
         return work.close(project, args.what)
+    if name == "line":
+        return parallel.line(project, args.units)
+    if name == "merge":
+        return parallel.merge(project, args.what)
     if name == "verify":
         return work.verify(project)
     if name == "rehearse":
