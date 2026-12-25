@@ -2,7 +2,7 @@
 
 写：`package/explore/` 的 `product.md`、`technical.md`、`compare.json`；更新 `requirements.json`、`decisions.json`。
 
-目的是找出资料没想到的事。所以两个会话只看原始资料，不看你第 1 步的结果，也不看对方的结果。看过就会顺着写。
+目的是找出资料没想到的事。所以两个会话只看原始资料，不看你第 1 步的结果，也不看对方的结果。
 
 ## 做
 
@@ -47,9 +47,7 @@
 [{"id":"X-01","found_by":"both","what":"产03 技05：两个主管同时批准，库存会被批超","class":"must",
   "goes_to":["R-021"],"decided":"D-07","why":"资料要求库存不为负；批准时占住库存才能做到"},
  {"id":"X-02","found_by":"product","what":"产08：员工离职后，待审批的申请没人处理","class":"must",
-  "goes_to":["R-022"],"why":"不处理会一直挂着；停用账号时自动撤回"},
- {"id":"X-03","found_by":"product","what":"产11：向供应商自动下采购单","class":"future",
-  "goes_to":[],"why":"是另一块业务，资料只管申领"}]
+  "goes_to":["R-022"],"why":"不处理会一直挂着；停用账号时自动撤回"}]
 ```
 
 ## AI 常犯的错
