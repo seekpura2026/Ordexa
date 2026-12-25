@@ -26,6 +26,24 @@
 - 登录：`wx.login` 拿到的 code 交给自己的后端去换 openid，只能用一次。AppSecret 只放后端，`api.weixin.qq.com` 不许在小程序里调。替身给的 code 是假的，测试时后端把换 openid 的请求发给一个假的微信。
 - 下拉刷新在浏览器里做不出，测试写 `await page.evaluate(() => preview.pullDown())`。
 
+**用一个 TDesign 组件**，三步。抄自 skill 的 `tests/tools/cases/weapp/app/`，那几页在浏览器替身里跑过，也过了官方编译：
+
+1. 页面的 `index.json` 的 `usingComponents` 里点名，用一个写一个，路径是 `tdesign-miniprogram/<名字>/<名字>`。漏写或写错，编译停下来报“找不到组件”：
+
+   ```json
+   { "usingComponents": { "t-button": "tdesign-miniprogram/button/button", "t-tag": "tdesign-miniprogram/tag/tag", "t-input": "tdesign-miniprogram/input/input" } }
+   ```
+
+2. `index.wxml` 里照名字写。事件用 `bind:`，输入框的值在 `event.detail.value`：
+
+   ```html
+   <t-tag wx:if="{{item.bulk}}" variant="light" theme="warning">大宗</t-tag>
+   <t-input label="数量" type="number" value="{{quantity}}" maxlength="3" t-class-input="field" bind:change="setQuantity" />
+   <t-button block theme="primary" size="large" bind:tap="add">新建申请</t-button>
+   ```
+
+3. 颜色不在页面里写。`theme="primary"` 的底色是 `app.wxss` 里的 `--td-brand-color`，`warning`、`danger`、`success` 也各有一个，都是 `node scripts/theme.mjs` 从 `tokens.css` 的 `--color-primary`、`--color-warning`、`--color-danger`、`--color-success` 算出来的。换颜色改 `tokens.css`，再跑它一遍；自己写的 `view` 用 `var(--color-primary)`，两边就是一个颜色。
+
 ## 做得有设计
 
 替身里有画布、自己的字、满屏的头部、动效、震动和声音。一整页的例子（满屏头部、画布上一串会晃的回形针、一款标题字）在 skill 的 `tests/tools/cases/weapp/hero/`，主包一共 48 KB。
@@ -85,7 +103,7 @@ await phone(page, 'chooseMedia', { tempFiles: [{ tempFilePath: file('tests/files
 
 ## 测试
 
-- `tests/unit/` 用 Vitest 测纯函数；`tests/e2e/` 用 Playwright，`test`、`expect`、`checkState` 从 `tests/support/page.ts` 来，每个状态查 375、320、430 三种宽度。要换就改 `package/surfaces.json` 里这个面的 `sizes`，工具照它给 `ORDEXA_SIZES`；没有给时用 `playwright.config.ts` 里写的。
+- `tests/unit/` 用 Vitest 测纯函数；`tests/e2e/` 用 Playwright，`test`、`expect`、`checkState` 从 `tests/support/page.ts` 来，每个状态查 375、320、430 三种宽度。要换就改 `package/surfaces.json` 里这个面的 `sizes`，用工具跑、直接跑都照它；没有这个文件时才用 `playwright.config.ts` 里的 `metadata.sizes`。
 - 一个测试进程一个端口、一份数据（`E2E_PORTS`）。`/api` 转给谁，看 `preview/backend.mjs` 开头：上一层是后端项目就自动构建、启动它，连真的库。
 - 后端是别人的、测试时调不到，才写 `tests/fake-api.mjs`。用了它，交付时写明“没有连真后端”。
 
@@ -94,7 +112,7 @@ await phone(page, 'chooseMedia', { tempFiles: [{ tempFilePath: file('tests/files
 后端用 `node-next` 或 `node-fastify-next` 时，整个目录放到它的 `weapp/`。外面改四处：
 
 1. `tsconfig.json` 的 `exclude` 加 `"weapp"`；`.dockerignore` 加一行 `weapp`。
-2. `package/commands.json` 接上这些，原来的层都留着：
+2. `package/commands.json` 接上这些，原来的层都留着。两层都要写 `"in": "weapp"`，意思是到那个目录里跑；不写，`exam` 报 `Requiring @playwright/test second time`，看不出是为什么：
 
 ```json
 {
@@ -103,8 +121,8 @@ await phone(page, 'chooseMedia', { tempFiles: [{ tempFilePath: file('tests/files
   "build": "pnpm build && node weapp/scripts/compile.cjs",
   "code": ["weapp/miniprogram/**"],
   "test": {
-    "weapp-unit": {"run": "weapp/node_modules/.bin/vitest run --root weapp", "kind": "vitest", "files": ["weapp/tests/unit/**/*.test.ts"]},
-    "weapp": {"run": "weapp/node_modules/.bin/playwright test -c weapp", "kind": "playwright", "files": ["weapp/tests/e2e/**/*.spec.ts"]}
+    "weapp-unit": {"in": "weapp", "run": "pnpm exec vitest run", "kind": "vitest", "files": ["weapp/tests/unit/**/*.test.ts"]},
+    "weapp": {"in": "weapp", "run": "pnpm exec playwright test", "kind": "playwright", "files": ["weapp/tests/e2e/**/*.spec.ts"]}
   }
 }
 ```
@@ -116,14 +134,14 @@ await phone(page, 'chooseMedia', { tempFiles: [{ tempFilePath: file('tests/files
 
 后端是别人的、或者没有后端，`deploy.json` 就用这里这份，步骤都在 `scripts/rehearse.mjs`。演练的是装得上、停得掉、升得了、退得回：`up` 用编译好的那份在 `{port}` 上开浏览器替身；“手机”是 `{dir}` 里一份浏览器的用户目录，`wx.setStorage` 存的都在里面，换版本不动它；`smoke` 用这只手机打开首页，看到有字的 `data-main` 才算过，停掉以后它必须失败。
 
-- 手机里存东西的（草稿、送货地址、登录），写 `scripts/stored.mjs`：`export async function mark(page)` 从页面写一样，`export async function read(page)` 从页面读出来返回一句话，没存过返回空的。`deploy.json` 里把 `mark`、`read` 从 `not_needed` 挪到 `steps`：`"mark": "node scripts/rehearse.mjs mark {dir} {port}"`，`read` 一样。例子在 skill 的 `tests/tools/cases/weapp/hero/scripts/stored.mjs`。
+- 手机里存东西的（草稿、送货地址、登录），`surfaces.json` 的 `keeps` 写“存在用户自己那里：……”，`backup`、`wipe`、`restore` 照旧不需要；什么都不存就写“不存”。有东西存的，写 `scripts/stored.mjs`：`export async function mark(page)` 从页面写一样，`export async function read(page)` 从页面读出来返回一句话，没存过返回空的。`deploy.json` 里把 `mark`、`read` 从 `not_needed` 挪到 `steps`：`"mark": "node scripts/rehearse.mjs mark {dir} {port}"`，`read` 一样。例子在 skill 的 `tests/tools/cases/weapp/hero/scripts/stored.mjs`。
 - `deploy.json` 写了 `mark`、`read`，`rehearse` 就在换版本前后各读一遍，不一样就不过。新版改了存的名字或样子，要认得旧的；退回去时旧版也要读得了新版存过的。
 - **没跑的**：真正的上传、提审、发布，要负责人给账号，照下面的清单做。微信里旧版本换新版本、用户手机里存的还在不在，也只有真机才知道。写进 `package/surfaces.json` 这个面的 `not_run`，工具会一路带到最后一句话：
 
 ```json
 {"id": "weapp", "title": "顾客小程序", "used": "看", "who": "顾客，微信里扫码进来", "enter": "扫码打开首页，不登录能看",
  "first": "unit", "walk": "e2e", "sizes": [375, 320, 430], "a11y": "axe", "look": "三种宽度的截图",
- "keeps": "不存在我们这里，送货地址在顾客手机里", "ship": "官方编译、量包大小；换版本以后手机里存的还在",
+ "keeps": "存在用户自己那里：送货地址在顾客手机里", "ship": "官方编译、量包大小；换版本以后手机里存的还在",
  "not_run": [{"what": "真正的上传、提审、发布", "needs": "N-01"}, {"what": "真机里走一遍主旅程", "needs": "N-01"}]}
 ```
 

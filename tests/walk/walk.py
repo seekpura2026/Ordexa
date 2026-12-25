@@ -27,7 +27,7 @@ from support import make_skill, scored  # noqa: E402
 
 PLAN_FILES = {
     1: ["surfaces.json", "decisions.json", "requirements.json", "explore/background.json"], 2: ["explore"], 3: ["spec.md", "DECISIONS.md"], 4: ["model.md"],
-    5: ["design/pages", "design/system.md", "design/tokens.css", "design/rules.json", "demo"],
+    5: ["design/pages", "design/system.md", "design/look", "design/tokens.css", "design/rules.json", "demo"],
     6: ["design/architecture.md", "design/external.md", "design/data.sql", "design/api.json"],
     7: ["acceptance.json", "tasks", "plan.json"], 8: ["START.md"]}
 
@@ -110,6 +110,12 @@ class Walk:
         return write
 
     # ---- 出包 ----
+    def style_seen(self):
+        """替没参与的人写下“看样板”的结果。样品，不是真的看过。"""
+        path = self.plan / "construction/style/review.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("样品：预先准备的结果，没有真的看样板\n", encoding="utf-8")
+
     def planning(self):
         skill = make_skill(self.work / "skill")
         self.plan = self.work / "出包 工作目录"
@@ -132,6 +138,7 @@ class Walk:
             self.step(f"check {step}", [plan(step)])
         self.step("review package", [plan(8)])
         self.step("review package", [self.verdict()])
+        self.style_seen()
         with open(self.plan / "package/spec.md", "a", encoding="utf-8") as stream:
             stream.write("\n没写姓名也能申领。\n")
         self.step("pack", says="评审通过之后又改过：package/spec.md")

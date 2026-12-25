@@ -1,9 +1,8 @@
 import { defineConfig } from '@playwright/test'
 
-// 最小窗口、常用、常用再放大到 200%。checkState 照它查页面规则、截图；写法见 tests/support/page.ts
-process.env.ORDEXA_SIZES ||= '640x480,900x640,900x640@2'
-
 export default defineConfig({
+  // 最小窗口、常用、常用再放大到 200%。项目里有 package/surfaces.json 时照那里写的，不看这一行
+  metadata: { sizes: '640x480,900x640,900x640@2' },
   testDir: 'tests',
   testMatch: '**/*.spec.ts',
   retries: 0, // 重试才过不算过

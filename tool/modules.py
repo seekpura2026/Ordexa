@@ -6,7 +6,7 @@ import re
 from base import TOOL
 from trace import listed, tell
 
-MANY, LONG = 60, 30_000
+MANY, LONG = 100, 30_000
 GUIDE = TOOL.parent / "guides/plan/0-modules.md"
 IDS = {2: "D", 4: "J", 5: "P", 7: "BTU"}
 WHAT = {"D": "决定", "J": "旅程", "P": "页面", "B": "行为", "T": "卡", "U": "块"}
@@ -18,8 +18,9 @@ def big(pack):
 
 
 def number(ident):
-    """B-03045 → "03"。"""
-    return ident.partition("-")[2][:2]
+    """B-03045 → "03"。切模块之前编的 D-01、P-01、R-001 没有模块号，算公共的。"""
+    digits = ident.partition("-")[2]
+    return "00" if ident[:1] in "DPR" and len(digits) < 4 else digits[:2]
 
 
 def table(pack):
@@ -61,6 +62,11 @@ def check(pack, step, upto):
         return  # 模块表自己没写对，别的都是它带出来的
     if step in IDS:
         check_ids(pack, IDS[step], known)
+    if step in (3, 4) and not pack.project.building:
+        lost = [f"package/{('spec', 'model')[step - 3]}/{i}.md" for i in table(pack) if i != "00"]
+        lost = [f for f in lost if not (pack.project.root / f).is_file()]
+        if lost:
+            pack.bad("缺文件", f"modules.json 里列了的模块，还缺 {'、'.join(lost)}", "、".join(lost), "发回写这个模块的会话补上；没有这个模块，就从 modules.json 去掉")
     if step == 2:
         check_uses(pack, known)
         check_needs(pack, known)
@@ -96,7 +102,7 @@ def check_ids(pack, kinds, known):
     lost, moved = [], []
     for kind in kinds:
         for ident in rows[kind]():
-            mine = "00" if kind == "D" and len(ident) < 6 else number(ident)  # 切模块之前登记的 D-01 算公共的
+            mine = number(ident)
             if mine not in known:
                 lost.append((f"{WHAT[kind]} {ident} 的前两位 {mine} 不是哪个模块的编号", spot(pack, kind, ident)))
             elif kind in "BDJ" and pack.split(FILES[kind]):
@@ -214,7 +220,7 @@ def check_writes(pack):
 PUBLIC = {3: ["spec.md", "design/rules.json"], 4: ["model.md"], 5: ["design/system.md", "design/tokens.css", "demo/index.html"],
           6: ["design/architecture.md", "design/external.md", "commands.json", "deploy.json", "design/api.json"], 7: ["plan.json"]}
 NO_PAGES = ("design/rules.json", "design/system.md", "design/tokens.css", "demo/index.html")  # 没有页面的项目把模板删掉就行
-FIRST = {3: "目标、角色、用词、公用的参数、报错的写法", 4: "对象总表和权限的框架", 5: "设计系统、外壳和四种样板页，做进 Demo，当场发给负责人看", 6: "技术、目录、接口和库表的约定", 7: "阶段怎么分，每个 START 走通哪条主要旅程"}
+FIRST = {3: "目标、角色、用词、公用的参数、报错的写法", 4: "对象总表和权限的框架", 5: "设计系统、外壳和样板页，做进 Demo，当场发给负责人看", 6: "技术、目录、接口和库表的约定", 7: "阶段怎么分，每个 START 走通哪条主要旅程"}
 LAST = {4: "补上跨模块的旅程和几处都出现的指标，", 7: "排好阶段、块和交接，看 show lines，"}
 
 

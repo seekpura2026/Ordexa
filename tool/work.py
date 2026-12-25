@@ -56,7 +56,7 @@ def ready_to_test(project):
         raise Refuse("没通过", "测试工具还没考过，读出来的结果不能信", "package/commands.json 的 test", "先运行 " + project.command("exam"))
     loose = state.helpers_changed() if state.exam else []
     if loose:
-        raise Refuse("没通过", "页面助手改过了，再考一次：考过以后改的，查出来的结果不能信", "、".join(loose), "运行 " + project.command("exam") + "。要是嫌它太严改松的，还原它，去改页面")
+        raise Refuse("没通过", state.loose_said(loose) + "，再考一次：考过以后改的，查出来的结果不能信", "、".join(loose), "运行 " + project.command("exam") + "。要是嫌它太严改松的，还原它，去改页面、改代码")
     return state
 
 
@@ -371,7 +371,7 @@ def exam_places(state):
     return out
 
 
-def own_exam(project, state, recorder, name, layer):
+def own_exam(project, state, recorder, name, layer, quiet):
     """工具不会写的语言：跑项目自己写的四个小测试，看读得对不对。文件留在仓库里，不算哪一层的测试。"""
     path, spot_in = layer["exam"], f"package/commands.json 的 test.{name}.exam"
     how = "写四个小测试，标题带上编号：" + "、".join(f"{i} {word}" for i, (word, _) in JUNIT_EXAM.items()) + "。会失败的那个断言 1 等于 2，崩掉的那个在断言之前就抛错或者让程序退出"
@@ -381,9 +381,17 @@ def own_exam(project, state, recorder, name, layer):
         return [Refuse("没通过", f"{name} 层的小测试" + (f"里没有 {'、'.join(lost)}" if text else f"还没写：没有 {path}"), spot_in, f"在 {path} 里" + how)]
     report, code = run_layer(recorder, name, layer, [path], state.package.sizes_for(name))
     problems, where = broken(recorder, name, [path], report), spot(recorder, name, [path])
+    said = recorder.said(name)
     for ident, (word, fine) in JUNIT_EXAM.items():
         got = outcome(state.package, report, ident)[0]
-        if got not in fine and not (got == "missing" and problems):
+        if got == "missing" and got in fine and not reports.mentions(said, ident):
+            only_said = all(re.match(r"\s*(#|//|--|/?\*|;|<!--)", x) for x in text.splitlines() if reports.mentions(x, ident))
+            if word == "跳过" and not only_said:
+                quiet.append(name)  # 有的测试工具跳过了连名字都不打印
+                project.remind(f"{name} 层跳过的那个小测试，报告和这一次的输出里都没有它：跳过读得对不对没考过。测试工具能打印跳过的名字，就在 run 里打开")
+                continue
+            problems.append(Refuse("没通过", f"{name} 层的小测试 {ident} {word}，报告里没有它，这一次的输出里也没有：没真跑过，不算考过", where, f"在 {path} 里真写一个，标题带上 {ident}，不能只在注释里提一句。报告里不写它的，让 run 把测试工具的输出原样打印出来，里面要看得到它的名字"))
+        elif got not in fine and not (got == "missing" and problems):
             problems.append(Refuse("没通过", f"{name} 层的小测试 {ident} {word}，应该读成“{WORDS[fine[0]]}”，读出来是“{WORDS[got]}”", where, "看原始输出和报告：崩掉、起不来的要写成 <error>，断言失败的写成 <failure>，跳过的写成 <skipped>；转报告的那一步写错了就改它"))
     if code == 0:
         problems.append(Refuse("没通过", f"{name} 层有测试失败，命令却返回 0", where, "去掉 run 命令里 || true 之类吞掉退出码的写法"))
@@ -395,7 +403,7 @@ def exam(project):
     layers, problems = state.package.layers(), []
     if state.package.problems:
         raise Refusals(state.package.problems)
-    helpers, places = state.helpers(), exam_places(state)  # 开考前的指纹：考的是这一份
+    helpers, places = state.examined(), exam_places(state)  # 开考前的指纹：考的是这一份
     for name, (scans, checks) in places.items():
         place = layers[name].get("in", "")
         folder, whose = f"{place + '/' if place else ''}tests/support/", f"{name} 层看的页面，{place + '/ 的' if place else ''}测试目录里"
@@ -407,16 +415,18 @@ def exam(project):
                                    "照 package/guide/0-setup.md 的“搭骨架”写一个，或从起步模板里抄：export async function expectNoA11yViolations(page, testInfo, state)"))
     recorder = Recorder(project, project.new_dir("runs", "exam"))
     start_services(recorder, state.package.commands())
+    skipped, quiet = [], []  # 工具不会写小测试、项目也没写的；跳过了连名字都看不到的
     for name, layer in layers.items():
         target = exam_file(layer["files"][0])
         content = {"vitest": VITEST_EXAM, "playwright": PLAYWRIGHT_EXAM}.get(layer["kind"])
         expected = dict(EXPECTED)
         if layer["kind"] == "junit":
             if layer.get("exam"):
-                problems += own_exam(project, state, recorder, name, layer)
+                problems += own_exam(project, state, recorder, name, layer, quiet)
                 continue
             if not target.endswith(".py"):
                 project.remind(f"{name} 层：这种语言的小测试工具不会写，没有考。请自己放一个会失败的测试，看 red 认不认")
+                skipped.append(name)
                 continue
             content, expected["B-9904"] = PYTEST_EXAM, "failed:error"
             project.remind(f"{name} 层读的是 JUnit，它看不出重试过：不要给测试开重试")
@@ -434,6 +444,9 @@ def exam(project):
             report, code = run_layer(recorder, name, layer, [target], state.package.sizes_for(name))
         finally:
             path.unlink()
+        if layer["kind"] == "junit" and re.search("No module named '?pytest", "\n".join([recorder.said(name), *report.problems])):
+            problems.append(Refuse("没通过", f"{name} 层没写 exam，工具放了 pytest 写法的小测试，可这里没有 pytest", spot(recorder, name, [target]), f"不是用 pytest 跑的：在 package/commands.json 的 test.{name} 里加 exam，写一个文件，里面是会过、会失败、跳过、崩掉四个小测试（" + project.command('change begin "加 exam"') + "）。是用 pytest 跑的，把它装上"))
+            continue
         if report.problems and not report.tests:
             problems += broken(recorder, name, [target], report)
             continue
@@ -449,7 +462,11 @@ def exam(project):
             problems.append(Refuse("没通过", f"{name} 层有测试失败，命令却返回 0", spot(recorder, name, [target]), "去掉 run 命令里 || true 之类吞掉退出码的写法"))
     finish(recorder, problems)
     project.log("exam", layers=state.exam_key(), helpers=helpers, commit=project.head(), run=run_name(project, recorder))
-    return f"测试工具考过了：{'、'.join(layers)} 各层的通过、失败、跳过、重试都读得对。" + (f"axe 助手也考过了：{'、'.join(f for a, _ in places.values() for f in a)}。checkState 也考过了：{'、'.join(f for _, c in places.values() for f in c)}。" if places else "")
+    own = [n for n, x in layers.items() if x["kind"] == "junit"]
+    groups = ([n for n in layers if n not in own], "跳过、重试"), ([n for n in own if n not in skipped + quiet], "跳过、崩掉"), (quiet, "崩掉")
+    told = [f"{'、'.join(rows)} {'各层' if rows[1:] else '层'}的通过、失败、{last}都读得对" for rows, last in groups if rows]
+    told += [f"{'、'.join(rows)} 层没有考{what}" for rows, what in ((quiet, "跳过"), (skipped, "")) if rows]
+    return f"测试工具考过了：{'；'.join(told)}。" + (f"axe 助手也考过了：{'、'.join(f for a, _ in places.values() for f in a)}。checkState 也考过了：{'、'.join(f for _, c in places.values() for f in c)}。" if places else "")
 
 
 # ---- red / green / refactor ----
@@ -494,13 +511,15 @@ def red(project, ident, idents):
                     f"测试标题里要写“{i} {behaviors[i]['title']}”，去掉 skip、only、重试"
                 problems.append(Refuse("没先失败", f"{i} 的测试没有因为断言失败，是{WORDS[status]}" + (f"：{first_lines(message)}" if message else ""), where, fix))
     finish(recorder, problems)
-    cases = {}
-    for mine, _, report in runs.values():
+    cases, said = {}, {}
+    for layer, (mine, _, report) in runs.items():
         for i in mine:
             tests = report.of(i)
             cases[i] = {"failed": len([t for t in tests if t["status"] != "passed"]), "of": len(tests), "passed": [t["title"] for t in tests if t["status"] == "passed"]}
             if cases[i]["passed"]:
                 project.remind(f"{i} 的 {len(tests)} 个情形里有 {len(cases[i]['passed'])} 个一上来就过了，看它们测没测到东西：" + "、".join(cases[i]["passed"]))
+            if results[i][0] == "failed:assertion" and state.package.layers()[layer]["kind"] == "junit":
+                said[i] = cases[i]["said"] = reports.one_line(reports.first_line(results[i][1]))
     rows = [r.split("\t") for r in project.git("diff", "--numstat", "--no-renames", "-z", "HEAD", "--", *EVERYTHING).text.split("\0") if r]
     added = {name: int(plus) if plus.isdigit() else 0 for plus, _, name in rows}
     for name in filter(None, project.git("ls-files", "-o", "--exclude-standard", "-z").text.split("\0")):
@@ -515,7 +534,8 @@ def red(project, ident, idents):
     waits = waiting_row(state, idents, ident).get("waiting")
     return (f"{'、'.join(borrowed)} 借来当 {ident} 的红灯了：测试不动，把它做绿才算完。" if borrowed else "") \
         + (f"{'、'.join(i for i in idents if i not in borrowed)} {'都' if idents[1:] else ''}因为断言失败了，测试已提交。" if len(idents) > len(borrowed) else "") \
-        + (f"{waits_line(state, waits)}：对方没合进来以前不催它。" if waits else "")
+        + (f"{waits_line(state, waits)}：对方没合进来以前不催它。" if waits else "") \
+        + ("\n工具靠字认的，看一眼是不是真停在断言上：" + "".join(f"\n  {i}：{x}" for i, x in said.items()) if said else "")
 
 
 def waiting_row(state, idents, me=""):
@@ -947,8 +967,12 @@ def close_unit(project, state, unit, commit):
     finish(recorder, problems)
     project.log("close", what=unit["id"], behaviors=results, **evidence(runs), commit=commit, run=run_name(project, recorder))
     project.save_records(f"{unit['id']} close")
-    slow = [b for b in own if package.staged(b)]
-    return f"{unit['id']} 收口了：全部非浏览器测试，和这块的页面测试、旅程，{len(results)} 条行为全过。" + (f"量快慢的 {len(slow)} 条没跑，等 {state.start_of(unit['id'])['id']} 收口时单独跑。" if slow else "")
+    return f"{unit['id']} 收口了：全部非浏览器测试，和这块的页面测试、旅程，{len(results)} 条行为全过。" + slow_line(state, unit["id"], own)
+
+
+def slow_line(state, unit, behaviors):
+    slow = [b for b in behaviors if state.package.staged(b)]
+    return f"量快慢的 {len(slow)} 条没跑，等 {state.start_of(unit)['id']} 收口时单独跑。" if slow else ""
 
 
 def need_units(project, state, start):

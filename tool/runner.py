@@ -294,6 +294,10 @@ class Recorder:
         if code != 0:
             raise failed_command(self, name, command, code, text, refusal, fix)
 
+    def said(self, name):
+        """这条命令的原始输出，照存下来的读。"""
+        return (self.folder / self.file(name, "output.txt")).read_text(encoding="utf-8", errors="replace")
+
     def where(self, name):
         return self.project.rel(self.folder / self.file(name, "output.txt"))
 

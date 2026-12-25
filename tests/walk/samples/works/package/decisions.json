@@ -1,0 +1,3 @@
+[
+ {"id": "D-01", "topic": "样板页：用哪一版", "status": "proposed", "choice": "第一版，图占满一行", "source": [], "reason": "手机上一眼看得清", "alternative": "第二版，两列小图", "ask": true, "answer": "就用第一版"}
+]

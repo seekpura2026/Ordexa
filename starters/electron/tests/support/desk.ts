@@ -8,7 +8,7 @@ import { BUILT_BIN, launch } from '../../scripts/launch.mjs'
 import { expect, test as base, watch } from './page'
 
 // 页面测试用这里的 test。同一套测试两种跑法：平时跑源码；ORDEXA_APP=dist 跑打好的包，也可以写装好的程序在哪。
-export { checkState } from './page'
+export { checkState, sizesOf } from './page'
 export { expect }
 
 const PACKED = process.env.ORDEXA_APP === 'dist' ? BUILT_BIN : process.env.ORDEXA_APP

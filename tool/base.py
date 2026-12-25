@@ -245,10 +245,12 @@ class Project:
             raise Refuse("没提交", "这里还不是 git 仓库，或者一次都没提交过", str(self.root),
                          "运行 " + self.first_commit())
 
+    def known(self):
+        return self.git("var", "GIT_AUTHOR_IDENT", check=False).returncode == 0
+
     def first_commit(self):
         """收到包以后第一次提交的命令。git 不知道是谁在提交时（新电脑常这样），先在这个仓库里写一个名字，不动全局设置。"""
-        known = self.git("var", "GIT_AUTHOR_IDENT", check=False).returncode == 0
-        who = "" if known else "git config user.name ordexa && git config user.email ordexa@localhost && "
+        who = "" if self.known() else "git config user.name ordexa && git config user.email ordexa@localhost && "
         return f"git init && {who}git add -A && git commit -m '收到的包'"
 
     def head(self):

@@ -133,30 +133,43 @@ def read_playwright(path, port=None):
 
 # ---- JUnit ----
 
-# 程序没起来、崩了、连不上、引不进来：测试没走到断言。只看第一行话，断言里提到这些字的不算
-CRASHED = re.compile(r"\bcrash(?:ed|es)?\b|unable to (?:launch|start|connect)|(?:failed|could not|couldn.t|cannot|can.t) (?:to )?(?:launch|start|connect|import|be launched)|connection (?:refused|reset|closed)|lost connection|"
-                     r"is not running|not installed|ImportError|ModuleNotFoundError|No module named|没连上|连不上|起不来|崩了|崩溃", re.I)
-# 找不到要看的控件：界面还没做出来，算该有的失败
-NOT_FOUND = re.compile(r"NoMatchingView|NoSuchElement|ElementNotFound|ElementNotVisible|no (?:matching )?(?:elements?|views?|nodes?|widgets?)(?: \w+)? (?:found|match)|(?:unable to|could not|cannot|can.t) (?:find|locate) (?:an? |the )?(?:\w+ )?(?:element|view|node|widget|component)|(?:element|view|widget)\b.{0,80} not found|找不到(?:控件|元素)", re.I)
+# <failure> 是不是真停在断言上，靠认字，认不全：认不准的也收，由 red 把原话印出来给人看
+# 异常名：type 里写的，和第一行话开头的。. :: \ $ + 都是分隔，只看最后一段
+NAME = re.compile(r"\s*([\w.:\\$+]*\w)(?=\s*:\s|\s*$)")
+ASSERTS = re.compile(r"(?:^|[.:\\$+])(?:\w*(?:Assert|Expectation|MultipleFailures|TestFailed)\w*|ComparisonFailure)$|^org\.mockito\.exceptions\.verification\.|^Xunit\.Sdk\.(?!TestTimeout)", re.I)
+# 找不到要看的控件：界面还没做出来，算该有的失败。标准库取空列表也叫 NoSuchElementException，那是崩了
+NOT_FOUND = re.compile(r"(?:selenium|webdriver|appium|espresso)\W.*(?:NoSuchElement|ElementNot|NoMatchingView|Timeout)\w*$|(?:^|\W)(?:UiObjectNotFound|NoMatchingView|TestingLibraryElement)\w+$", re.I)
+# 第一行话：这样开头的是断言；没有异常名又提到这些的，是没跑起来、连不上、超时
+SAID = re.compile(r"(?:Error: *|Failed: *)?(?:assert|expect|XCTAssert|XCTFail|Failed asserting|DID NOT RAISE|Test Failed: No )", re.I)
+STOPPED = re.compile(r"^(?:failed: )?caught error|^panic:|^(?:OneTime)?SetUp\s*:|time(?:d )?-?out|超时|\bcrash(?:ed|es)?\b|(?:unable|failed|could not|cannot) (?:to )?(?:launch|start|connect)|connection (?:refused|reset|closed)|is not running|" + NOT_READY.pattern, re.I)
+
+
+def first_line(text):
+    """失败的第一行原话。Go 的报告里先是一句 Failed 和几行 === RUN，跳过它们。"""
+    rows = [x.strip() for x in text.splitlines() if x.strip()]
+    return next((x for x in rows if not re.match(r"Failed$|=== |--- FAIL", x)), rows[0] if rows else "")
+
+
+def junit_failure(kind, text):
+    first = first_line(text)
+    names = [m.group(1) for m in (NAME.match(kind), NAME.match(first)) if m]
+    if SAID.match(first) or any(ASSERTS.search(n) or NOT_FOUND.search(n) for n in names):
+        return "failed:assertion"
+    return "failed:error" if any(re.search(r"(?:Error|Exception)$", n, re.I) for n in names) or STOPPED.search(kind) or STOPPED.search(first) else "failed:assertion"
 
 
 def junit_status(case):
-    if case.find("skipped") is not None:
+    # GoogleTest 关掉的测试没有 skipped，只写在属性上
+    if case.find("skipped") is not None or case.get("status") in ("notrun", "disabled", "skipped") or case.get("result") in ("suppressed", "skipped"):
         return "skipped", ""
-    error, failure = case.find("error"), case.find("failure")
-    if error is not None:
-        text = f"{error.get('type') or ''} {error.get('message') or ''} {error.text or ''}"
-        return ("failed:assertion" if NOT_FOUND.search(error.get("type") or "") and not CRASHED.search(error.get("message") or "") else "failed:error"), text
-    if failure is None:
-        return ("flaky" if case.find("flakyFailure") is not None or case.find("rerunFailure") is not None else "passed"), ""
-    text = f"{failure.get('message') or ''}\n{failure.text or ''}"
-    name = re.match(r"\s*([\w.]*(?:Error|Exception))\b", failure.get("type") or "") or re.match(r"\s*([\w.]*(?:Error|Exception))\b", text)
-    first = f"{failure.get('type') or ''} {next((x for x in text.splitlines() if x.strip()), '')}".strip()
-    if name and re.search(r"assert|expect|equal|compar", name.group(1), re.I) or re.match(r"(?:Error: *)?(?:assert|expect)\b", first, re.I):
-        is_assertion = True
-    else:
-        is_assertion = not CRASHED.search(first) and (not name or bool(NOT_FOUND.search(first)))
-    return ("failed:assertion" if is_assertion and not NOT_READY.search(text) else "failed:error"), text
+    bad = next((x for x in map(case.find, ("error", "failure")) if x is not None), None)
+    if bad is None:
+        return ("flaky" if any(case.find(x) is not None for x in ("flakyFailure", "flakyError", "rerunFailure", "rerunError")) else "passed"), ""
+    kind, text = bad.get("type") or "", plain(f"{bad.get('message') or ''}\n{bad.text or ''}")
+    if bad.tag == "failure":
+        return junit_failure(kind, text), text if text.strip() else kind
+    # Maven、PHPUnit 把找不到控件也写成 <error>
+    return "failed:assertion" if NOT_FOUND.search(kind) else "failed:error", f"{kind} {text}"
 
 
 def uncollected(case):
@@ -237,11 +250,14 @@ def route_regex(route):
 
 
 def on_route(route, url):
-    """这个网址是不是这一页。route 里带 # 的，拿 # 后面的比。"""
+    """这个网址是不是这一页。route 里带 # 的，# 前后都要对；直接打开的文件，前面是这台机器的路径，不比。"""
+    whole = urlsplit(str(url))
+    path = whole.path or "/"
     if "#" in route:
-        route, path = route.split("#", 1)[1], "/" + str(url).partition("#")[2].split("?")[0].lstrip("/")
-    else:
-        path = urlsplit(str(url)).path or "/"
+        route, _, after = route.partition("#")
+        path = "/" if whole.scheme == "file" else re.sub(r"/index\.html$", "/", path)
+        if not route_regex(after).fullmatch("/" + whole.fragment.split("?")[0].lstrip("/")):
+            return False
     return route_regex(route).fullmatch(path) is not None
 
 

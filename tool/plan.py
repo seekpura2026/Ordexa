@@ -18,11 +18,12 @@ from parts import Parts
 from surfaces import NAME as SURFACES, Surfaces
 
 STEPS = {1: "对齐真源", 2: "双轴探索", 3: "定规格", 4: "建模", 5: "页面、设计系统、Demo", 6: "工程合同", 7: "任务和验收", 8: "成包"}
+LAUNCH = "上线"   # needs 的 before 写它：不挡任何一张卡，只挡上线
 GUIDES = {1: "1-sources", 2: "2-explore", 3: "3-spec", 4: "4-model", 5: "5-pages", 6: "6-contracts", 7: "7-tasks", 8: "8-pack"}
 DEPLOY_STEPS = ["build", "up", "migrate", "smoke", "mark", "read", "restart", "backup", "wipe", "restore", "upgrade",
                 "rollback", "stop", "down"]
 RULES = ("overflow", "tiny-text", "touch", "clipped", "one-char-lines", "overlap", "raw-id", "raw-time", "raw-enum", "placeholder", "broken-image",
-         "dialog-focus", "lost-input", "first-screen", "console", "requests", "words", "date-format", "money-format",
+         "dialog-focus", "lost-input", "closed", "unseen", "server-error", "first-screen", "console", "requests", "words", "date-format", "money-format",
          "long-text", "many-actions", "many-filters", "disabled", "wide-dialog", "twice-in-nav", "scrolled-actions", "short-wrap", "line-start")  # page_rules.js 和 checkState 会报的名字
 METHODS = ("get", "put", "post", "delete", "patch", "head", "options", "trace")
 LISTS = ("requirements", "operations", "states", "roles", "depends", "pages", "tables", "behaviors", "files")
@@ -146,13 +147,13 @@ class Package(Parts, Surfaces):
             return ""
         data = path.read_text(encoding="utf-8-sig", errors="replace")
         if need:
-            self.not_template(name)
+            self.not_template(name, need)
         return data
 
-    def not_template(self, name):
+    def not_template(self, name, need=False):
         if ("same", name) not in self._read and self.is_template(name):
             self._read["same", name] = True
-            self.bad("缺文件", f"{name} 还是没动过的模板", self.where(name), "照这个项目重写；用不上就删掉")
+            self.bad("缺文件", f"{name} 还是没动过的模板", self.where(name), "照这个项目重写" + ("" if need else "；用不上就删掉"))
 
     def json(self, name, need=True):
         """读一次就记住；类型不对的地方都报出来，换成空的。是目录的，合成一份。"""
@@ -289,10 +290,10 @@ class Package(Parts, Surfaces):
         return next((u["id"] for s in self.plan()[1:] for u in s["units"]), "")
 
     def wanted(self, cards):
-        """这几张卡要派哪几路评审，照设计第 6 节的表。整个项目都没有页面的，product 照派：看帮助、报错、说明。"""
+        """这几张卡要派哪几路评审，照设计第 6 节的表。没碰给人看的页、项目里又有敲的或调的面，product 照派：看帮助、报错、说明。"""
         cards = [t for t in cards if t in self.tasks()]
         pages, risks = {p for t in cards for p in self.tasks()[t]["pages"]}, set().union(*(self.risks()[t] for t in cards))
-        unseen = cards if self.has_surfaces() and not self.pages() else []
+        unseen = cards if not pages & set(self.seen_pages()) and any(r.get("used") != "看" for r in self.surfaces()) else []
         rows = (("product", pages or unseen), ("look", pages & self.core()), ("engineering", cards), ("security", risks & ATTACKED), ("performance", "speed" in risks))
         return [role for role, needed in rows if needed]
 
@@ -306,13 +307,6 @@ class Package(Parts, Surfaces):
         roles = self.wanted(t for u in [u for _, u in self.units() if u["id"] == unit] + (first if unit == sample else []) for t in u["tasks"])
         now = "now" if unit == sample or "security" in roles else "stage"
         return {role: "stage" if role == "performance" or (role == "look" and unit != sample) else now for role in roles}
-
-    def logs_in(self):
-        """这个项目有没有登录。有接口就看 x-roles 里有没有“公开”以外的角色；没有接口，看哪个面的 enter 说要登录。"""
-        ops = self.operations().values()
-        if not self.has_surfaces() or any(op["roles"] is None or set(op["roles"]) - {"公开"} for op in ops):
-            return True
-        return not ops and any(re.search(r"(?<!不)(?<!不用)(?<!不需要)(?<!无需)(?<!免)登录", r.get("enter", "")) for r in self.surfaces())
 
     def journeys(self):
         return self.read_journeys()
@@ -371,8 +365,8 @@ class Package(Parts, Surfaces):
             if layer.get("when") not in (None, "stage"):
                 self.bad("格式不对", f"test.{name} 的 when 写的是“{layer['when']}”", spot, '量快慢的写 "stage"：平时只有它自己那张卡跑，阶段收口和最后全量时单独跑；别的层去掉 when')
             place = layer.get("in", "")
-            if place and (place != place.strip("/") or ".." in place.split("/") or not all(f.startswith(place + "/") for f in layer["files"])):
-                self.bad("格式不对", f"test.{name} 在 {place} 里跑，files 却不都在它下面：{'、'.join(layer['files'])}", spot, f"in 写仓库里的目录，前后不带 /；files 从仓库根写起，比如 {place.strip('/')}/tests/**；report 从 in 那个目录写起")
+            if place and (place != place.strip("/") or {"..", "."} & set(place.split("/")) or not all(f.startswith(place + "/") for f in layer["files"])):
+                self.bad("格式不对", f"test.{name} 在 {place} 里跑，files 却不都在它下面：{'、'.join(layer['files'])}", spot, f"in 写仓库里的目录，前后不带 /，不带 ./，就是根目录的不写 in；files 从仓库根写起，比如 {'/'.join(p for p in place.split('/') if p not in ('', '.', '..')) or 'weapp'}/tests/**；report 从 in 那个目录写起")
         self._read["commands"] = {**value, "test": good}
         return self._read["commands"]
 
@@ -764,7 +758,8 @@ class Package(Parts, Surfaces):
         part = re.search(r"^#+[^\n]*要[您你]给的[^\n]*\n(.*?)(?=^#|\Z)", text, re.M | re.S)
         rows = [r.strip()[1:].strip() for r in part.group(1).splitlines() if re.match(r"\s*[-*]\s", r)] if part else []
         for n in self.needs():
-            self.link(n["before"], tasks, "任务", self.where("plan.json", n["id"]))
+            if n["before"] != LAUNCH:
+                self.link(n["before"], tasks, "任务", self.where("plan.json", n["id"]))
         lost = [f"{n['id']} {n['what']}" for n in self.needs() if not any(n["what"] in r or mentions(r, n["id"]) for r in rows)]
         if lost:
             self.project.remind("plan.json 的 needs 有，DECISIONS.md 的“要您给的”没写：" + "、".join(lost))
@@ -845,7 +840,10 @@ class Package(Parts, Surfaces):
                 self.bad("没覆盖", f"旅程 {ident} {title} 没有从头走到尾的 {'、'.join(dict.fromkeys(walks)) or 'e2e'}", spot, f'加一条 "layer":"{(walks or ["e2e"])[0]}","journey":"{ident}" 的行为')
 
     def check_8(self):
-        self.text("START.md")
+        start = self.text("START.md")
+        late = [f"{n['id']} {n['what']}" for n in self.needs() if n["before"] == LAUNCH and n["what"] not in start and not mentions(start, n["id"])]
+        if late and not self.project.building:
+            self.project.remind("这几样上线之前要拿到，START.md 里没写：" + "、".join(late))
         templates = TOOL.parent / "templates"
         for path in sorted(templates.rglob("*")):
             self.not_template(path.relative_to(templates).as_posix())
