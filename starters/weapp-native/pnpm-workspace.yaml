@@ -1,0 +1,6 @@
+# 有这个文件，放进别的项目的 weapp/ 里时它仍是自己一套依赖，不并进外面那一套。
+packages: []
+# 官方编译模块和“构建 npm”要看见真的目录，不认 pnpm 平常的链接
+nodeLinker: hoisted
+# 依赖自带的安装脚本一个都不跑，用不着
+ignoreScripts: true

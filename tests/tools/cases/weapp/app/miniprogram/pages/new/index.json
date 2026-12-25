@@ -1,0 +1,4 @@
+{
+  "navigationBarTitleText": "新建申请",
+  "usingComponents": { "t-input": "tdesign-miniprogram/input/input", "t-button": "tdesign-miniprogram/button/button", "t-dialog": "tdesign-miniprogram/dialog/dialog" }
+}

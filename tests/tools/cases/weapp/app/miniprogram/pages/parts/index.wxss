@@ -1,0 +1,7 @@
+.page { padding: 24rpx 32rpx; }
+.slide { height: 100%; display: flex; align-items: center; justify-content: center; background: #e7f0ed; font-size: 40rpx; }
+.line { min-height: 96rpx; line-height: 96rpx; font-size: 30rpx; }
+.much { width: 100%; height: 160rpx; }
+.flex { display: flex; justify-content: space-between; align-items: center; }
+.said { color: var(--color-muted); }
+.box { height: 300rpx; }

@@ -1,0 +1,7 @@
+<view class="page" data-main>
+  <t-input label="物品" placeholder="例如 A4 纸" value="{{item}}" maxlength="30" t-class-input="field" status="{{wrong ? 'error' : 'default'}}" tips="{{wrong}}" bind:change="setItem" />
+  <t-input label="数量" type="number" value="{{quantity}}" maxlength="3" t-class-input="field" bind:change="setQuantity" />
+  <view wx:if="{{problem}}" class="problem" aria-role="alert">{{problem}}</view>
+  <t-button block theme="primary" size="large" loading="{{sending}}" bind:tap="check">提交申请</t-button>
+</view>
+<t-dialog visible="{{asking}}" title="一次领 {{quantity}} 件？" content="50 件以上算大宗，主管会先打电话问。" confirm-btn="照这个数提交" cancel-btn="改数量" close-on-overlay-click="{{false}}" bind:confirm="send" bind:cancel="keep" />

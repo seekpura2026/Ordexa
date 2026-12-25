@@ -1,0 +1,1 @@
+{ "enablePullDownRefresh": true, "usingComponents": { "t-button": "tdesign-miniprogram/button/button", "t-tag": "tdesign-miniprogram/tag/tag" } }

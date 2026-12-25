@@ -1,0 +1,6 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "lib": ["es2023", "dom", "dom.iterable"], "types": ["node", "miniprogram-api-typings"], "erasableSyntaxOnly": false },
+  "include": ["**/*.ts", "../*.ts"],
+  "exclude": []
+}

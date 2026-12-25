@@ -1,0 +1,1 @@
+<view data-main><view class="line">看了 {{shown}} 次</view><view wx:for="{{rows}}" wx:key="*this" class="line">第 {{item}} 样</view><navigator class="line" url="/pages/cover/index">封面</navigator></view>
