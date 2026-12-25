@@ -170,9 +170,9 @@ class Walk:
         said = self.sh(f"python3 package/tool/ordexa.py proof B-009 --break '{self.work / 'break.patch'}'", ok=1)
         assert "代码先写了" in said, said  # 上一组顺手写了它的代码：撤掉那一段，先看到失败，再写回来
         assert not self.sh("git status --porcelain -- . ':!construction' ':!tests'"), "业务代码要还原"
-        self.sh(f"git apply '{self.work / 'break.patch'}'")
+        self.sh(f"git apply --exclude='construction/*' '{self.work / 'break.patch'}'")
         self.step("red T-02", extra="B-009")
-        self.sh(f"git apply -R '{self.work / 'break.patch'}'")
+        self.sh(f"git apply -R --exclude='construction/*' '{self.work / 'break.patch'}'")
         self.step("green T-02")
         self.step("red T-02", ["t02-tests2"])
         self.step("green T-02", ["t02-code2"])
