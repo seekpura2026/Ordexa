@@ -4,6 +4,7 @@
 环境变量（都可以不设）：
   ORDEXA_TIMEOUT       每条命令最多跑几秒，默认 1800
   ORDEXA_PORTS         测试用的端口范围，例如 4200-4239；默认由系统挑
+  ORDEXA_WORKERS       测试分几路同时跑，默认 4，但不超过处理器个数的一半
   ORDEXA_COMPOSE_NAME  开发用容器的项目名，默认按主仓库的位置算
 """
 from __future__ import annotations
