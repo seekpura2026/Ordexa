@@ -53,6 +53,10 @@ class Look(unittest.TestCase):
         (self.site / "bad.html").write_text(text, encoding="utf-8")
         return "bad.html"
 
+    def add(self, html):
+        """在好页面的标题前面加一段。"""
+        return self.spoil(("<h1>", html + "<h1>"))
+
     def look(self, verb, page, *options, code=0, env=None):
         done = subprocess.run(["node", str(REPO / "tool/look.cjs"), verb, page if "://" in page else str(self.site / page), *options], cwd=str(self.box),
                               env={**os.environ, "NODE_PATH": kit(), "TMPDIR": str(self.box), **(env or {})}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -111,6 +115,36 @@ class Press(Look):
         text = self.look("press", "good.html#open", "--size", "390x844")
         self.assertRegex(text, "没查：button#ask“申领用品” 被一打开就在的弹层挡着，没点")
 
+    SLIDES = '<div id="show" style="overflow:hidden;width:300px;height:120px"><div id="film" style="display:flex;width:900px;flex-wrap:wrap">' + "".join(
+        f'<a href="#s{n}" style="width:300px;height:120px;background:#ddd">第{n}张</a>' for n in (1, 2, 3)) + '</div></div><button onclick="film.style.marginLeft = \'-300px\'">下一张</button>'
+
+    def test_slides_waiting_their_turn(self):
+        text = self.look("press", self.add(self.SLIDES))
+        self.assertNotIn("毛病：", text)
+        self.assertRegex(text, r"没查：div#show“.*” 里的 a“第2张”、a“第3张” 被裁在外面，要靠别的按钮挪过来，挪过来再看一眼（1440、390 宽）")
+
+    def test_cut_off_but_not_a_slide_show(self):
+        """竖着裁掉的，和整层一个都没露出来的，照旧是毛病。"""
+        for name, old, new in (("竖着", "width:900px", "width:300px"), ("整层", "display:flex;width:900px", "display:flex;width:900px;margin-left:300px")):
+            with self.subTest(name):
+                text = self.look("press", self.add(self.SLIDES.replace(old, new)), "--size", "1440x900", code=1)
+                self.assertRegex(text, "毛病：a“第3张” 点不到")
+                self.assertNotIn("被裁在外面", text)
+
+    HANDLES = "".join(f'<button role="{role}" aria-valuenow="1" aria-label="{role}">把手</button>' for role in ("slider", "separator"))
+
+    def test_dragged_not_clicked(self):
+        text = self.look("press", self.add(self.HANDLES))
+        self.assertNotIn("毛病：", text)
+        self.assertRegex(text, "没查：button“slider”、button“separator” 要拖或者按左右键，自己试一下（1440、390 宽）")
+
+    def test_covered_handle(self):
+        """把手被盖住照旧报；旁边不是把手的死按钮也照旧报。"""
+        cover = '<div style="position:relative;width:200px">%s<div style="position:absolute;inset:0;background:#fff"></div></div><button>死的</button>'
+        found = self.faults(self.look("press", self.add(cover % self.HANDLES), code=1))
+        self.assertEqual(len(found), 3, found)
+        self.assertRegex("\n".join(sorted(found)), r"button“separator” 点不到：.*\n.*button“slider” 点不到：.*\n.*button“死的” 点了什么都没变")
+
     def test_script_error(self):
         self.one(r"^button#late“慢慢来” 点出脚本错误：.*nope", "press", self.spoil(("setTimeout(() => { tab.textContent = '收好了' }, 700)", "nope()")))
 
@@ -141,6 +175,19 @@ class Contrast(Look):
         self.assertRegex(text, "没查：不联网，没去拿 https://example.com/x")
         self.assertRegex(text.strip().split("\n")[-1], r"^结论：没有毛病；有 3 样没查，要自己看$")
 
+    def outlined(self, style):
+        return self.add(f'<div style="background:linear-gradient(#eee,#ccc)"><p style="color:#fff;font:800 24px sans-serif;{style}">描边的字</p></div>')
+
+    def test_outlined_text(self):
+        svg = '<svg width="300" height="60"><rect width="300" height="60" fill="#ddd"/><text y="40" font-size="24" fill="#fff" stroke="#111" stroke-width="4" paint-order="stroke">图里的字</text></svg>'
+        for page in (lambda: self.outlined("-webkit-text-stroke:4px #111;paint-order:stroke"), lambda: self.add(svg)):
+            self.assertNotIn("毛病：", self.look("contrast", page()))
+
+    def test_outline_that_does_not_help(self):
+        for name, style, back in (("太细", "-webkit-text-stroke:1px #111;paint-order:stroke", "#[de]"), ("画在字上面", "-webkit-text-stroke:4px #111", "#[de]"),
+                                  ("颜色和字差不多", "-webkit-text-stroke:4px #ddd;paint-order:stroke", "#dddddd"), ("几乎透明", "-webkit-text-stroke:4px rgb(0 0 0 / .05);paint-order:stroke", "#")):
+            with self.subTest(name):
+                self.one(f"^对比不够 1.*描边的字”  字 #ffffff 底 {back}", "contrast", self.outlined(style))
 
     def test_inside_a_scrolling_box(self):
         """页面自己不滚，里面一大块在滚：也一屏一屏查到底。"""

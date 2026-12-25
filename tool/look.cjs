@@ -109,6 +109,15 @@ function inPage() {
     const bad = spots.map(([x, y]) => top(x, y)).filter((hit) => hit && !mine(el, hit))
     return bad.length > 1 ? `五个点有 ${bad.length} 个点到的是 ${name(bad[0])}` : null
   }
+  /** 轮播里没轮到的：被外面一层横着裁掉大半，竖着没裁，同一层里还有别的点得到。返回那一层，不是就返回 null。 */
+  const aside = (el) => {
+    const r = el.getBoundingClientRect(), shut = []
+    climb(up(el), (e) => { if (e !== document.body && e !== document.documentElement && /hidden|clip/.test(getComputedStyle(e).overflowX)) shut.push([e, e.getBoundingClientRect()]); return false })
+    const part = (a, b, c, d) => (Math.min(b, d) - Math.max(a, c)) / (b - a) // a 到 b 这一段有多少落在 c 到 d 里
+    if (shut.some(([, q]) => part(r.top, r.bottom, q.top, q.bottom) < 0.5)) return null
+    const box = shut.find(([, q]) => part(r.left, r.right, q.left, q.right) < 0.5)?.[0]
+    return box && clicks().some((e) => e !== el && inside(box, e) && !blocked(e)) ? box : null
+  }
   const lines = (box) => { // 每段字各行的框
     const out = []
     for (const root of [box, ...(box.querySelectorAll ? [...box.querySelectorAll('*')] : [])].flatMap((e) => (e.shadowRoot ? [e, e.shadowRoot] : [e]))) for (const node of root.childNodes) {
@@ -135,7 +144,8 @@ function inPage() {
       const href = picked.closest('a[href]')?.getAttribute('href') ?? ''
       const mid = (a, b, most) => (Math.max(0, a) + Math.min(most, b)) / 2
       const layer = all('dialog[open], [aria-modal=true], [role=dialog], [role=alertdialog]').some((e) => shown(e) && onScreen(e.getBoundingClientRect()) && !inside(e, picked))
-      return { no, behind: no && layer, x: mid(r.left, r.right, innerWidth), y: mid(r.top, r.bottom, innerHeight), skip: /^(mailto|tel|sms):/i.test(href), already: picked.matches('[aria-current]:not([aria-current=false]), [aria-selected=true], [aria-pressed=true], [aria-checked=true], input[type=radio]:checked') || (!!href && href !== '#' && picked.href === location.href) }
+      const box = no && !layer ? aside(picked) : null
+      return { no, behind: no && layer, aside: box && { at: all('*').indexOf(box), name: name(box) }, drag: picked.matches('[role=slider], [role=separator], [role=scrollbar], [role=spinbutton]'), x: mid(r.left, r.right, innerWidth), y: mid(r.top, r.bottom, innerHeight), skip: /^(mailto|tel|sms):/i.test(href), already: picked.matches('[aria-current]:not([aria-current=false]), [aria-selected=true], [aria-pressed=true], [aria-checked=true], input[type=radio]:checked') || (!!href && href !== '#' && picked.href === location.href) }
     },
     remember: () => { before = seen(); from = `${scrollX},${scrollY}`; return state() },
     state,
@@ -166,6 +176,13 @@ function inPage() {
     /** 现在这一屏的字：颜色、大小、切成一格一格的位置。顺手把字变透明，等着截图。 */
     texts: () => {
       const found = [], skip = { filter: 0, clip: 0, pseudo: 0 }
+      /** 描在字外面、露出来不小于 1px 的边：[颜色, 透明度]。人是拿字和这圈边比的。边画在字上面、太细，都不算。 */
+      const edge = (el, s) => {
+        const svg = el.closest('svg'), order = s.paintOrder.split(' '), first = order.includes('stroke') && !(order.indexOf('fill') >= 0 && order.indexOf('fill') < order.indexOf('stroke'))
+        if (!first || (svg && !/^(rgb|color|okl|lab|lch|hsl)/.test(s.stroke))) return null
+        const width = svg ? parseFloat(s.strokeWidth) * Math.abs(el.getScreenCTM?.()?.a ?? 1) : parseFloat(s.webkitTextStrokeWidth), [r, g, b, a] = rgba(svg ? s.stroke : s.webkitTextStrokeColor)
+        return width / 2 >= 1 ? [[r, g, b], a * (svg ? +s.strokeOpacity : 1) * see(el)] : null
+      }
       const add = (el, text, rects, color) => {
         const s = getComputedStyle(el), size = parseFloat(s.fontSize), alpha = rgba(color)
         if (off(el) || !shown(el) || !/[\p{L}\p{N}]/u.test(text)) return
@@ -177,7 +194,7 @@ function inPage() {
           const n = Math.max(1, Math.round(r.width / size)), h = Math.min(size, r.height), y = r.top + (r.height - h) / 2
           return Array.from({ length: n }, (_, k) => [r.left + (r.width / n) * k, y, r.width / n, h])
         })
-        found.push({ el, cells, name: name(el), text: short(text), color: alpha.slice(0, 3), alpha: strong, size, need: size >= 24 || (size >= 18.66 && +s.fontWeight >= 700) ? 3 : 4.5 })
+        found.push({ el, cells, name: name(el), text: short(text), color: alpha.slice(0, 3), alpha: strong, edge: edge(el, s), size, need: size >= 24 || (size >= 18.66 && +s.fontWeight >= 700) ? 3 : 4.5 })
       }
       const rows = new Map()
       for (const { el, r, text } of lines(document.documentElement)) { const it = rows.get(el) ?? { text: '', rects: [] }; if (!it.text.includes(text)) it.text += text; it.rects.push(r); rows.set(el, it) }
@@ -245,13 +262,14 @@ async function measure({ png, items }) {
   const line = Float64Array.from({ length: 256 }, (_, v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4))
   const light = (r, g, b) => 0.2126 * line[Math.round(r)] + 0.7152 * line[Math.round(g)] + 0.0722 * line[Math.round(b)]
   const hex = (c) => '#' + c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')
-  return items.map(({ cells, color, alpha }) => {
+  return items.map(({ cells, color, alpha, edge }) => {
     let worst = null
     for (const [x, y, w, h] of cells) {
       const l = Math.max(0, Math.round(x)), t = Math.max(0, Math.round(y)), W = Math.min(image.width - l, Math.max(1, Math.round(w))), H = Math.min(image.height - t, Math.max(1, Math.round(h)))
       if (W < 1 || H < 1) continue
       const d = pen.getImageData(l, t, W, H).data, row = []
       for (let i = 0; i < d.length; i += 4) {
+        if (edge) for (let k = 0; k < 3; k++) d[i + k] = edge[0][k] * edge[1] + d[i + k] * (1 - edge[1]) // 有描边：字底下当作铺了一层描边的颜色
         const back = [d[i], d[i + 1], d[i + 2]], a = light(...color.map((v, k) => v * alpha + back[k] * (1 - alpha))), b = light(...back)
         row.push([(Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), i])
       }
@@ -389,6 +407,7 @@ async function main(argv) {
 
     async press() {
       const bench = await browser.newPage(), snap = async (page) => (await page.screenshot()).toString('base64')
+      const groups = new Map(), gather = (key, one) => groups.set(key, [...(groups.get(key) ?? []), one]) // 同一类没查的，几种宽度合成一行
       const unlike = async (a, b) => a !== b && await bench.evaluate(differ, [a, b])
       for (const size of sizes) {
         const first = await open(size), names = await first.page.evaluate(() => __look.list()), jobs = names.slice(0, 150).map((said, at) => ({ said, at }))
@@ -414,6 +433,7 @@ async function main(argv) {
           if (it.lost) skip(`${said} 再打开一次就不在原处了`, size.width)
           else if (it.skip) skip(`${said} 要打开别的程序，没点`, size.width)
           else if (it.behind) skip(`${said} 被一打开就在的弹层挡着，没点`, size.width)
+          else if (it.aside) gather(`${it.aside.at}`, { said, at, width: size.width, tell: (who) => `${it.aside.name} 里的 ${who} 被裁在外面，要靠别的按钮挪过来，挪过来再看一眼` })
           else if (it.no) fault(`${said} 点不到：${it.no}`, size.width)
           else {
             const cold = await page.evaluate(() => __look.state())
@@ -436,6 +456,7 @@ async function main(argv) {
             let yes = await changed().catch((error) => { if (moved || /context was destroyed|navigation/i.test(error.message)) return true; throw error })
             for (let n = 0; !yes && !moved && n < 3; n++) { await page.waitForTimeout(400); yes = await changed().catch(() => true) }
             if (gone) fault(`${said} 点了去的页面打不开：${decodeURIComponent(gone.split('/').pop())}`, size.width)
+            else if (!yes && !warm && !errors.length && !it.already && it.drag) gather('拖', { said, at, width: size.width, tell: (who) => `${who} 要拖或者按左右键，自己试一下` })
             else if (!yes && !warm && !errors.length && !it.already) fault(`${said} 点了什么都没变`, size.width)
             else if (yes && !moved) for (const line of await page.evaluate(() => __look.layers()).catch(() => [])) fault(`点 ${said} 打开的${line}`, size.width)
             for (const error of new Set(errors)) fault(`${said} 点出脚本错误：${error}`, size.width)
@@ -444,6 +465,10 @@ async function main(argv) {
         }
         await Promise.all(Array.from({ length: 4 }, async () => { for (let job; (job = jobs.shift());) await one(job) }))
         say(`${size.width} 宽：点了 ${Math.min(names.length, 150)} 个`)
+      }
+      for (const group of groups.values()) {
+        const who = [...new Set(group.sort((a, b) => a.at - b.at).map((it) => it.said))], line = group[0].tell(who.slice(0, 3).join('、') + (who.length > 3 ? ` 等 ${who.length} 个` : ''))
+        for (const { width } of sizes) if (group.some((it) => it.width === width)) skip(line, width)
       }
     },
 
@@ -461,7 +486,7 @@ async function main(argv) {
           for (const key in missed) hidden[key] = Math.max(hidden[key], missed[key])
           const png = (await page.screenshot({ scale: 'css' })).toString('base64')
           await page.evaluate(() => __look.back())
-          const worst = await bench.evaluate(measure, { png, items: found.map(({ cells, color, alpha }) => ({ cells, color, alpha })) })
+          const worst = await bench.evaluate(measure, { png, items: found.map(({ cells, color, alpha, edge }) => ({ cells, color, alpha, edge })) })
           found.forEach((it, i) => {
             if (!worst[i]) return
             const key = `${it.name}|${it.text}|${it.size}`, old = rows.get(key)
