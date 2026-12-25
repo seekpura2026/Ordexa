@@ -25,7 +25,7 @@
 
 产品是“办公用品申领”，包写在 `walk/toy/package/`，每一步的代码和测试写在 `walk/toy/product/`（Fastify 不同的部分在 `product-node-fastify-next/`）。
 脚本每一步先运行 `next`，核对它指到了该去的地方，再照它打印的命令运行；评审结果由脚本预先写好。
-三个 START：S-0 搭环境，S-1 申领，S-2 记下申领人。S-1 的评审在跑时先做 S-2 的卡；评审中途交回一条 must，手上的卡做完就回去改，第 2 轮只派那一路。终审三路一起，也放一条 must 走第 2 轮。两次演练的上一版都是 S-1（送评审时的，或收口时的），已经能写数据，升级和回滚前后真的比了数据。
+三个 START：S-0 搭环境，S-1 申领，S-2 记下申领人。申领页是核心页面，所以 S-1 的评审三路，多一路 `look`。S-1 的评审在跑时先做 S-2 的卡；评审中途交回一条 must，手上的卡做完就回去改，第 2 轮只派那一路。终审三路一起，也放一条 must 走第 2 轮。两次演练的上一版都是 S-1（送评审时的，或收口时的），已经能写数据，升级和回滚前后真的比了数据。
 S-2 的卡里还有一条上一张卡就做成了的行为：`red` 拦下来，用 `proof` 证明，真的把业务代码换回旧的、打上补丁各跑一次 Vitest。
 最后打印 red、green、refactor、done 各平均几秒。
 
@@ -43,6 +43,8 @@ S-2 的卡里还有一条上一张卡就做成了的行为：`red` 拦下来，�
 | `proof` 跑到一半真的 `kill -9`，下一条命令把业务代码放回原样 | `unit/test_refusals.py` 的 `Red`，名字里有 `killed`、`after_the_kill` |
 | 评审没过，和评审、终审、收口的顺序 | `unit/test_order.py`；评审结果的格式在 `unit/test_refusals.py` 的 `Review` |
 | `exam` 考 axe 助手和 `checkState`，十四种坏助手 | `tools/test_real_tools.py` 的 `AxeHelper` |
+| 考过以后把助手改松：跑测试的命令都拦，`next` 指到 `exam`，再考就行 | `tools/test_real_tools.py` 的 `AxeFlow`：`test_rules` 改 `page.ts`，`test_loose_axe` 改 `axe.ts` |
+| 页面打分：少一页、少一项、写了 6 分、两份取低的、核心页面不够分、普通页面三轮以后记账 | `unit/test_score.py` |
 | 页面没过：少状态、少宽度、别的页、有要改的却过了；截图挪到 `construction/shots/` | `tools/test_real_tools.py` 的 `AxeFlow.test_rules` |
 | 页面规则自己准不准；`checkState` | `tools/test_page_rules.py` |
 | 无障碍；`done` 引用 `refactor` 的浏览器结果 | `tools/test_real_tools.py` 的 `AxeFlow` |

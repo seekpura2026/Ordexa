@@ -19,12 +19,12 @@ def make_skill(target):
     shutil.copytree(str(REPO / "tool"), str(target / "tool"), ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copytree(str(REPO / "starters"), str(target / "starters"), ignore=shutil.ignore_patterns("node_modules", ".next"))
     for folder, names in {"guides/build": ["0-setup", "1-task", "2-review", "3-stage", "4-release", "5-audit", "6-change"],
-                          "roles": ["reviewer-product", "reviewer-engineering", "final-auditor", "package-auditor"]}.items():
+                          "roles": ["reviewer-product", "reviewer-engineering", "final-auditor", "package-auditor", "reviewer-look"]}.items():
         if (REPO / folder).is_dir():
             shutil.copytree(str(REPO / folder), str(target / folder))
-        else:
-            (target / folder).mkdir(parents=True)
-            for name in names:
+        (target / folder).mkdir(parents=True, exist_ok=True)
+        for name in names:
+            if not (target / folder / f"{name}.md").exists():
                 (target / folder / f"{name}.md").write_text(f"# {name}\n", encoding="utf-8")
     return target
 
@@ -108,6 +108,15 @@ def deploy_plan():
     return {"steps": steps, "not_needed": {}}
 
 
+def scored(root, example, scores=None):
+    """给请求里列的每一页打分，默认都是 4 分。scores：{页: 十个数}。截图有真的就指真的。"""
+    rows = []
+    for row in example.get("pages") or []:
+        shot = next(iter(sorted((Path(root) / "construction/shots" / row["page"]).glob("*.jpg"))), None)
+        rows.append({"page": row["page"], "scores": (scores or {}).get(row["page"], [4] * 10), "worst": f"{row['page']}/{shot.name if shot else '默认-390.jpg'}", "fix": "标题再大一号"})
+    return {"pages": rows} if rows else {}
+
+
 def git(root, *args):
     done = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=str(root), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     assert done.returncode == 0, done.stderr
@@ -156,14 +165,14 @@ class Case(unittest.TestCase):
         import plan
         write(self.root / "package", {"MANIFEST.json": {"files": plan.manifest(self.root / "package")}})
 
-    def answer(self, *findings, only="", **change):
-        """替评审写结果，写到每个还没有结果的请求旁边。only：只写路径里带这个字样的。"""
+    def answer(self, *findings, only="", scores=None, **change):
+        """替评审写结果，写到每个还没有结果的请求旁边。only：只写路径里带这个字样的。scores：{页: 十个数}。"""
         for path in sorted((self.root / "construction").rglob("REQUEST.md")):
             if only in str(path) and not path.with_name("RESULT.json").exists():
                 result = json.loads(re.search(r"```json\n(.*?)```", path.read_text(encoding="utf-8"), re.S).group(1))
                 result.update(verdict="changes" if any(f["level"] == "must" for f in findings) else "pass", findings=list(findings),
                               checked=[{"what": "x", "command": "y", "result": "z"}] * 3)
-                result.update(change)
+                result.update({**scored(self.root, result, scores), **change})
                 path.with_name("RESULT.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
 
     def to_done(self, task, tests, code):

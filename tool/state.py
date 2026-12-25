@@ -2,13 +2,17 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 from collections import OrderedDict
 
 import modules
-from base import TOOL, Refuse
+import score
+from base import TOOL, Refuse, sha
 from plan import GUIDES, STEPS, Package, changed_files
 
 
+HELPERS = ("expectNoA11yViolations", "checkState")   # 页面助手导出的名字
 WORK = ("red", "green", "proof", "refactor", "done", "reopen")
 
 
@@ -42,6 +46,7 @@ class State:
         self.covered = {}         # 每个 START 由哪次评审第一次看过：那条 review-asked 日志
         self.asked, self.answered = {}, {}   # (对象, 角色) 最近一次请求、最近一次结果
         self.suggestions = []     # 评审里不拦的建议
+        self.scores = {}          # 每页最近一次打的分，两路取低的
         self.accepted = {}        # 整个项目每个测试文件认可的内容：最近一次 red、proof、done 看到的
         self.failed_once = {}    # 有过成功的 red 或 proof 的行为：{编号: [每次成功的 red 的记录]}，只有过 proof 的是空的
         self.where = {}           # 每条行为的测试写在哪几个文件里
@@ -126,6 +131,10 @@ class State:
                     self.covered.setdefault(start, e)
         elif e.get("verdict") and subject in self.reviews:
             self.reviews[subject]["results"][e["role"]] = self.answered[subject, e["role"]] = e
+            pages = e.get("pages") or {}
+            for page, row in pages.items():
+                self.scores[page] = score.merge(self.scores.get(page), row, subject, e["round"], e["role"], e.get("ruling"))
+            self.suggestions = [x for x in self.suggestions if x.get("page") not in pages]  # 重新打过的，旧账不算了
             self.suggestions += [{**x, "from": f"{subject} 第 {e['round']} 轮 {e['role']}"} for x in e.get("should") or []]
 
     # ---- 判断 ----
@@ -211,11 +220,50 @@ class State:
     def exam_ok(self):
         return bool(self.exam) and self.exam.get("layers") == self.exam_key()
 
+    def helpers_with(self, name):
+        """测试目录里导出 name 的文件。"""
+        from review import is_test
+        exports = re.compile(rf"\bexport\s+(?:async\s+)?(?:function|const|let|var)\s+{name}\b|\bexport\s*\{{[^}}]*\b{name}\b[^}}]*\}}")
+        return [f for f in self.project.files() if re.search(r"\.[cm]?[jt]sx?$", f) and not f.startswith(("package/", "construction/")) and is_test(self, f)
+                and exports.search((self.project.root / f).read_text(encoding="utf-8", errors="replace"))]
+
+    def has_pages(self):
+        """有页面，也有浏览器的测试：页面助手只在这时候要。"""
+        return bool(self.package.pages()) and any(x["kind"] == "playwright" for x in self.package.layers().values())
+
+    def helpers(self):
+        """页面助手的指纹：导出那两个名字的文件，和它们一路用相对路径引进来的。"""
+        todo, out = [f for n in HELPERS for f in self.helpers_with(n)] if self.has_pages() else [], {}
+        while todo:
+            name = todo.pop()
+            if name not in out:
+                data = (self.project.root / name).read_bytes()
+                out[name] = sha(data)
+                todo += imported(self.project.root, name, data.decode("utf-8", "replace"))
+        return out
+
+    def helpers_changed(self):
+        """考过以后改过、多出来、不见了的助手文件。改松了的助手什么都放过，所以要再考。"""
+        old, new = self.exam.get("helpers") or {}, self.helpers()
+        return sorted(f for f in {*old, *new} if old.get(f) != new.get(f))
+
     def begun(self):
         """手上做到一半的卡：(start, unit, task)。重开了还没动手的不算。"""
         rows = [(s, u, self.tasks[t]) for s in self.plan for u in s["units"] for t in u["tasks"]]
         rows = [r for r in rows if not r[2].closed and r[2].last.get("event") in ("red", "green", "proof", "refactor")]
         return max(rows, key=lambda r: r[2].last["n"], default=None)
+
+
+def imported(root, name, text):
+    """这个文件用相对路径引进来的文件。写法照 TypeScript：可以不写后缀，写 .js 也可能是 .ts，目录就是里面的 index。"""
+    out = []
+    for path in re.findall(r"""(?:\bfrom|\bimport|\brequire)\s*\(?\s*['"`](\.{1,2}(?:/[^'"`\n]*)?)['"`]""", text):
+        base = os.path.normpath(os.path.join(os.path.dirname(name), path)).replace(os.sep, "/")
+        ends = [f"{a}{b}" for a in ("", "/index") for b in (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".json")]
+        maybe = [base, *(base + e for e in ends), *([re.sub(r"js(x?)$", r"ts\1", base)] if re.search(r"\.[cm]?jsx?$", base) else [])]
+        found = next((f for f in maybe if not f.startswith("../") and (root / f).is_file()), "")
+        out += [found] if found else []
+    return out
 
 
 # ---- 包被悄悄改了，怎么还原 ----
@@ -309,6 +357,9 @@ def next_building(project):
     if not state.exam_ok():
         return say("S-0：先把环境搭起来", "搭工程骨架和测试工具，再让工具考一遍：它会放几个小测试进去，看报告读得对不对",
                    guide("0-setup", "搭骨架", "考测试工具"), cmd("exam"))
+    loose = state.helpers_changed()
+    if loose:
+        return say("页面助手改过了：" + "、".join(loose), "再考一次。考过以后改的助手，查出来的结果不算数；要是嫌它太严改松的，还原它，去改页面", guide("0-setup", "考测试工具"), cmd("exam"))
     waiting = [s for s in state.plan if s["id"] in state.reviews and state.review_state(s["id"], "") == "waiting"]
     back = [s for s in waiting if came_back(project, state, s["id"])]
     also = [f"{s['id']} 在等评审：{'、'.join(request_paths(state, s['id']))}，交回来后运行 {cmd('review ' + s['id'])}" for s in waiting if s not in back]
@@ -358,15 +409,18 @@ def next_after_starts(project, state):
         return say("终审查出了问题", "把每条必须改的发现写成新卡（任务、行为、计划都要加）；原来某张卡的毛病也可以直接 reopen 它。结果在：" + "、".join(result_paths(state, "audit")),
                    guide("5-audit", "处理终审的发现"), cmd('change begin "终审的发现"'))
     if not state.all_closed() or not state.current(state.verify, tree):
-        count = len(state.suggestions)
+        count, owed = len([x for x in state.suggestions if not x.get("page")]), score.booked_line(state)
         also = [f"评审留下 {count} 条建议（{cmd('status')} 里有清单）：值得改的现在一次改完，其余写进 README 的“已知问题”"] if count else []
+        also += [f"这几页修了两轮还有低于 3 分的，记着账：{owed}。现在一次清完，怎么改在 {cmd('status')} 里"] if owed else []
         return say("所有的卡都关了", "最后的全量：干净克隆里安装、检查、构建、跑全部测试", guide("4-release", "最后的全量"), cmd("verify"), also)
     if not state.current(state.rehearse, tree):
         return say("最后的全量过了", "演练部署：全新安装、重启、备份恢复、升级、回滚", guide("4-release", "部署演练"), cmd("rehearse"))
     if audit == "waiting":
         return say("等终审", "把每份请求各交给一个新会话，可以同时跑，等它们写出 RESULT.json：" + "、".join(request_paths(state, "audit")), guide("5-audit", "派终审"), cmd("audit"))
     if audit == "pass":
-        return say("全部完成", "写交付说明，把 construction/PROGRESS.md 和它一起交出去", guide("4-release", "交付说明"), cmd("status"))
+        owed = score.booked_line(state)
+        return say("全部完成", "写交付说明，把 construction/PROGRESS.md 和它一起交出去", guide("4-release", "交付说明"), cmd("status"),
+                   [f"这几页还有低于 3 分的，没清的写进 README 的“已知问题”：{owed}"] if owed else [])
     return say("部署演练过了", "写出终审请求", guide("5-audit", "派终审"), cmd("audit"))
 
 
@@ -442,6 +496,7 @@ def progress(project):
                 lines += [f"  - {x}" for x in event.get("notes") or []]
     else:
         lines += [f"- [{'x' if n in state.steps else ' '}] {n} {title}" for n, title in STEPS.items() if n < 8]
+    lines += score.table(state)
     if state.suggestions:
         lines += ["", "## 评审的建议（不拦）", ""] + [f"- {x['id']} {x['where']}：{x['what']}（{x['from']}）" for x in state.suggestions]
     if state.package.excepts():

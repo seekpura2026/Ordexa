@@ -12,7 +12,7 @@ import reports
 from base import Refusals, Refuse, Usage, matches, sha
 from plan import changed_files
 from runner import Recorder, clone, discard, files_with, layer_files, run_layer, scratch, start_services, turn
-from state import State, axe_line, need_task, rules_line, way_back
+from state import HELPERS, State, axe_line, need_task, rules_line, way_back
 from swap import put_back, snapshot, swapped
 
 EVERYTHING = [".", ":(exclude)construction"]
@@ -51,6 +51,9 @@ def ready_to_test(project):
     state = ready(project)
     if state.package.layers() and not state.exam_ok():
         raise Refuse("没通过", "测试工具还没考过，读出来的结果不能信", "package/commands.json 的 test", "先运行 " + project.command("exam"))
+    loose = state.helpers_changed() if state.exam else []
+    if loose:
+        raise Refuse("没通过", "页面助手改过了，再考一次：考过以后改的，查出来的结果不能信", "、".join(loose), "运行 " + project.command("exam") + "。要是嫌它太严改松的，还原它，去改页面")
     return state
 
 
@@ -172,14 +175,19 @@ def file_name(text):
     return re.sub(r'[\\/:*?"<>|\s\x00-\x1f]+', "-", str(text)).strip("-.")[:60] or "没写状态名"
 
 
+def shot_name(rules, width):
+    """没写角色的不带那一截。"""
+    return "-".join([file_name(rules.get("state")), *([file_name(rules["role"])] if rules.get("role") else []), str(width)]) + ".jpg"
+
+
 def save_shots(project, package, runs, fresh=False):
-    """每页每个状态三张图，只留最近一次。fresh：跑的是全部，先清掉旧的，改了名的状态就不会留下来。"""
+    """每页每个状态每个角色三张图，只留最近一次。fresh：跑的是全部，先清掉旧的，改了名的状态就不会留下来。"""
     folder = project.construction / "shots"
     found = [(test, *one) for _, _, report in runs.values() for test in report.tests for one in reports.shots(test)]
     if fresh and found and folder.is_dir() and not folder.is_symlink():
         shutil.rmtree(str(folder))
     for test, rules, width, data in found:
-        project.write(folder / file_name(page_of(package, test, rules)) / f"{file_name(rules.get('state'))}-{width}.jpg", data)
+        project.write(folder / file_name(page_of(package, test, rules)) / shot_name(rules, width), data)
 
 
 def rules_count(package, runs):
@@ -290,14 +298,6 @@ def exam_file(pattern):
     return f"{folder.replace('*', 'exam')}/{last}".lstrip("/")
 
 
-def helpers_with(project, state, name):
-    """测试目录里导出 name 的文件。"""
-    from review import is_test
-    exports = re.compile(rf"\bexport\s+(?:async\s+)?(?:function|const|let|var)\s+{name}\b|\bexport\s*\{{[^}}]*\b{name}\b[^}}]*\}}")
-    return [f for f in project.files() if re.search(r"\.[cm]?[jt]sx?$", f) and not f.startswith(("package/", "construction/")) and is_test(state, f)
-            and exports.search((project.root / f).read_text(encoding="utf-8", errors="replace"))]
-
-
 def helper_exam(target, scans, checks):
     """接在小测试后面，考两种助手，一次跑完。返回 ({编号: axe 助手}, {编号: checkState 的文件}, 代码)。"""
     folder = os.path.dirname(target)
@@ -320,8 +320,8 @@ def exam(project):
     layers, problems = state.package.layers(), []
     if state.package.problems:
         raise Refusals(state.package.problems)
-    has_pages = bool(state.package.pages()) and any(x["kind"] == "playwright" for x in layers.values())
-    scans, checks = (helpers_with(project, state, n) if has_pages else [] for n in ("expectNoA11yViolations", "checkState"))
+    has_pages, helpers = state.has_pages(), state.helpers()  # 开考前的指纹：考的是这一份
+    scans, checks = (state.helpers_with(n) if has_pages else [] for n in HELPERS)
     if has_pages and not checks:
         problems.append(Refuse("没通过", "有页面，可测试目录里没有哪个文件导出 checkState，页面没法照规则查", "tests/support/page.ts",
                                "从起步模板里抄 tests/support/page.ts 和 axe.ts：export async function checkState(page, testInfo, state, { role, fails })"))
@@ -368,7 +368,7 @@ def exam(project):
         if code == 0:
             problems.append(Refuse("没通过", f"{name} 层有测试失败，命令却返回 0", spot(recorder, name, [target]), "去掉 run 命令里 || true 之类吞掉退出码的写法"))
     finish(recorder, problems)
-    project.log("exam", layers=state.exam_key(), commit=project.head(), run=run_name(project, recorder))
+    project.log("exam", layers=state.exam_key(), helpers=helpers, commit=project.head(), run=run_name(project, recorder))
     return f"测试工具考过了：{'、'.join(layers)} 各层的通过、失败、跳过、重试都读得对。" + (f"axe 助手也考过了：{'、'.join(scans)}。checkState 也考过了：{'、'.join(checks)}。" if has_pages else "")
 
 
@@ -793,7 +793,7 @@ def free_tag(project, name):
 
 def verify(project):
     """最后的全量。它跑的就是收口要跑的，所以顺便替最后一个 START 收口。"""
-    state = ready(project)
+    state = ready_to_test(project)
     project.need_clean()
     early, last = [s["id"] for s in state.plan[:-1] if not state.start_closed(s)], state.plan[-1]
     if early:

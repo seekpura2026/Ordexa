@@ -10,6 +10,7 @@ import base
 import plan
 import reports
 import review
+import state
 import work
 from support import REPO
 
@@ -47,19 +48,31 @@ class Reading(unittest.TestCase):
     def test_shot_names(self):
         for state, name in [("库存不足", "库存不足"), ("出错/超时", "出错-超时"), ("../../x", "x"), ('a:b*?"<c>|d', "a-b-c-d"), ("///", "没写状态名"), ("有 空格", "有-空格")]:
             self.assertEqual(work.file_name(state), name)
+        for rules, name in [({"state": "默认", "role": "仓库/主管"}, "默认-仓库-主管-390.jpg"), ({"state": "默认", "role": ""}, "默认-390.jpg"), ({"state": "默认"}, "默认-390.jpg")]:
+            self.assertEqual(work.shot_name(rules, 390), name)
+
+    def test_what_a_helper_brings_in(self):
+        names = ["tests/support/axe.ts", "tests/support/size.tsx", "tests/support/more/index.ts", "tests/shared.mjs", "tests/support/old.ts", "tests/support/data.json"]
+        text = """import { a } from './axe'\nimport './size'\nexport * from "./more"\nconst b = await import('../shared.mjs')\nrequire('./old.js')
+import d from './data.json'\nimport x from 'node:fs'\nimport y from './没有'\nimport z from '../../../../外面'\nimport {\n  k,\n} from './axe'"""
+        with tempfile.TemporaryDirectory() as folder:
+            for name in names:
+                (Path(folder) / name).parent.mkdir(parents=True, exist_ok=True)
+                (Path(folder) / name).write_text("x", encoding="utf-8")
+            self.assertEqual(sorted(set(state.imported(Path(folder), "tests/support/page.ts", text))), sorted(names))
 
     def test_page_notes_in_the_request(self):
         """每个状态只看最近一次查的；同一条规则、同一页一行；最多三十行。"""
         def event(states, rows):
             return {"ok": True, "rules": {"checked": [["P-01", s] for s in states], "rows": [{"page": "P-01", "state": s, "rule": r, "count": 2, "what": f"b：{r}"} for s, r in rows]}}
         project = SimpleNamespace(construction=Path("/主仓库/construction"))
-        state = SimpleNamespace(events=[event(["默认", "空"], [("默认", "touch"), ("空", "touch"), ("默认", "disabled")]), {"ok": True}, event(["默认"], [("默认", "touch")])])
-        lines = review.page_lines(project, state, {"P-01"})
-        self.assertIn("/主仓库/construction/shots/<页面编号>/<状态>-<宽度>.jpg", "\n".join(lines).replace("`", ""))
+        seen = SimpleNamespace(events=[event(["默认", "空"], [("默认", "touch"), ("空", "touch"), ("默认", "disabled")]), {"ok": True}, event(["默认"], [("默认", "touch")])])
+        lines = review.page_lines(project, seen, {"P-01"})
+        self.assertIn("/主仓库/construction/shots/<页面编号>/<状态>-<角色>-<宽度>.jpg", "\n".join(lines).replace("`", ""))
         self.assertEqual([x for x in lines if x.startswith("  - ")], ["  - P-01 [touch] 空 2 处、默认 2 处。例如 b：touch"])
-        self.assertIn("也没有提醒", "\n".join(review.page_lines(project, state, {"P-02"})))
-        state.events.append(event(["默认"], [("默认", f"r{n:02}") for n in range(40)]))
-        lines = review.page_lines(project, state, {"P-01"})
+        self.assertIn("也没有提醒", "\n".join(review.page_lines(project, seen, {"P-02"})))
+        seen.events.append(event(["默认"], [("默认", f"r{n:02}") for n in range(40)]))
+        lines = review.page_lines(project, seen, {"P-01"})
         self.assertEqual((len([x for x in lines if x.startswith("  - ")]), lines[-1]), (31, "  - 还有 11 行"))
 
     def test_junit(self):
