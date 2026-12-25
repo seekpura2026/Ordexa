@@ -2,10 +2,12 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 
 import context  # noqa: F401
 from support import Case, REPO, card, deploy_plan, git, package_files, three_starts, write
@@ -206,6 +208,22 @@ class Package(Case):
         self.ordexa("verify")
         self.assertIn("ordexa.py rehearse", self.ordexa("next"))
         self.ordexa("rehearse", ok=1, says="restore 没成")
+
+    def test_first_commit_when_git_does_not_know_who(self):
+        """新电脑上 git 没有名字和邮箱：第一条命令也要能跑通，而且只写在这个仓库里。"""
+        self.load("s0")
+        shutil.rmtree(self.root / ".git")
+        config = self.box / "gitconfig"
+        for known, text in ((True, "[user]\nname = t\nemail = t@t\n"), (False, "[user]\nuseConfigOnly = true\n")):
+            with self.subTest(known), mock.patch.dict(self.env, {"GIT_CONFIG_GLOBAL": str(config), "GIT_CONFIG_NOSYSTEM": "1"}):
+                config.write_text(text, encoding="utf-8")
+                self.ordexa("red", "T-02", ok=1, says="git init")
+                command = self.ordexa("next").split("做完运行：")[1].splitlines()[0]
+                self.assertEqual("user.name" in command, not known)
+                subprocess.run(command, shell=True, cwd=str(self.root), env=self.env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                self.assertNotIn("刚拿到包", self.ordexa("next"))
+                self.assertEqual(config.read_text(encoding="utf-8"), text)
+                shutil.rmtree(self.root / ".git")
 
     def test_way_back_works_after_a_commit(self):
         self.load("s0")

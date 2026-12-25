@@ -281,7 +281,7 @@ def came_back(project, state, subject):
 def next_building(project):
     cmd = project.command
     if not project.has_repo():
-        return say("刚拿到包", "把这个目录建成 git 仓库，先提交收到的包", "START.md", "git init && git add -A && git commit -m '收到的包'")
+        return say("刚拿到包", "把这个目录建成 git 仓库，先提交收到的包", "START.md", project.first_commit())
     state = State(project)
     if state.change:
         return say(f"正在改包：{state.change['why']}", "改 package/ 里的文件，改完收尾；工具会查漏、列出受影响的卡", guide("6-change", "改包"), cmd("change end"))
