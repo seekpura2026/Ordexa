@@ -15,7 +15,7 @@
 
 1. `commands.json`、`deploy.json` 在出包第 6 步抄进 `package/`，按项目改。
 2. `commands.json` 里已经写着 `starter`，`pack` 照它把其余文件放进 `package/starter/`。S-0 搭骨架时抄到项目根目录（连同点开头的），运行 `pnpm install`。
-3. 骨架里没有写健康检查和首页内容，它们是第一张卡，要先有失败的测试。`Dockerfile` 和冒烟脚本会访问 `/api/health`。
+3. 骨架里没有写健康检查和首页内容，它们是第一张卡，要先有失败的测试。`Dockerfile` 和冒烟脚本会访问 `/api/health`。没建表时它可以回 503：`deploy.json` 里 `up` 和 `wipe` 只起数据库，应用等 `migrate`、`restore` 做完才起来。所以 `wipe` 之后 `read` 读不出来是对的。没有数据库的项目，`migrate` 写进 `not_needed`，应用就要在 `up` 里起：去掉末尾的 `db`。
 4. `deploy/mark.sh` 和 `deploy/read.sh` 要自己写：一个从正式接口写进一个对象，一个读出来打印。`read` 只打印各版本都有、不会自己变的字段。
 5. `open`（`node scripts/open.mjs`）给人打开系统自己用：建一个自己的库，放演示数据，正式构建、正式启动，打印网址和每个角色的账号；Ctrl-C 停，库一起删。还打印库的地址，只在本机用，想看存成什么样就连它。演示数据在 `scripts/demo/`，骨架里还没有：做登录的那张卡放每个角色一个账号（只看本部门的角色放两个人、两个部门），后面的块各加一个文件。
 
