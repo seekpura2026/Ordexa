@@ -335,7 +335,7 @@ class Rehearsal:
         project, state = self.project, self.state
         self.commit = project.head()
         before = state.previous_start(project.tree())
-        self.previous = before and before["commit"]
+        self.previous, self.previous_name = before and before["commit"], before and before["name"]
         self.data.mkdir(parents=True, exist_ok=True)
         self.new = clone(project, self.commit, self.data / "new")
         for name in ("build", "up", "migrate", "smoke", "mark"):
@@ -351,7 +351,7 @@ class Rehearsal:
         if self.previous:
             self.upgrade(before)
         else:
-            self.notes.append("没有上一版（收口过的 START 里，没有哪个的代码和现在不同），升级和回滚没有演练")
+            self.notes.append("没有上一版（收口过、送评审过的 START 里，没有哪个的代码和现在不同），升级和回滚没有演练")
         self.step("stop")
         self.step("smoke", must_fail=True)
         self.step("down")
@@ -415,9 +415,9 @@ def rehearse(project):
         problem = error
     finally:
         rehearsal.clean()
-        rehearsal.recorder.save(commit=project.head(), previous=rehearsal.previous, notes=rehearsal.notes, problem=problem and problem.text())
+        rehearsal.recorder.save(commit=project.head(), previous=rehearsal.previous, previous_name=rehearsal.previous_name, notes=rehearsal.notes, problem=problem and problem.text())
     if problem:
         raise problem
-    project.log("rehearse", trial=trial, tree=project.tree(), commit=project.head(), previous=rehearsal.previous, notes=rehearsal.notes, run=folder.relative_to(project.construction).as_posix())
+    project.log("rehearse", trial=trial, tree=project.tree(), commit=project.head(), previous=rehearsal.previous, previous_name=rehearsal.previous_name, notes=rehearsal.notes, run=folder.relative_to(project.construction).as_posix())
     project.save_records("rehearse")
-    return ("这次是试演，不算数，全部 START 收口之后还要再来一次。\n" if trial else "") + f"部署演练过了，跑了 {rehearsal.count} 步，原始输出在 {project.rel(folder)}。" + "".join("\n如实列出：" + n for n in rehearsal.notes)
+    return ("这次是试演，不算数，全部 START 收口之后还要再来一次。\n" if trial else "") + f"部署演练过了，跑了 {rehearsal.count} 步，原始输出在 {project.rel(folder)}。" + (f"\n上一版：{rehearsal.previous_name}" if rehearsal.previous else "") + "".join("\n如实列出：" + n for n in rehearsal.notes)

@@ -36,7 +36,7 @@ class State:
         self.starts = {s["id"]: s for s in self.plan}
         self.units = {u["id"]: u for s in self.plan for u in s["units"]}
         self.closes, self.reviews, self.change = {}, {}, None
-        self.covered = {}         # 每个 START 由哪次评审第一次看过：S-… 或 audit
+        self.covered = {}         # 每个 START 由哪次评审第一次看过：那条 review-asked 日志
         self.asked, self.answered = {}, {}   # (对象, 角色) 最近一次请求、最近一次结果
         self.suggestions = []     # 评审里不拦的建议
         self.accepted = {}        # 整个项目每个测试文件认可的内容：最近一次 red、proof、done 看到的
@@ -114,7 +114,7 @@ class State:
             else:
                 self.reviews[subject] = {"round": e["round"], "asked": e, "results": {}, "ruling": {}}
                 for start in e.get("starts") or []:
-                    self.covered.setdefault(start, subject)
+                    self.covered.setdefault(start, e)
         elif e.get("verdict") and subject in self.reviews:
             self.reviews[subject]["results"][e["role"]] = self.answered[subject, e["role"]] = e
             self.suggestions += [{**x, "from": f"{subject} 第 {e['round']} 轮 {e['role']}"} for x in e.get("should") or []]
@@ -186,10 +186,15 @@ class State:
         return bool(event) and event["tree"] == tree and event["n"] > last
 
     def previous_start(self, tree):
-        """演练升级用的上一版：最后一个 START 前面，最近收口、代码又和现在不同的那个。"""
+        """演练升级用的上一版：最后一个 START 前面的，从最近往前找，第一个代码和现在不同的。返回 {what, name, commit}。
+
+        送评审时的提交也算：等评审时后面的卡可能都做完了，收口时的代码就和现在一样；送评审时那几块都收口了，代码是能跑的。
+        """
         before = [s["id"] for s in self.plan[:-1]]
-        rows = [e for e in self.closes.values() if e["what"] in before and self.project.tree(e["commit"]) != tree]
-        return max(rows, key=lambda e: e["n"], default=None)
+        rows = [(e["n"], e["what"], "收口时的提交", e["commit"]) for e in self.closes.values()]
+        rows += [(e["n"], e["task"], f"第 {e['round']} 轮送评审时的提交", e["commit"]) for e in self.events if e["event"] == "review-asked" and not e.get("ruling")]
+        rows = sorted((r for r in rows if r[1] in before), reverse=True)
+        return next(({"what": what, "name": f"{what} {when}", "commit": commit} for _, what, when, commit in rows if self.project.tree(commit) != tree), None)
 
     def exam_key(self):
         return json.dumps(self.package.layers(), sort_keys=True)
@@ -404,8 +409,10 @@ def progress(project):
                     green, total = len(task.pending("green")), len(task.behaviors)
                     word = "已关" if task.closed else "重开" if task.done_n else "进行中" if green or task.pending("red") else "没开始"
                     lines.append(f"| {unit['id']} | {t} {task.card['title']} | {green}/{total} 通过 | {word} |")
-            by = state.covered.get(start["id"], start["id"] if state.reviewed_alone(start) else "")
-            word = f"由 {by} 第 {state.reviews[by]['round']} 轮评审看，" + REVIEW_WORDS[state.review_state(by, tree)] if by in state.reviews else "还没评审"
+            word, first = "还没评审", state.covered.get(start["id"])
+            if first:
+                now = state.reviews[first["task"]]["round"]
+                word = f"由 {first['task']} 第 {first['round']} 轮评审看，" + (f"现在是第 {now} 轮，" if now > first["round"] else "") + REVIEW_WORDS[state.review_state(first["task"], tree)]
             lines += ["", f"- 收口了的块：{'、'.join(u['id'] for u in start['units'] if state.unit_closed(u)) or '没有'}", f"- 评审：{word}", ""]
         scanned = [e for e in [*state.closes.values(), state.verify] if e and e.get("axe")]
         if scanned:

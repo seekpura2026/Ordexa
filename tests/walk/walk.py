@@ -241,7 +241,8 @@ class Walk:
         print(f"{time.monotonic() - self.begin:6.1f}s  +{time.monotonic() - started:5.1f}s  open：打开、访问、停掉，端口和数据库都收走了", flush=True)
 
     def finish(self):
-        self.step("rehearse", says="上一版（S-0）")  # S-2 的卡在 S-1 等评审时就做完了，S-1 收口时的代码和现在一样，只好再往前取
+        said = self.step("rehearse", says="上一版：S-1 第 1 轮送评审时的提交")  # S-2 的卡在它等评审时就做完了，收口时的代码和现在一样
+        assert "如实列出" not in said, "S-1 能写数据，升级和回滚要真的比过"
         self.step("audit")
         assert sorted(p.name for p in (self.root / "construction/audit").iterdir()) == ["1-engineering", "1-final-auditor", "1-product"]
         finding = {"id": "F1", "level": "must", "where": "package/spec.md:3", "what": "姓名只写空格，也被当成写了", "repro": "requester 传两个空格", "expected": "当没写"}
@@ -255,7 +256,7 @@ class Walk:
         self.step("refactor T-03", extra="--none '只多了去空格'")
         self.step("done T-03")
         self.step("verify")
-        assert "如实列出" not in self.step("rehearse"), "这次的上一版是 S-1，能写数据，要真的比过"
+        assert "如实列出" not in self.step("rehearse"), "要真的比过数据"
         self.step("audit")
         assert [p.name for p in (self.root / "construction/audit").glob("2-*")] == ["2-final-auditor"]
         self.step("audit", [self.verdict()])

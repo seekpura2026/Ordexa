@@ -347,7 +347,7 @@ class Review(Case):
         state = State(project)
         self.assertEqual(review.roles_for(state, "S-1"), ["product", "engineering"])
         self.assertEqual(review.roles_for(state, "S-2"), ["engineering"])
-        lines = [line for line in review.start_lines(project, state, ["S-1"], project.head()) if "package/tasks/" in line]
+        lines = [line for line in review.start_lines(project, state, ["S-1"], project.head(), project.head()) if "package/tasks/" in line]
         self.assertIn("T-03", lines[0])
         self.assertIn("risk: high", lines[0])
         self.assertIn("T-02", lines[1])
@@ -462,7 +462,7 @@ class Rehearse(Case):
         self.load("all")
         self.tidy("T-02", "名字不清楚", {"src/app.py": self.T2[1]["src/app.py"] + "# 清楚了\n"})
         self.ordexa("verify")
-        self.ordexa("rehearse", says="上一版（S-0）")
+        self.ordexa("rehearse", says=["上一版（S-0）", "上一版：S-0 收口时的提交"])
 
 
 class Ports(unittest.TestCase):
