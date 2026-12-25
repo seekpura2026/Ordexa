@@ -150,6 +150,21 @@ class Twice(Blocks):
         self.assertEqual(load(a="export default async () => { throw new Error('409') }"), "演示数据：scripts/demo/a.mjs 没放成：409")
 
 
+class Jobs(Blocks):
+    """后台任务：到点的再多也不占光网站的连接；几个实例只有一个在做；锁断了接得上。"""
+
+    def jobs(self, starter):
+        self.begin(starter)
+        report, code, _ = self.layer("api", "tests/api/jobs.test.ts")
+        self.assertEqual((self.statuses(report), code, report.problems), ({"B-421": "passed", "B-422": "passed", "B-423": "passed"}, 0, []), report.tests)
+
+    def test_node_next(self):
+        self.jobs("node-next")
+
+    def test_node_fastify_next(self):
+        self.jobs("node-fastify-next")
+
+
 class Helpers(Blocks):
     """tryEveryRole、比迁移、量快慢：好的过，坏的因为断言失败，话说得清。"""
 
