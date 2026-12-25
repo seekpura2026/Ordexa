@@ -38,6 +38,7 @@ const LATE_SEEN: Record<string, string> = {
   '框架写在 style 上的': page2({ more: "eye.disconnect(); const late=document.querySelector('.late'); late.style.opacity='0'; new IntersectionObserver((rows)=>rows.forEach((row)=>{late.style.opacity=row.isIntersecting?'1':'0'})).observe(late)" }),
   '一直开着的导航菜单': page2({ body: `<nav aria-label="主导航"><ul role="menu"><li role="none"><a role="menuitem" href="#a" style="display:inline-block;padding:12px">订单</a></li></ul></nav>${MAIN}` }),
   '固定在左边的菜单，有一组展开着': page2({ body: `<nav aria-label="主导航" style="position:fixed;top:0;left:0;bottom:0;width:90px;background:#fff"><ul role="menu"><li role="menuitem" aria-expanded="true" aria-haspopup="true" aria-controls="sub" tabindex="0">订单</li><li role="none"><ul role="menu" id="sub"><li role="menuitem" tabindex="0">全部</li></ul></li></ul></nav><div style="padding-left:100px">${MAIN}</div>` }),
+  '一直开着的单选列表': page2({ body: `<nav aria-label="分类"><div role="listbox" aria-label="分类" tabindex="0"><div role="option" aria-selected="true" style="min-height:44px">全部</div></div></nav>${MAIN}` }),
   '底部一直有提示条': page2({ body: `${MAIN}<div role="dialog" aria-label="说明" style="position:fixed;bottom:0;left:0;background:#fff;padding:8px">这里只记登录</div>` }),
   '外壳不滚，main 自己滚': page2(SHELL),
   '外壳不滚，滚走又收回去': page2({ ...SHELL, once: false }),
@@ -77,7 +78,7 @@ test('弹窗开着时不滚，说一句没滚；很长的页最多滚 40 屏', a
   await open(page, page1('<div role="dialog" aria-modal="true" aria-label="确认" style="position:fixed;top:0;left:0;background:#fff;color:#000"><p>确认吗</p></div>'))
   await checkState(page, testInfo, '默认').catch(() => undefined)
   expect(await page.evaluate(() => (window as any).seen)).toBeUndefined()
-  expect(said(testInfo)[0]).toEqual([expect.stringContaining('确认：它开着，后面的页面没有滚')])
+  expect(said(testInfo)[0]).toEqual([expect.stringContaining('确认：它开着，这一页没滚到底')])
   await open(page, page1('<div style="height:90000px"></div>'))
   await checkState(page, testInfo, '默认').catch(() => undefined)
   const [far, tall] = await page.evaluate(() => [(window as any).far, innerHeight])

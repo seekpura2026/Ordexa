@@ -19,9 +19,12 @@ test('本来就该是 404 的页：声明过就过，照样扫 axe、查规则�
   await expect(checkState(page, testInfo, '不存在', { fails: ['404 /works/other'] })).rejects.toThrow(/没有正常打开/)
 })
 
-test('服务自己出错的页，写进 fails 也不放行', async ({ page }, testInfo) => {
-  await open(page, 'http://toy.test/boom', 500, '<p>Internal Server Error</p>')
-  await expect(checkState(page, testInfo, '出错', { fails: ['500 /boom'] })).rejects.toThrow(/回的是 500，是服务自己出错了/)
+test('服务自己出错的页：没写的拦；写了的过，记一条提醒请评审看', async ({ page }, testInfo) => {
+  await open(page, 'http://toy.test/boom', 500, '<p>服务出错了，过一会儿再试</p>')
+  await checkState(page, testInfo, '出错', { fails: ['500 /boom'] })
+  expect(rules(testInfo)).toMatchObject({ stop: [], note: [{ rule: 'server-error', element: '/boom', why: expect.stringContaining('按 500 扫的') }] })
+  await page.reload()
+  await expect(checkState(page, testInfo, '出错')).rejects.toThrow(/没有正常打开.*fails 里写 '500 \/boom'/)
 })
 
 test('换到别的页、原地变好了：打开时的 404、403 不再算数，不用再声明', async ({ page }, testInfo) => {

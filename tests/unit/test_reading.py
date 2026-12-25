@@ -49,7 +49,8 @@ class Reading(unittest.TestCase):
                          for name, rest in (("page", {"status": 404, **more}), ("axe", {"testEngine": {"name": "axe-core"}, "passes": [1], "violations": list(violations)})))
             return reports.axe_problem([{"title": "x", "attachments": [page, axe]}], ["不存在"], "/works/[id]")[0]
         self.assertEqual(look(expected=True), "")
-        self.assertIn("是服务自己出错了", look(status=500, expected=True))
+        self.assertEqual(look(status=500, expected=True), "")
+        self.assertIn("返回 500", look(status=500))
         self.assertIn("无障碍违规", look([{"id": "image-alt", "help": "x", "nodes": [1]}], expected=True))
         self.assertIn("返回 404", look())
         self.assertIn("checkState 的 fails", look())
@@ -99,6 +100,11 @@ import d from './data.json'\nimport x from 'node:fs'\nimport y from './没有'\n
         self.assertIn("/主仓库/construction/shots/<页面编号>/<状态>-<角色>-<宽度>.jpg", "\n".join(lines).replace("`", ""))
         self.assertEqual([x for x in lines if x.startswith("  - ")], ["  - P-01 [touch] 空 2 处、默认 2 处。例如 b：touch"])
         self.assertIn("也没有提醒", "\n".join(review.page_lines(project, seen, {"P-02"})))
+        seen.events.append(event(["出错"], [("出错", "server-error")]))
+        lines = review.page_lines(project, seen, {"P-01"})
+        self.assertIn("  - P-01 “出错”：b：server-error", lines)
+        self.assertTrue(any("是框架自带的那张就写 must" in x for x in lines))
+        seen.events.append(event(["出错"], []))
         seen.events.append(event(["默认"], [("默认", f"r{n:02}") for n in range(40)]))
         lines = review.page_lines(project, seen, {"P-01"})
         self.assertEqual((len([x for x in lines if x.startswith("  - ")]), lines[-1]), (31, "  - 还有 11 行"))
@@ -128,7 +134,7 @@ import d from './data.json'\nimport x from 'node:fs'\nimport y from './没有'\n
             '<failure message="Failed to connect to 127.0.0.1:7001"/>': "failed:error", '<failure message="ConnectionRefusedError: [Errno 61] Connection refused"/>': "failed:error",
             '<failure message="ImportError: cannot import name take"/>': "failed:error", '<error type="NoSuchElementException" message="App crashed"/>': "failed:error",
             # 认得出异常名的就是出错，不管它叫不叫 Error
-            **{f'<failure message="{said}"/>': "failed:error" for said in ("http.client.RemoteDisconnected: Remote end closed connection", "socket.timeout: timed out", "socket.gaierror: [Errno 8] nodename nor servname provided", "SystemExit: 2", "StopIteration",
+            **{f'<failure message="{said}"/>': "failed:error" for said in ("requests.exceptions.ConnectTimeout: x", "requests.exceptions.ReadTimeout: x", "httpx.ReadTimeout: timed out", "http.client.RemoteDisconnected: Remote end closed connection", "socket.timeout: timed out", "socket.gaierror: [Errno 8] nodename nor servname provided", "SystemExit: 2", "StopIteration",
                                                                                "subprocess.TimeoutExpired: Command 'x' timed out after 1 seconds", "tests.test_take.OutOfStock: 3", "Pay::ApiError: 502", "Application com.x is not running")},
             **{f'<failure type="{name}" message="x"/>': "failed:error" for name in ("Pay::ApiError", "Net::ReadTimeout", "Errno::ENOENT", "JSON::ParserError", "OutOfStock", "App\\Stock\\Empty")},
             # 标准库取空列表也叫这个名字，那是代码崩了，不是找不到控件

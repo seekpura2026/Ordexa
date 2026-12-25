@@ -22,7 +22,7 @@ GUIDES = {1: "1-sources", 2: "2-explore", 3: "3-spec", 4: "4-model", 5: "5-pages
 DEPLOY_STEPS = ["build", "up", "migrate", "smoke", "mark", "read", "restart", "backup", "wipe", "restore", "upgrade",
                 "rollback", "stop", "down"]
 RULES = ("overflow", "tiny-text", "touch", "clipped", "one-char-lines", "overlap", "raw-id", "raw-time", "raw-enum", "placeholder", "broken-image",
-         "dialog-focus", "lost-input", "closed", "unseen", "first-screen", "console", "requests", "words", "date-format", "money-format",
+         "dialog-focus", "lost-input", "closed", "unseen", "server-error", "first-screen", "console", "requests", "words", "date-format", "money-format",
          "long-text", "many-actions", "many-filters", "disabled", "wide-dialog", "twice-in-nav", "scrolled-actions", "short-wrap", "line-start")  # page_rules.js 和 checkState 会报的名字
 METHODS = ("get", "put", "post", "delete", "patch", "head", "options", "trace")
 LISTS = ("requirements", "operations", "states", "roles", "depends", "pages", "tables", "behaviors", "files")

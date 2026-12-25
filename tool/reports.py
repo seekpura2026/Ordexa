@@ -316,8 +316,6 @@ def axe_problem(tests, states, route):
             if not any(p.get("state") == state for p in found["page"]):
                 return f"状态“{state}”没有附上这一页的网址和状态码（附件 page），扫到错误页也看不出来", ""
         for page in found["page"]:
-            if int(page.get("status") or 0) >= 500:
-                return f"状态“{page.get('state')}”扫的页面返回 {page.get('status')}：{page.get('url')}。是服务自己出错了，修好它；5 开头的写进 fails 也不放行", ""
             if int(page.get("status") or 0) >= 400 and not page.get("expected"):
                 return f"状态“{page.get('state')}”扫的页面返回 {page.get('status')}：{page.get('url')}。本来就该这样的页，在 checkState 的 fails 里写明页面自己的这个请求", ""
         unsure = []

@@ -185,23 +185,29 @@ const sweep = (page: Page) => page.evaluate(async () => {
   }).length
   const look = (at: Element): Look => { const { opacity, transform, translate, scale, filter } = getComputedStyle(at); return { at, opacity, transform, translate, scale, filter } }
   const drawn = () => Promise.race([new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))), wait(500)])
+  const moving = () => document.getAnimations().some((a) => a.playState === 'running' && Number.isFinite(Number(a.effect?.getComputedTiming().endTime)))
   /** 正在淡出的，等它淡完。 */
   const still = async () => {
     await drawn()
     const until = Date.now() + 1000
     do await wait(50)
-    while (Date.now() < until && document.getAnimations().some((a) => a.playState === 'running' && Number.isFinite(Number(a.effect?.getComputedTiming().endTime))))
+    while (Date.now() < until && moving())
     return true
   }
+  const waited = new Map<Element, number>()
   const visit = async () => {
     await drawn()
     await wait(50)
+    // 就在眼前、还藏着的，可能正要浮现：等它一会儿，一样东西最多等三次
+    const about = [...hidden].filter((el) => !seen.looks.has(el) && el.isConnected && (waited.get(el) ?? 0) < 3 && near(el))
+    for (const el of about) waited.set(el, (waited.get(el) ?? 0) + 1)
+    for (const until = Date.now() + 300; Date.now() < until && about.some((el) => !shown(el));) await wait(30)
     const fresh = [...hidden].filter((el) => !seen.looks.has(el) && el.isConnected && shown(el) && near(el))
     if (!fresh.length) return
     const read = () => fresh.map((el) => veils.get(el)!.map(look))
-    const until = Date.now() + 900
+    const until = Date.now() + 1500
     let last = read()
-    for (let same = 0; same < 2 && Date.now() < until;) { await wait(50); const next = read(); same = next.every((row, i) => row.every((one, j) => Object.keys(one).every((key) => one[key as 'at'] === last[i]![j]![key as 'at']))) ? same + 1 : 0; last = next }
+    for (let same = 0; same < 2 && Date.now() < until;) { await drawn(); await wait(30); const next = read(); same = !moving() && next.every((row, i) => row.every((one, j) => Object.keys(one).every((key) => one[key as 'at'] === last[i]![j]![key as 'at']))) ? same + 1 : 0; last = next }
     fresh.forEach((el, i) => { if (shown(el)) seen.looks.set(el, last[i]!) })
   }
   const watcher = new MutationObserver((rows) => { for (const row of rows) for (const node of row.addedNodes) if (node instanceof Element) for (const el of bits(node)) if (el.isConnected && shown(el) && el.textContent!.trim()) seen.gone.set(el, el.textContent!.trim()) })
@@ -220,7 +226,7 @@ const sweep = (page: Page) => page.evaluate(async () => {
   const until = Date.now() + 1000
   while (Date.now() < until && [...document.images].some((image) => !image.complete)) await wait(30)
   watcher.disconnect()
-  return long && busy ? [{ element: busy.name, text: busy.label, why: '它开着，后面的页面没有滚：下面滚到才出现的没查。要查就关着它再查一次' }] : []
+  return long && busy ? [{ element: busy.name, text: busy.label, why: '它开着，这一页没滚到底：后面滚到才出现的没查。要查就关着它再查一次' }] : []
 })
 
 /** 滚到时看见过、滚走又收起来的，定在看见时的样子，查完由 unpin 拿掉。定不住的说一句：轮换的、固定在窗口上的、已经从页面上拿掉的。 */
@@ -339,7 +345,7 @@ function tell(findings: Finding[]) {
 
 /**
  * 走到一个状态、断言看到了它，就在原地调用。state 和 acceptance.json 里这条行为的 states 一字不差。
- * role：现在是谁在看。fails：这个状态本来就该失败的请求，例如 ['409 /api/requests']；本来就是 404、403 的页，写页面自己的 ['404 /works/no-such']；5 开头的是服务出错，写了也不放行。
+ * role：现在是谁在看。fails：这个状态本来就该失败的请求，例如 ['409 /api/requests']；本来就是 404、403 的页，写页面自己的 ['404 /works/no-such']；“服务出错”那个状态本来就回 500 的一样写，它会记一条提醒，请评审看这一页。
  * reopen：有的弹层窗口一变宽窄就自己关，关了就调用它再打开。
  * 附件：rules（每种尺寸各查到什么）和 shot-390 这样的截图，一种尺寸一张。查完把窗口宽度还原。
  */
@@ -385,7 +391,7 @@ export async function checkState(page: Page, testInfo: TestInfo, state: string, 
   }
 
   const status = await statusOf(page, log) // 同一次打开看第二遍，它要么声明过，要么原地变好了，不再问
-  const ownFail = status.status >= 400 && status.status < 500 ? declared(fails, { what: String(status.status), url: page.url(), duringAxe: false }) : undefined // 本来就该是 404 的页
+  const ownFail = status.status >= 400 ? declared(fails, { what: String(status.status), url: page.url(), duringAxe: false }) : undefined // 本来就该是 404、500 的页
   const unseen: Omit<Finding, 'rule' | 'count'>[] = []
   const look = async () => {
     await settle(page)
@@ -448,6 +454,7 @@ export async function checkState(page: Page, testInfo: TestInfo, state: string, 
   const back = lost(before, await filled(page), String(usual.width))
   if (!Object.values(widths).some((one) => one.stop.some((f) => f.rule === 'lost-input'))) whole.stop.push(...back)
 
+  if (ownFail && status.status >= 500) whole.note.push({ rule: 'server-error', element: pathOf(page.url()), text: '', why: `按 ${status.status} 扫的：看截图，要是设计里的出错页，不是框架自带的那张`, count: 1 })
   // 从上一次 checkState 到现在记下的
   const requests = log.requests.splice(0).filter((one) => pathOf(one.url) !== '/favicon.ico')
   const errors = log.console.splice(0).filter((one) => !(one.what.startsWith('Failed to load resource') && (requests.some((r) => r.url === one.url) || pathOf(one.url) === '/favicon.ico')))

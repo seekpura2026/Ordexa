@@ -45,7 +45,7 @@ class PageRules(RealTools):
 
     def test_scrolled_into_view(self):
         """滚到才浮现的内容：每种宽度先从头滚到底再回来，毛病查得到。"""
-        self.passes("tests/pages/scroll.spec.ts", 12)
+        self.passes("tests/pages/scroll.spec.ts", 13)
 
     def test_layers_that_close(self):
         self.passes("tests/pages/layers.spec.ts", 3)
