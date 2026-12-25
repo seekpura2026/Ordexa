@@ -68,7 +68,7 @@ class Whole(Case):
         self.assertIn("先切模块", self.run_tool("check", "2"))
         self.put("modules.json")
         self.assertNotIn("提醒", self.run_tool("check", "2"))
-        self.turn(3, ["spec/00.md", "DECISIONS.md"], ["spec/"])
+        self.turn(3, ["spec/00.md", "design/rules.json", "DECISIONS.md"], ["spec/"])
         self.turn(4, ["model/00.md"], ["model/"])
         self.says("review model")
         self.run_tool("review", "model")
