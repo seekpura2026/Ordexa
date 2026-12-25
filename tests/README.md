@@ -35,6 +35,8 @@
 | 设计第 8 节的行 | 测试 |
 |---|---|
 | 缺文件、断链、没归属、没覆盖、出处不对、有密钥 | `unit/test_checks.py` |
+| 没去处；对着原文和字段查的五样（设计 3.7） | `unit/test_trace.py`，每条规则都有过的和不过的 |
+| 大样品从第 1 步到成包，再逐样弄坏；三十万字、三百个接口查一遍的用时 | `unit/test_big.py`，样品由 `big.py` 生成 |
 | 包被改了、没先失败、测试变了、没通过、没提交、复验不一致、演练失败 | `unit/test_refusals.py` |
 | 评审没过，和评审、终审、收口的顺序 | `unit/test_order.py`；评审结果的格式在 `unit/test_refusals.py` 的 `Review` |
 | `exam` 考 axe 助手，八种坏助手 | `tools/test_real_tools.py` 的 `AxeHelper` |
