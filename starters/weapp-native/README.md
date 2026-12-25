@@ -94,7 +94,7 @@ await phone(page, 'chooseMedia', { tempFiles: [{ tempFilePath: file('tests/files
 后端用 `node-next` 或 `node-fastify-next` 时，整个目录放到它的 `weapp/`。外面改四处：
 
 1. `tsconfig.json` 的 `exclude` 加 `"weapp"`；`.dockerignore` 加一行 `weapp`。
-2. `package/commands.json` 接上这些，原来的层都留着：
+2. `package/commands.json` 接上这些，原来的层都留着。两层都要写 `"in": "weapp"`，意思是到那个目录里跑；不写，`exam` 报 `Requiring @playwright/test second time`，看不出是为什么：
 
 ```json
 {
@@ -103,8 +103,8 @@ await phone(page, 'chooseMedia', { tempFiles: [{ tempFilePath: file('tests/files
   "build": "pnpm build && node weapp/scripts/compile.cjs",
   "code": ["weapp/miniprogram/**"],
   "test": {
-    "weapp-unit": {"run": "weapp/node_modules/.bin/vitest run --root weapp", "kind": "vitest", "files": ["weapp/tests/unit/**/*.test.ts"]},
-    "weapp": {"run": "weapp/node_modules/.bin/playwright test -c weapp", "kind": "playwright", "files": ["weapp/tests/e2e/**/*.spec.ts"]}
+    "weapp-unit": {"in": "weapp", "run": "pnpm exec vitest run", "kind": "vitest", "files": ["weapp/tests/unit/**/*.test.ts"]},
+    "weapp": {"in": "weapp", "run": "pnpm exec playwright test", "kind": "playwright", "files": ["weapp/tests/e2e/**/*.spec.ts"]}
   }
 }
 ```

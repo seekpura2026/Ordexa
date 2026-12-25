@@ -289,10 +289,10 @@ class Package(Parts, Surfaces):
         return next((u["id"] for s in self.plan()[1:] for u in s["units"]), "")
 
     def wanted(self, cards):
-        """这几张卡要派哪几路评审，照设计第 6 节的表。整个项目都没有页面的，product 照派：看帮助、报错、说明。"""
+        """这几张卡要派哪几路评审，照设计第 6 节的表。没碰给人看的页、项目里又有敲的或调的面，product 照派：看帮助、报错、说明。"""
         cards = [t for t in cards if t in self.tasks()]
         pages, risks = {p for t in cards for p in self.tasks()[t]["pages"]}, set().union(*(self.risks()[t] for t in cards))
-        unseen = cards if self.has_surfaces() and not self.pages() else []
+        unseen = cards if not pages & set(self.seen_pages()) and any(r.get("used") != "看" for r in self.surfaces()) else []
         rows = (("product", pages or unseen), ("look", pages & self.core()), ("engineering", cards), ("security", risks & ATTACKED), ("performance", "speed" in risks))
         return [role for role, needed in rows if needed]
 

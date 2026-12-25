@@ -255,10 +255,10 @@ def how_to(project, state, role, head, target, folder, job=None):
 
 
 def how_to_run(package, name, layer):
-    """评审自己跑一层测试：写了 in 的进那个目录，尺寸也给上。"""
+    """评审自己跑一层测试：写了 in 的进那个目录，尺寸也给上。用括号包着，几行接着跑也各在各的目录。"""
     sizes = package.sizes_for(name) if layer["kind"] == "playwright" else ""
-    run = (f"ORDEXA_SIZES={sizes} " if sizes else "") + layer["run"]
-    return f"cd {shlex.quote(layer['in'])} && {run}" if layer.get("in") else run
+    ready = ([f"cd {shlex.quote(layer['in'])}"] if layer.get("in") else []) + ([f"export ORDEXA_SIZES={sizes}"] if sizes else [])
+    return f"({' && '.join([*ready, layer['run']])})" if ready else layer["run"]
 
 
 def request(project, state, subject, role, number, head, target, folder, job):
@@ -283,8 +283,9 @@ def request(project, state, subject, role, number, head, target, folder, job):
         lines += ["- 评什么：把整个系统再攻一次。每块各自攻过了，专找几块合起来才有的洞：这一块放进来的，到那一块成了钱、权限或数据", f"- 提交范围：`git diff {first_commit(project)[:12]} {head[:12]}`，从收到包到现在的全部"]
     else:
         lines += [f"- 评什么：{names(state, [*job.new, *job.late, *(u for u in job.walked if u not in (*job.new, *job.late))]) or (names(state, [subject]) if number > 1 else '后来的改动')}"]
-    if role == "product" and not state.package.pages() and project.building:
-        ways = "；".join(f"{r.get('title') or r['id']}：{r.get('enter', '')}" for r in state.package.surfaces())
+    if role == "product" and project.building and state.package.has_surfaces() and not set(state.package.seen_pages()) & {
+            p for t in (state.tasks if subject == "audit" else state.cards(job.new or state.reviews[subject]["asked"]["units"])) for p in state.tasks[t].card["pages"]}:
+        ways = "；".join(f"{r.get('title') or r['id']}：{r.get('enter', '')}" for r in state.package.surfaces() if r.get("used") != "看")
         lines += [f"- 这里没有页面，话术里说用浏览器的，换成这样：在一个干净地方，只看帮助、README、文档，照着从头用一次。从哪进来：{ways}", "- 帮助说得清吗，每种报错的原话看完知不知道下一步，文档照抄能不能成"]
     if subject == "audit":
         lines += [f"- 最后的全量：`construction/{state.verify['run']}`；部署演练：`construction/{state.rehearse['run']}`" + (f"（上一版：{state.rehearse['previous_name']}）" if state.rehearse.get("previous_name") else "")]
@@ -355,12 +356,17 @@ def page_lines(project, state, pages):
             latest.update({tuple(key): [] for key in e["rules"]["checked"]})
             for row in e["rules"]["rows"]:
                 latest[row["page"], row["state"]].append(row)
-    merged = {}
+    merged, down = {}, []
     for (page, _), rows in sorted(latest.items()):
         for row in rows if page in pages else ():
-            merged.setdefault((page, row["rule"]), []).append(row)
+            if row["rule"] == "server-error":
+                down.append(f"  - {page} “{row['state']}”：{row['what']}")
+            else:
+                merged.setdefault((page, row["rule"]), []).append(row)
     lines = ["", "## 页面规则", "", f"- 截图：`{project.construction / 'shots'}/<页面编号>/<状态>-<角色>-<宽度>.jpg`，没写角色的不带那一截；宽度{state.package.told_sizes([p for p in state.package.browser_pages() if p in pages] or list(state.package.browser_pages())[:1])}，只留最近一次。几个角色看到的不一样，都要看",
              "- 要改的都改完了。下面是只提醒、没有拦的，对着截图看哪些该改：" if merged else "- 要改的都改完了，也没有提醒"]
+    if down:
+        lines[4:4] = ["- 这几个状态是按服务出错扫的，测试里写明了。逐个看截图，应该是设计里的出错页，说清出了什么事、接下来怎么办；是框架自带的那张就写 must：", *down]
     lines += [f"  - {page} [{rule}] " + "、".join(f"{r['state']} {r['count']} 处" for r in rows) + f"。例如 {rows[0]['what']}" for (page, rule), rows in list(merged.items())[:30]]
     return lines + ([f"  - 还有 {len(merged) - 30} 行"] if len(merged) > 30 else [])
 

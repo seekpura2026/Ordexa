@@ -136,6 +136,25 @@ class Looks(unittest.TestCase):
         pack = self.look(files)[2]
         self.assertEqual([pack.sizes_for(n) for n in ("packed", "e2e", "weapp")], ["900x640,1200x800", "900x640,1200x800", ""])
 
+    def test_who_looks_at_a_block_without_pages(self):
+        """后台加命令行：只做命令行的块也要产品审；只有后台的，没碰页面的块不派。"""
+        files = two()
+        files["tasks/T-02.md"] = card("T-02", "B-002, B-003", "T-01", files="src/**, tests/**, weapp/**")
+        self.assertNotIn("product", self.look(files)[2].wanted(["T-02"]))
+        files["surfaces.json"].append(face("cli", "unit", "敲", keeps="不存", title="命令行"))
+        pack = self.look(files)[2]
+        self.assertIn("product", pack.wanted(["T-02"]))
+        self.assertIn("product", pack.wanted(["T-01"]))
+
+    def test_examples_when_there_are_no_tables(self):
+        """有接口、没有表：样例想叫什么就叫什么。接口提到了表，照旧按表名查。"""
+        def api(files, tables):
+            files["design/api.json"] = {"openapi": "3.1.0", "paths": {"/quote": {"post": {"operationId": "quote", "x-requirements": [], "x-tables": {"read": tables, "write": []}, "x-roles": {"公开": "都行"}, "x-caller": "external", "responses": {"200": {}}}}}}
+            files["examples/quote.json"] = {"items": 3}
+            return files
+        self.assertFalse([b for b in self.look(api(cli(), []))[0] if "这张表" in b])
+        self.refused(lambda f: api(f, ["prices"]), "没有 quote 这张表", files=cli())
+
     def test_a_command_walked_in_the_unit_layer(self):
         files = cli()
         files["surfaces.json"][0]["walk"] = "cli"
@@ -416,7 +435,7 @@ class Builds(Case):
         self.ordexa("close", "U-02")
         self.ordexa("review", "U-02")
         text = self.request("reviews/U-02/1-product")
-        for part in ("P-01 是 390、1280 两种宽度；P-02 是 320、375、430 三种宽度", "“手机上”看最窄的那种宽度：390、320", "默认-390.jpg", "cd weapp && ORDEXA_SIZES=320,375,430"):
+        for part in ("P-01 是 390、1280 两种宽度；P-02 是 320、375、430 三种宽度", "“手机上”看最窄的那种宽度：390、320", "默认-390.jpg", "(cd weapp && export ORDEXA_SIZES=320,375,430 && "):
             self.assertIn(part, text)
         self.answer()
         self.ordexa("review", "U-02")
@@ -491,6 +510,24 @@ class Builds(Case):
 class NoPages(Case):
     """没有页面、没有起步模板的：自己写四个小测试考工具，两路评审，装上真用一次。"""
 
+    def test_commands_with_a_page_each(self):
+        """命令超过十个的命令行，一条命令写一份 P-xx：不要 axe，产品审照派，请求里说这里没有页面、从哪进来。"""
+        files = cli()
+        for ident, route in (("P-01", "supplies put 名字 数量"), ("P-02", "supplies take 名字 数量")):
+            files[f"design/pages/{ident}.md"] = PAGE.format(id=ident, route=route, more="").replace("states: 默认, 空的", "states: 成功, 参数错")
+        files["acceptance.json"][1].update(page="P-01", states=["成功", "参数错"])
+        files["acceptance.json"][2].update(page="P-02", states=["成功", "参数错"])
+        files["tasks/T-02.md"] = card("T-02", "B-002, B-003", "T-01", pages="P-01, P-02")
+        self.assertEqual(Looks("look").look(files)[0], [])
+        self.build(files, exam=False)
+        write(self.root, FOUR)
+        self.ordexa("exam")
+        self.two_starts()
+        self.ordexa("review", "U-02")
+        text = self.request("reviews/U-02/1-product")
+        for part in ("这里没有页面，话术里说用浏览器的，换成这样", "从哪进来：命令行：supplies --help"):
+            self.assertIn(part, text)
+
     def test_four_that_were_never_run(self):
         """小测试只在注释里提了一句、会失败的没报出来、命令把退出码吞了，都不算考过。"""
         four, files = FOUR["tests/four.exam"], cli()
@@ -500,10 +537,15 @@ class NoPages(Case):
                                ("B-9902 会失败 | 1 == 2\n", "# B-9902 会失败\n", ["B-9902 会失败，应该读成“断言失败”，读出来是“报告里找不到”"])):
             write(self.root, {"tests/four.exam": four.replace(old, new)})
             self.ordexa("exam", ok=1, says=says)
-        # 报告里不写跳过的，输出里看得到它就行
+        # 报告里不写跳过的：输出里看得到它就算考过；真写了、可测试工具连名字都不打印的，不拦，说没考
         runner = (self.root / "runner.py").read_text(encoding="utf-8")
-        write(self.root, {"tests/four.exam": four.replace("B-9903 跳过 | skip\n", "# B-9903 跳过\n"), "runner.py": runner + "\nprint('SKIP B-9903 跳过')\n" if "sys.exit" not in runner else runner.replace("sys.exit", "print('SKIP B-9903 跳过'); sys.exit", 1)})
-        self.ordexa("exam", says="unit 层的")
+        mute = runner.replace("sys.path.insert(0", "out_of = 'B-9903'\nsys.path.insert(0", 1).replace('if not os.path.exists("no-report")', "out = [x for x in out if out_of not in x]\nif not os.path.exists('no-report')")
+        self.assertNotEqual(mute, runner)
+        write(self.root, {"tests/four.exam": four, "runner.py": mute})
+        self.ordexa("exam", says=["unit 层的通过、失败、崩掉都读得对；unit 层没有考跳过", "跳过读得对不对没考过"])
+        write(self.root, {"runner.py": mute.replace("sys.exit(bad)", "print('SKIP B-9903 跳过'); sys.exit(bad)")})
+        self.ordexa("exam", says="unit 层的通过、失败、跳过、崩掉都读得对")
+        write(self.root, {"runner.py": runner})
         self.tearDown(); self.setUp()
         files["commands.json"]["test"]["unit"]["run"] = f'f() {{ {sys.executable} runner.py "$@" || true; }}; f'
         self.build(files, exam=False)

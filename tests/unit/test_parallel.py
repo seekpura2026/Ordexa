@@ -727,7 +727,7 @@ class SlowLayer(Several):
             return [r["name"] for r in json.loads((folder / "record.json").read_text(encoding="utf-8"))["commands"] if r["name"] in ("unit", "slow")]
         self.ordexa("line", "U-03")
         self.walk("U-03")
-        self.ordexa("merge", "U-03", says="U-03 合进主线了")
+        self.ordexa("merge", "U-03", says=["U-03 合进主线了", "量快慢的 1 条没跑，等 S-1 收口时单独跑"])
         self.assertEqual(ran("U-03-merge"), ["unit"])
         for unit in ("U-04", "U-05"):
             self.walk_here(unit)

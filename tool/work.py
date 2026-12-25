@@ -371,7 +371,7 @@ def exam_places(state):
     return out
 
 
-def own_exam(project, state, recorder, name, layer):
+def own_exam(project, state, recorder, name, layer, quiet):
     """工具不会写的语言：跑项目自己写的四个小测试，看读得对不对。文件留在仓库里，不算哪一层的测试。"""
     path, spot_in = layer["exam"], f"package/commands.json 的 test.{name}.exam"
     how = "写四个小测试，标题带上编号：" + "、".join(f"{i} {word}" for i, (word, _) in JUNIT_EXAM.items()) + "。会失败的那个断言 1 等于 2，崩掉的那个在断言之前就抛错或者让程序退出"
@@ -385,7 +385,12 @@ def own_exam(project, state, recorder, name, layer):
     for ident, (word, fine) in JUNIT_EXAM.items():
         got = outcome(state.package, report, ident)[0]
         if got == "missing" and got in fine and not reports.mentions(said, ident):
-            problems.append(Refuse("没通过", f"{name} 层的小测试 {ident} {word}，报告里没有它，这一次的输出里也没有：没真跑过，不算考过", where, f"在 {path} 里真写一个，标题带上 {ident}。报告里不写跳过、崩掉的测试的，让 run 把测试工具的输出原样打印出来，里面要看得到它的名字"))
+            only_said = all(re.match(r"\s*(#|//|--|/?\*|;|<!--)", x) for x in text.splitlines() if reports.mentions(x, ident))
+            if word == "跳过" and not only_said:
+                quiet.append(name)  # 有的测试工具跳过了连名字都不打印
+                project.remind(f"{name} 层跳过的那个小测试，报告和这一次的输出里都没有它：跳过读得对不对没考过。测试工具能打印跳过的名字，就在 run 里打开")
+                continue
+            problems.append(Refuse("没通过", f"{name} 层的小测试 {ident} {word}，报告里没有它，这一次的输出里也没有：没真跑过，不算考过", where, f"在 {path} 里真写一个，标题带上 {ident}，不能只在注释里提一句。报告里不写它的，让 run 把测试工具的输出原样打印出来，里面要看得到它的名字"))
         elif got not in fine and not (got == "missing" and problems):
             problems.append(Refuse("没通过", f"{name} 层的小测试 {ident} {word}，应该读成“{WORDS[fine[0]]}”，读出来是“{WORDS[got]}”", where, "看原始输出和报告：崩掉、起不来的要写成 <error>，断言失败的写成 <failure>，跳过的写成 <skipped>；转报告的那一步写错了就改它"))
     if code == 0:
@@ -410,14 +415,14 @@ def exam(project):
                                    "照 package/guide/0-setup.md 的“搭骨架”写一个，或从起步模板里抄：export async function expectNoA11yViolations(page, testInfo, state)"))
     recorder = Recorder(project, project.new_dir("runs", "exam"))
     start_services(recorder, state.package.commands())
-    skipped = []  # 工具不会写小测试、项目也没写的
+    skipped, quiet = [], []  # 工具不会写小测试、项目也没写的；跳过了连名字都看不到的
     for name, layer in layers.items():
         target = exam_file(layer["files"][0])
         content = {"vitest": VITEST_EXAM, "playwright": PLAYWRIGHT_EXAM}.get(layer["kind"])
         expected = dict(EXPECTED)
         if layer["kind"] == "junit":
             if layer.get("exam"):
-                problems += own_exam(project, state, recorder, name, layer)
+                problems += own_exam(project, state, recorder, name, layer, quiet)
                 continue
             if not target.endswith(".py"):
                 project.remind(f"{name} 层：这种语言的小测试工具不会写，没有考。请自己放一个会失败的测试，看 red 认不认")
@@ -455,8 +460,9 @@ def exam(project):
     finish(recorder, problems)
     project.log("exam", layers=state.exam_key(), helpers=helpers, commit=project.head(), run=run_name(project, recorder))
     own = [n for n, x in layers.items() if x["kind"] == "junit"]
-    done, junit = [n for n in layers if n not in own], [n for n in own if n not in skipped]
-    told = [f"{'、'.join(rows)} {'各层' if rows[1:] else '层'}的通过、失败、跳过、{last}都读得对" for rows, last in ((done, "重试"), (junit, "崩掉")) if rows] + [f"{'、'.join(skipped)} 层没有考"] * bool(skipped)
+    groups = ([n for n in layers if n not in own], "跳过、重试"), ([n for n in own if n not in skipped + quiet], "跳过、崩掉"), (quiet, "崩掉")
+    told = [f"{'、'.join(rows)} {'各层' if rows[1:] else '层'}的通过、失败、{last}都读得对" for rows, last in groups if rows]
+    told += [f"{'、'.join(rows)} 层没有考{what}" for rows, what in ((quiet, "跳过"), (skipped, "")) if rows]
     return f"测试工具考过了：{'；'.join(told)}。" + (f"axe 助手也考过了：{'、'.join(f for a, _ in places.values() for f in a)}。checkState 也考过了：{'、'.join(f for _, c in places.values() for f in c)}。" if places else "")
 
 
@@ -955,8 +961,12 @@ def close_unit(project, state, unit, commit):
     finish(recorder, problems)
     project.log("close", what=unit["id"], behaviors=results, **evidence(runs), commit=commit, run=run_name(project, recorder))
     project.save_records(f"{unit['id']} close")
-    slow = [b for b in own if package.staged(b)]
-    return f"{unit['id']} 收口了：全部非浏览器测试，和这块的页面测试、旅程，{len(results)} 条行为全过。" + (f"量快慢的 {len(slow)} 条没跑，等 {state.start_of(unit['id'])['id']} 收口时单独跑。" if slow else "")
+    return f"{unit['id']} 收口了：全部非浏览器测试，和这块的页面测试、旅程，{len(results)} 条行为全过。" + slow_line(state, unit["id"], own)
+
+
+def slow_line(state, unit, behaviors):
+    slow = [b for b in behaviors if state.package.staged(b)]
+    return f"量快慢的 {len(slow)} 条没跑，等 {state.start_of(unit)['id']} 收口时单独跑。" if slow else ""
 
 
 def need_units(project, state, start):
