@@ -153,10 +153,10 @@ const sweep = (page: Page, open: Layers) => page.evaluateHandle(async ([layer]) 
   const seen = new Map<Element, string>(), [x, y] = [scrollX, scrollY]
   const shown = (el: Element) => el.checkVisibility({ visibilityProperty: true, opacityProperty: true }), flat = (text: string) => text.replace(/\s+/g, ' ').trim()
   const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-  const go = async (left: number, top: number) => { // 靠“滚到了没有”浮现的，画过一次才动
+  const go = async (left: number, top: number) => { // 每屏停到画过一次：靠“滚到了没有”浮现的，这时已经开始动了
     scrollTo({ left, top, behavior: 'instant' })
     await Promise.race([new Promise(requestAnimationFrame), wait(300)])
-    await wait(40)
+    await wait(0)
   }
   for (let screen = 0; screen < 40 && screen * innerHeight < document.documentElement.scrollHeight; screen += 1) {
     await go(0, screen * innerHeight)
