@@ -153,17 +153,17 @@ const sweep = (page: Page, open: Layers) => page.evaluateHandle(async ([layer]) 
   const seen = new Map<Element, string>(), [x, y] = [scrollX, scrollY]
   const shown = (el: Element) => el.checkVisibility({ visibilityProperty: true, opacityProperty: true }), flat = (text: string) => text.replace(/\s+/g, ' ').trim()
   const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-  const go = async (left: number, top: number) => { // 每屏停到画过一次：靠“滚到了没有”浮现的，这时已经开始动了
+  const go = async (left: number, top: number) => { // 每屏停到画过一次。我们的观察器排在页面自己的后面：它回话了，靠“滚到了没有”浮现的就都动了
     scrollTo({ left, top, behavior: 'instant' })
-    await Promise.race([new Promise(requestAnimationFrame), wait(300)])
+    await Promise.race([new Promise((done) => { const eye = new IntersectionObserver(() => { eye.disconnect(); done(0) }); eye.observe(document.documentElement) }), wait(500)])
     await wait(0)
   }
   for (let screen = 0; screen < 40 && screen * innerHeight < document.documentElement.scrollHeight; screen += 1) {
     await go(0, screen * innerHeight)
     if ((screen + 1) * innerHeight >= document.documentElement.scrollHeight) await wait(120) // 到底了：滚到底才接着加载的，给它一点时间
-    const rising = document.getAnimations().map((one) => (one.effect as KeyframeEffect | null)?.target) // 正在浮现的，刚开头还是透明的
+    const rising = document.getAnimations().map((one) => (one.effect as KeyframeEffect | null)?.target) // 正在浮现的，刚开头还是透明的；浮现得慢的，下一屏时再看它一眼
     for (const el of document.querySelectorAll('body *')) {
-      const r = el.getBoundingClientRect(), here = r.bottom > 0 && r.top < innerHeight && r.width > 0 && !seen.has(el)
+      const r = el.getBoundingClientRect(), here = r.bottom > -innerHeight && r.top < innerHeight && r.width > 0 && !seen.has(el)
       const text = here ? flat([...el.childNodes].map((node) => (node.nodeType === 3 ? node.textContent : '')).join('')) : ''
       if (text && (shown(el) || rising.some((at) => at?.contains(el)))) seen.set(el, text)
     }
