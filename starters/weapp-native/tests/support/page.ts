@@ -280,6 +280,7 @@ async function inspect(page: Page, testInfo: TestInfo, state: string, log: Log, 
   const widths: Record<string, Result> = {}, whole: Result = { stop: [], note: [] }
   const broken: unknown[] = []
   const scan = async () => { // axe 不过也接着查完，一次全说出来
+    await settle(page) // 自己轮换的字正淡到一半时去扫，会说看不清
     log.inAxe = true
     try { await expectNoA11yViolations(page, testInfo, state, { status: status.fresh ? status.status : 0, expected: !!ownFail }) } catch (error) { broken.push(error) }
     log.inAxe = false
