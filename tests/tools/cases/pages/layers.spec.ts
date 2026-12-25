@@ -29,12 +29,25 @@ test('一直开着的，换个地方画的，都不算关了', async ({ page }, 
   await checkState(page, testInfo, '下拉打开')
 })
 
-test('宽的时候连按钮都没有的菜单：不拦，说一句', async ({ page }, testInfo) => {
+test('只有手机上才有的菜单，宽的时候样式把它藏起来：不拦，说一句', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 800 })
-  await open(page, '<div id="menu"><button aria-expanded="true" aria-controls="list" aria-label="菜单">开</button><div id="list" class="pop"><a href="#x" role="button" style="display:block;padding:12px">订单</a></div></div>')
-  await checkState(page, testInfo, '菜单打开')
+  await open(page, '<div id="menu"><button aria-label="菜单">开</button><ul id="list" role="menu" aria-label="去哪" class="pop"><li role="menuitem" tabindex="0">订单</li></ul></div>')
+  await checkState(page, testInfo, '菜单打开', { reopen: () => page.getByRole('button', { name: '菜单' }).click({ timeout: 1000 }) })
   expect(rules(testInfo).widths[390].note).toEqual([])
-  expect(rules(testInfo).widths[768].note).toEqual([expect.objectContaining({ rule: 'closed', why: expect.stringContaining('连打开它的按钮也没有') })])
+  expect(rules(testInfo).widths[768].note).toEqual([expect.objectContaining({ rule: 'closed', element: 'ul#list', why: expect.stringContaining('样式把它藏起来了') })])
+})
+
+test('别的几种弹层，自己关了一样拦', async ({ page }, testInfo) => {
+  const gone = 'addEventListener("resize",()=>setTimeout(()=>document.getElementById("x")?.remove(),50))'
+  for (const [body, says] of [
+    ['<dialog id="x" aria-label="确认"><button>好</button></dialog>', 'dialog#x“确认”'],
+    ['<div popover id="x" aria-label="筛选">只看我的</div>', 'div#x“筛选”'],
+    ['<div style="position:fixed;inset:0;background:#fff"><div id="x" role="dialog" aria-modal="true" aria-label="新申领"><button>好</button></div></div>', 'div#x“新申领”'],
+    ['<div class="ant-picker-dropdown pop" id="x">十二月</div>', 'div#x“十二月”'],
+  ] as const) {
+    await open(page, body, gone + ';const x=document.getElementById("x");x.showModal?.();if(x.popover)x.showPopover();x.querySelector("button")?.focus()')
+    await expect(checkState(page, testInfo, '开着'), says).rejects.toThrow(`[closed] 390 宽 ${says}`)
+  }
 })
 
 test('过几秒自己收起来的提示条，组件库给它 role=dialog 的，不算弹层关了', async ({ page }, testInfo) => {

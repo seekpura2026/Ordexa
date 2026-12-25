@@ -1,0 +1,10 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>滚在里面那个框外面的字，写错了也拦</title>
+<style>body{margin:0;font:16px/1.6 system-ui,sans-serif;color:#222}main{padding:16px;display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}p{margin:8px 0}select{font:inherit;min-width:44px;min-height:44px}.box{height:160px;overflow-y:auto;border:1px solid #888;position:relative}.row{display:flex;overflow-x:auto}.row>*{flex:0 0 1600px}.tall{height:600px}</style>
+<main data-main>
+<div class="box" id="log" tabindex="0"><p>第一次处理</p><div class="tall"></div>
+<p id="who" data-stop="raw-id">申领人：undefined</p><p id="when" data-stop="raw-time">2026-12-24T10:30:00.000Z</p><p id="state" data-stop="raw-enum">PENDING_REVIEW</p><p id="todo" data-stop="placeholder">TODO</p><p id="word" data-stop="words">后端处理中</p><p id="day" data-stop="date-format">2026/12/24</p><p id="cost" data-stop="money-format">99 元</p>
+<label>送到哪<select id="place" data-stop="raw-id"><option>undefined</option></select></label>
+<p style="font-size:8px">字太小、挤在一起这些，只看露出来的</p></div>
+<div class="row" id="photos" data-note="unseen" tabindex="0"><p>第一幅</p><p id="last" data-stop="raw-id">作者：undefined</p></div>
+<div class="box" id="outer" data-note="unseen" tabindex="0"><p>外面一层</p><div class="tall"></div><div class="tall"></div><div class="box"><p>里面一层</p><div class="tall"></div><p id="deep" data-stop="raw-id">经手人：undefined</p></div></div>
+</main></html>

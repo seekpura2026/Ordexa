@@ -452,7 +452,9 @@ perl -pi -e 's/>Close</>关闭</; s/^(\s+)Close$/$1关闭/; s/"Close toast"/"关
   - 同一个测试进程里前后几条测试共用一个库，谁先谁后不一定：每条测试自己准备要用的数据，不要指望前一条留下的。
 - `playwright.config.ts`：端口用 `E2E_PORTS`、`E2E_PORT`；`reuseExistingServer: false`，端口上有旧网站时报错而不是拿来测；不开重试。
 - `tests/support/page.ts`：页面测试的 `test`、`expect` 从它这里来。走到一个状态、断言看到了它，就在原地调用 `checkState(page, testInfo, '库存不足', { role: '员工', fails: ['409 /api/requests'] })`，状态名和 `acceptance.json` 的 `states` 一字不差，`fails` 写这个状态本来就该失败的请求。它扫 axe，在 `package/surfaces.json` 写的几种宽度（没写就是 390、768、1280）各照 `package/tool/page_rules.js` 查一遍、截一张图，附上 `axe`、`page`、`rules` 和每种宽度一张 `shot-*`；少一份、名字对不上、有要改的，工具都不认。截图由工具挪到 `construction/shots/`，不进 git。它不关 CSP，登录后的页面直接用测试里的 `page`。
-  - 查之前从头滚到底再回来，滚到才浮现的也查得到；外壳不滚、里面自己滚的，把窗口拉高再查一遍。弹窗、菜单开着时后面的页面不滚。没查到的写成 `unseen` 提醒。
+  - 它只看，不替页面动手：除了换窗口宽窄、把整页从头滚到底一次，什么都不改。滚到才浮现、之后留着的，查得到；滚走又收起来的，没查。弹窗、菜单开着时后面的页面不滚。
+  - 里面自己滚的框（`main` 自己滚的后台、长弹窗、横着滚的一排）它不滚：滚在外面的字只查写得对不对（`undefined`、内部编号、没格式化的时间、禁用词、日期和金额的写法），图里只有露出来的那一段。
+  - 没查到的都写成 `unseen` 提醒，说是哪一块。要查，就在测试里滚到那里、断言看到它，再调一次。
   - 换了宽度，开着的弹层自己关了，报 `closed`：查的已经是关着的页面。先让它不关；组件库自己这样、改不了的，传 `reopen: () => page.getByRole('combobox', { name: '状态' }).click()`，关了就再打开。
   - 页面自己回 404、403，本来就该这样的，写进 `fails`；“服务出错”那个状态本来就回 500 的，也这样写，会记一条提醒，请评审看截图是不是设计里的出错页。
 - `tests/support/axe.ts`：`checkState` 用的那一份 axe 助手，测试里不用单独调用。

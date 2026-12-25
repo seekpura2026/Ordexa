@@ -87,6 +87,7 @@ function pageRules(config) {
   const WHOLE = { l: -FAR, t: -FAR, r: FAR, b: FAR }
   const info = new Map() // 元素 → 读到的东西
   const items = [] // 看得见的字，一段一条
+  const away = [] // 在能滚的框里、现在滚在外面的字：只查写得对不对，跟滚没滚到没关系
   const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'IFRAME', 'OBJECT', 'CANVAS', 'VIDEO', 'NEXTJS-PORTAL', 'OPTION', 'DATALIST'])
   const rootHidden = [root, document.body].some((el) => /hidden|clip/.test(getComputedStyle(el).overflowX))
 
@@ -94,7 +95,10 @@ function pageRules(config) {
   const onPage = (r, fixed) => fixed ? r.r > 0 && r.b > 0 && r.l < innerWidth && r.t < innerHeight
     : r.r + scrollX > 0 && r.b + scrollY > 0 && !(rootHidden && r.l >= root.clientWidth)
 
-  /** 上面传下来的：clip 是现在露出来的范围；cut 只算 overflow: hidden，能滚的不算切掉。
+  /** 滚一滚里面那个框就看得到：没被 overflow: hidden 切掉，也不是挪到框的左边、上面藏起来的。 */
+  const reach = (r, area) => !!area.start && big(cross(r, area.cut)) && r.r > area.start.l && r.b > area.start.t
+
+  /** 上面传下来的：clip 是现在露出来的范围；cut 只算 overflow: hidden，能滚的不算切掉；start 是外面那个能滚的框里，内容从哪里开始。
    *  绝对定位只听最近那个定位祖先的，fixed 谁的都不听。 */
   function visit(el, up) {
     if (SKIP.has(el.tagName)) return
@@ -128,14 +132,19 @@ function pageRules(config) {
       else if (inner.r <= cut.r) Object.assign(cut, { l: Math.max(cut.l, inner.l), r: inner.r, byX: el })
       if (style.overflowY === 'visible') { inner.t = -FAR; inner.b = FAR } else if (!hides(style.overflowY)) Object.assign(cut, { t: -FAR, b: FAR, byY: null })
       else if (inner.b <= cut.b) Object.assign(cut, { t: Math.max(cut.t, inner.t), b: inner.b, byY: el })
-      area = { clip: cross(area.clip, inner), cut }
+      let { start } = area
+      if (/auto|scroll/.test(style.overflowX + style.overflowY)) { // 收成一条缝的、自己就看不到的框，滚也没用；从右往左排的，往左滚
+        const rolls = big(inner, 8) && (me.shown || (!me.mute && reach(rect, area)))
+        start = rolls ? { l: style.direction === 'rtl' ? -FAR : inner.l - el.scrollLeft, t: inner.t - el.scrollTop } : null
+      }
+      area = { clip: cross(area.clip, inner), cut, start }
     }
     const holds = style.transform !== 'none' || style.filter !== 'none' || /paint|layout|strict|content/.test(style.contain)
     const down = {
       me, area, opacity: me.opacity, mute: me.mute, code: me.code, svg: me.svg, turned: me.turned, fixed: me.fixed,
       placedArea: placed || holds ? area : up.placedArea, fixedArea: holds ? area : up.fixedArea,
     }
-    if (el.tagName === 'SELECT' || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') return control(me)
+    if (el.tagName === 'SELECT' || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') return control(me, from)
     let run = []
     const flush = () => { if (run.length) text(me, run, area); run = [] }
     for (const child of el.shadowRoot ? [...el.shadowRoot.childNodes, ...el.childNodes] : el.childNodes) {
@@ -150,12 +159,12 @@ function pageRules(config) {
   }
 
   /** 输入框里的字是用户填的，不看；看的是选中的那一项、按钮上的字和灰色提示。 */
-  function control(me) {
-    const { el } = me
-    if (!me.shown) return
+  function control(me, area) {
+    const { el } = me, far = !me.shown && !me.mute && me.style.visibility === 'visible' && big(me.rect) && reach(me.rect, area)
+    if (!me.shown && !far) return
     const button = el.tagName === 'INPUT' && /^(button|submit|reset)$/.test(el.type)
     const value = el.tagName === 'SELECT' ? el.selectedOptions[0]?.label ?? '' : button ? el.value : el.value ? '' : el.placeholder
-    if (value.trim()) items.push({ me, el, text: value, control: true, rects: [me.rect], seen: [me.rect], size: parseFloat(me.style.fontSize) })
+    if (value.trim()) (far ? away : items).push({ me, el, text: value, control: true, rects: [me.rect], seen: [me.rect], size: parseFloat(me.style.fontSize) })
   }
 
   function text(me, nodes, area) {
@@ -166,7 +175,9 @@ function pageRules(config) {
     range.setEnd(nodes.at(-1), nodes.at(-1).length)
     const rects = [...range.getClientRects()].map(box).filter((r) => big(r, 0.5))
     const seen = rects.map((r) => cross(r, area.clip)).filter((r) => big(r) && onPage(r, me.fixed))
-    if (seen.length && alpha(me.style.color) * me.opacity > 0.3) items.push({ me, el: me.el, nodes, text: value, rects, seen, cut: area.cut, size: parseFloat(me.style.fontSize) })
+    if (!(alpha(me.style.color) * me.opacity > 0.3)) return
+    if (seen.length) items.push({ me, el: me.el, nodes, text: value, rects, seen, cut: area.cut, size: parseFloat(me.style.fontSize) })
+    else if (rects.some((r) => reach(r, area))) away.push({ me, el: me.el, text: value })
   }
 
   const start = { clip: WHOLE, cut: { ...WHOLE, byX: null, byY: null } }
@@ -311,6 +322,11 @@ function pageRules(config) {
   }
 
   const bans = words.filter((w) => w?.no).map((w) => ({ ...w, re: new RegExp(/^[\x20-\x7e]+$/.test(w.no) ? `(?<![A-Za-z0-9_])${quote(w.no)}(?![A-Za-z0-9_])` : quote(w.no)) }))
+  /** 只看字写得对不对的那几条。 */
+  function wording(i) {
+    if (!i.me.code) { rawText(i); written(i) }
+    for (const w of bans) if (w.re.test(w.use ? i.text.split(w.use).join(' ') : i.text)) stop('words', i.el, i.text, `用了禁用词“${w.no}”${w.use ? `，改成“${w.use}”` : ''}`)
+  }
   const inButton = new Map()
   const squeezed = new Set() // one-char-lines 报过的那段字、那个按钮
   for (const i of items) {
@@ -321,8 +337,7 @@ function pageRules(config) {
       const minor = me.svg || climb(i.el, (e) => /^(SUP|SUB|RT)$/.test(e.tagName), 2)
       ;(small === 11 && !minor ? stop : note)('tiny-text', i.el, i.text, `字只有 ${+i.size.toFixed(1)}px，至少 ${small}px`)
     }
-    if (!me.code) { rawText(i); written(i) }
-    for (const w of bans) if (w.re.test(w.use ? i.text.split(w.use).join(' ') : i.text)) stop('words', i.el, i.text, `用了禁用词“${w.no}”${w.use ? `，改成“${w.use}”` : ''}`)
+    wording(i)
     const button = climb(i.el, (e) => buttons.has(e))
     if (button) inButton.set(button, [...(inButton.get(button) ?? []), i])
     if (i.control || me.svg) continue
@@ -336,6 +351,7 @@ function pageRules(config) {
     }
     else if (weight(bare(i.text)) > 80 && !button && /^(P|DIV|SPAN|SMALL|LABEL)$/.test(i.el.tagName) && !climb(i.el, (e) => e.tagName === 'ARTICLE')) note('long-text', i.el, i.text, `一段说明有 ${Math.round(weight(bare(i.text)))} 个字，超过 80`)
   }
+  for (const i of away) wording(i)
   for (const [button, own_] of inButton) {
     const parts = own_.filter((i) => !i.control && !i.me.svg)
     const words_ = parts.map((i) => i.text.trim()).join('')
@@ -497,6 +513,11 @@ function pageRules(config) {
     const list = [...names], listed = list.slice(0, 5).join('、') + (list.length > 5 ? '等' : '')
     note('scrolled-actions', el, listed, `要往右滚才看得见 ${list.length} 种动作（共 ${left.length} 个）：${listed}。把它们挪到看得见的地方，或者把操作列钉在右边`)
   }
+
+  // ---- unseen：里面自己滚的框，图里只有露出来的那一段。最多说两个，藏得多的先说 ----
+  const rest = (m) => { const more = [m.el.scrollHeight - m.el.clientHeight, m.el.scrollWidth - m.el.clientWidth], over = [m.style.overflowY, m.style.overflowX]; return Math.max(...more.map((n, at) => (/auto|scroll/.test(over[at]) ? n : 0))) }
+  const rolling = shown.filter((m) => (m.el !== document.body || getComputedStyle(root).overflowY !== 'visible') && !/^(TEXTAREA|SELECT)$/.test(m.el.tagName) && (!top || inside(m.el, top.el)) && rest(m) > 8)
+  for (const m of rolling.sort((a, b) => rest(b) - rest(a)).slice(0, 2)) note('unseen', m.el, '', '自己滚，图里只有露出来的那一段；滚在外面的只查了字写得对不对。要查就在测试里滚到那里，断言看到它，再调一次')
 
   // ---- clipped ----
   function clipped(i, button) {
