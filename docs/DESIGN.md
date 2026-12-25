@@ -58,14 +58,15 @@ requirements.json  [{id:"R-001", text, source:["PRD.md:12-14"], origin:"written|
 compare.json       [{id:"X-01", found_by:"product|technical|both", what, class:"must|enhance|base|configurable|future|unrelated",
                      goes_to:["R-012"] 或 [], decided:"D-05"?, why}]
 acceptance.json    [{id:"B-001", title, requirements:["R-001"], layer:"<commands.json 里的一层>",
-                     covers:["createOrder:201"]?, journey:"J-01"?, page:"P-02"?, state:"对话框打开"?, given, when, then}]
+                     covers:["createOrder:201"]?, journey:"J-01"?, page:"P-02"?, states:["默认","库存不足"]?, given, when, then}]
 plan.json          {starts:[{id:"S-0", title, goal, units:[{id:"U-01", title, journeys:["J-01"], tasks:["T-01"]}]}]}
 ```
 
 - 出处写 `文件:行` 或 `文件:起-止`，行号从 1 数。出包时对 `sources/` 查，施工时对 `package/sources/` 查。
 - 每份 JSON 的字段类型在 `tool/plan.py` 的 `SHAPES` 里，读进来先照它核对；类型不对时只报类型，别的先不报。写成 `null` 的当没写。
 - `class` 对应总规范第 05 条的六类。归到 future、unrelated 的不进范围，但要留在表里。
-- 行为（B-…）是最小的验收单位：一次输入或操作，一个能看见、能读回的结果，值要写死。
+- 行为（B-…）是最小的验收单位：一次输入或操作，一个能看见、能读回的结果，值要写死。同一条规则的几组数据是一条行为的几个测试，不拆成几条。
+- `states` 是这条行为依次走过、要扫 axe 的页面状态。写了它就要写 `page`，层必须是 playwright 的。
 - `model.md` 里每条旅程的标题写成 `### J-01 名称`。
 
 ### 3.2 页面和任务卡的表头
@@ -77,7 +78,7 @@ plan.json          {starts:[{id:"S-0", title, goal, units:[{id:"U-01", title, jo
 任务：id, title, depends, requirements, pages, operations, tables, behaviors, risk(normal|high)
 ```
 
-- 页面的 `states` 是这页真会出现的状态，第一个是默认状态。每个状态都要有一条 a11y 行为。
+- 页面的 `states` 是这页真会出现的状态，第一个是默认状态。每个状态至少有一条行为的 `states` 带着它；每页至少一条页面测试。
 - 任务卡正文按这个顺序：结果；要读的（文件和小节）；要改的文件；做的顺序；容易错的规则（写死的值）；不做的。
 
 ### 3.3 接口和数据库
@@ -100,18 +101,19 @@ plan.json          {starts:[{id:"S-0", title, goal, units:[{id:"U-01", title, jo
   "test": {
     "unit": {"run": "pnpm exec vitest run", "kind": "vitest", "files": ["tests/unit/**/*.test.ts"]},
     "api":  {"run": "pnpm exec vitest run --config vitest.api.ts", "kind": "vitest", "files": ["tests/api/**/*.test.ts"]},
-    "e2e":  {"run": "pnpm exec playwright test", "kind": "playwright", "files": ["tests/e2e/**/*.spec.ts"]},
-    "a11y": {"run": "pnpm exec playwright test", "kind": "playwright", "files": ["tests/a11y/**/*.spec.ts"]}
+    "e2e":  {"run": "pnpm exec playwright test", "kind": "playwright", "files": ["tests/e2e/**/*.spec.ts"]}
   }
 }
 ```
 
 - `starter` 可以不写。写了，`pack` 就把 skill 里那套起步模板（连同点开头的文件，不含它的 `commands.json`、`deploy.json`）放到 `package/starter/`；S-0 从那里抄骨架。没有这个名字的模板，第 6 步查漏时就拦。
 - `open` 可以不写，有页面却没写时只提醒。它给人打开系统自己用：建一个自己的库，执行迁移，放演示数据，在 `E2E_PORT`（没设就挑一个空的）上起正式构建，打印网址和每个角色一个账号；收到 Ctrl-C 或 SIGTERM 就停下网站、删掉库。评审和终审请求里写着它。
-- 层的名字由项目定；有页面就必须有 `e2e` 和 `a11y` 两层。
+- 层的名字由项目定；有页面就必须有 playwright 的 `e2e` 层。另设一层 playwright 的也行，规则一样：工具看 `kind`，不看名字。
 - `kind`：`vitest`、`playwright` 由工具自己加报告和“不重试”的参数；别的测试工具写 `junit`，另给 `report`（报告路径）。
 - 工具把要跑的文件加在命令后面。每次跑测试前先跑 `services`（要能重复运行）。
-- 工具给命令加三个环境变量：`COMPOSE_PROJECT_NAME`（按主仓库定，干净克隆和主仓库共用同一套开发用数据库容器）、`E2E_PORT`（每次一个空闲端口）、`ORDEXA_RUN`（每次一个新名字，测试拿它建自己的库，跑完删）。
+- 工具给命令加这些环境变量：`COMPOSE_PROJECT_NAME`（按主仓库定，干净克隆和主仓库共用同一套开发用数据库容器）、`E2E_PORT`（每次一个空闲端口）、`E2E_PORTS`（几个空闲端口，逗号隔开，第一个就是 `E2E_PORT`）、`ORDEXA_RUN`（每次一个新名字，测试拿它建自己的库，跑完删）。评审请求里也写着它们。
+- 测试分几路同时跑，几路由 `ORDEXA_WORKERS` 定；没设就是 4，但不超过处理器个数的一半，至少 1。`playwright` 的层照它给 `E2E_PORTS`：第一个端口等到有为止，其余的当场有空才拿，少了就少跑几路；别的层只有一个端口，路数看 `ORDEXA_WORKERS`。
+- 一个测试进程就是一次自己的运行：在它里面，`E2E_PORT`、`DATABASE_URL`、`ORDEXA_RUN`（后面加 `_w<n>`）说的都是它自己的网站和库。
 - `code` 是业务代码的位置。red 的时候动了哪些业务代码、各加了几行，写进评审请求；屏幕上不说。
 
 ### 3.5 deploy.json
@@ -122,7 +124,7 @@ plan.json          {starts:[{id:"S-0", title, goal, units:[{id:"U-01", title, jo
  "not_needed": {"migrate": "没有数据库"}}
 ```
 
-命令里可以用 `{name}`（这次演练独有的容器前缀）、`{port}`、`{dir}`（放备份的临时目录）、`{prev}`（上一个 START 收口时的提交号）、`{here}`（当前提交号）。
+命令里可以用 `{name}`（这次演练独有的容器前缀）、`{port}`、`{dir}`（放备份的临时目录）、`{prev}`（上一版的提交号，见第 7 节）、`{here}`（当前提交号）。
 `mark` 从正式入口写进一个对象，`read` 把它读出来打印；前后两次 `read` 的输出必须一样。
 
 ## 4. 测试怎么对上行为
@@ -132,8 +134,9 @@ plan.json          {starts:[{id:"S-0", title, goal, units:[{id:"U-01", title, jo
 - 跳过、没跑到、重试才过，都不算过。Vitest 读它的 JSON 报告（显示通过但留着失败信息的，是重试过的），同时看退出码；Playwright 读 JSON 报告（`flaky` 是重试过的）；`junit` 读 JUnit。退出码不是 0，报告里又找不到对应的失败，算没通过。
 - **什么算 red**：断言失败。浏览器里等不到要的元素也算。找不到模块、语法错误、连不上网站、钩子里出错、一条测试都没跑到，不算。
 - 一张卡的行为可以一条一条做，也可以几条一组。`green` 只要求点名的行为通过；同一文件里还没轮到的行为可以继续红着，别的测试不能红。
-- axe：`a11y` 层的测试用官方 `@axe-core/playwright`，把完整结果用 `testInfo.attach('axe', …)` 附上（助手在起步模板的 `tests/support/axe.ts`）。工具从 Playwright 报告里取出原始结果，核对四件事：确实是 axe-core、扫的是这一页、扫到了东西（passes 不为 0）、违规为 0。
-- 另外要附一份 `page`（网址和状态码）：没附，或者状态码是 400 以上，都不算过。
+- **axe 并在页面测试里**：走到一个状态、断言看到了它，就在原地扫。助手在起步模板的 `tests/support/axe.ts`：`expectNoA11yViolations(page, testInfo, '库存不足')`，状态名必填，用官方 `@axe-core/playwright`。它附上两份：`axe`（`{state, …axe-core 的完整结果}`）和 `page`（`{state, url, status}`）。
+- 工具照 `states` 逐个核对：扫过、是 axe-core 的原始结果、是这一页、状态码小于 400、`passes` 不为 0、违规为 0。少扫一个状态、名字对不上，都不算过，并说出缺哪一个。`close S-…`、`verify` 的输出和日志、`status` 都写明“axe 扫了 N 页 M 个状态，违规 0”。
+- **一条行为有几个情形时**，`red` 的日志记下每条几个失败、共几个；有一上来就过的，提醒里列出来，也写进评审请求，不拦。
 - **哪些文件算一条行为的测试**，看它最近一次 `red` 或 `proof` 跑到的；测试文件认可的内容整个项目只有一份，每次 `red`、`proof`、`done` 成功时更新（`done` 认可那一刻的全部测试文件）。改了测试没有再 `red`，一律拦，几张卡共用的文件也一样；改名、拆分之后重新 `red` 就行。
 - 开工先考测试工具（`exam`）：工具往每一层放一个会过、一个会失败、一个跳过、一个重试才过的小测试，看读出来的对不对，再删掉。读不对就不能开工。
 
@@ -145,20 +148,20 @@ plan.json          {starts:[{id:"S-0", title, goal, units:[{id:"U-01", title, jo
 |---|---|
 | `next` | 说清现在在哪、下一步做什么、读哪份说明、做完运行什么。永远只给一件事 |
 | `init <资料目录>` | 建出包的工作目录：把资料复制进 `sources/`，放好模板。目录不空就拒绝，不动里面的东西 |
-| `check [步骤]` | 查漏：格式、断链、没归属、没覆盖、出处不存在。默认查到当前这一步为止 |
-| `pack` | 全部 `check` 过了才成包：放进工具、说明、话术、原始资料、选中的起步模板，写清单，查密钥，压缩；再解到空目录里重查一遍。压缩包用工作目录的名字 |
+| `check [步骤]` | 查漏：格式、断链、没归属、没覆盖、出处不存在。默认查到当前这一步为止。第 1 步过了，就打印要负责人定、还没答复的决定，现在就发出去，不等答复 |
+| `pack` | 全部 `check` 过了才成包：放进工具、说明、话术、原始资料、选中的起步模板，写清单，查密钥，压缩；再解到空目录里重查一遍。评审通过之后又改过的文件，打印出来，写进日志和清单的 `after_review`。压缩包用工作目录的名字 |
 | `show T-05` / `show U-02` | 打印一张卡（或一块里全部卡）要用的：行为全文、接口（连同它引用到的每个组件）、库表的 SQL |
 | `exam` | 考测试工具，见第 4 节 |
 | `red T-05 [B-021 …]` | 跑这些行为的测试，要看到它们因为断言失败；成功后把测试提交 |
 | `green T-05 [B-021 …]` | 测试文件和 red 时一字不差，全过；成功后提交 |
 | `refactor T-05 [--none "理由"]` | 整理之后再跑这张卡的全部测试；成功后提交 |
 | `proof B-021 --break <补丁>` | 行为早就成立、看不到 red 时用：工具打上弄坏它的补丁，看到测试失败，再还原 |
-| `review U-02`（或 `review model`、`review package`） | 一块业务的卡都关了才能评。写出评审请求，并备好一个干净克隆给评审动手；评审交回结果后再运行一次，核对并记下 |
-| `done T-05 [--tests-changed "理由"]` | 在当前提交上跑全部非浏览器测试和这张卡的浏览器测试，都过，工作区干净，才关卡。动过已关任务的旧测试要写理由 |
-| `close U-02` / `close S-1` | 收口。U：现在的内容评审过了，再跑这块业务的旅程。S：在干净克隆里从安装开始跑全部，再打标签 |
-| `verify` | 最后的全量：干净克隆，安装、检查、构建、全部测试，逐条对计划。谁都能跑 |
+| `review S-1`（或 `review model`、`review package`） | 一个 START 的每块都收口了才能评。写出评审请求，每份备好一个干净克隆给评审动手；评审交回结果后再运行一次，核对并记下。不用干等，照 `next` 接着做 |
+| `done T-05 [--tests-changed "理由"]` | 代码和最近一次 `refactor` 一字不差，工作区干净，再跑全部非浏览器测试，都过才关卡。这张卡的浏览器结果引用那次 `refactor`，日志的 `browser_from` 写明是哪次。动过已关任务的旧测试要写理由 |
+| `close U-02` / `close S-1` | 收口。U：卡都关了，跑这块业务的旅程。S：评审过了（S-0 不用），在干净克隆里从安装开始跑全部，再打标签 |
+| `verify` | 最后的全量：干净克隆，安装、检查、构建、全部测试，逐条对计划。前面的 START 都收口了才能跑；过了就替最后一个 START 记收口、打标签 |
 | `rehearse` | 部署演练，见第 7 节。有一个 START 收口了就能试演 |
-| `audit` | 写出终审请求，核对结果；有问题就变成新卡，或者重开原来的卡 |
+| `audit` | 一次写出终审的几份请求，核对结果；有 must 就变成新卡，或者重开原来的卡 |
 | `change begin "为什么"` / `change end` | 施工中改包的唯一办法：改完查漏，列出受影响的卡，已关的重开；看不出影响谁的文件也列出来。改过包，之前的 `verify`、`rehearse` 就不算数 |
 | `reopen T-03 "为什么" [--tidy]` | 已关的卡有毛病：先有一条能重现它的失败测试（同一个编号，或用 `change` 加新行为），再走一遍。`--tidy`：行为没错只改写法，不用新测试，测试也不许动，直接 `refactor` |
 | `status` | 打印进度，生成 `construction/PROGRESS.md` |
@@ -166,8 +169,20 @@ plan.json          {starts:[{id:"S-0", title, goal, units:[{id:"U-01", title, jo
 退出码：0 成，1 不行（会说怎么改），2 用法不对或环境缺东西。
 
 顺序由 `next` 管：
-- 出包：1 对齐真源 → 2 双轴探索 → 3 定规格 → 4 建模（`review model`）→ 5 页面、设计系统、Demo → 6 工程合同 → 7 任务和验收 → 8 `review package`，然后 `pack`。
-- 施工：第一个 START 固定是 `S-0`，只搭环境：工程骨架、测试工具、数据库、一条健康检查和一个能打开的首页，先过 `exam` 再做第一条 red。之后按计划一张卡一张卡走：red → green（可反复）→ refactor → done；一个 Unit 的卡都关了就 `review U-…`，要改就重开那张卡、关上再评一轮，过了就 `close U-…`，一个 START 的都关了就 `close S-…`；全部收口后 `verify` → `rehearse` → `audit` → 完成。
+- 出包：1 对齐真源 → 2 双轴探索 → 3 定规格 → 4 建模（范围内的需求超过 60 条才要 `review model`，不到就由 `review package` 一起看）→ 5 页面、设计系统、Demo → 6 工程合同 → 7 任务和验收 → 8 `review package`，然后 `pack`。
+- 施工：第一个 START 固定是 `S-0`，只搭环境：工程骨架、测试工具、数据库、一条健康检查和一个能打开的首页，先过 `exam` 再做第一条 red。之后一张卡一张卡走：red → green（可反复）→ refactor → done；一个 Unit 的卡都关了就 `close U-…`。各个 START 收尾不一样：
+
+  | 哪一段 | 块都收口以后 |
+  |---|---|
+  | S-0 | `close S-0`，不评审；它的代码跟下一个 START 一起评 |
+  | 中间的 | `review S-…` → 没有 must → `close S-…` |
+  | 最后一个 | `verify`（替它收口）→ `rehearse` → `audit` → 完成。终审就是它的评审 |
+
+- `next` 从上往下看，命中就停：
+  1. 手上有一张做到一半的卡：先做完它。评审这时交回来的，只多说一句“这张关了就处理”。
+  2. 计划里最早的、没收口的 START：有没关的卡就做卡，块没收口就收口，该评审就 `review`，结果都交回了就再运行一次 `review` 收，有 must 就重开卡，过了就 `close`。
+  3. 它在等评审：去后面的 START 照第 2 条找事做，同时写明在等哪几份请求。
+  4. 都没有了：前面的在等评审，就说“等评审”；都收口了，就是最后的全量、演练、终审。
 - 过了就直接给下一步，从不说“等人确认”。要负责人定的事集中在 DECISIONS.md；没答复的先按建议做，在进度页上列着。
 
 `next` 会指到说明里的某一节，所以小节标题是固定的，两边都照这张表：
@@ -186,9 +201,10 @@ plan.json          {starts:[{id:"S-0", title, goal, units:[{id:"U-01", title, jo
 `next` 的样子：
 
 ```text
-现在：S-1 › U-02 › T-05「库存不够时不能下单」 第 2 步，共 4 步
+现在：S-2 › U-04 › T-05「库存不够时不能下单」 第 2 步，共 4 步
 做什么：写业务代码，让 B-021、B-022 通过。测试文件不要再动。
 读：package/tasks/T-05.md，python3 package/tool/ordexa.py show T-05 打印的内容，package/guide/1-task.md 的“再通过”
+另外：S-1 在等评审：construction/reviews/S-1/1-product/REQUEST.md，交回来后运行 python3 package/tool/ordexa.py review S-1
 做完运行：python3 package/tool/ordexa.py green T-05
 ```
 
@@ -206,8 +222,9 @@ plan.json          {starts:[{id:"S-0", title, goal, units:[{id:"U-01", title, jo
 construction/
   log.jsonl                         唯一的日志，只追加；写的时候加文件锁
   runs/0007-T-05-red/               record.json  report.json.gz  output.txt（大就截断，写明截了多少）
-  reviews/U-02/1-engineering/       REQUEST.md  RESULT.json（不同意时施工方写 DISPUTE.md；裁决在 1-engineering-ruling/）
-  verify/1/  rehearse/1/  audit/1/
+  reviews/S-1/1-engineering/        REQUEST.md  RESULT.json（不同意时施工方写 DISPUTE.md；裁决在 1-engineering-ruling/）
+  audit/1-final-auditor/            同上；还有 1-product/  1-engineering/
+  verify/1/  rehearse/1/
   PROGRESS.md                       生成的
 ```
 
@@ -218,7 +235,16 @@ construction/
 
 ### 评审
 
-评审按 Unit 做：一块完整的业务，卡都关了评一次。卡里有页面的两路（product、engineering），其余和 `S-0` 里的只要 engineering；`risk` 不决定几路，`high` 的卡在请求里排在最前，要评审亲手攻击。`model` 和 `package` 用 package-auditor 一路。`REQUEST.md` 写明：话术文件、这块的任务卡、提交范围（第一轮从这块第一张卡动手开始，以后从上一轮的提交开始；中间做过别的块，就从这块重开的地方开始）、改了哪些文件、测试里被改掉或删掉的旧行、干净克隆在哪、怎么把项目跑起来、结果写到哪。`RESULT.json`：
+评审按 START 做，请求写出去以后做的人不等，接着做后面的卡。这个 START 的卡里有页面的两路（product、engineering），没有的只要 engineering；`risk` 不决定几路，`high` 的卡在请求里排在最前，要评审亲手攻击。`model` 和 `package` 用 package-auditor 一路。
+
+- **第 1 轮**的请求列出这个 START 的全部块、卡、旅程，和提交范围：第一次评审从“收到的包”那次提交开始，把 S-0 也算进来；以后从上一次评审第 1 轮的提交开始。还写明：话术文件、改了哪些文件、测试里被改掉或删掉的旧行、红灯时一上来就过的情形、干净克隆在哪、怎么把项目跑起来、结果写到哪。
+- **第 2 轮起**只派上一轮有 must 的那几路，只核对那些 must 和为它们改的地方；另外的新发现，只有会丢数据、越权、算错、用不了的才能写 must。改动按提交列（以这几张卡的编号开头的，加上没写卡号的），不混进别的 START 的。要重开过或新加的卡关上了，才能再送。
+- **过了就是过了。** 之后卡重开、代码再改，都不用再评，块和 START 也不用重新收口。这些“评审之后又改过的”（卡、原因、文件）列进终审请求。
+- **终审**三路一起：product、engineering 看最后这个 START 和没有哪次评审看过的（没有页面就没有 product），final-auditor 看整个系统，三份都带上“评审之后又改过的”。有 must：改完重新 `verify`、`rehearse`，再只派那几路核对。过了以后代码又变：`verify`、`rehearse` 重来，再只请 final-auditor 看改动。终审请求写出以后加的都不另评，由终审的下一轮看：往评过的 START 里加卡，照上面的走；加了整个 START，就在要派的几路之外再加 engineering（它的卡里有页面，再加 product），请求里对新 START 写第 1 轮那种内容，范围从上一次终审请求的提交算起；这一路正好也有 must 要核对，两段写在同一份里。
+- **建议（should）不拦。** 工具把它们记进日志，`status` 列一份清单；该跑最后的全量时，`next` 提醒值得改的一次改完，其余写进 README 的“已知问题”。
+- 出包的评审也一样：没有 must 就是过了，之后还能改字，`pack` 如实列出；有 must 就改，再开第 2 轮只核对。
+
+`RESULT.json`：
 
 ```json
 {"role":"engineering","commit":"…","verdict":"pass|changes",
@@ -226,7 +252,7 @@ construction/
  "findings":[{"id":"F1","level":"must|should","where":"src/orders.ts:41","what":"…","repro":"…","expected":"…"}]}
 ```
 
-工具核对：提交对得上；`checked` 至少三条，每条有命令或操作和结果；每条发现的位置真的存在；有没解决的 must 就不能是 pass。要改的，归到各自的卡，`reopen` 来改；关上后再评一轮，只看改动和上轮的发现。这块关过的卡再动过，或者有人在卡外面改了代码，评过的就不算数；别的块动代码不影响它。施工方不同意某条发现，写明理由，由另一个新会话裁一次。
+工具核对：提交对得上；`checked` 至少三条，每条有命令或操作和结果；每条发现的位置真的存在；有没解决的 must 就不能是 pass。施工方不同意某条发现，写明理由，由另一个新会话裁一次。
 工具证明不了评审真的是另一个会话，说明里要写明这一点；它只保证评审确实动手查过。
 
 ## 7. 部署演练
@@ -240,9 +266,9 @@ construction/
 5. 用 `{prev}` 从头起一套旧版 → `mark` → `upgrade` → `smoke` → `read` 要一样 → `rollback` → `smoke` → `read` 要一样
 6. `stop` → `smoke` 这次必须失败（证明冒烟真的在看网站）→ `down`
 
-上一版取计划里最靠后的、代码和现在不同的那次 START 收口时的提交，所以有两个以上 START 的项目都能演练升级和回滚。没有时第 5 段写“没有上一版”，不算过也不算没过，如实列出。`not_needed` 里的步骤要有理由，进报告。
+上一版不取计划里最后一个 START 的收口，取它前面各 START 收口时和每次送评审时的提交，从最近往前找，第一个代码和现在不同的（等评审时后面的卡都做完了，收口时的代码就和现在一样，送评审时的还不一样）。输出、日志和终审请求都写明用的是哪一个，例如“上一版：S-1 第 1 轮送评审时的提交”。所以有两个以上 START 的项目都能演练升级和回滚。没有时第 5 段写“没有上一版”，不算过也不算没过，如实列出。`not_needed` 里的步骤要有理由，进报告。
 
-每个 START 收口后都可以先试演一次，记录里标明试演；要到最后收口、改包之后再跑的那次才算数。
+每个 START 收口后都可以先试演一次，记录里标明试演；要到全部收口、改包之后再跑的那次才算数。
 
 ## 8. 会拦人的事
 
@@ -251,20 +277,20 @@ construction/
 | 缺文件、格式不对 | 这一步该有的文件没有、读不出来、字段类型不对，或还是没动过的模板 |
 | 断链 | 用到的编号或起步模板不存在，或任务互相等 |
 | 没归属 | 在范围内的需求、页面、接口、表、行为没有任务；一条行为有两张卡 |
-| 没覆盖 | 需求没有行为；页面没有 e2e；页面的某个状态没有 a11y；接口没有成功和被拒两种；旅程没有从头走到尾的 e2e |
+| 没覆盖 | 需求没有行为；页面没有页面测试；页面的某个状态没有行为扫 axe；接口没有成功和被拒两种；旅程没有从头走到尾的 e2e |
 | 出处不对 | 写的行不存在或是空行 |
 | 包被改了 | 施工中动了包，又没有走 change |
 | 没先失败 | 测试没有因为断言失败 |
 | 测试变了 | red 之后又改测试；或者改掉、删掉了已关任务的测试，又没有写理由 |
-| 没通过 | 失败、跳过、没跑到、重试才过、报告里找不到 |
-| 无障碍 | 没有 axe 原始结果，没有这一页的网址和状态码，或有违规 |
-| 评审没过 | 没评、评过之后内容又变了、有没解决的 must、没有动手查的记录 |
+| 没通过 | 失败、跳过、没跑到、重试才过、报告里找不到；refactor 之后代码又变了；前面的 START 没收口就跑最后的全量 |
+| 无障碍 | `states` 里有一个状态没扫、名字对不上、不是 axe-core 的原始结果、扫的是别的页或错误页、什么都没扫到，或有违规 |
+| 评审没过 | 没评、有没解决的 must、有 must 却什么都没改就想再送、没有动手查的记录 |
 | 没提交 | 工作区不干净 |
 | 复验不一致 | 干净克隆里结果不同 |
 | 演练失败 | 某一步出错，或读回来的不一样 |
-| 有密钥 | 导出时查到 |
+| 有密钥 | 导出时查到。JSON 转义后面的、Word 和 Excel 这类压缩文件里面的、没有 BOM 的 UTF-16 都查；压缩文件读不了也拦，说出名字 |
 
-其余一律只提醒：像没写完的字样（待定、待补、TODO、TBD）、一张卡超过 12 条行为（a11y 不算）、超过 3 轮评审。
+其余一律只提醒：像没写完的字样（待定、待补、TODO、TBD）；一张卡超过 20 条行为；一个 START 超过 10 张卡；行为超过范围内需求的 2 倍、又超过 40 条；超过 3 轮评审。
 
 ## 9. 从旧版搬什么
 

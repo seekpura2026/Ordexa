@@ -7,6 +7,7 @@ create table request (
   id bigint generated always as identity primary key,
   item_id text not null references item (id),
   quantity integer not null,
+  requester text,
   created_at timestamptz not null default now()
 );
 -- internal: scripts/migrate.mjs 记哪些改表文件执行过

@@ -89,6 +89,14 @@ def package_files():
     }
 
 
+def three_starts():
+    """多一个 S-2：S-1 就成了中间的 START，要评审；S-2 是最后一个，由终审评。"""
+    files = package_files()
+    files["plan.json"]["starts"].append({"id": "S-2", "title": "上限", "goal": "g", "units": [{"id": "U-03", "title": "上限", "journeys": [], "tasks": ["T-03", "T-04"]}]})
+    files["acceptance.json"] += [behavior("B-004"), behavior("B-005")]
+    return {**{k: files[k] for k in ("plan.json", "acceptance.json")}, "tasks/T-03.md": card("T-03", "B-004", "T-02"), "tasks/T-04.md": card("T-04", "B-005", "T-03")}
+
+
 def deploy_plan():
     """用一个文件夹冒充部署：网站是一个文件，数据是另一个文件。"""
     app = "$HOME/{name}"
@@ -148,10 +156,10 @@ class Case(unittest.TestCase):
         import plan
         write(self.root / "package", {"MANIFEST.json": {"files": plan.manifest(self.root / "package")}})
 
-    def answer(self, *findings, **change):
-        """替评审写结果，写到每个还没有结果的请求旁边。"""
+    def answer(self, *findings, only="", **change):
+        """替评审写结果，写到每个还没有结果的请求旁边。only：只写路径里带这个字样的。"""
         for path in sorted((self.root / "construction").rglob("REQUEST.md")):
-            if not path.with_name("RESULT.json").exists():
+            if only in str(path) and not path.with_name("RESULT.json").exists():
                 result = json.loads(re.search(r"```json\n(.*?)```", path.read_text(encoding="utf-8"), re.S).group(1))
                 result.update(verdict="changes" if any(f["level"] == "must" for f in findings) else "pass", findings=list(findings),
                               checked=[{"what": "x", "command": "y", "result": "z"}] * 3)
@@ -175,12 +183,12 @@ class Case(unittest.TestCase):
         self.answer()
         return self.ordexa("review", subject)
 
-    def unit_done(self, unit):
-        self.passed(unit)
-        return self.ordexa("close", unit)
-
     def request(self, folder):
-        return (self.root / "construction/reviews" / folder / "REQUEST.md").read_text(encoding="utf-8")
+        return (self.root / "construction" / folder / "REQUEST.md").read_text(encoding="utf-8")
+
+    def log_rows(self, event):
+        rows = [json.loads(line) for line in (self.root / "construction/log.jsonl").read_text(encoding="utf-8").splitlines()]
+        return [r for r in rows if r["event"] == event and r.get("ok")]
 
     T1 = ({"tests/one.check": "B-001 库存是 5 | app.stock == 5\n"}, {"src/app.py": "stock = 5\n"})
     T2 = ({"tests/two.check": "B-002 拿走 2 剩 3 | app.take(2) == 3\nB-003 走一遍 | app.take(5) == 0\n"},
@@ -188,19 +196,34 @@ class Case(unittest.TestCase):
 
     def first_start(self):
         self.card_done("T-01", *self.T1)
-        self.unit_done("U-01")
+        self.ordexa("close", "U-01")
         self.ordexa("close", "S-0")
 
-    def all_starts(self):
+    def two_starts(self):
         self.first_start()
         self.card_two()
-        self.unit_done("U-02")
-        self.ordexa("close", "S-1")
+        self.ordexa("close", "U-02")
+
+    def card_three(self):
+        write(self.root, {"src/app.py": self.T2[1]["src/app.py"] + "limit = 0\n"})
+        self.card_done("T-03", *self.T3)
+
+    def card_four(self):
+        write(self.root, {"src/app.py": self.T3[1]["src/app.py"] + "low = 0\n"})
+        self.card_done("T-04", {"tests/four.check": "B-005 下限 | app.low == 1\n"}, {"src/app.py": self.T3[1]["src/app.py"] + "low = 1\n"})
+
+    def tidy(self, task, why, code):
+        """重开一张卡，只改写法，再关上。"""
+        self.ordexa("reopen", task, why, "--tidy")
+        write(self.root, code)
+        self.ordexa("refactor", task)
+        return self.ordexa("done", task)
 
     def card_two(self, *more):
         write(self.root, self.STUB)
         self.card_done("T-02", *self.T2, *more)
 
+    T3 = ({"tests/three.check": "B-004 上限 | app.limit == 9\n"}, {"src/app.py": T2[1]["src/app.py"] + "limit = 9\n"})
     STUB = {"src/app.py": "stock = 5\ndef take(n): return None\n"}
 
     def change(self, why, edit):
@@ -220,7 +243,11 @@ class Case(unittest.TestCase):
     _saved = {}
 
     def load(self, name, files=None):
-        """fresh：考过测试工具；s0：S-0 收口了；ready：T-02 等着 done；carded：T-02 关了，U-02 等着评审；all：全部 START 收口了。"""
+        """fresh：考过测试工具；s0：S-0 收口了；ready：T-02 等着 done；carded：T-02 关了，U-02 等着收口；all：最后的全量也过了。
+
+        下面三种用三个 START 的包。closed：S-1 的块都收口了，等着送评审；asked：S-1 在等评审；audit：S-1 过了，S-2 也做完，等着终审。"""
+        if name in ("closed", "asked", "audit"):
+            files = {**three_starts(), **(files or {})}
         key = name + json.dumps(files or {}, sort_keys=True)
         if key not in Case._saved:
             self.build(files)
@@ -234,7 +261,20 @@ class Case(unittest.TestCase):
                 self.first_start()
                 self.card_two()
             elif name == "all":
-                self.all_starts()
+                self.two_starts()
+                self.ordexa("verify")
+            elif name != "fresh":
+                self.two_starts()
+                if name == "asked":
+                    self.ordexa("review", "S-1")
+                elif name == "audit":
+                    self.passed("S-1")
+                    self.ordexa("close", "S-1")
+                    self.card_three()
+                    self.card_four()
+                    self.ordexa("close", "U-03")
+                    self.ordexa("verify")
+                    self.ordexa("rehearse")
             keep = Path(tempfile.mkdtemp(prefix="ordexa-saved-"))
             atexit.register(shutil.rmtree, str(keep), True)
             Case._saved[key] = keep / "copy"

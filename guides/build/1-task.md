@@ -1,30 +1,34 @@
 # 施工 1：做一张卡
 
-一张卡由一个新会话从头做到“整理”。关卡由主会话做。评审不在这里：整块业务的卡都关了才评（`2-review.md`）。
+同一个会话一张接一张往下做，不每张卡换人；卡多时一块业务派一个会话。评审不在这里：一个阶段的卡都关了才评（`2-review.md`）。
 
 ## 开始一张卡
 
-1. 主会话：运行 `next`，把 `package/roles/implementer.md` 填好路径，派给一个新会话。它一次只做这一张。
-2. 施工会话：读完任务卡，运行 `python3 package/tool/ordexa.py show T-04`（打印这张卡的行为、接口和库表，不用去翻大 JSON），再读卡里点名的每个小节，一个不漏。上下文被压缩或中断后，重读任务卡，不靠记忆。
-3. 看 `git status` 是干净的，`git log -5` 看上一张做到哪。要碰的文件先读，已有的写法照着用，已有的组件先用。
-4. 把这张卡的行为排个顺序：先数据和规则，后页面；先走通一条最短的，再补拒绝、边界、并发。几条行为共用一套准备时，可以一组一起先失败再通过，一组不超过 4 条。
-5. 卡和代码对不上、或缺了东西：小的自己定，写进交回的话；要改包里写明的内容，告诉主会话走 `6-change.md`。
+1. 谁来做：计划里的卡一共不超过 10 张，主会话自己做。更多，或者上下文快满了，就按块派：把 `package/roles/implementer.md` 填好路径，派给一个新会话，它做完这一块的全部卡；这块以后的返工也发回给它。
+2. 读任务卡，运行 `python3 package/tool/ordexa.py show T-04`（打印这张卡的行为、接口和库表，不用去翻大 JSON），再读卡里点名、还没读过的小节。上下文被压缩或中断后，重读任务卡，不靠记忆。
+3. 看 `git status` 是干净的。要碰的文件先读，已有的写法照着用，已有的组件先用。
+4. **一张卡分一到两组做**：接口、规则和并发一组，页面一组。一组的测试一次写全、一起 `red`，看清每一条都是自己失败的；再把代码一次写到全过。没把握的（算法、锁、外部服务）单独先做一小组。
+5. 卡和代码对不上、或缺了东西：小的自己定，记下来；要改包里写明的内容，走 `6-change.md`。
 
 ## 先失败
 
 写测试，只写测试。编号放在标题开头：
 
 ```ts
-test('B-021 库存不够时批准被拒，什么都不变', async () => {
-  const item = await givenItem({ onHand: 3 });
-  const req = await givenPendingRequest({ item, quantity: 5 });
+test.each([
+  { name: '库存不够', quantity: 6, by: 'manager', status: 409, code: 'OUT_OF_STOCK' },
+  { name: '别的部门的主管', quantity: 5, by: 'otherManager', status: 403, code: 'NOT_YOUR_DEPARTMENT' },
+  { name: '没登录', quantity: 5, by: null, status: 401, code: 'NOT_LOGGED_IN' },
+])('B-021 批准被拒，什么都不变：$name', async ({ quantity, by, status, code }) => {
+  const item = await givenItem({ onHand: 5 });
+  const req = await givenPendingRequest({ item, quantity });
 
-  const res = await api.as(manager).post(`/api/requests/${req.id}/approve`);
+  const res = await api.as(by).post(`/api/requests/${req.id}/approve`);
 
-  expect(res.status).toBe(409);
-  expect(res.body).toMatchObject({ code: 'OUT_OF_STOCK', details: { available: 3 } });
+  expect(res.status).toBe(status);
+  expect(res.body).toMatchObject({ code });
   expect(await readRequest(req.id)).toMatchObject({ status: 'pending' });
-  expect(await readStock(item.id)).toEqual({ onHand: 3, reserved: 0 });
+  expect(await readStock(item.id)).toEqual({ onHand: 5, reserved: 0 });
 });
 ```
 
@@ -43,6 +47,7 @@ python3 package/tool/ordexa.py red T-04 B-021 B-022      # 这一组的编号，
 写测试时：
 
 - 先想好：代码错成什么样，这条会红？想不出来就重写。
+- 一条行为有几个情形，就写成多组数据（`test.each`），每组的期望写死。`red` 会数每条行为失败了几组；一上来就过的那几组，看看是不是空测。
 - 期望值自己算好写死，不用被测的代码去算。
 - 结果从存的地方读回来。被拒绝的，要证明什么都没变。
 - 数据库、权限、自己的服务用真的。只有公司外面的服务用本机的假服务，假服务也要能演出拒绝和超时。
@@ -92,7 +97,7 @@ python3 package/tool/ordexa.py refactor T-04
 
 确实没什么可整理的：`refactor T-04 --none "只加了一个接口，没有重复"`。理由要具体。
 
-做完，施工会话按话术的格式交回，不自己找人评审。
+整理只管这张卡刚写的代码，几分钟的事；不借机重写别的。
 
 ## 页面的测试
 
@@ -100,7 +105,8 @@ python3 package/tool/ordexa.py refactor T-04
 - 从登录后的入口点进去，不直接跳到深处的网址；直接打开深链接另写一条。
 - 动作之后**刷新页面或换另一个角色登录**再看结果，不只看提示条。
 - 不用 `waitForTimeout`。等一个看得见的结果。
-- 每个状态真的走到再扫 axe：先断言对话框已经打开，再调用助手（`tests/support/axe.ts`）。和做出这个状态的浏览器测试放同一组，先于页面写好，它自然会先红；攒到最后写，就一条条都要补 `proof`。
+- **走到哪个状态，就在哪里扫 axe。** 先断言看到了页面文件里这个状态的原话，动画停了，再调用助手：`await expectNoA11yViolations(page, testInfo, '库存不够')`，名字和这条行为的 `states` 一字不差。少扫一个状态不算过。不另写一套只扫 axe 的测试。
+- 有表单的页，照页面文件验“填过的不能丢”：填错、被拒、断网、登录过期之后，填的还在。登录过期用真的办法造：清掉 cookie，或让会话到期，再提交。
 - 失败、空、没权限这些状态，用真的条件造出来；网络的状态（失败、正在提交、送到了但没收到回复）可以用 `page.route` 断开或拖住那一次请求，不许用它伪造业务结果。
 - 主要动作再用键盘走一遍：Tab 到得了、看得见焦点、Enter 和 Esc 有用、关掉对话框后焦点回到原来的按钮。
 - 375 宽度下主要动作看得见、点得到，没有横向滚动。
@@ -120,16 +126,15 @@ python3 package/tool/ordexa.py proof B-024 --break /tmp/B-024.patch
 
 ## 关卡
 
-主会话做，不等评审。先看施工会话交回的话：有没过的、没跑的，退回去做完；“包里要改的”，先照 `6-change.md` 改好。然后：
+不等评审。派出去做的，先看交回的话：有没过的、没跑的，退回去做完；“包里要改的”，先照 `6-change.md` 改好。然后：
 
 ```bash
 python3 package/tool/ordexa.py done T-04
 ```
 
-它在当前提交上跑全部非浏览器测试和这张卡的浏览器测试。
+它在当前提交上跑全部非浏览器测试，看有没有弄坏别的卡。这张卡的浏览器测试刚由 `refactor` 在同样的代码上跑过，直接引用那次的结果。
 
 - 弄红了别的卡的测试：先认定是你改坏了，修代码。确实是规则变了，才改那条旧测试，并写 `--tests-changed "R-005 改成按物品算，见 D-03"`。
 - 工作区不干净：看清是什么。该提交的由 `refactor` 提交；生成物加进 `.gitignore`。
 
-
-关掉之后马上运行 `next`：做下一张；这是块里最后一张，就去评审。
+关掉之后马上照 `next` 做下一件。

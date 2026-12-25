@@ -7,7 +7,7 @@ import reports
 from base import Refusals, Refuse, Usage, matches, sha
 from plan import changed_files
 from runner import Recorder, clone, discard, files_with, layer_files, run_layer, scratch, start_services, turn
-from state import State, need_task, way_back
+from state import State, axe_line, need_task, way_back
 
 EVERYTHING = [".", ":(exclude)construction"]
 WORDS = {"passed": "通过", "failed:assertion": "断言失败", "failed:error": "出错（不是断言失败）", "skipped": "被跳过或没跑到",
@@ -46,14 +46,12 @@ def outcome(package, report, ident):
             if test["status"] == status:
                 return status, test["message"]
     behavior = package.behaviors().get(ident, {})
-    if behavior.get("layer") == "a11y":
-        route = package.pages().get(behavior.get("page"), {}).get("route")
-        for test in tests:
-            problem, reminder = reports.axe_problem(test, route)
-            if problem:
-                return "axe", problem
-            if reminder:
-                package.project.remind(f"{ident}：{reminder}")
+    if behavior.get("states"):
+        problem, reminder = reports.axe_problem(tests, behavior["states"], package.pages().get(behavior.get("page"), {}).get("route"))
+        if problem:
+            return "axe", problem
+        if reminder:
+            package.project.remind(f"{ident}：{reminder}")
     return "passed", ""
 
 
@@ -69,7 +67,7 @@ def spot(recorder, layer, files):
 def not_passed(recorder, layer, files, ident, status, message, name="没通过"):
     where = spot(recorder, layer, files)
     if status == "axe":
-        return Refuse("无障碍", f"{ident} {message}", where, "改页面消除违规。没附结果、扫错页的，用骨架里的 axe 助手 tests/support/axe.ts，在要扫的页面和状态上调用；自己写的助手，照 package/guide/0-setup.md 的“搭骨架”把 axe 和 page 两份都附上")
+        return Refuse("无障碍", f"{ident} {message}", where, "有违规就改页面。少扫了、扫错了，就在走到那个状态、断言看到了它之后，调用 tests/support/axe.ts 的 expectNoA11yViolations(page, testInfo, '状态名')，状态名和 acceptance.json 的 states 一字不差；自己写的助手，要附上 axe 和 page 两份，里面都写 state")
     fixes = {"skipped": "去掉 skip、todo、only，让它真的跑", "flaky": "找出不稳定的原因，去掉重试，一次就要过",
              "missing": f"测试标题里要写 {ident}，并且确实被跑到", "failed:assertion": "改业务代码，让它满足断言；测试文件不要动",
              "failed:error": "先看报错：缺模块、连不上、钩子出错都要先修好"}
@@ -270,12 +268,19 @@ def red(project, ident, idents):
                     f"测试标题里要写“{i} {behaviors[i]['title']}”，去掉 skip、only、重试"
                 problems.append(Refuse("没先失败", f"{i} 的测试没有因为断言失败，是{WORDS[status]}" + (f"：{first_lines(message)}" if message else ""), where, fix))
     finish(recorder, problems)
+    cases = {}
+    for mine, _, report in runs.values():
+        for i in mine:
+            tests = report.of(i)
+            cases[i] = {"failed": len([t for t in tests if t["status"] != "passed"]), "of": len(tests), "passed": [t["title"] for t in tests if t["status"] == "passed"]}
+            if cases[i]["passed"]:
+                project.remind(f"{i} 的 {len(tests)} 个情形里有 {len(cases[i]['passed'])} 个一上来就过了，看它们测没测到东西：" + "、".join(cases[i]["passed"]))
     rows = [r.split("\t") for r in project.git("diff", "--numstat", "--no-renames", "-z", "HEAD", "--", *EVERYTHING).text.split("\0") if r]
     added = {name: int(plus) if plus.isdigit() else 0 for plus, _, name in rows}
     for name in filter(None, project.git("ls-files", "-o", "--exclude-standard", "-z").text.split("\0")):
         added[name] = len((project.root / name).read_bytes().splitlines())
     touched = {f: n for f, n in sorted(added.items()) if matches(f, state.package.commands().get("code") or [])}  # 写进评审请求
-    project.log("red", task=ident, behaviors={i: results[i][0] for i in idents}, **seen_tests(project, runs), touched_code=touched,
+    project.log("red", task=ident, behaviors={i: results[i][0] for i in idents}, cases=cases, **seen_tests(project, runs), touched_code=touched,
                 base=base, commit=base, run=run_name(project, recorder))
     project.commit(f"{ident} red: {' '.join(idents)}")
     return f"{'、'.join(idents)} {'都' if idents[1:] else ''}因为断言失败了，测试已提交。"
@@ -348,7 +353,7 @@ def refactor(project, ident, reason=None):
     need_all_green(task, project)
     idents = list(task.behaviors)
     need_same_tests(project, state, task, idents)
-    if not project.dirty() and not reason and task.refactored is None:
+    if not project.dirty() and not reason and not task.refactor:
         project.remind("代码没有改动。真没什么可整理的，下次写上 --none \"理由\"")
     commit = project.head()
     recorder, runs = run_behaviors(project, state, f"{ident}-refactor", idents)
@@ -430,7 +435,7 @@ def done(project, ident, reason=None):
     need_open(task, project)
     need_all_green(task, project)
     project.need_clean()
-    if task.refactored != project.tree():
+    if not task.refactor or task.refactor["tree"] != project.tree():
         raise Refuse("没通过", f"{ident} 的代码在最近一次 refactor 之后又变了，或者还没跑过 refactor", "construction/log.jsonl", "先运行 " + project.command(f"refactor {ident}"))
     need_same_tests(project, state, task, list(task.behaviors))
     weak = weakened_tests(project, state, task)
@@ -444,19 +449,19 @@ def done(project, ident, reason=None):
     with Unchanged(project):
         start_services(recorder, package.commands())
         for name, layer in package.layers().items():
-            browser = layer["kind"] == "playwright"
-            mine = [b for b in (task.behaviors if browser else expected) if package.behaviors()[b]["layer"] == name]
+            mine = [b for b in expected if package.behaviors()[b]["layer"] == name]
             files = layer_files(project.files(), layer)
-            if browser:
-                files = sorted(files_with(project.root, files, mine))
-            if files or mine:
+            if layer["kind"] != "playwright" and (files or mine):
                 runs[name] = (mine, files, run_layer(recorder, name, layer, files)[0])
     problems, results = judge_pass(state, recorder, runs)
+    # 浏览器测试不重跑：代码和刚才那次 refactor 一字不差，那次跑过这张卡的全部测试
+    browser = {b: task.refactor["behaviors"][b] for b in task.behaviors if package.layers()[package.behaviors()[b]["layer"]]["kind"] == "playwright"}
     finish(recorder, problems)
     every = {name: sha((project.root / name).read_bytes()) for layer in package.layers().values() for name in layer_files(project.files(), layer)}
-    project.log("done", task=ident, behaviors=results, files=every, tests=pick_files(package, list(every), project.root, expected)[1], tree=project.tree(), tests_changed=reason, commit=commit, run=run_name(project, recorder))
+    project.log("done", task=ident, behaviors={**results, **browser}, browser_from=task.refactor["run"] if browser else None, files=every,
+                tests=pick_files(package, list(every), project.root, expected)[1], tree=project.tree(), tests_changed=reason, weakened=[f"{n}: {line}" for n, rows in weak for line in rows], commit=commit, run=run_name(project, recorder))
     project.save_records(f"{ident} done")
-    return f"{ident} 关了。这次跑了 {len(results)} 条行为。"
+    return f"{ident} 关了。这次跑了 {len(results)} 条行为" + (f"，另外 {len(browser)} 条浏览器的结果引用 construction/{task.refactor['run']}。" if browser else "。")
 
 
 # ---- 收口和最后的全量 ----
@@ -482,10 +487,17 @@ def full_run(project, state, folder, expected):
             quiet = [t["title"] for t in report.tests if t["status"] == "skipped"]
             if quiet:
                 project.remind(f"{name} 层有 {len(quiet)} 条测试被跳过：{quiet[0]}")
-        finish(recorder, problems, commit=project.head(), behaviors=results)
-        return recorder, results
+        axe = axe_count(package, results)
+        finish(recorder, problems, commit=project.head(), behaviors=results, axe=axe)
+        return recorder, results, axe
     finally:
         discard(target)
+
+
+def axe_count(package, results):
+    """这次扫了几页几个状态；有一个不过，前面就拦住了。"""
+    rows = {(b["page"], s) for i, b in package.behaviors().items() if i in results and b.get("page") for s in b.get("states") or []}
+    return {"pages": len({page for page, _ in rows}), "states": len(rows), "violations": 0} if rows else None
 
 
 def close(project, ident):
@@ -502,9 +514,9 @@ def close(project, ident):
 
 
 def close_unit(project, state, unit, commit):
-    from review import need_closed, need_review
-    need_closed(project, state, unit["id"])
-    need_review(project, state, unit["id"])
+    left = [t for t in unit["tasks"] if not state.tasks[t].closed]
+    if left:
+        raise Refuse("没通过", f"{unit['id']} 还有卡没关：{'、'.join(left)}", "construction/PROGRESS.md", "先关掉它们。" + project.command("next"))
     behaviors = state.package.behaviors()
     idents = [i for i, b in behaviors.items() if b.get("journey") in (unit.get("journeys") or [])]
     if not idents:
@@ -519,29 +531,52 @@ def close_unit(project, state, unit, commit):
     return f"{unit['id']} 收口了，跑了 {len(idents)} 条旅程行为。"
 
 
-def close_start(project, state, start, commit):
+def need_units(project, state, start):
     left = [u["id"] for u in start["units"] if not state.unit_closed(u)]
     if left:
         raise Refuse("没通过", f"{start['id']} 还有没收口的块：{'、'.join(left)}", "construction/PROGRESS.md", "先收口它们。" + project.command("next"))
+
+
+def close_start(project, state, start, commit):
+    from review import need_review
+    if start is state.plan[-1]:
+        raise Refuse("没通过", f"{start['id']} 是最后一个 START，由 verify 收口", "package/plan.json", "每块都收口以后运行 " + project.command("verify"))
+    need_units(project, state, start)
+    if state.reviewed_alone(start):
+        need_review(project, state, start["id"])
     expected = [b for t in state.tasks.values() if t.closed for b in t.behaviors]
-    recorder, results = full_run(project, state, project.new_dir("runs", f"{start['id']}-close"), expected)
-    tag, number = start["id"], 1
-    while project.git("rev-parse", "-q", "--verify", f"refs/tags/{tag}", check=False).returncode == 0:
-        number += 1
-        tag = f"{start['id']}.{number}"
-    project.log("close", what=start["id"], behaviors=results, tag=tag, commit=commit, run=run_name(project, recorder))
+    recorder, results, axe = full_run(project, state, project.new_dir("runs", f"{start['id']}-close"), expected)
+    tag = free_tag(project, start["id"])
+    project.log("close", what=start["id"], behaviors=results, axe=axe, tag=tag, commit=commit, run=run_name(project, recorder))
     project.save_records(f"{start['id']} close")
     project.git("tag", tag)
-    return f"{start['id']} 收口了：干净克隆里 {len(results)} 条行为全过，打了标签 {tag}。"
+    return f"{start['id']} 收口了：干净克隆里 {len(results)} 条行为全过，打了标签 {tag}。" + (axe_line(axe) + "。" if axe else "")
+
+
+def free_tag(project, name):
+    tag, number = name, 1
+    while project.git("rev-parse", "-q", "--verify", f"refs/tags/{tag}", check=False).returncode == 0:
+        number += 1
+        tag = f"{name}.{number}"
+    return tag
 
 
 def verify(project):
+    """最后的全量。它跑的就是收口要跑的，所以顺便替最后一个 START 收口。"""
     state = ready(project)
     project.need_clean()
-    if not state.all_closed():
-        project.remind("还有 START 没收口，这次的结果只代表现在")
-    folder = project.new_dir("verify")
-    recorder, results = full_run(project, state, folder, list(state.package.behaviors()))
-    project.log("verify", behaviors=results, tree=project.tree(), commit=project.head(), run=run_name(project, recorder))
+    early, last = [s["id"] for s in state.plan[:-1] if not state.start_closed(s)], state.plan[-1]
+    if early:
+        raise Refuse("没通过", f"前面的 START 还没收口：{'、'.join(early)}", "construction/PROGRESS.md", project.command("next"))
+    need_units(project, state, last)
+    folder, commit = project.new_dir("verify"), project.head()
+    recorder, results, axe = full_run(project, state, folder, list(state.package.behaviors()))
+    tag = "" if state.start_closed(last) else free_tag(project, last["id"])
+    if tag:
+        project.log("close", what=last["id"], by="verify", tag=tag, commit=commit, run=run_name(project, recorder))
+    project.log("verify", behaviors=results, axe=axe, tree=project.tree(), commit=commit, run=run_name(project, recorder))
     project.save_records("verify")
-    return f"最后的全量过了：干净克隆里 {len(results)} 条行为全过，记录在 {project.rel(folder)}。"
+    if tag:
+        project.git("tag", tag)
+    return f"最后的全量过了：干净克隆里 {len(results)} 条行为全过，记录在 {project.rel(folder)}。" + (axe_line(axe) + "。" if axe else "") \
+        + (f"\n{last['id']} 也收口了，打了标签 {tag}。" if tag else "")

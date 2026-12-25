@@ -4,5 +4,6 @@
  {"id": "R-003", "text": "库存不能变成负数，同时申领也一样", "source": ["PRD.md:9"], "origin": "written", "scope": "in"},
  {"id": "R-004", "text": "库存不够时说清还剩多少", "source": ["PRD.md:10"], "origin": "written", "scope": "in"},
  {"id": "R-005", "text": "申领记录刷新后还在", "source": ["PRD.md:11"], "origin": "written", "scope": "in"},
- {"id": "R-006", "text": "健康检查能看出数据库断了", "source": ["PRD.md:13"], "origin": "written", "scope": "in"}
+ {"id": "R-006", "text": "健康检查能看出数据库断了", "source": ["PRD.md:14"], "origin": "written", "scope": "in"},
+ {"id": "R-007", "text": "记录里写明是谁申领的", "source": ["PRD.md:12"], "origin": "written", "scope": "in"}
 ]

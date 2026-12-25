@@ -4,6 +4,7 @@
 环境变量（都可以不设）：
   ORDEXA_TIMEOUT       每条命令最多跑几秒，默认 1800
   ORDEXA_PORTS         测试用的端口范围，例如 4200-4239；默认由系统挑
+  ORDEXA_WORKERS       测试分几路同时跑，默认 4，但不超过处理器个数的一半
   ORDEXA_COMPOSE_NAME  开发用容器的项目名，默认按主仓库的位置算
 """
 from __future__ import annotations
@@ -46,7 +47,7 @@ def parser():
     add("green", "测试不变，全过", task, behaviors)
     add("refactor", "整理之后再跑这张卡的全部测试", task, (["--none"], {"dest": "reason", "metavar": "理由"}))
     add("proof", "行为早就成立时，弄坏代码证明测试抓得住", (["behavior"], {"metavar": "B-…"}), (["--break"], {"dest": "patch", "required": True, "metavar": "补丁"}))
-    add("review", "写评审请求；交回后核对", (["subject"], {"metavar": "U-…|model|package"}))
+    add("review", "写评审请求；交回后核对", (["subject"], {"metavar": "S-…|model|package"}))
     add("done", "关卡", task, (["--tests-changed"], {"dest": "reason", "metavar": "理由"}))
     add("close", "收口", (["what"], {"metavar": "U-…|S-…"}))
     add("verify", "最后的全量")
