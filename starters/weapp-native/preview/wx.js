@@ -3,6 +3,7 @@ import { hosts, info } from 'preview-config'
 import { stop } from './behave.js'
 import { audio } from './audio.js'
 import { loaded } from './canvas.js'
+import { names, promised, show, take, temporary } from './phone.js'
 import { modal, sheet, toast } from './panel.js'
 
 // 打开时窗口高 800 以上的，当它是有刘海的手机。开了以后再换宽度不变：手机也不会变
@@ -45,34 +46,58 @@ function answer(o, work) {
 const ok = (name, more) => (o) => answer(o, () => ({ errMsg: `${name}:ok`, ...more }))
 const load = (key) => { const text = localStorage.getItem(key); return text === null ? '' : JSON.parse(text) }
 
-/** 请求发给 serve.mjs，由它转给后端。cookie 走另外的头：浏览器会自己存 cookie、自己带上，微信不会。 */
-function request(o) {
+/** 请求真的发出去：发给 serve.mjs，由它转给后端。cookie 走另外的头：浏览器会自己存 cookie、自己带上，微信不会。make 给出方法、正文；read 把回话变成微信的样子。 */
+function send(name, o, make, read) {
   const off = new AbortController()
-  const fail = (errMsg, more) => { const r = { errMsg: `request:fail ${errMsg}`, ...more }; o.fail?.(r); o.complete?.(r) }
-  let url
-  try { url = new URL(o.url) } catch { setTimeout(() => fail('invalid url')); return { abort() {} } }
-  if (!hosts.includes(url.origin)) { setTimeout(() => fail('url not in domain list', { errno: 600002 })); return { abort() {} } }
-  if (o.responseType && o.responseType !== 'text') stop(` wx.request 的 responseType "${o.responseType}"`)
-  const method = (o.method ?? 'GET').toUpperCase(), headers = { 'content-type': 'application/json' }
+  const fail = (errMsg, more) => { const r = { errMsg: `${name}:fail ${errMsg}`, ...more }; o.fail?.(r); o.complete?.(r) }
+  const task = new Proxy({ abort: () => off.abort() }, { get: (t, key) => (key in t || typeof key !== 'string' ? t[key] : stop(` wx.${name}() 返回的 ${key}`)) })
+  const url = URL.parse(o.url)
+  if (!url) { setTimeout(() => fail('invalid url')); return task }
+  if (!hosts.includes(url.origin)) { setTimeout(() => fail('url not in domain list', { errno: 600002 })); return task }
+  const headers = { 'x-preview': '1' }
   for (const [key, value] of Object.entries(o.header ?? {})) headers[key.toLowerCase()] = String(value)
   if (headers.cookie) { headers['x-preview-cookie'] = encodeURIComponent(headers.cookie); delete headers.cookie }
-  let body
-  if (method === 'GET') for (const [key, value] of Object.entries(o.data ?? {})) url.searchParams.set(key, value)
-  else if (o.data !== undefined) body = typeof o.data === 'string' ? o.data : headers['content-type'].includes('urlencoded') ? String(new URLSearchParams(o.data)) : JSON.stringify(o.data)
   let late = false
   const timer = setTimeout(() => { late = true; off.abort() }, o.timeout ?? 60_000) // 微信默认 60 秒
-  fetch(url.pathname + url.search, { method, headers: { ...headers, 'x-preview': '1' }, body, signal: off.signal, credentials: 'omit' })
+  Promise.resolve().then(() => make(url, headers))
+    .then((more) => fetch(url.pathname + url.search, { headers, signal: off.signal, credentials: 'omit', ...more }))
     .then(async (r) => {
-      const text = await r.text(), header = Object.fromEntries(r.headers)
-      let data = text
-      if ((o.dataType ?? 'json') === 'json') try { data = JSON.parse(text) } catch { /* 不是 JSON 就给原文，微信也是 */ }
-      const cookies = JSON.parse(decodeURIComponent(header['x-preview-set-cookie'] ?? '%5B%5D'))
+      const header = Object.fromEntries(r.headers), cookies = JSON.parse(decodeURIComponent(header['x-preview-set-cookie'] ?? '%5B%5D'))
       delete header['x-preview-set-cookie']
-      return { statusCode: r.status, data, header, cookies, errMsg: 'request:ok' }
+      return { statusCode: r.status, header, cookies, errMsg: `${name}:ok`, ...await read(r, url) }
     })
     .then((r) => { o.success?.(r); o.complete?.(r) }, (e) => fail(late ? 'timeout' : e.name === 'AbortError' ? 'abort' : e.message))
     .finally(() => clearTimeout(timer))
-  return { abort: () => off.abort() }
+  return task
+}
+function request(o) {
+  if (o.responseType && o.responseType !== 'text') stop(` wx.request 的 responseType "${o.responseType}"`)
+  return send('request', o, (url, headers) => {
+    const method = (o.method ?? 'GET').toUpperCase()
+    headers['content-type'] ??= 'application/json'
+    let body
+    if (method === 'GET') for (const [key, value] of Object.entries(o.data ?? {})) url.searchParams.set(key, value)
+    else if (o.data !== undefined) body = typeof o.data === 'string' ? o.data : headers['content-type'].includes('urlencoded') ? String(new URLSearchParams(o.data)) : JSON.stringify(o.data)
+    return { method, body }
+  }, async (r) => {
+    const text = await r.text()
+    if ((o.dataType ?? 'json') === 'json') try { return { data: JSON.parse(text) } } catch { /* 不是 JSON 就给原文，微信也是 */ }
+    return { data: text }
+  })
+}
+/** 上传：filePath 是选图、拍照、下载给的临时路径，内容原样发出去。回话里的 data 是文字，要自己 JSON.parse。 */
+const uploadFile = (o) => send('uploadFile', o, async (_, headers) => {
+  if (!String(o.filePath).startsWith('blob:')) throw new Error(`file doesn't exist ${o.filePath}`)
+  const body = new FormData(), blob = await fetch(o.filePath).then((r) => r.blob())
+  for (const [key, value] of Object.entries(o.formData ?? {})) body.append(key, String(value))
+  body.append(o.name, blob, decodeURIComponent(o.filePath.split('#')[1] ?? 'file'))
+  delete headers['content-type'] // 分隔符由浏览器写
+  return { method: 'POST', body }
+}, async (r) => ({ data: await r.text() }))
+/** 下载：服务器回了话就算 success，404 也是，要看 statusCode。 */
+const downloadFile = (o) => {
+  if (o.filePath) stop(' wx.downloadFile 的 filePath')
+  return send('downloadFile', o, () => ({}), async (r, url) => ({ tempFilePath: temporary(await r.blob(), decodeURIComponent(url.pathname.split('/').at(-1))) }))
 }
 
 const real = {
@@ -84,7 +109,7 @@ const real = {
   getSystemInfoSync: () => ({ ...real.getWindowInfo(), ...real.getAppBaseInfo(), ...real.getDeviceInfo() }),
   getMenuButtonBoundingClientRect: () => ({ width: 87, height: 32, top: BAR + 6, bottom: BAR + 38, right: innerWidth - 7, left: innerWidth - 94 }),
   nextTick: (f) => queueMicrotask(f),
-  canIUse: (name) => String(name).split('.')[0] in real,
+  canIUse: (name) => { const [one] = String(name).split('.'); return one in real || promised(one) },
   // 存在手机里的
   getStorageSync: load,
   setStorageSync: (key, value) => localStorage.setItem(key, JSON.stringify(value)),
@@ -113,10 +138,20 @@ const real = {
   // 登录：code 只能用一次，拿去让自己的后端换 openid。这里给的是假的，微信不认；后端测试时要把请求发给一个假的 code2Session。
   // https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/login.html
   login: (o) => answer(o, () => ({ code: `preview-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`, errMsg: 'login:ok' })),
-  request,
+  request, uploadFile, downloadFile,
 }
 export const answerWith = answer
+/** 测试说好的回答里，有没有替身自己会做的。 */
+export const own = () => names().find((name) => name in real) ?? ''
+/** 说好了的照着答；调的时候已经答完了，照旧停下来。名字以 Sync 结尾的直接给值。 */
+const phoned = (name) => (o) => {
+  const said = take(name) ?? unknown(name)
+  if (name.endsWith('Sync')) { if (said.errMsg) throw new Error(said.errMsg); return said.value }
+  return answer(o, () => { if (said.errMsg) throw { errMsg: said.errMsg }; return { errMsg: `${name}:ok`, ...said.value } })
+}
+const unknown = (name) => stop(` wx.${name}`, '扫码、付款、选图这类手机才答得上来的，测试里先用 phone() 说好怎么答')
 export function install(extra) {
   Object.assign(real, extra)
-  globalThis.wx = new Proxy(real, { get: (t, key) => (key in t || typeof key !== 'string' ? t[key] : stop(` wx.${key}`)) })
+  show()
+  globalThis.wx = new Proxy(real, { get: (t, key) => (key in t || typeof key !== 'string' ? t[key] : promised(key) ? phoned(key) : unknown(key)) })
 }

@@ -2,5 +2,6 @@
   <view class="label">送到哪</view>
   <input class="field" aria-label="送到哪" value="{{place}}" placeholder="例如 二楼行政部" bind:input="type" />
   <view class="save" aria-role="button" bind:tap="save">就送这里</view>
+  <button class="ring" open-type="getPhoneNumber" bind:getphonenumber="ring">到了打给我</button>
   <view wx:if="{{told}}" aria-role="status">{{told}}</view>
 </view>

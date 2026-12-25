@@ -2,6 +2,7 @@ import fs from 'node:fs'
 
 // 每个端口一份数据。/api/title.woff 是给 wx.loadFontFace 试网址用的。
 export default () => {
+  let photo
   const items = ['A4 纸', '订书钉', '黑色签字笔', '便利贴', '文件夹', '回形针', '可擦写白板笔（粗头，附替换笔芯）'].map((name, n) => ({ id: String(n + 1), name, amount: [5, 2, 12, 3, 10, 1, 4][n], waiting: n === 6 }))
   return async (q, s) => {
     const say = (code, body) => { s.writeHead(code, { 'content-type': 'application/json' }); s.end(JSON.stringify(body)) }
@@ -13,6 +14,9 @@ export default () => {
       s.writeHead(200, { 'content-type': 'font/woff' })
       return s.end(Buffer.from(data, 'base64'))
     }
+    if (q.url === '/api/phone') return say(200, { tail: JSON.parse(body).code === 'x7' ? '0137' : '？' })
+    if (q.url === '/api/photo' && q.method === 'POST') { photo = body; return say(201, { bytes: body.length, type: q.headers['content-type'].split(';')[0], login: q.headers.cookie ?? '' }) }
+    if (q.url === '/api/photo') { s.writeHead(200, { 'content-type': 'multipart/form-data' }); return s.end(photo) }
     if (q.url === '/api/month') return say(200, { items })
     if (q.url === '/api/take') {
       const { code } = JSON.parse(body)

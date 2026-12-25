@@ -13,7 +13,7 @@ export const builtins = {
     props: { src: String, mode: [String, 'scaleToFill'], lazyLoad: Boolean, showMenuByLongpress: Boolean }, events: ['load', 'error'],
   },
   button: {
-    role: 'button', wxml: slot, props: { type: String, size: String, plain: Boolean, disabled: Boolean, loading: Boolean, formType: String, openType: String },
+    role: 'button', wxml: slot, props: { type: String, size: String, plain: Boolean, disabled: Boolean, loading: Boolean, formType: String, openType: String }, events: ['getphonenumber', 'getrealtimephonenumber', 'chooseavatar', 'agreeprivacyauthorization', 'opensetting'],
     wxss: ':host{display:block;position:relative;box-sizing:border-box;margin-left:auto;margin-right:auto;padding-left:14px;padding-right:14px;font-size:18px;line-height:2.55555556;text-align:center;border-radius:5px;color:#000;background:#f8f8f8;overflow:hidden;cursor:pointer;-webkit-tap-highlight-color:transparent}',
   },
   input: {

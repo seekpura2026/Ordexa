@@ -2,6 +2,7 @@
 
 要 node、pnpm、装好的 Chromium；Backend 那一类还要 Docker（见 tests/README.md）。官方编译和页面测试都不联网、不登录。
 """
+import gzip
 import json
 import os
 import re
@@ -24,7 +25,7 @@ BLOCKS = Path(__file__).resolve().parent / "cases/blocks"
 JUNK = shutil.ignore_patterns("node_modules", ".preview", "dist", "miniprogram_npm", "test-results")
 LAYERS = json.loads((STARTER / "commands.json").read_text(encoding="utf-8"))["test"]
 E2E = ["tests/e2e/requests.spec.ts", "tests/e2e/stand-in.spec.ts"]
-HERO = ["tests/e2e/hero.spec.ts", "tests/e2e/notch.spec.ts"]
+HERO = ["tests/e2e/hero.spec.ts", "tests/e2e/notch.spec.ts", "tests/e2e/phone.spec.ts"]
 
 
 class Weapp(test_starters.Starter):
@@ -221,7 +222,9 @@ class Designed(Weapp):
         print(f"\n首屏那个小程序：主包 {size} KB")
         self.assertLess(size, 100)
         report, code, _ = self.weapp_layer("e2e", *HERO)
-        self.assertEqual((self.statuses(report), code, report.problems), ({f"B-05{n}": "passed" for n in range(4)}, 0, []), report.tests)
+        self.assertEqual((self.statuses(report), code, report.problems), ({f"B-05{n}": "passed" for n in range(7)}, 0, []), report.tests)
+        [saved] = sorted((self.project.construction / "runs").rglob("*report.json.gz"))[-1:]
+        self.assertIn('scanCode {\\"result\\":\\"CABINET-7\\"}', gzip.decompress(saved.read_bytes()).decode("utf-8"), "报告里要看得出是测试替手机答的")
 
     def test_broken(self):
         """画布不写替代文字、标题钻到胶囊和刘海底下、画布太大、画布用了只写在 wxss 里的字：都红，说得出是什么。"""

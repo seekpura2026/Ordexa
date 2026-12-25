@@ -1,12 +1,13 @@
 // 内置组件替身怎么动：输入、开关、选择、轮播、跳转、表单。和微信对得上的部分才写，别的一用就停，说出名字。
 import { pick } from './panel.js'
+import { take } from './phone.js'
 
 const host = (me) => me._$.getBackendElement()
 /** 替身模板里 class="i" 的那个元素。样式隔离会给 class 加前缀，所以看结尾。 */
 const part = (el, name = 'i') => el?.querySelector(`:scope > [class$="--${name}"]`)
 /** 停下来报名字。先写一行控制台报错：页面自己把错误接住了，checkState 也看得到。 */
-export function stop(what) {
-  const said = `浏览器替身没有${what}：在 preview/ 里补一个，或者这个状态只能在开发者工具、真机里看`
+export function stop(what, more = '') {
+  const said = `浏览器替身没有${what}：${more && more + '；别的'}在 preview/ 里补一个，或者这个状态只能在开发者工具、真机里看`
   refuse(said)
 }
 /** 写得不对、微信里会出事的，也这样停。 */
@@ -57,6 +58,9 @@ function rich(node) {
   return el
 }
 
+/** 按钮替我们问手机的。事件名就是它的小写。 */
+const ASKS = ['getPhoneNumber', 'getRealtimePhoneNumber', 'chooseAvatar', 'agreePrivacyAuthorization', 'openSetting']
+
 const behave = {
   image: {
     methods: { ok(e) { const el = e?.target && host(this).querySelector('img'); this.triggerEvent('load', { width: el?.naturalWidth ?? 0, height: el?.naturalHeight ?? 0 }) }, bad() { this.triggerEvent('error', { errMsg: 'load fail' }) } },
@@ -77,7 +81,10 @@ const behave = {
       this._$.addListener('tap', () => {
         const { openType, formType, disabled } = this.data
         if (disabled) return
-        if (openType) stop(` <button open-type="${openType}">`)
+        if (openType) {
+          const said = ASKS.includes(openType) ? take(openType) ?? stop(` <button open-type="${openType}">`, `测试里先用 phone(page, '${openType}', …) 说好怎么答`) : stop(` <button open-type="${openType}">`)
+          return this.triggerEvent(openType.toLowerCase(), { errMsg: said.errMsg ?? `${openType}:ok`, ...said.value }) // 成不成都是这一个事件
+        }
         const form = formType && host(this).closest('wx-form')
         if (form && FORMS.has(form)) FORMS.get(form)[formType === 'reset' ? 'clear' : 'send']()
       })

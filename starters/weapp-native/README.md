@@ -12,7 +12,7 @@
 
 第 3 层要负责人的 AppID 和上传密钥。没有就报“没做”、退出 1，交付时照写“没做”。三层不合成一句“通过”。截图右上角印着“浏览器替身”，不叫它小程序截图。
 
-`preview/` 里的 `view`、`button`、`wx.request` 都是我们写的替身（连编译和服务器约 1200 行）。用到没写过的内置组件、属性、事件、`wx` 接口，编译或运行时停下来报名字：补一个替身，或者把这个状态放到第 3 层去看，**不要写一个空的骗过去**。升级 glass-easel 三个包时，把页面测试全跑一遍。
+`preview/` 里的 `view`、`button`、`wx.request` 都是我们写的替身（连编译和服务器约 1300 行）。用到没写过的内置组件、属性、事件、`wx` 接口，编译或运行时停下来报名字：补一个替身，或者把这个状态放到第 3 层去看，**不要写一个空的骗过去**。升级 glass-easel 三个包时，把页面测试全跑一遍。
 
 ## 写页面
 
@@ -53,6 +53,35 @@
 **动效**：wxss 的 `animation`、`transition`、`@keyframes`。都要在 `@media (prefers-reduced-motion: reduce)` 里关掉。画布在逻辑层，读不到这个设置，就读一个被它关掉的样式：`.select('#sheet').fields({ computedStyle: ['animationName'] })` 是 `none` 就只画一张不动的。官方页没有写微信认不认这条媒体查询，没在微信里看过。
 
 **震动和声音**：`wx.vibrateShort`、`vibrateLong` 在浏览器里感觉不到，调了记一笔，测试读 `await page.evaluate(() => preview.did)`。`wx.createInnerAudioContext` 真的放，放不了走 `onError`；`play`、`stop` 也记。
+
+## 手机和微信才答得上来的
+
+扫码、付款、选图、拍照、打电话、位置、手机号、订阅消息，浏览器里没有。测试先说好手机怎么答，再去点，没说好就调的停下来报名字：
+
+```ts
+import { file, phone } from '../support/phone'
+await phone(page, 'scanCode', { result: 'CABINET-7' })
+await phone(page, 'requestPayment', '取消')          // 用户点了取消
+await phone(page, 'getLocation', '不允许')           // 用户不给
+await phone(page, 'getPhoneNumber', { code: 'x' })   // <button open-type="getPhoneNumber">
+await phone(page, 'chooseMedia', { tempFiles: [{ tempFilePath: file('tests/files/a.png') }] })
+```
+
+- 一次说好只答一次，按先后答。接口名和给的东西有类型检查。
+- 这只说明我们的代码接住了这个回答，不说明手机真的这样答。答过的，截图最上面写着“测试替手机答了：scanCode”，Playwright 报告的 `annotations` 里有答了什么。真的那一遍写进 `device-check.json`，在第 3 层看。
+- 每个都要有取消和不允许的说法。失败时 `errMsg` 里取消的有 `cancel`，不允许的各接口、各系统不一样，不要拿整句去比。
+- `wx.uploadFile`、`wx.downloadFile` 真的发请求，不用 `phone()`：选来的文件原样传给后端。它们的域名在公众平台要另外登记。上传、下载的进度没有替身，用了就停。
+
+**付款**：钱收没收到，只有后端说了算。`wx.requestPayment` 的 `success` 只当“去问后端”的信号，不能当付了款。
+
+| 谁 | 做什么 |
+|---|---|
+| 小程序 | 点付款时向自己的后端要付款参数，按钮点过就先不能再点 |
+| 后端 | 建一张“没付”的订单，金额自己算，不用小程序给的。向微信支付下单，拿到 `prepay_id`（2 小时有效），用商户私钥签名，把 `timeStamp`、`nonceStr`、`package`、`signType: 'RSA'`、`paySign` 给小程序 |
+| 小程序 | `wx.requestPayment`。不管成没成，都去问自己的后端这张订单付了没有，照后端说的显示；`fail cancel` 是用户自己取消 |
+| 后端 | **微信支付调回调地址，这一步才算付了款**：先验签，再解密，核对订单号和金额，改成“付了”，5 秒内应答。同一个通知会来好几次，要能重复收。没等到回调就用商户订单号去查，查到的也算数 |
+
+私钥、APIv3 密钥只放后端。测试时：`phone()` 说小程序那一头怎么答；后端那一头，测试拿一对测试密钥签一个回调发给它，再看订单变没变。必须有一条测试：小程序收到 `success`、回调没来，订单还是“没付”。真的付一笔要商户号，没有就写“没做”。
 
 ## 测试
 
@@ -110,6 +139,11 @@
 | 画布怎么拿、像素比自己乘 | https://developers.weixin.qq.com/miniprogram/dev/framework/ability/canvas.html |
 | `loadFontFace`：https 或 Data URL（3.7.9 起），`scopes` 的 `native` 管画布，TTF、WOFF，跨域 | https://developers.weixin.qq.com/miniprogram/dev/api/ui/font/wx.loadFontFace.html |
 | `navigationStyle: custom` 只留胶囊；胶囊的位置以屏幕左上角为原点 | https://developers.weixin.qq.com/miniprogram/dev/reference/configuration/page.html 、 https://developers.weixin.qq.com/miniprogram/dev/api/ui/menu/wx.getMenuButtonBoundingClientRect.html |
+| 小程序付款的顺序；回来以后要查单；`prepay_id` 2 小时有效；按钮要防重复点 | https://pay.weixin.qq.com/doc/v3/merchant/4012791911 |
+| 不可只依赖前端回调，以查单和支付成功回调为准；取消是 `requestPayment:fail cancel` | https://pay.weixin.qq.com/doc/v3/merchant/4012791898 |
+| 下单；回调要验签、5 秒内应答、会重复来；用商户订单号查 | https://pay.weixin.qq.com/doc/v3/merchant/4012791897 、 https://pay.weixin.qq.com/doc/v3/merchant/4012791902 、 https://pay.weixin.qq.com/doc/v3/merchant/4012791900 |
+| 手机号的 code 5 分钟有效、只能用一次，由后端去换；每次 0.03 元；个人主体用不了 | https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/getPhoneNumber.html |
+| 上传是 POST 的 multipart/form-data；下载一次最大 200 MB，回了话就算成功 | https://developers.weixin.qq.com/miniprogram/dev/api/network/upload/wx.uploadFile.html 、 https://developers.weixin.qq.com/miniprogram/dev/api/network/download/wx.downloadFile.html |
 | 上传要代码上传密钥；IP 白名单可以不开，官方建议开 | https://developers.weixin.qq.com/miniprogram/dev/devtools/ci.html |
 
 ## 依赖和许可

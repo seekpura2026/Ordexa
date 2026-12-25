@@ -8,6 +8,7 @@ html,body{margin:0;height:100%}body{font-family:-apple-system,"PingFang SC","Not
 #nav-title{font-size:17px;font-weight:600;margin:0;max-width:calc(100% - 204px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #back{position:absolute;left:0;bottom:0;width:44px;height:44px;border:0;background:none;font-size:22px;color:inherit}
 #capsule{position:fixed;right:7px;top:calc(var(--bar) + 6px);width:87px;height:32px;box-sizing:border-box;border:1px solid #d8d8d8;border-radius:16px;background:#fff;color:#555;font-size:12px;line-height:30px;text-align:center;z-index:51}
+#told{position:fixed;left:0;top:0;max-width:100%;height:20px;box-sizing:border-box;margin:0;padding:0 8px;background:#6b1d4f;color:#fff;font-size:12px;line-height:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;z-index:52}
 #pages{padding-top:calc(var(--bar) + 44px)}.page-box[hidden],[hidden]{display:none!important}wx-page{display:block;min-height:calc(100vh - var(--bar) - 44px)}
 body.custom #bar{display:none}body.custom #pages{padding-top:0}body.custom wx-page{min-height:100vh}
 #tabs{position:fixed;inset:auto 0 0;display:flex;background:#fff;border-top:1px solid #d8d8d8;z-index:50}
@@ -23,5 +24,5 @@ body.tabbed #pages{padding-bottom:51px}
 </style>
 <script defer src="/preview.js"></script>
 </head>
-<body><div id="shell"><header id="bar"><button id="back" aria-label="返回" hidden>‹</button><h1 id="nav-title"></h1></header><span id="capsule" aria-hidden="true">浏览器替身</span><main id="pages"></main><nav id="tabs" aria-label="底部栏" hidden></nav></div></body>
+<body><div id="shell"><header id="bar"><button id="back" aria-label="返回" hidden>‹</button><h1 id="nav-title"></h1></header><span id="capsule" aria-hidden="true">浏览器替身</span><p id="told" aria-hidden="true" hidden></p><main id="pages"></main><nav id="tabs" aria-label="底部栏" hidden></nav></div></body>
 </html>

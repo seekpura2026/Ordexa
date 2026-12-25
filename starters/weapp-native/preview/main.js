@@ -1,6 +1,6 @@
 // 浏览器里的壳：导航栏、胶囊、底部栏、页面栈、页面生命周期。
 import { glassEasel } from 'glass-easel-miniprogram-adapter'
-import { BAR, answerWith, did, install, pageFonts, under } from './wx.js'
+import { BAR, answerWith, did, install, own, pageFonts, under } from './wx.js'
 import { teach } from './canvas.js'
 import { covered } from './covered.js'
 import { field, stop } from './behave.js'
@@ -9,7 +9,7 @@ import { pages, tabs, home } from 'preview-config' // pages：{路径: {title, c
 const set = Element.prototype.setAttribute // style="width:40rpx"：样式文件里的 rpx 编译时换过了，写在标签上的在这里换
 Element.prototype.setAttribute = function (n, v) { return set.call(this, n, n === 'style' ? String(v).replace(/(-?[\d.]+)rpx/g, (_, x) => `${x / 7.5}vw`) : v) }
 // behaviors: ['wx://form-field'] 这类微信自带的，适配器不认字符串，换成同名属性的空壳
-const own = {
+const builtin = {
   'wx://form-field': { properties: { name: String, value: null }, lifetimes: { attached() { field(this, () => this.data.value, () => this.setData({ value: '' })) } } },
   'wx://form-field-group': {}, 'wx://form-field-button': {}, 'wx://component-export': {},
 }
@@ -18,8 +18,8 @@ for (const kind of ['Component', 'Behavior']) {
   Object.defineProperty(globalThis, kind, { configurable: true, get: () => now, set(make) {
     now = make && Object.assign((def) => def === undefined ? make() : make({ ...def, ...(def.behaviors && { behaviors: def.behaviors.map((b) => {
       if (typeof b !== 'string') return b
-      if (!own[b]) stop(` behaviors 里的 ${b}`)
-      return globalThis.Behavior(own[b])
+      if (!builtin[b]) stop(` behaviors 里的 ${b}`)
+      return globalThis.Behavior(builtin[b])
     }) }) }), { trait: make.trait })
   } })
 }
@@ -126,7 +126,7 @@ for (const { path, text, icon, color, selected } of tabs) {
   one.append(text); one.addEventListener('click', () => nav.switchTab({ url: '/' + path, fail: console.error })); $('#tabs').append(one)
 }
 /** 浏览器里做不出的手势，测试这样叫：await page.evaluate(() => preview.pullDown()) */
-globalThis.preview = { pullDown: () => top().page.onPullDownRefresh?.(), did, covered: (width) => covered(width, BAR) }
+globalThis.preview = { pullDown: () => top().page.onPullDownRefresh?.(), did, own, covered: (width) => covered(width, BAR) }
 
 install({
   ...nav,
