@@ -23,6 +23,7 @@
 
 - **每次运行用自己的库。** 工具每次给一个新的 `ORDEXA_RUN`。测试启动时用这个名字建库（每层一个，例如 `<ORDEXA_RUN>_api`、`<ORDEXA_RUN>_e2e`），跑迁移，结束时删掉；网站和测试连同一个库。每条测试自己造数据，名字带随机后缀，不依赖别的测试先跑。
 - **端口用 `E2E_PORT`**，不写死。网站跑正式构建，不跑开发模式。
+- **分几路同时跑。** 现成那两套已经是这样：每个测试进程有自己的网站、端口、库和 `ORDEXA_RUN`。项目要加假时钟、假邮箱这类整个网站共用的东西，按 `ORDEXA_RUN` 起名就自然分开；不要因为它们把 `workers` 改成 1，全量会慢三四倍。自己搭的，工具在 `E2E_PORTS` 里给了几个空端口（逗号隔开，第一个就是 `E2E_PORT`），照同样的办法用；先只用一个也行。
 - 不设重试，不写报告格式，这两样由工具加。测试进程结束时退出码要对，端口要放掉。
 - 时间可以由测试指定（例如环境变量里给“现在”），不要在测试里真的等。
 - 生产和测试用同一套迁移。正式环境由前面的代理发静态文件的，测试时也要有人发，不然 axe 查的是没有样式的页面。
@@ -38,15 +39,15 @@ webServer: {
 }
 ```
 
-axe 助手，放 `tests/support/axe.ts`。工具只认官方 axe 的原始结果，还要这一页自己的网址和状态码，不然 404 的页面也会“没有违规”：
+axe 助手，放 `tests/support/axe.ts`。页面测试走到一个状态就调用它，把状态名传进去。工具只认官方 axe 的原始结果，还要这一页自己的网址和状态码，不然 404 的页面也会“没有违规”：
 
 ```ts
 import AxeBuilder from '@axe-core/playwright'
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
-export async function expectNoA11yViolations(page: Page, testInfo: TestInfo) {
+export async function expectNoA11yViolations(page: Page, testInfo: TestInfo, state: string) {
   const status = await page.evaluate(() => (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.responseStatus ?? 0)
-  await testInfo.attach('page', { body: JSON.stringify({ url: page.url(), status }), contentType: 'application/json' })
+  await testInfo.attach('page', { body: JSON.stringify({ url: page.url(), status, state }), contentType: 'application/json' })
   expect(status, `${page.url()} 没有正常打开，扫它没有意义`).toBeLessThan(400)
 
   const result = await new AxeBuilder({ page }).analyze()
@@ -82,6 +83,6 @@ python3 package/tool/ordexa.py exam
 
 ## 第一张卡
 
-`exam` 过了，照 `1-task.md` 做 `T-01`：先写健康检查的测试；第一个页面的浏览器测试和它的无障碍测试放在同一组。看到它们失败，再写代码。
+`exam` 过了，照 `1-task.md` 做 `T-01`：健康检查的测试和第一个页面的浏览器测试（走到默认状态，顺手扫 axe）一起写。看到它们失败，再写代码。
 
 做完应当是：空目录里装得上，`/api/health` 真的查了数据库（把库停掉会变成 503），第一个页面在浏览器里看得到而且有样式，这张卡涉及的每一层都跑过真测试。

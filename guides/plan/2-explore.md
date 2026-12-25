@@ -14,7 +14,7 @@
    cp -R <工作目录>/sources /tmp/explore-tech/
    ```
 
-2. **派两个新会话**，话术是 `<skill>/roles/product-explorer.md` 和 `<skill>/roles/tech-explorer.md`，可以同时跑。话术规定每条发现带编号：产品的是 `产01`，技术的是 `技01`。
+2. **派两个新会话**（第 1 步已经派出去的，直接等结果），话术是 `<skill>/roles/product-explorer.md` 和 `<skill>/roles/tech-explorer.md`，可以同时跑。话术规定每条发现带编号：产品的是 `产01`，技术的是 `技01`。
 3. **原样收回**：两份结果复制成 `package/explore/product.md` 和 `technical.md`，不改字。太空泛（没有具体对象、动作、数值）就换一个新会话重做，不要自己补。看看结果末尾“打开过的文件”，读了资料目录以外的项目文件也要重做。
 4. **逐条比**，写进 `compare.json`。两份里的每个编号至少出现一次，写在 `what` 的开头。两边说同一件事的合成一条，`found_by: "both"`；说同一个主题的几条做法也可以合成一条，编号都列上。然后问四个问题，答不上来的就是新发现：
    - 每项业务要求，技术那份有没有实现的路？

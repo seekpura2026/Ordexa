@@ -15,14 +15,15 @@
    - 每个操作写 `operationId`、`x-requirements`、`x-tables`、`x-caller`，以及**所有**会返回的状态码。`x-caller` 只有三种：`page` 页面，`worker` 后台任务，`external` 别的系统、部署脚本和健康检查。
    - 报错统一一种结构，例如 `{code, message, details}`；每个状态码的 `description` 里列出它的 `code`；对应的原话在页面文件里。
    - 每个写操作都有被拒的情况；每个读操作至少有没登录的情况。公开的健康检查用“数据库连不上，返回 503”。
+   - 不登录也能调的接口逐个列在 `architecture.md`，写明理由，一般只有登录和健康检查；其余一律 401，退出也算在内。
    - 会重复提交的操作写明怎么认出重复。
    - 要有 `getHealth`：`GET /api/health`，查一次数据库，给部署和冒烟用。
 5. **核对页面**：每页的 `operations` 都在 `api.json` 里；每个字段都能在返回里找到；`x-caller: "page"` 的操作都有页面在用。
 6. **`external.md`**：每个外部服务写用途、官方文档地址和版本、调哪个接口、超时多少秒、重试几次、结果不知道时查什么、费用上限、密钥放哪个环境变量、没配密钥时怎么拒绝。运行的系统里不许有“没配就假装成功”。测试用本机的假服务，验到哪一层写哪一层。没有外部服务就写一句“没有”。
    - 不确定的接口去查官方文档，不靠记忆。
-7. **`commands.json`**：用现成的一套就从那里来，否则照模板。测试至少有不开浏览器的一层；有页面就必须有 `e2e` 和 `a11y`。小程序、手机应用等别的端，用它自己的测试工具，`kind` 写 `junit` 并给报告路径，例如 `{"run": "pytest --junitxml=reports/api.xml", "kind": "junit", "report": "reports/api.xml", "files": ["tests/api/test_*.py"]}`。Python 等别的语言同理。`services` 要能重复运行。
+7. **`commands.json`**：用现成的一套就从那里来，否则照模板。测试至少有不开浏览器的一层；有页面就必须有 `e2e`，axe 在页面测试里顺着扫，不另设一层。小程序、手机应用等别的端，用它自己的测试工具，`kind` 写 `junit` 并给报告路径，例如 `{"run": "pytest --junitxml=reports/api.xml", "kind": "junit", "report": "reports/api.xml", "files": ["tests/api/test_*.py"]}`。Python 等别的语言同理。`services` 要能重复运行。
    - 有页面就写 `open`：一条命令建自己的库、灌演示数据、起网站，打印网址和每个角色的账号。评审、终审和负责人靠它亲手用；现成的一套里已经有。
-   - `e2e` 和 `a11y` 不管后端用什么语言，都用 Node 的 `@playwright/test`（`kind: "playwright"`）。axe 的原始结果只能从它的报告里取。
+   - `e2e` 不管后端用什么语言，都用 Node 的 `@playwright/test`（`kind: "playwright"`）。axe 的原始结果只能从它的报告里取。
    - `run` 里不写测试目录，工具会把要跑的文件接在后面。`start` 的端口从环境变量来，测试时等于 `E2E_PORT`；起网站的脚本自己传端口也行。
 8. **`deploy.json`**：十四步，每步一条命令，例子见下。镜像用提交号当标签，这样才能升级和退回。
 
