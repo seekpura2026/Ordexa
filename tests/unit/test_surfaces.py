@@ -17,7 +17,7 @@ import plan
 import release
 import state
 import tries
-from support import REPO, RUNNER, Case, behavior, card, deploy_plan, face, make_skill, nodded, package_files, three_starts, write
+from support import REPO, RUNNER, Case, behavior, card, deploy_plan, face, git, make_skill, nodded, package_files, three_starts, write
 
 HELPER = "export async function checkState() {}\n"
 AXE = "export async function expectNoA11yViolations() {}\n"
@@ -325,6 +325,12 @@ class Looks(unittest.TestCase):
         self.refused(lose("design/look/index.html"), "design/look/ 里没有能打开的网页", upto=5)
         for text in ("白底", "## 2. 招牌\n\n<!-- 例子 -->\n\n## 3. 导航\n左边", (REPO / "templates/design/system.md").read_text(encoding="utf-8")):
             self.refused(lambda f: f.update({"design/system.md": text}), "没有写“招牌”这一节", upto=5)
+        for head in ("## 2. 后台的招牌", "## 二、招牌", "## **招牌**", "# 招牌（后台）"):
+            self.assertEqual(self.look({**two(), "design/system.md": f"{head}\n货架\n"}, upto=5)[0], [], head)
+        for sizes in (["900x640@2"], ["900×640"]):  # 看不懂的，别处已经报了
+            odd = two()
+            odd["surfaces.json"][0]["sizes"] = sizes
+            self.assertFalse([p for p in self.look(odd, upto=5)[0] if "样板页不够" in str(p)], sizes)
         files = two()
         files["design/system.md"] = "## 2. 招牌\n### 后台\n货架\n## 3. 导航\n"
         files["surfaces.json"][0]["sizes"] = [390, 1280, "900x640@2"]
@@ -500,6 +506,8 @@ class Pack(unittest.TestCase):
         """几套模板叠成一份；在模板目录里编译、打包出来的不带。"""
         with tempfile.TemporaryDirectory() as folder:
             skill = make_skill(Path(folder) / "skill")
+            for name in ("README.md", "electron/README.md"):
+                self.assertTrue((skill / "starters" / name).is_file())
             for name in ("dist/x.js", ".preview/x.js", "miniprogram_npm/x.js", "node_modules/x.js"):
                 write(skill / "starters/node-next", {name: "x"})
             usual, release.SKILL = release.SKILL, skill
@@ -509,6 +517,8 @@ class Pack(unittest.TestCase):
                 release.SKILL = usual
             out = Path(folder) / "out"
             self.assertTrue((out / "tests/support/page.ts").is_file() and (out / "desk/tests/support/page.ts").is_file())
+            self.assertIn("## 加一块业务", (out / "README.md").read_text(encoding="utf-8"), "网站的两套自己没有说明，带上共用的那份")
+            self.assertNotIn("## 加一块业务", (out / "desk/README.md").read_text(encoding="utf-8"))
             self.assertFalse([p for p in out.rglob("*") if p.name in ("dist", ".preview", "miniprogram_npm", "commands.json", "node_modules")])
 
 
@@ -637,9 +647,9 @@ class Builds(Case):
         self.assertIn("P-02 不在手机上用，这一项看最窄时还好不好用", text)
         self.assertIn("- 对着看的图：P-01 定稿图 `package/design/look/P-01-1280.png`、`package/design/look/P-01-390.png`；P-02 定稿图", text)
         # 照抄单子上小程序那一层的命令：只跑它自己的文件，尺寸也是它的
-        line = next(x for x in text.splitlines() if "# weapp 层；只跑几个文件，就把 $(…) 换成文件名" in x)
+        line = next(x for x in text.splitlines() if "# weapp 层；只跑几个文件，就只留那几个文件名" in x)
         done = subprocess.run(["sh", "-c", line.replace(sys.executable + " ../fake_playwright.py", 'echo "$ORDEXA_SIZES"')], cwd=str(self.root), stdout=subprocess.PIPE, text=True)
-        self.assertEqual(done.stdout, "640,900x640,900x640@2 tests/e2e/a.page\n")
+        self.assertEqual(done.stdout, "640,900x640,900x640@2 tests/e2e/a\\.page$\n")
 
     def test_pages_and_a_command_in_one_block(self):
         """后台加命令行：产品审的请求里也写命令行从哪进来、看帮助和报错。没走到它的那一轮不写。"""
@@ -753,6 +763,19 @@ sys.exit(1)
         self.ordexa("exam")
         self.assertNotIn("改过了", self.ordexa("next"))
 
+    def test_a_report_left_out_of_gitignore(self):
+        """run 里点名的报告没写进 .gitignore：考的时候就说，不绕到“再考一次”上去。"""
+        files = cli()
+        files["commands.json"]["test"]["unit"]["run"] = f"{sys.executable} runner.py --junit report.xml"
+        self.build(files, exam=False)
+        runner = (self.root / "runner.py").read_text(encoding="utf-8").replace("sys.argv[1:]", "sys.argv[3:]")
+        write(self.root, {**FOUR, "runner.py": runner, ".gitignore": "node_modules\n"})
+        for _ in range(2):  # 上一次留下的也认得
+            self.ordexa("exam", ok=1, says=["report.xml 是跑测试时写出来的", "把 report.xml 写进 .gitignore"])
+        write(self.root, {".gitignore": "report.xml\nnode_modules\n"})
+        self.ordexa("exam")
+        self.first_start()
+
     def test_reports_of_a_layer_in_a_folder(self):
         """JUnit 层写了 in：在那个目录里跑，读那里的报告；上一次留下的绿报告不能冒充这一次的。"""
         files = cli()
@@ -840,7 +863,34 @@ sys.exit(1)
         self.ordexa("exam")
         self.first_start()
         self.card_two()
+        said = self.ordexa("rehearse", says=["试演", "上一版（S-0）的 mark 没成，这次没有演练升级和退回"])  # 旧提交改不了，不能让它一直拦着
+        self.assertNotIn("没有比数据", said)
+        self.ordexa("close", "U-02")
+        self.passed("U-02")
+        self.ordexa("verify")
         self.assertNotIn("没有比数据", self.ordexa("rehearse", ok=1, says=["mark 没成", "这一步跑的是上一版（S-0 收口时的提交，", "重开它的卡补上、再收口"]))
+
+    def test_a_script_mended_after_the_first_rehearsal(self):
+        """第一次演练查出 smoke 写错，修好就过：上一版是修好以前送评审的那次提交，跑不起来只写明，后面照样能做。"""
+        files = {**self.deploys(smoke=f"sh deploy/smoke.sh {self.APP}", rollback=self.BACK), **three_starts()}
+        self.build(files, exam=False)
+        write(self.root, {**FOUR, "deploy/smoke.sh": "test -f $1/sitee\n"})
+        self.ordexa("exam")
+        self.two_starts()
+        self.ordexa("review", "U-02")
+        self.ordexa("rehearse", ok=1, says="smoke 没成")
+        write(self.root, {"deploy/smoke.sh": "test -f $1/site\n"})
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "smoke 的路径写错了")
+        self.ordexa("rehearse", says=["试演", "上一版（U-02）的 smoke 没成，这次没有演练升级和退回", "-smoke"])
+        self.assertNotIn("ordexa.py rehearse", self.ordexa("next"))
+        self.answer()
+        self.ordexa("review", "U-02")
+        self.ordexa("close", "S-1")
+
+    def test_upgrade_that_fails_is_still_refused(self):
+        """从 upgrade 起跑的是这一版的脚本：试演也照旧要成。"""
+        self.rehearse(self.deploys(upgrade="false"), "upgrade 没成", ok=1)
 
     def test_old_version_has_its_own_smoke(self):
         """退回去以后跑旧版自己那份冒烟；没有接口、写了 mark 的，升级和退回也比数据。"""

@@ -76,6 +76,11 @@ def more(target):
         "operationId": "listTakers", "x-requirements": ["R-008"], "x-tables": {"read": ["request"], "write": []}, "x-caller": "external", "responses": {"200": {"description": "每人几支"}}}}}))
     (package / "tasks/T-04.md").write_text(TASK, encoding="utf-8")
     (package / "design/pages/P-03.md").write_text(PAGE, encoding="utf-8")
+    look = package / "design/look"  # 样品：这一页的定稿图也是空白的，照 toy 里 P-02 的抄，只为走通工具
+    for picture in sorted(look.glob("P-02-*.png")):
+        shutil.copyfile(str(picture), str(look / picture.name.replace("P-02", "P-03")))
+    index = look / "index.html"
+    index.write_text(index.read_text(encoding="utf-8").replace("</body>", '<h1 id="P-03">领用人</h1></body>'), encoding="utf-8")
     three = package / "tasks/T-03.md"
     text = three.read_text(encoding="utf-8").replace("B-013, B-014", "B-013, B-023").replace("pages:", "pages: P-02")
     three.write_text(re.sub(r"^files:.*$", "files: app/api/requests/**, app/requests/**, tests/api/requester.test.ts, tests/e2e/requester.spec.ts", text, flags=re.M), encoding="utf-8")

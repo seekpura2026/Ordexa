@@ -330,7 +330,7 @@ class Package(Parts, Surfaces):
                 if wrong:
                     self.bad("格式不对", "这个接口缺或写错了 " + "、".join(wrong), spot,
                              "x-caller 只能写 page（页面）、worker（后台任务）、external（别的系统、部署脚本、健康检查）；x-requirements 和 x-tables 的 read、write 是数组，没有就写 []；responses 至少一个返回码"
-                             + ("" if self.project.building else f"。例子见 {TOOL.parent}/guides/plan/6-contracts.md 的“好的样子”"))
+                             + ("" if self.project.building else f"。例子见 {TOOL.parent}/guides/plan/6b-server.md 的“接口”"))
                 if not name:
                     continue
                 if name in out:

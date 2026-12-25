@@ -123,6 +123,19 @@ import d from './data.json'\nimport x from 'node:fs'\nimport y from './没有'\n
                 path.write_text(text, encoding="utf-8")
                 self.assertEqual([t["speed"] for t in reports.read(kind, path).tests], [[said], []], kind)
 
+    def test_the_line_shown_to_people(self):
+        """只有位置、测试名的行跳过，断言失败和崩掉看得出区别；一行有内容的都没有，给头两行。"""
+        for text, wanted in {
+                "thread 'tests::b_001' panicked at src/lib.rs:12:9:\nassertion `left == right` failed\n  left: 1": "assertion `left == right` failed",
+                "thread 'tests::b_001' panicked at src/lib.rs:12:39:\ncalled `Option::unwrap()` on a `None` value": "called `Option::unwrap()` on a `None` value",
+                "StockTest::testB001\nFailed asserting that 1 matches expected 2.": "Failed asserting that 1 matches expected 2.",
+                "Failed\n    stock_test.go:9: \n  \tError Trace:\tstock_test.go:9\n  \tError:      \tNot equal: \n  \t   \texpected: 2": "Error: Not equal: expected: 2",
+                "Failed\n    stock_test.go:9: \n  \tError Trace:\tstock_test.go:9\n  \tError:      \tReceived unexpected error:\n  \t   \tdial tcp: connection refused": "Error: Received unexpected error: dial tcp: connection refused",
+                "stock_test.cc:9\nExpected equality of these values:\n  Take(2)": "Expected equality of these values: Take(2)",
+                "unknown file\nC++ exception with description \"map::at\" thrown": "C++ exception with description \"map::at\" thrown",
+                "Failed\n=== RUN   TestTake\n    main_test.go:9: want 3, got 4": "main_test.go:9: want 3, got 4", "Failed\nstock_test.go:9:": "Failed stock_test.go:9:", "": ""}.items():
+            self.assertEqual(reports.one_line(reports.said_line(text)), wanted, text)
+
     def test_junit(self):
         cases = {
             '<failure type="AssertionError" message="1 != 2"/>': "failed:assertion", '<failure message="AssertionError: assert 1 == 2">x</failure>': "failed:assertion",
@@ -172,6 +185,15 @@ import d from './data.json'\nimport x from 'node:fs'\nimport y from './没有'\n
             '<failure message="Failed asserting that \'已连上\' is identical to \'没连上\'."/>': "failed:assertion",
             '<failure message="XCTAssertEqual failed: (&quot;ok&quot;) is not equal to (&quot;Connection refused&quot;)"/>': "failed:assertion",
             '<failure message="Expectation failed: (printer.said → &quot;ok&quot;) == &quot;Connection refused&quot;"/>': "failed:assertion",
+            # 文件名、测试名、自己写的话里有“超时”，不是跑超时了；超时只认测试工具自己固定的那几句
+            **{f'<failure message="{said}"/>': "failed:assertion" for said in ("登录超时后应该回 401，实际 200", "failed - 超时后要提示", "Failed: 登录超时后没有提示", "Timed out after 1.001s.&#10;Expected&#10;    0&#10;to equal&#10;    1",
+                                                                                  "Asynchronous wait failed: Exceeded timeout of 5 seconds, with unfulfilled expectations: &quot;保存完&quot;.")},
+            '<failure message="Failed" type="">    timeout_test.go:9: status = 200, want 504</failure>': "failed:assertion",
+            "<failure>thread 'tests::gateway_timeout_gives_504' panicked at src/lib.rs:12:9:&#10;assertion `left == right` failed</failure>": "failed:assertion",
+            **{f'<failure message="{said}"/>': "failed:error" for said in ("test timed out after 100 milliseconds", "panic: test timed out after 1s", "Test 'Take' exceeded execution timeout period.")},
+            # 替身没被调用、等不到结果、条件不成立，名字以 Exception、Error 结尾，也是断言失败
+            **{f'<{tag} type="{name}" message="x"/>': "failed:assertion" for tag, name in (("failure", "NSubstitute.Exceptions.ReceivedCallsException"), ("error", "Mockery\\Exception\\InvalidCountException"), ("error", "org.awaitility.core.ConditionTimeoutException"),
+                                                                                              ("failure", "org.spockframework.runtime.ConditionNotSatisfiedError"), ("failure", "org.spockframework.mock.TooFewInvocationsError"), ("failure", "Bunit.ElementNotFoundException"))},
             '<error message="fixture failed"/>': "failed:error", "<skipped/>": "skipped", "<flakyFailure/>": "flaky", "<flakyError/>": "flaky", "<rerunError/>": "flaky", "": "passed"}
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "r.xml"

@@ -270,6 +270,8 @@ class Surfaces:
         for row in self.seen_faces():
             pages = [p for p in self.pages() if self.surface_of(p) is row]
             widths = [s.name for s in map(size_of, row.get("sizes") or map(int, WEB)) if s and not s.zoomed]
+            if not widths:  # 尺寸看不懂的，别处已经报了；只有放大过的，不要定稿图
+                continue
             lost = {p: [f"{p}-{w}.png" for w in widths if f"{p}-{w}.png" not in names] for p in pages}
             need = sorted((p for p in pages if len(lost[p]) < len(widths)), key=lambda p: len(lost[p]))[:min(3, len(pages))]
             files, more = [f for p in need for f in lost[p]], min(3, len(pages)) - len(need)
@@ -289,8 +291,8 @@ class Surfaces:
         """“招牌”那一节写了模板以外的话。几个面的，一个面写一小节，也算在里面。"""
         def rows(text):
             text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
-            head = re.search(r"^(#+)[ \t]*(?:[\d.、]+[ \t]*)?招牌.*$", text, re.M)
-            return [x.strip() for x in re.split(rf"^#{{1,{len(head.group(1))}}}[ \t]", text[head.end():], flags=re.M)[0].splitlines() if x.strip()] if head else []
+            heads = re.finditer(r"^(#+)[ \t]*[\d一二三四五六七八九十.、（）()*_ \t]*(?:[^\n]{1,20}的)?[*_]*招牌.*$", text, re.M)
+            return [x.strip() for head in heads for x in re.split(rf"^#{{1,{len(head.group(1))}}}[ \t]", text[head.end():], flags=re.M)[0].splitlines() if x.strip()]
         form = TOOL.parent / "templates/design/system.md"
         given = rows(form.read_text(encoding="utf-8")) if form.is_file() else []
         return any(x not in given for x in rows(self.text("design/system.md", need=False)))

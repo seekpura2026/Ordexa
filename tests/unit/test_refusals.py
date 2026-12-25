@@ -580,7 +580,8 @@ class Review(Case):
         self.load("asked")
         self.ordexa("review", "U-02", ok=1, says="还没交回结果")
         bad = [({"checked": []}, "至少要三条"), ({"commit": "0" * 40}, "要评的是"), ({"verdict": "pass", "findings": [MUST]}, "却写了 pass"),
-               ({"findings": [{**MUST, "where": "src/app.py:99"}]}, "位置不存在"), ({"role": "product"}, "应该是 engineering"), ({"verdict": "ok"}, "只能写 pass 或 changes")]
+               ({"findings": [{**MUST, "where": "src/app.py:99"}]}, "位置不存在"), ({"role": "product"}, "应该是 engineering"), ({"verdict": "ok"}, "只能写 pass 或 changes"),
+               ({"verdict": "changes"}, "没有一条发现")]
         for change, says in bad:
             self.answer(**change)
             self.ordexa("review", "U-02", ok=1, says=["评审没过", says])
@@ -637,6 +638,10 @@ class Review(Case):
         line = "node scripts/open.mjs    # 打开系统自己用；会打印网址和账号，按 Ctrl-C 停"
         self.assertIn(line, text)
         self.assertLess(text.index("怎么把项目跑起来"), text.index(line))
+        self.assertIn("# unit 层：这一层还没有测试", text)
+        write(self.root, {"tests/单子.check": "x", "tests/(shop)/[id] x.check": "x"})
+        text = review.how_to(Project(self.root), State(Project(self.root)), "product", "x", "x", "x")
+        self.assertIn(f"({sys.executable} runner.py 'tests/(shop)/[id] x.check' 'tests/单子.check')    # unit 层；", text)
         self.assertLess(text.index(line), text.index("# unit 层"))
 
 

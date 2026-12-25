@@ -287,6 +287,34 @@ class Rules(unittest.TestCase):
         self.assertEqual(len(lost), 1)
         self.assertNotIn("T-07", lost[0], "同一条不说两遍")
 
+    def heavy(self, many):
+        """样板块多四张卡：T-41 走旅程，T-42 谁也用不到，T-43 改部署脚本，T-44 是 T-43 要的。many：T-41 几条行为。"""
+        files = self.wide()
+        unit = files["plan.json"]["starts"][1]["units"][0]
+        unit["journeys"] = ["J-01"]
+        for ident, count, depends, place in (("T-41", many, "T-02", "src/m41/**"), ("T-42", 5, "T-41", "src/m42/**"), ("T-43", 1, "T-44", "scripts/smoke.sh"), ("T-44", 1, "T-01", "src/m44/**")):
+            ids = [f"B-{ident[2:]}{k:02}" for k in range(1, count + 1)]
+            files["acceptance.json"] += [behavior(i, **({"journey": "J-01"} if i == "B-4101" else {})) for i in ids]
+            files[f"tasks/{ident}.md"] = card(ident, ", ".join(ids), depends, files=place)
+            unit["tasks"].append(ident)
+        return files
+
+    def test_a_sample_block_that_holds_everyone_up(self):
+        said = "样板块占了全部行为的 45%（42 条），别的路都在等它。它的旅程用不到的卡：T-42。能挪到后面的块就挪。"
+        self.assertIn(said, self.look(self.heavy(30))[1])
+        self.assertFalse([n for n in self.look(self.heavy(5))[1] if "样板块占了" in n], "不到三分之一不说")
+        files = self.heavy(30)
+        files["tasks/T-41.md"] = files["tasks/T-41.md"].replace("depends: T-02", "depends: T-02, T-42")
+        files["tasks/T-42.md"] = files["tasks/T-42.md"].replace("depends: T-41", "depends: T-02")
+        self.assertIn("样板块占了全部行为的 45%（42 条），别的路都在等它。", self.look(files)[1], "都用得到，就不说挪")
+
+    def test_a_chain_longer_than_half(self):
+        pack = package(chain())
+        pack.check(7)
+        self.assertIn("排班：14 张卡，最长一串 超过一半（14/14）：U-01 → U-02", "\n".join(pack.project.notes))
+        self.assertIn("最长的一串：超过一半（14/14）：U-01 →", lines.of(pack).page())
+        self.assertNotIn("超过一半", "\n".join(self.look(self.wide())[1]))
+
     def test_where_to_look_for_the_right_shape(self):
         """出包时说得出模板在哪；S-0 的卡不叫死编号。"""
         for spoil in ([], {"a": 1}):
@@ -348,7 +376,9 @@ class Sheets(unittest.TestCase):
             self.assertNotIn(others, text)
             self.assertNotIn("| 例子 |", text)
         self.assertIn("该共用的：是什么，在哪个文件，还有谁会用到", text)
-        self.assertNotIn("这几样已经有了", self.lines.sheet("U-01008"), "没有这张表就不说")
+        self.assertIn("共用的函数和组件各归哪张卡做，看下面列的", text)
+        self.assertNotIn("公共组件", text)
+        self.assertNotIn("这几样这一块要用", self.lines.sheet("U-01008"), "没有这张表就不说")
 
     def test_one_that_borrows(self):
         text = self.lines.sheet("U-01008")

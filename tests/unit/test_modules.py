@@ -97,6 +97,7 @@ class Whole(Case):
             self.assertIn("01 申领、02 库存、03 采购", text)
             self.assertIn(f'"role": "{role}"', text)
         self.answer({"id": "F1", "level": "must", "where": "package/model/01.md:1", "what": "a", "repro": "b", "expected": "c"}, only="1-cards")
+        self.answer({"id": "F1", "level": "should", "where": "package/model/01.md:1", "what": "a"}, only="1-pages", verdict="changes")  # 只有建议的不用再派
         self.answer()
         self.run_tool("review", "package", ok=1, says="F1")
         write(self.root / "package", {"model/01.md": "# 模块 01 的对象，改过"})
