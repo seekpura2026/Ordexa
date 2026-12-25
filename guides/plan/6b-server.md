@@ -33,7 +33,7 @@ CREATE TABLE stock_move ( … );
 
 ## 部署
 
-照 `<skill>/starters/node-next/deploy.json` 改；要补的是 `mark` 和 `read` 两个脚本。`mark` 把对象编号存进 `{dir}`，`read` 从那里取；`read` 只打印业务内容，不打印时间。
+照 `<skill>/starters/node-next/deploy.json` 改；要补的是 `mark` 和 `read` 两个脚本。`mark` 把对象编号存进 `{dir}`，`read` 从那里取；`read` 只打印业务内容，不打印时间；还没写过时返回非 0。两个脚本里的 `curl` 都加 `-f`，被拒了就返回非 0。
 
 - `up` 时库还是空的，应用要能在没有表时启动，健康检查等 `migrate` 之后再过。
 - 退回旧版后数据还要读得出来，迁移只加不删：删字段放到下一版。

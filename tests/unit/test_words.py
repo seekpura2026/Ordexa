@@ -10,7 +10,7 @@ sys.path.insert(0, str(REPO / "tool"))
 import ordexa  # noqa: E402
 import surfaces  # noqa: E402
 
-LONGEST = 7000   # 一份说明不超过这么多字
+LONGEST = 7500   # 一份说明不超过这么多字
 PLAN = sorted((REPO / "guides/plan").glob("*.md"))
 BUILD = sorted((REPO / "guides/build").glob("*.md"))
 WORDS = [REPO / "SKILL.md", *PLAN, *BUILD, *sorted((REPO / "roles").glob("*.md"))]

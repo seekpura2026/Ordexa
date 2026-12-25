@@ -52,7 +52,7 @@ webServer: {
 
 页面检查有两个助手，包里带着，照抄。`tests/support/axe.ts` 扫 axe，由 `checkState` 调用，测试里不单独用。
 
-`tests/support/page.ts` 导出 `test`、`expect` 和 `checkState(page, testInfo, 状态名, { role, fails })`，页面测试只用它。它从打开页面起记着控制台报错和失败的请求；调用时先扫 axe，再照这个面的 `sizes`（工具放在 `ORDEXA_SIZES` 里），每种宽度各跑一遍 `package/tool/page_rules.js`，各附一张截图 `shot-390` 这样的 JPEG（工具收到 `construction/shots/P-03/库存不够-主管-390.jpg`）；最后断言要改的是 0 条。
+`tests/support/page.ts` 导出 `test`、`expect` 和 `checkState(page, testInfo, 状态名, { role, fails })`，页面测试只用它。它从打开页面起记着控制台报错和失败的请求；调用时照这个面的 `sizes`（工具放在 `ORDEXA_SIZES` 里）换窗口宽窄，每种宽度把整页从头滚到底一次，跑一遍 `package/tool/page_rules.js`，附一张截图 `shot-390` 这样的 JPEG（工具收到 `construction/shots/P-03/库存不够-主管-390.jpg`），中间扫 axe；查完把窗口还原，断言要改的是 0 条。它只看，不替页面动手；没看到的写成提醒，怎么办见 `1-task.md`。
 
 两个助手都不关规则，不排除元素，不只挑几组标签，不吞掉断言。报出来就改页面。函数名不要改，从测试目录里的文件导出，`exam` 靠名字找到它们。考过以后改一个字，跑测试的命令就全拦，要重新 `exam`；和包里那份不一样的地方，会列给工程评审和终审逐行看。
 
@@ -66,7 +66,7 @@ webServer: {
 python3 package/tool/ordexa.py exam
 ```
 
-它往每一层放四个小测试：会过的、会失败的、跳过的、重试才过的，看读出来对不对。读不对就不能开工。别的语言的 `junit` 层，这四个（会过、会失败、跳过、崩掉）由你先写好，放在 `commands.json` 那一层的 `exam` 写的路径。浏览器里跑的面，还拿你的 axe 助手扫两页：没毛病的一页要过；有个没名字按钮的一页，测试要失败，附上的原始结果里也要有 `button-name`。`checkState` 也考两页：没毛病的要过，每种宽度附得出一张截图；露出 `undefined` 的要失败，每种宽度都报得出。常见原因：
+它往每一层放四个小测试：会过的、会失败的、跳过的、重试才过的，看读出来对不对。读不对就不能开工。别的语言的 `junit` 层，这四个（会过、会失败、跳过、崩掉）由你先写好，放在 `commands.json` 那一层的 `exam` 写的路径；没写 `exam`，又没有 pytest 的，工具会叫你加。浏览器里跑的面，还拿你的 axe 助手扫两页：没毛病的一页要过；有个没名字按钮的一页，测试要失败，附上的原始结果里也要有 `button-name`。`checkState` 也考两页：没毛病的要过，每种宽度附得出一张截图；露出 `undefined` 的要失败，每种宽度都报得出。常见原因：
 
 | 看到 | 多半是 |
 |---|---|

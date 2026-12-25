@@ -23,7 +23,7 @@
 
 ## 文件和编号
 
-- **一样东西写成目录，一个模块一个文件**：`decisions/` `requirements/` `acceptance/` `spec/` `model/` `design/api/` `design/data/`。文件名就是模块号，`00` 是公共部分。
+- **一样东西写成目录，一个模块一个文件**：`decisions/` `requirements/` `acceptance/` `spec/` `model/` `design/api/` `design/data/`。文件名就是模块号，`00` 是公共部分；`spec/`、`model/` 缺哪个模块，`check 3`、`check 4` 就拦。
 - **目录和同名文件不能都有，都有工具就拒绝。** `init` 放了空模板，开工先把它们搬成 `00`：
 
   ```bash
