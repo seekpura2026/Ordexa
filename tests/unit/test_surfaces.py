@@ -7,11 +7,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 import context  # noqa: F401
 import base
 import plan
 import release
+import tries
 from support import REPO, RUNNER, Case, behavior, card, deploy_plan, face, make_skill, package_files, write
 
 HELPER = "export async function checkState() {}\n"
@@ -222,14 +224,14 @@ class Looks(unittest.TestCase):
         self.assertTrue(self.health(parameters=[{"name": "echo", "in": "query"}]))
         self.assertTrue(self.health(**{"x-caller": "external", "requestBody": {"content": {}}}))
 
-    def test_nobody_logs_in(self):
-        """没有登录的项目，不让评审“用某某登录”。"""
-        self.assertFalse(self.look(cli())[2].logs_in())
-        for enter, wanted in (("打开网址，不登录能看", False), ("打开网址，用店员账号登录", True)):
-            files = cli()
-            files["surfaces.json"][0]["enter"] = enter
-            self.assertEqual(self.look(files)[2].logs_in(), wanted, enter)
-        self.assertTrue(self.look(package_files(), building=True)[2].logs_in(), "旧包照旧")
+    def test_each_face_has_its_own_way_in(self):
+        """后台要登录、小程序不登录：单子各引各的 enter 原话，不替谁猜。"""
+        files = two()
+        files["surfaces.json"][0]["enter"], files["surfaces.json"][1]["enter"] = "打开网址，用 warehouse 账号登录", "扫码打开首页，不登录能看"
+        pack = self.look(files)[2]
+        state = SimpleNamespace(package=pack, tasks={t: SimpleNamespace(card=c) for t, c in pack.tasks().items()}, cards=lambda units: ["T-02"], units={}, answered={}, reviews={})
+        self.assertEqual(list(tries.listed(state, "U-02", "product", [], ["U-02"]).values()),
+                         ["当一回“员工”，照“打开网址，用 warehouse 账号登录”进来，自己找路，走到 P-01", "当一回“员工”，照“扫码打开首页，不登录能看”进来，自己找路，走到 P-02"])
 
     def test_mark_when_something_is_written(self):
         files = cli()
@@ -351,7 +353,7 @@ class Builds(Case):
         self.ordexa("close", "U-02")
         self.ordexa("review", "U-02")
         self.assertIn("手机是测试替它答的，只说明代码接住了这个回答，不说明手机真的这样答：B-003 scanCode CABINET-7", self.request("reviews/U-02/1-product"))
-        self.assertIn("当一回“员工”，从入口进来，不用登录，自己找路，走到 P-01、P-02", (self.root / "construction/reviews/U-02/1-product/CHECKLIST.md").read_text(encoding="utf-8"))
+        self.assertIn("当一回“员工”，照“打开首页”进来，自己找路，走到 P-01、P-02", (self.root / "construction/reviews/U-02/1-product/CHECKLIST.md").read_text(encoding="utf-8"))
         self.answer()
         self.ordexa("review", "U-02")
         self.ordexa("verify")

@@ -307,13 +307,6 @@ class Package(Parts, Surfaces):
         now = "now" if unit == sample or "security" in roles else "stage"
         return {role: "stage" if role == "performance" or (role == "look" and unit != sample) else now for role in roles}
 
-    def logs_in(self):
-        """这个项目有没有登录。有接口就看 x-roles 里有没有“公开”以外的角色；没有接口，看哪个面的 enter 说要登录。"""
-        ops = self.operations().values()
-        if not self.has_surfaces() or any(op["roles"] is None or set(op["roles"]) - {"公开"} for op in ops):
-            return True
-        return not ops and any(re.search(r"(?<!不)(?<!不用)(?<!不需要)(?<!无需)(?<!免)登录", r.get("enter", "")) for r in self.surfaces())
-
     def journeys(self):
         return self.read_journeys()
 

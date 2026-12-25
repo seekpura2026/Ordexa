@@ -18,11 +18,11 @@ def listed(state, subject, role, new, walked, whole=False):
         cards = [state.tasks[t].card for t in state.cards(walked)]
         pages = [p for p in package.pages() if any(p in c["pages"] for c in cards)]
         roles = {}
-        for page in pages:
+        for page in pages:  # 从哪进来、登不登录，一个面一个样，照那个面自己写的说；旧包没写，都从首页登录
+            way = package.surface_of(page).get("enter", "")
             for who in package.pages()[page]["roles"]:
-                roles.setdefault(who, []).append(page)
-        how = "用“{}”登录一遍，从首页自己找路" if package.logs_in() else "当一回“{}”，从入口进来，不用登录，自己找路"
-        rows += [f"{how.format(who)}，走到 {'、'.join(at)}" for who, at in roles.items()]
+                roles.setdefault((who, way), []).append(page)
+        rows += [(f"当一回“{who}”，照“{way}”进来，自己找路" if way else f"用“{who}”登录一遍，从首页自己找路") + f"，走到 {'、'.join(at)}" for (who, way), at in roles.items()]
         titles = package.journeys()
         rows += [f"旅程 {j}「{titles.get(j, '')}」从头走到终态，每一步换成该做的角色" for j in dict.fromkeys(j for u in walked if u in state.units for j in state.units[u].get("journeys") or [])]
     if role == "security":

@@ -169,7 +169,7 @@ class Works(Sample):
 
     def first_review(self):
         text = self.request("product")
-        assert "当一回“访客”，从入口进来，不用登录" in text and "登录一遍" not in text, text
+        assert "当一回“访客”，照“打开网址”进来，自己找路" in text and "登录一遍" not in text, text
 
 
 def main():
