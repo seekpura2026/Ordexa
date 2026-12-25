@@ -1,0 +1,38 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { checkState, expect, test } from '../support/page'
+
+// 一个像样的完整页面：每个状态一条 stop 都不许有。
+test('完整页面的每个状态都不拦', async ({ page }, testInfo) => {
+  await page.route('http://toy.test/**', (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: readFileSync(path.join(import.meta.dirname, 'whole.html'), 'utf8') }))
+  await page.goto('http://toy.test/requests')
+  await expect(page.getByRole('status')).toHaveText('共 200 张申领单')
+  await checkState(page, testInfo, '默认')
+  await page.getByRole('button', { name: '详情' }).nth(1).click()
+  await expect(page.getByRole('heading', { name: '申领单详情' })).toBeVisible()
+  await checkState(page, testInfo, '详情开着')
+  await page.getByRole('button', { name: '撤回申领' }).click()
+  await checkState(page, testInfo, '确认撤回')
+  await page.getByRole('button', { name: '不撤回' }).click()
+  await page.getByRole('button', { name: '关闭' }).click()
+  await page.getByRole('button', { name: '新建申领' }).click()
+  await page.getByLabel('数量').fill('99')
+  await page.getByLabel('用途').fill('年底盘点')
+  await page.getByRole('button', { name: '提交申领' }).click()
+  await expect(page.getByRole('alert')).toHaveText('库存不够，还剩 5 支')
+  await checkState(page, testInfo, '库存不足')
+  await expect(page.getByLabel('数量')).toHaveValue('99')
+  await page.getByRole('button', { name: '取消' }).click()
+  await page.getByLabel('用品名称').fill('签字')
+  await page.getByLabel('状态').selectOption('待审批')
+  await checkState(page, testInfo, '筛选过')
+  await page.goto('http://toy.test/requests?empty')
+  await expect(page.getByText('没有符合条件的申领单')).toBeVisible()
+  await checkState(page, testInfo, '空')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole('button', { name: '菜单' }).click()
+  await checkState(page, testInfo, '手机菜单开着')
+  const rules = testInfo.attachments.filter((a) => a.name === 'rules').map((a) => JSON.parse(String(a.body)))
+  expect(rules).toHaveLength(7)
+  for (const one of rules) for (const width of ['390', '768', '1280']) console.log(one.state, width, JSON.stringify(one.widths[width].note.map((n: { rule: string; element: string; why: string }) => `${n.rule} ${n.element} ${n.why}`)))
+})
