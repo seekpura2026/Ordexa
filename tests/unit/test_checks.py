@@ -9,7 +9,7 @@ from pathlib import Path
 
 import context  # noqa: F401
 from release import secrets
-from support import Case, behavior, card, git, make_skill, package_files, write
+from support import Case, behavior, card, git, make_skill, package_files, three_starts, write
 
 
 def full():
@@ -30,6 +30,9 @@ def full():
         behavior("B-007", layer="e2e", page="P-01", states=["默认", "不够"])]
     files["acceptance.json"][2]["layer"] = "e2e"
     files["tasks/T-02.md"] = card("T-02", "B-002, B-003, B-004, B-005, B-006, B-007", "T-01", operations="take, list", tables="item, log", pages="P-01")
+    files["plan.json"]["handoffs"] = [{"id": "H-01", "from": "T-01", "to": "T-02", "what": "库存数，按件算", "behaviors": ["B-002"]}]
+    files["plan.json"]["needs"] = [{"id": "N-01", "what": "公司邮箱账号", "who": "负责人", "before": "T-02", "until": "用本机的假邮箱"}]
+    files["DECISIONS.md"] = "# 给负责人\n## 要您给的\n- 公司邮箱账号，做 T-02 之前要\n\n## 做法说明\n- 别的\n"
     files["commands.json"]["test"]["e2e"] = {"run": "x", "kind": "playwright", "files": ["tests/e2e/*.spec.ts"]}
     return files
 
@@ -119,6 +122,16 @@ CASES = [
     ("没覆盖", edit("acceptance.json", lambda d: d[4].pop("covers")), "take 没有被拒的行为"),
     ("没覆盖", edit("acceptance.json", lambda d: d[3].update(covers=["take:201"])), "list 没有成功的行为"),
     ("没覆盖", edit("acceptance.json", lambda d: d[2].pop("journey")), "旅程 J-01"),
+    ("格式不对", swap("tasks/T-02.md", "files: **\n", ""), "表头缺 files"),
+    ("格式不对", swap("tasks/T-02.md", "files: **", "files: "), "T-02 的 files 是空的"),
+    ("格式不对", set_in("plan.json", "handoffs", 0, "behaviors", []), "H-01）缺 behaviors"),
+    ("格式不对", set_in("plan.json", "needs", 0, "until", ""), "N-01）缺 until"),
+    ("格式不对", set_in("plan.json", "needs", 0, "id", "X-1"), "needs 第 1 条（X-1）的编号不对"),
+    ("断链", set_in("plan.json", "needs", 0, "before", "T-09"), "任务 T-09 不存在"),
+    ("断链", set_in("plan.json", "handoffs", 0, "to", "T-09"), "任务 T-09 不存在"),
+    ("断链", set_in("plan.json", "handoffs", 0, "behaviors", ["B-404"]), "行为 B-404 不存在"),
+    ("断链", set_in("plan.json", "handoffs", 0, "behaviors", ["B-001"]), "B-001 归 T-01，排在 T-02 前面"),
+    ("断链", edit("plan.json", lambda d: d["handoffs"][0].update({"from": "T-02", "to": "T-01"})), "T-01 没有直接或间接依赖 T-02"),
     ("出处不对", edit("requirements.json", lambda d: d[0].update(source=["PRD.md:99"])), "行号超出了文件"),
     ("出处不对", edit("requirements.json", lambda d: d[0].update(source=["PRD.md:2"])), "是空的"),
     ("出处不对", edit("requirements.json", lambda d: d[0].update(source=["别的.md:1"])), "文件不存在"),
@@ -256,6 +269,28 @@ class Checks(Case):
         self.fill(files)
         said = self.plan("check", "8", says="提醒：像没写完：package/spec.md:1")
         self.assertNotIn("采购", said, "“以后再说”是决定，不是没写完")
+
+    def test_handoffs_and_needs_that_were_forgotten(self):
+        self.planning()
+        files = full()
+        self.fill(files)
+        said = self.plan("check", "8")
+        for text in ("要您给的", "handoffs"):
+            self.assertNotIn(text, said)
+        files["DECISIONS.md"] = "## 要您给的\n- 仓库的推送权限\n## 做法说明\n公司邮箱账号\n"
+        self.fill(files)
+        self.plan("check", "8", says=["“要您给的”没写：N-01 公司邮箱账号", "plan.json 的 needs 没写：仓库的推送权限"])
+        more = three_starts()  # T-03 在 S-2，用 S-1 的 T-02；大家都用的骨架不算
+        plan = {**more["plan.json"], "needs": [], "handoffs": []}
+        files.update({**more, "plan.json": plan, "acceptance.json": files["acceptance.json"] + [behavior("B-008"), behavior("B-009")],
+                      "tasks/T-03.md": card("T-03", "B-008", "T-02"), "tasks/T-04.md": card("T-04", "B-009", "T-03"), "DECISIONS.md": "## 要您给的\n- 没有\n"})
+        self.fill(files)
+        said = self.plan("check", "8", says="handoffs 里没写交的是什么：T-03 用 T-02")
+        self.assertNotIn("T-02 用 T-01", said)
+        self.assertNotIn("要您给的", said)
+        plan["handoffs"] = [{"id": "H-01", "from": "T-01", "to": "T-04", "what": "隔着两张卡", "behaviors": ["B-009"]}, {"id": "H-02", "from": "T-02", "to": "T-03", "what": "库存", "behaviors": ["B-009"]}]
+        self.fill(files)
+        self.assertNotIn("handoffs", self.plan("check", "8"), "间接依赖、后面的卡来证明，都行")
 
     def test_too_many(self):
         """卡 20 条、START 10 张卡、行为是需求的 2 倍而且超过 40 条：到了门槛不说，过了才说。"""
@@ -406,6 +441,13 @@ class Checks(Case):
         self.assertNotIn("components/schemas/Other", said)
         self.assertNotIn("B-001", said)
         self.assertEqual(said.count("==== components/schemas/Item"), 1)
+        handoff, need = "H-01 T-01 交给 T-02：库存数，按件算；B-002 证明接得上", "N-01 公司邮箱账号：找负责人要，最晚 T-02 之前；没给时用本机的假邮箱"
+        self.assertIn(handoff, said)
+        self.assertIn(need, said)
+        self.assertIn("会动的文件：**", said)
+        first = self.plan("show", "T-01", says=handoff)
+        self.assertNotIn(need, first)
+        self.plan("status", says=["## 要别人给的", need, "## 谁交给谁", handoff])
         self.plan("show", "U-02", says=["U-02 库存，旅程 J-01", "==== T-02"])
         self.plan("show", "T-99", ok=1, says="没有 T-99")
         self.assertTrue(self.plan("show", "T-01").startswith("==== T-01"))

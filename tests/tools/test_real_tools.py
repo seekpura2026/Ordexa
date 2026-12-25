@@ -164,18 +164,80 @@ test('B-005 登录后能看到自己的申请，走到出错也没有违规', as
 """
 
 
+def one_page(root, behaviors):
+    """一页、两层 playwright、一层冒充的 unit。层不叫 e2e 也一样核对。"""
+    page = "---\nid: P-01\nroute: /private\ntitle: 我的\nroles: 员工\nrequirements: R-001\noperations:\nstates: 默认, 出错\n---\n"
+    layers = {n: {"run": "pnpm exec playwright test", "kind": "playwright", "files": [f"tests/{n}/*.spec.ts"]} for n in ("e2e", "pages")}
+    layers["unit"] = {"run": f"{sys.executable} runner.py", "kind": "junit", "report": "report.xml", "files": ["tests/**/*.check"]}
+    commands = {"install": f"ln -s '{root}/node_modules' node_modules", "check": "true", "build": "true", "start": "true", "code": ["src/**"], "test": layers}
+    return {"design/pages/P-01.md": page, "design/system.md": "x", "design/tokens.css": "x", "demo/index.html": "x", "commands.json": commands,
+            "acceptance.json": [behavior("B-005", layer="pages", page="P-01", states=["默认", "出错"]), behavior("B-006"), behavior("B-002"), behavior("B-003")],
+            "tasks/T-01.md": card("T-01", behaviors, pages="P-01")}
+
+
+HELPER = """import AxeBuilder from '@axe-core/playwright'
+import { expect } from '@playwright/test'
+async function scan(page: any, info: any, state: string) {
+  await info.attach('page', { body: JSON.stringify({ state, url: page.url(), status: 200 }), contentType: 'application/json' })
+  const result = await new AxeBuilder({ page })%s.analyze()
+  %s
+  await info.attach('axe', { body: JSON.stringify({ state, ...result }), contentType: 'application/json' })
+  %s
+}
+export { scan as expectNoA11yViolations }
+"""
+STRICT = "expect(result.violations.map((v: any) => v.id)).toEqual([])"
+
+
+class AxeHelper(Case):
+    """exam 考项目自己的 axe 助手：几种坏助手一起放进去，一个一个报。"""
+
+    def site(self):
+        self.build(one_page(self.root, "B-005, B-006"), exam=False)
+        install(self.root)
+        write(self.root, {"server.mjs": (CASES / "playwright/server.mjs").read_text(encoding="utf-8"),
+                          "playwright.config.ts": (CASES / "playwright/playwright.config.ts").read_text(encoding="utf-8")})
+
+    def test_bad_helpers(self):
+        self.site()
+        self.ordexa("exam", ok=1, says=["没有哪个文件导出 expectNoA11yViolations", "tests/support/axe.ts"])
+        bad = {
+            "swallow": ("", "", f"try {{ {STRICT} }} catch {{ console.log('有违规') }}", "测试却没有因为断言失败（通过了）"),
+            "off": (".disableRules(['button-name'])", "", STRICT, "少查了 1 条规则：button-name"),
+            "contrast": (".disableRules(['color-contrast'])", "", STRICT, "少查了 1 条规则：color-contrast"),
+            "tags": (".withTags(['wcag2a'])", "", STRICT, "条规则"),
+            "around": (".exclude('button')", "", STRICT, "没有 button-name"),
+            "edited": ("", "const all = [...result.violations]; result.violations = []", "expect(all).toEqual([])", "没有 button-name"),
+            "always": ("", "", "expect(1).toBe(2)", "没毛病的一页也没过"),
+            "other": ("", "", "if (result.violations.length) throw new Error('坏了')", "测试却没有因为断言失败"),
+        }
+        write(self.root, {f"tests/support/{n}.ts": HELPER % (a, b, c) for n, (a, b, c, _) in bad.items()})
+        write(self.root, {"tests/support/axe.ts": (STARTER / "tests/support/axe.ts").read_text(encoding="utf-8")})
+        said = self.ordexa("exam", ok=1)
+        for name, (*_, says) in bad.items():
+            with self.subTest(name):
+                self.assertRegex(said, f"不行：tests/support/{name}.ts：.*{says}")
+        self.assertNotIn("support/axe.ts：", said, "好的那个不该报")
+        self.assertIn("exam", self.ordexa("next"))
+        for name in bad:
+            (self.root / f"tests/support/{name}.ts").unlink()
+        self.ordexa("exam", says="axe 助手也考过了：tests/support/axe.ts。")
+        self.assertEqual([str(p) for p in (self.root / "tests").rglob("*exam*")], [], "小测试要删干净")
+
+    def test_no_pages_no_axe(self):
+        layers = {"e2e": {"run": "pnpm exec playwright test", "kind": "playwright", "files": ["tests/e2e/*.spec.ts"]}}
+        self.build({"commands.json": {"install": "true", "check": "true", "build": "true", "start": "true", "code": ["src/**"], "test": layers}}, exam=False)
+        install(self.root)
+        write(self.root, {"server.mjs": (CASES / "playwright/server.mjs").read_text(encoding="utf-8"),
+                          "playwright.config.ts": (CASES / "playwright/playwright.config.ts").read_text(encoding="utf-8")})
+        self.assertNotIn("axe", self.ordexa("exam", says="重试都读得对"))
+
+
 class AxeFlow(Case):
     """无障碍这一行：真的 red、真的 green。页面有严格的 CSP，要先登录。一条行为走过两个状态，逐个扫。"""
 
     def test_axe(self):
-        page = "---\nid: P-01\nroute: /private\ntitle: 我的\nroles: 员工\nrequirements: R-001\noperations:\nstates: 默认, 出错\n---\n"
-        # 层不叫 e2e 也一样核对：另设一层 playwright 的
-        layers = {n: {"run": "pnpm exec playwright test", "kind": "playwright", "files": [f"tests/{n}/*.spec.ts"]} for n in ("e2e", "pages")}
-        layers["unit"] = {"run": f"{sys.executable} runner.py", "kind": "junit", "report": "report.xml", "files": ["tests/**/*.check"]}
-        commands = {"install": f"ln -s '{self.root}/node_modules' node_modules", "check": "true", "build": "true", "start": "true", "code": ["src/**"], "test": layers}
-        self.build({"design/pages/P-01.md": page, "design/system.md": "x", "design/tokens.css": "x", "demo/index.html": "x", "commands.json": commands,
-                    "acceptance.json": [behavior("B-005", layer="pages", page="P-01", states=["默认", "出错"]), behavior("B-006"), behavior("B-002"), behavior("B-003")],
-                    "tasks/T-01.md": card("T-01", "B-005, B-006", pages="P-01")}, exam=False)
+        self.build(one_page(self.root, "B-005, B-006"), exam=False)
         install(self.root)
         server = (CASES / "playwright/server.mjs").read_text(encoding="utf-8")
         server = "import fs from 'node:fs'\n" + server.replace('<html lang="zh">', '<html lang="zh" data-ready="${fs.readFileSync(\'src/ready.txt\', \'utf8\')}">')

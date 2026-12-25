@@ -37,6 +37,7 @@
 | 缺文件、断链、没归属、没覆盖、出处不对、有密钥 | `unit/test_checks.py` |
 | 包被改了、没先失败、测试变了、没通过、没提交、复验不一致、演练失败 | `unit/test_refusals.py` |
 | 评审没过，和评审、终审、收口的顺序 | `unit/test_order.py`；评审结果的格式在 `unit/test_refusals.py` 的 `Review` |
+| `exam` 考 axe 助手，八种坏助手 | `tools/test_real_tools.py` 的 `AxeHelper` |
 | 无障碍；`done` 引用 `refactor` 的浏览器结果 | `tools/test_real_tools.py` 的 `AxeFlow` |
 
 `unit/test_checks.py` 的 `Shapes` 把包里每个 JSON 的每个位置换成 8 种别的类型，工具都要说“不行”，不许抛错。

@@ -56,7 +56,7 @@ export async function expectNoA11yViolations(page: Page, testInfo: TestInfo, sta
 }
 ```
 
-不关规则，不排除元素，不只挑几组标签。违规就改页面。
+不关规则，不排除元素，不只挑几组标签，不吞掉断言。违规就改页面。函数名就叫 `expectNoA11yViolations`，从测试目录里的文件导出，`exam` 靠它找到助手。
 
 做完提交一次，工作区要干净：`git add -A && git commit -m "T-01 setup"`。
 
@@ -68,13 +68,14 @@ export async function expectNoA11yViolations(page: Page, testInfo: TestInfo, sta
 python3 package/tool/ordexa.py exam
 ```
 
-它往每一层放四个小测试：会过的、会失败的、跳过的、重试才过的，看读出来对不对。读不对就不能开工。常见原因：
+它往每一层放四个小测试：会过的、会失败的、跳过的、重试才过的，看读出来对不对。读不对就不能开工。有页面的，还拿你的 axe 助手扫两页：没毛病的一页要过；有个没名字按钮的一页，测试要失败，附上的原始结果里也要有 `button-name`。常见原因：
 
 | 看到 | 多半是 |
 |---|---|
 | 一条测试都没找到 | `commands.json` 的 `files` 和测试配置里的目录不一致 |
 | 失败的那条读成通过 | 命令后面接了 `|| true`，或脚本吃掉了退出码 |
 | 浏览器层全部出错 | 浏览器没装，或网站没起来；先手动运行 `build`、`start` 看报错 |
+| axe 助手没过 | 照它说的改助手：少查了规则、违规没断言，或结果没原样附上 |
 | 重试的读不出来 | 配置里写了自己的 `retries` 或报告格式，去掉，由工具加 |
 
 不要为了过考试去改工具。单条命令最多跑 1800 秒，不够就设环境变量 `ORDEXA_TIMEOUT`（秒）。

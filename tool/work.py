@@ -1,6 +1,7 @@
 """施工的各步：考测试工具、red、green、refactor、proof、done、收口、最后的全量。"""
 from __future__ import annotations
 
+import os
 import re
 
 import reports
@@ -186,6 +187,19 @@ def test_fail(record_xml_attribute): record_xml_attribute('name', 'B-9902 会失
 def skipped(record_xml_attribute): record_xml_attribute('name', 'B-9903 跳过'); pytest.skip('x')
 def test_skip(skipped): pass
 """
+AXE_EXAM = """import OrdexaAxe from '@axe-core/playwright'
+%s
+const page1 = '<!doctype html><html lang="zh"><head><title>小测试</title></head><body><main><h1>小测试</h1><button>批准</button></main></body></html>'
+for (const [ident, scan] of [%s] as [string, any][]) for (const [n, html] of [[1, page1], [2, page1.replace('批准</button>', '批准</button><button></button>')]] as [number, string][])
+  test(`${ident}-${n} axe 助手`, async ({ page }, info) => {
+    await page.route('**/ordexa-exam-*', (route) => route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html }))
+    await page.goto(`/ordexa-exam-${n}`)
+    const own = await new OrdexaAxe({ page }).analyze()
+    await info.attach('ordexa-rules', { body: JSON.stringify([own.violations, own.passes, own.incomplete, own.inapplicable].flat().map((r) => r.id)), contentType: 'application/json' })
+    await scan(page, info, n === 1 ? '没毛病' : '有毛病')
+  })
+"""
+AXE_HELPER = re.compile(r"\bexport\s+(?:async\s+)?(?:function|const|let|var)\s+expectNoA11yViolations\b|\bexport\s*\{[^}]*\bexpectNoA11yViolations\b[^}]*\}")
 EXPECTED = {"B-9901": "passed", "B-9902": "failed:assertion", "B-9903": "skipped", "B-9904": "flaky"}
 
 
@@ -197,11 +211,36 @@ def exam_file(pattern):
     return f"{folder.replace('*', 'exam')}/{last}".lstrip("/")
 
 
+def axe_helpers(project, state):
+    """测试目录里导出 expectNoA11yViolations 的文件。"""
+    from review import is_test
+    return [f for f in project.files() if re.search(r"\.[cm]?[jt]sx?$", f) and not f.startswith(("package/", "construction/")) and is_test(state, f)
+            and AXE_HELPER.search((project.root / f).read_text(encoding="utf-8", errors="replace"))]
+
+
+def axe_exam(target, helpers):
+    """接在小测试后面的 axe 那一半。{编号: 助手}。"""
+    names = {f"B-99{10 + i}": helper for i, helper in enumerate(helpers)}
+    folder = os.path.dirname(target)
+
+    def place(helper):
+        path = os.path.relpath(helper, folder or ".").replace(os.sep, "/")
+        return re.sub(r"\.tsx?$", "", path if path.startswith(".") else "./" + path)
+    imports = "\n".join(f"import {{ expectNoA11yViolations as scan{i} }} from '{place(h)}'" for i, h in enumerate(helpers))
+    return names, AXE_EXAM % (imports, ", ".join(f"['{ident}', scan{i}]" for i, ident in enumerate(names)))
+
+
 def exam(project):
     state = ready(project)
     layers, problems = state.package.layers(), []
     if state.package.problems:
         raise Refusals(state.package.problems)
+    has_pages = bool(state.package.pages()) and any(x["kind"] == "playwright" for x in layers.values())
+    helpers = axe_helpers(project, state) if has_pages else []
+    if has_pages and not helpers:
+        problems.append(Refuse("没通过", "有页面，可测试目录里没有哪个文件导出 expectNoA11yViolations，页面没法扫 axe", "tests/support/axe.ts",
+                               "照 package/guide/0-setup.md 的“搭骨架”写一个，或从起步模板里抄：export async function expectNoA11yViolations(page, testInfo, state)"))
+    axe_layer = next((n for n, x in layers.items() if x["kind"] == "playwright"), "") if helpers else ""  # 助手只有一份，考一次就够
     recorder = Recorder(project, project.new_dir("runs", "exam"))
     start_services(recorder, state.package.commands())
     for name, layer in layers.items():
@@ -215,6 +254,10 @@ def exam(project):
             content = PYTEST_EXAM
             del expected["B-9904"]
             project.remind(f"{name} 层读的是 JUnit，它看不出重试过：不要给测试开重试")
+        names = {}
+        if name == axe_layer:
+            names, more = axe_exam(target, helpers)
+            content += more
         path = project.root / target
         if path.exists():
             raise Refuse("测试变了", "要放小测试的位置已经有文件了", target, "挪开这个文件再考")
@@ -232,11 +275,12 @@ def exam(project):
             if got != want:
                 problems.append(Refuse("没通过", f"{name} 层的小测试 {ident} 应该读成“{WORDS[want]}”，读出来是“{WORDS.get(got, got)}”", spot(recorder, name, [target]),
                                        "看原始输出：多半是 run 命令没把后面加的参数传给测试工具，或者配置改了报告"))
+        problems += [Refuse("无障碍", what, spot(recorder, name, [target]), fix) for what, fix in reports.exam_axe(report, names)]
         if code == 0:
             problems.append(Refuse("没通过", f"{name} 层有测试失败，命令却返回 0", spot(recorder, name, [target]), "去掉 run 命令里 || true 之类吞掉退出码的写法"))
     finish(recorder, problems)
     project.log("exam", layers=state.exam_key(), commit=project.head(), run=run_name(project, recorder))
-    return f"测试工具考过了：{'、'.join(layers)} 各层的通过、失败、跳过、重试都读得对。"
+    return f"测试工具考过了：{'、'.join(layers)} 各层的通过、失败、跳过、重试都读得对。" + (f"axe 助手也考过了：{'、'.join(helpers)}。" if helpers else "")
 
 
 # ---- red / green / refactor ----
@@ -429,6 +473,16 @@ def weakened_tests(project, state, task):
     return out
 
 
+def extra_files(project, task):
+    """这张卡自己的提交里，动了表头 files 没写的文件。重开的卡只看上次关了以后的。"""
+    from review import changed, commits_of, first_commit
+    allowed = [f + "**" if f.endswith("/") else f for f in task.card["files"]]
+    if not allowed:
+        return []
+    names = [f for c, _ in commits_of(project, task.done_commit or first_commit(project), "HEAD", [task.id], only=True) for f in changed(project, c + "^", c)]
+    return sorted({f for f in names if not matches(f, allowed)})
+
+
 def done(project, ident, reason=None):
     state = ready_to_test(project)
     task = need_task(state, ident)
@@ -457,6 +511,9 @@ def done(project, ident, reason=None):
     # 浏览器测试不重跑：代码和刚才那次 refactor 一字不差，那次跑过这张卡的全部测试
     browser = {b: task.refactor["behaviors"][b] for b in task.behaviors if package.layers()[package.behaviors()[b]["layer"]]["kind"] == "playwright"}
     finish(recorder, problems)
+    extra = extra_files(project, task)
+    if extra:
+        project.remind(f"{ident} 还动了卡里 files 没写的文件：{'、'.join(extra[:8])}" + ("…" if len(extra) > 8 else "") + "。不拦，自己看一眼是不是做过了界")
     every = {name: sha((project.root / name).read_bytes()) for layer in package.layers().values() for name in layer_files(project.files(), layer)}
     project.log("done", task=ident, behaviors={**results, **browser}, browser_from=task.refactor["run"] if browser else None, files=every,
                 tests=pick_files(package, list(every), project.root, expected)[1], tree=project.tree(), tests_changed=reason, weakened=[f"{n}: {line}" for n, rows in weak for line in rows], commit=commit, run=run_name(project, recorder))
