@@ -39,7 +39,7 @@ webServer: {
 }
 ```
 
-axe 助手，放 `tests/support/axe.ts`。页面测试走到一个状态就调用它，把状态名传进去。工具只认官方 axe 的原始结果，还要这一页自己的网址和状态码，不然 404 的页面也会“没有违规”：
+axe 助手，放 `tests/support/axe.ts`。页面测试走到一个状态就调用它，把状态名传进去。工具逐个状态核对两份附件：官方 axe 的原始结果，和这一页自己的网址、状态码（不然 404 的页面也会“没有违规”）；两份里都要有状态名：
 
 ```ts
 import AxeBuilder from '@axe-core/playwright'
@@ -47,11 +47,11 @@ import { expect, type Page, type TestInfo } from '@playwright/test'
 
 export async function expectNoA11yViolations(page: Page, testInfo: TestInfo, state: string) {
   const status = await page.evaluate(() => (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.responseStatus ?? 0)
-  await testInfo.attach('page', { body: JSON.stringify({ url: page.url(), status, state }), contentType: 'application/json' })
+  await testInfo.attach('page', { body: JSON.stringify({ state, url: page.url(), status }), contentType: 'application/json' })
   expect(status, `${page.url()} 没有正常打开，扫它没有意义`).toBeLessThan(400)
 
   const result = await new AxeBuilder({ page }).analyze()
-  await testInfo.attach('axe', { body: JSON.stringify(result), contentType: 'application/json' })
+  await testInfo.attach('axe', { body: JSON.stringify({ state, ...result }), contentType: 'application/json' })
   expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([])
 }
 ```
