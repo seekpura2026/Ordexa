@@ -36,6 +36,7 @@ def run(part):
 
 begin = time.monotonic()
 todo = [p for folder in (sys.argv[1:] or ["tools", "unit"]) for p in parts(folder)]
+todo.sort(key=lambda p: p[0].name != "test_order.py")  # 最久的先跑，免得最后只剩它一个
 with ThreadPoolExecutor(4) as pool:
     results = list(pool.map(run, todo))
 print(f"共 {sum(n for _, n in results)} 个测试，{sum(1 for c, _ in results if c)} 份没过，用时 {time.monotonic() - begin:.0f} 秒")

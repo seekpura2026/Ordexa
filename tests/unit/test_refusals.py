@@ -8,7 +8,7 @@ import time
 import unittest
 
 import context  # noqa: F401
-from support import Case, REPO, card, deploy_plan, git, package_files, write
+from support import Case, REPO, card, deploy_plan, git, package_files, three_starts, write
 
 STUB = {"src/app.py": "stock = 5\ndef take(n): return None\n"}
 MUST = {"id": "F1", "level": "must", "where": "src/app.py:2", "what": "会变负数", "repro": "take(9)", "expected": "拒绝"}
@@ -57,18 +57,22 @@ class Red(Case):
         write(self.root, {**STUB, "tests/two.check": "B-0021 别的编号 | 1 == 2\nSUB-002 | 1 == 2\n"})
         self.ordexa("red", "T-02", "B-002", ok=1, says=["没有哪个测试文件写着 B-002"])
 
-    def test_code_touched_during_red_is_told_to_reviewer(self):
-        self.load("s0")
+    def test_code_touched_and_early_passes_are_told_to_the_reviewer(self):
+        self.load("s0", three_starts())
         write(self.root, STUB)
-        write(self.root, self.T2[0])
-        self.assertNotIn("业务代码也", self.ordexa("red", "T-02"), "几乎每张卡都有，屏幕上说了也没人看")
+        write(self.root, {"tests/two.check": self.T2[0]["tests/two.check"] + "B-002 一直就对 | app.stock == 5\n"})
+        said = self.ordexa("red", "T-02", says="B-002 的 2 个情形里有 1 个一上来就过了")
+        self.assertNotIn("业务代码也", said, "几乎每张卡都有，屏幕上说了也没人看")
+        cases = self.log_rows("red")[-1]["cases"]
+        self.assertEqual((cases["B-002"]["failed"], cases["B-002"]["of"], cases["B-003"]["failed"], cases["B-003"]["of"]), (1, 2, 1, 1))
         write(self.root, self.T2[1])
-        self.ordexa("green", "T-02")
-        self.ordexa("refactor", "T-02")
-        self.ordexa("done", "T-02")
-        self.ordexa("review", "U-02")
-        request = self.request("U-02/1-engineering")
-        self.assertIn("业务代码也动了：`src/app.py`（加了 1 行）", request)
+        for step in ("green", "refactor", "done"):
+            self.ordexa(step, "T-02")
+        self.ordexa("close", "U-02")
+        self.ordexa("review", "S-1")
+        request = self.request("reviews/S-1/1-engineering")
+        self.assertIn("业务代码也动了：`src/app.py`（加了", request)
+        self.assertRegex(request, "B-002 有 1 个情形在红灯时一上来就过了.*一直就对")
 
     def test_staged_secret_file_is_not_committed(self):
         self.load("s0")
@@ -259,9 +263,7 @@ class Package(Case):
         self.ordexa("change", "end", says=["受影响的卡：T-01", "重开的卡：T-01"])
         self.assertIn("red T-01", self.ordexa("next"))
         self.card_done("T-01", {"tests/one.check": "B-001 库存是 6 | app.stock == 6\n"}, {"src/app.py": "stock = 6\n"})
-        self.assertIn("review U-01", self.ordexa("next"))
-        self.unit_done("U-01")
-        self.ordexa("close", "S-0", says="S-0.2")
+        self.assertIn("red T-02", self.ordexa("next"), "重开的卡关上，S-0 仍算收口")
 
     def test_reopen_needs_a_test_that_shows_the_problem(self):
         self.load("s0")
@@ -276,60 +278,34 @@ class Package(Case):
 
 
 class Review(Case):
-    """评审按块做：一块的卡都关了评一次，要改就重开那张卡，再评一轮。"""
+    """评审结果怎么核对，要改时怎么走。轮次和顺序在 test_order.py。"""
 
-    def test_only_a_finished_unit(self):
-        self.load("ready")
-        self.ordexa("review", "T-02", ok=1, says=["评审按块做", "review U-02"])
-        self.ordexa("review", "U-02", ok=1, says="U-02 还有卡没关：T-02")
-        self.ordexa("review", "U-09", ok=1, says="计划里没有 U-09")
-        self.assertIn("第 4 步，共 4 步", self.ordexa("next"))
-        self.assertIn("ordexa.py review U-02", self.ordexa("done", "T-02"))
-        write(self.root, {"随手.txt": "x"})
-        self.ordexa("review", "U-02", ok=1, says="没提交")
-
-    def test_rounds(self):
-        self.load("carded")
-        self.ordexa("close", "U-02", ok=1, says=["评审没过", "还没有评审"])
-        self.ordexa("review", "U-02")
-        self.assertIn("等评审", self.ordexa("next"))
-        self.ordexa("review", "U-02", ok=1, says="还没交回结果")
+    def test_results_that_do_not_count(self):
+        self.load("asked")
+        self.ordexa("review", "S-1", ok=1, says="还没交回结果")
         bad = [({"checked": []}, "至少要三条"), ({"commit": "0" * 40}, "要评的是"), ({"verdict": "pass", "findings": [MUST]}, "却写了 pass"),
                ({"findings": [{**MUST, "where": "src/app.py:99"}]}, "位置不存在"), ({"role": "product"}, "应该是 engineering"), ({"verdict": "ok"}, "只能写 pass 或 changes")]
         for change, says in bad:
             self.answer(**change)
-            self.ordexa("review", "U-02", ok=1, says=["评审没过", says])
-            (self.root / "construction/reviews/U-02/1-engineering/RESULT.json").unlink()
+            self.ordexa("review", "S-1", ok=1, says=["评审没过", says])
+            (self.root / "construction/reviews/S-1/1-engineering/RESULT.json").unlink()
         self.answer(MUST)
-        self.ordexa("review", "U-02", ok=1, says=["会变负数", "DISPUTE.md", "reopen T-…", "--tidy"])
-        self.ordexa("close", "U-02", ok=1, says="会变负数")
-        self.assertIn("reopen T-…", self.ordexa("next"))
-        better = {"src/app.py": "stock = 5\ndef take(n):\n    return max(stock - n, 0)\n"}
-        write(self.root, better)
-        git(self.root, "commit", "-qam", "没有重开卡就改了")
-        self.ordexa("review", "U-02", ok=1, says="会变负数")
-        git(self.root, "revert", "--no-edit", "HEAD")
+        self.ordexa("review", "S-1", ok=1, says=["会变负数", "DISPUTE.md", "reopen T-…", "--tidy"])
+
+    def test_fixed_with_a_new_test(self):
+        self.load("asked")
+        self.answer(MUST)
+        self.ordexa("review", "S-1", ok=1)
         self.ordexa("reopen", "T-02", "F1 会变负数")
         write(self.root, {"tests/two.check": self.T2[0]["tests/two.check"] + "B-002 不会变负数 | app.take(9) == 0\n"})
         self.ordexa("red", "T-02", "B-002")
-        write(self.root, better)
+        write(self.root, {"src/app.py": "stock = 5\ndef take(n):\n    return max(stock - n, 0)\n"})
         for step in ("green", "refactor", "done"):
             said = self.ordexa(step, "T-02")
         self.assertIn("第 2 轮", said)
-        self.ordexa("close", "U-02", ok=1, says="还没有评过现在的内容")
-        self.ordexa("review", "U-02", says="第 2 轮")
-        request = self.request("U-02/2-engineering")
-        for text in ("这一轮只看改动和上轮的发现", "重开 T-02 的原因：F1 会变负数", "（上一轮之后改过）", "1-engineering/RESULT.json"):
-            self.assertIn(text, request)
-        self.answer()
-        self.ordexa("review", "U-02", says="第 2 轮评审过了")
-        self.ordexa("close", "U-02")
 
     def test_tidy(self):
-        self.load("carded")
-        self.ordexa("review", "U-02")
-        self.answer({**MUST, "what": "规则写了两遍"})
-        self.ordexa("review", "U-02", ok=1)
+        self.load("asked")
         said = self.ordexa("reopen", "T-02", "F1 规则写了两遍", "--tidy")
         self.assertIn("ordexa.py refactor T-02", said)
         self.assertIn("F1 规则写了两遍", said)
@@ -339,47 +315,6 @@ class Review(Case):
         write(self.root, {"tests/two.check": good})
         self.ordexa("refactor", "T-02")
         self.ordexa("done", "T-02")
-        self.unit_done("U-02")
-
-    def test_dispute(self):
-        self.load("carded")
-        self.ordexa("review", "U-02")
-        self.answer(MUST)
-        self.ordexa("review", "U-02", ok=1)
-        write(self.root, {"construction/reviews/U-02/1-engineering/DISPUTE.md": "规格没要求拦"})
-        self.ordexa("review", "U-02", says="1-engineering-ruling")
-        self.assertIn("ruling/REQUEST.md", self.ordexa("next"))
-        self.answer()
-        self.ordexa("review", "U-02", says="评审过了")
-        self.ordexa("close", "U-02")
-
-    def test_code_changed_outside_a_card_after_the_review(self):
-        self.load("carded")
-        self.passed("U-02")
-        write(self.root, {"src/more.py": "x = 1\n"})
-        git(self.root, "add", "-A")
-        git(self.root, "commit", "-qm", "卡外面的改动")
-        self.ordexa("close", "U-02", ok=1, says="还没有评过现在的内容")
-        self.ordexa("review", "U-02", says="第 2 轮")
-        self.assertIn("src/more.py", self.request("U-02/2-engineering"))
-
-    def test_other_units_do_not_matter_and_old_ones_show_only_the_change(self):
-        self.load("carded")
-        self.passed("U-02")
-        self.ordexa("reopen", "T-01", "库存是五", "--tidy")
-        write(self.root, {"src/app.py": self.T2[1]["src/app.py"] + "# 五支\n"})
-        self.ordexa("refactor", "T-01")
-        self.ordexa("done", "T-01")
-        self.assertIn("ordexa.py review U-01", self.ordexa("next"))
-        self.assertIn("第 1 轮评审，通过", (self.root / "construction/PROGRESS.md").read_text(encoding="utf-8").split("- U-02")[1])
-        self.ordexa("review", "U-01", says="第 2 轮")
-        changed = next(line for line in self.request("U-01/2-engineering").splitlines() if "改了哪些文件" in line)
-        self.assertIn("src/app.py", changed)
-        self.assertNotIn("tests/two.check", changed, "中间别的块的改动不归它")
-        self.answer()
-        self.ordexa("review", "U-01")
-        self.ordexa("close", "U-01")
-        self.ordexa("close", "U-02", says="U-02 收口了")
 
     def test_request_lists_high_risk_first_and_who_reviews(self):
         import review
@@ -388,17 +323,16 @@ class Review(Case):
         cards = {"tasks/T-02.md": card("T-02", "B-002", "T-01", pages="P-01"), "tasks/T-03.md": card("T-03", "B-003", "T-01", risk="high")}
         plan = package_files()["plan.json"]
         plan["starts"][1]["units"][0]["tasks"] = ["T-02", "T-03"]
-        self.build({**cards, "plan.json": plan}, exam=False)
+        plan["starts"].append({"id": "S-2", "title": "x", "units": [{"id": "U-03", "title": "x", "tasks": ["T-04"]}]})
+        self.build({**cards, "tasks/T-04.md": card("T-04", "B-009"), "plan.json": plan}, exam=False)
         project = Project(self.root)
-        project.log("red", task="T-02", files={}, tests={}, base=project.head(), commit=project.head())
         state = State(project)
-        self.assertEqual(review.roles_for(state, "U-02"), ["product", "engineering"])
-        self.assertEqual(review.roles_for(state, "U-01"), ["engineering"])
-        lines = [line for line in review.unit_lines(project, state, state.units["U-02"], project.head()) if "package/tasks/" in line]
+        self.assertEqual(review.roles_for(state, "S-1"), ["product", "engineering"])
+        self.assertEqual(review.roles_for(state, "S-2"), ["engineering"])
+        lines = [line for line in review.start_lines(project, state, ["S-1"], project.head()) if "package/tasks/" in line]
         self.assertIn("T-03", lines[0])
         self.assertIn("risk: high", lines[0])
         self.assertIn("T-02", lines[1])
-
 
     def test_request_tells_how_to_open_the_site(self):
         import review
@@ -432,14 +366,15 @@ class Gate(Case):
         self.ordexa("done", "T-02")
 
     def test_closed_test_weakened(self):
-        self.load("s0")
+        self.load("s0", three_starts())
         write(self.root, STUB)
         self.to_done("T-02", {**self.T2[0], "tests/one.check": "B-001 库存是 5 | app.stock > 0\n"}, self.T2[1])
         self.ordexa("done", "T-02", ok=1, says=["测试变了", "app.stock == 5", "--tests-changed"])
         self.ordexa("done", "T-02", "--tests-changed", "库存数以后会变")
-        self.ordexa("review", "U-02")
+        self.ordexa("close", "U-02")
+        self.ordexa("review", "S-1")
         for text in ("tests/one.check: B-001 库存是 5 | app.stock == 5", "理由：库存数以后会变"):
-            self.assertIn(text, self.request("U-02/1-engineering"))
+            self.assertIn(text, self.request("reviews/S-1/1-engineering"))
 
     def test_old_test_broken_by_new_code(self):
         self.load("s0")
@@ -451,14 +386,14 @@ class Gate(Case):
         self.load("s0")
         write(self.root, {**STUB, ".gitignore": "report.xml\nsrc/extra.py\n"})
         self.card_done("T-02", self.T2[0], {"src/app.py": "from extra import stock\ndef take(n): return stock - n\n", "src/extra.py": "stock = 5\n"})
-        self.ordexa("close", "S-1", ok=1, says="还有没收口的块：U-02")
-        self.unit_done("U-02")
-        self.ordexa("close", "S-1", ok=1, says=["复验不一致", "No module named"])
+        self.ordexa("verify", ok=1, says="还有没收口的块：U-02")
+        self.ordexa("close", "U-02")
+        self.ordexa("verify", ok=1, says=["复验不一致", "No module named"])
         write(self.root, {".gitignore": "report.xml\n"})
-        self.ordexa("close", "S-1", ok=1, says="没提交")
+        self.ordexa("verify", ok=1, says="没提交")
         git(self.root, "add", "-A")
         git(self.root, "commit", "-qm", "漏交的文件")
-        self.ordexa("close", "S-1")
+        self.ordexa("verify")
 
 
 class Rehearse(Case):
@@ -470,7 +405,8 @@ class Rehearse(Case):
         plan["steps"][step] = f"sh deploy/{step}.sh {{name}} {{dir}} {{port}}"
         self.build({"deploy.json": plan})
         write(self.root, {f"deploy/{step}.sh": bad})
-        self.all_starts()
+        self.two_starts()
+        self.ordexa("verify")
 
     def fix(self, step):
         write(self.root, {f"deploy/{step}.sh": self.good + "\n"})
@@ -499,24 +435,16 @@ class Rehearse(Case):
         self.ordexa("rehearse", says=["试演", "没有上一版"])
         self.card_two()
         self.ordexa("rehearse", says=["试演", "上一版（S-0）"])
-        self.unit_done("U-02")
-        self.ordexa("close", "S-1")
+        self.ordexa("close", "U-02")
         self.assertIn("ordexa.py rehearse", self.ordexa("verify"), "试演不算数")
         self.assertNotIn("试演", self.ordexa("rehearse", says="上一版（S-0）"))
 
-    def test_no_earlier_start(self):
-        files = {"tasks/T-01.md": card("T-01", "B-001, B-002, B-003"), "plan.json": {"starts": [
-            {"id": "S-0", "title": "全部", "units": [{"id": "U-01", "title": "x", "journeys": ["J-01"], "tasks": ["T-01"]}]}]}}
-        self.build(files)
-        (self.root / "package/tasks/T-02.md").unlink()
-        self.stamp()
-        git(self.root, "add", "-A")
-        git(self.root, "commit", "-qm", "只有一个 START")
-        write(self.root, {"src/app.py": "stock = 0\ndef take(n): return None\n"})
-        self.card_done("T-01", {**self.T1[0], **self.T2[0]}, self.T2[1])
-        self.unit_done("U-01")
-        self.ordexa("close", "S-0")
-        self.ordexa("rehearse", says=["没有上一版", "如实列出"])
+    def test_previous_is_not_the_last_start(self):
+        """最后一个 START 收口后又改过：上一版还是它前面那个，不是它自己。"""
+        self.load("all")
+        self.tidy("T-02", "名字不清楚", {"src/app.py": self.T2[1]["src/app.py"] + "# 清楚了\n"})
+        self.ordexa("verify")
+        self.ordexa("rehearse", says="上一版（S-0）")
 
 
 class Ports(unittest.TestCase):

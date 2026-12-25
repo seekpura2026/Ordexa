@@ -46,7 +46,7 @@ def parser():
     add("green", "测试不变，全过", task, behaviors)
     add("refactor", "整理之后再跑这张卡的全部测试", task, (["--none"], {"dest": "reason", "metavar": "理由"}))
     add("proof", "行为早就成立时，弄坏代码证明测试抓得住", (["behavior"], {"metavar": "B-…"}), (["--break"], {"dest": "patch", "required": True, "metavar": "补丁"}))
-    add("review", "写评审请求；交回后核对", (["subject"], {"metavar": "U-…|model|package"}))
+    add("review", "写评审请求；交回后核对", (["subject"], {"metavar": "S-…|model|package"}))
     add("done", "关卡", task, (["--tests-changed"], {"dest": "reason", "metavar": "理由"}))
     add("close", "收口", (["what"], {"metavar": "U-…|S-…"}))
     add("verify", "最后的全量")
