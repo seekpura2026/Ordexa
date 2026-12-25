@@ -218,8 +218,8 @@ class Walk:
             out = subprocess.run(["node", "--input-type=module", "-e", list_databases], cwd=str(self.root), env=env, stdout=subprocess.PIPE, text=True, check=True).stdout
             return [name for name in out.split() if name.startswith(env["ORDEXA_RUN"])]
         started, log = time.monotonic(), self.work / "open.txt"
-        with open(log, "w", encoding="utf-8") as stream:
-            process = subprocess.Popen(command, shell=True, cwd=str(self.root), env=env, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
+        with open(log, "w", encoding="utf-8") as stream:  # exec：Linux 的 sh 自己也会被 Ctrl-C 停掉，拿到的就不是 open 的退出码
+            process = subprocess.Popen("exec " + command, shell=True, cwd=str(self.root), env=env, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
         try:
             while "系统开着" not in log.read_text(encoding="utf-8"):
                 assert process.poll() is None and time.monotonic() - started < 120, log.read_text(encoding="utf-8")
@@ -241,18 +241,22 @@ class Walk:
         print(f"{time.monotonic() - self.begin:6.1f}s  +{time.monotonic() - started:5.1f}s  open：打开、访问、停掉，端口和数据库都收走了", flush=True)
 
     def finish(self):
-        self.step("rehearse", says="部署演练过了")
+        self.step("rehearse", says="上一版（S-0）")  # S-2 的卡在 S-1 等评审时就做完了，S-1 收口时的代码和现在一样，只好再往前取
         self.step("audit")
         assert sorted(p.name for p in (self.root / "construction/audit").iterdir()) == ["1-engineering", "1-final-auditor", "1-product"]
         finding = {"id": "F1", "level": "must", "where": "package/spec.md:3", "what": "姓名只写空格，也被当成写了", "repro": "requester 传两个空格", "expected": "当没写"}
         self.step("audit", [self.verdict(("final-auditor", finding))], ok=1, says="姓名只写空格")
         self.sh("python3 package/tool/ordexa.py reopen T-03 'F1 姓名只写空格，也被当成写了'")
-        self.step("red T-03", ["t03-fix-tests"], "B-013", says="1 个一上来就过了")
+        _, command = self.next()
+        assert "red T-03 B-…" in command, command
+        self.copy("t03-fix-tests")
+        assert "1 个一上来就过了" in self.sh("python3 package/tool/ordexa.py red T-03 B-013")
         self.step("green T-03", ["t03-fix-code"])
         self.step("refactor T-03", extra="--none '只多了去空格'")
         self.step("done T-03")
-        for command in ("verify", "rehearse", "audit"):
-            self.step(command)
+        self.step("verify")
+        assert "如实列出" not in self.step("rehearse"), "这次的上一版是 S-1，能写数据，要真的比过"
+        self.step("audit")
         assert [p.name for p in (self.root / "construction/audit").glob("2-*")] == ["2-final-auditor"]
         self.step("audit", [self.verdict()])
         text, _ = self.next()

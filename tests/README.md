@@ -2,14 +2,14 @@
 
 | 命令 | 测什么 | 要什么 | 用时 |
 |---|---|---|---|
-| `python3 tests/run.py unit` | 查漏、每一种拦人、施工的顺序、并发、超时、密钥 | Python 3.9、git | 约 70 秒 |
-| `python3 tests/run.py tools` | 真的 Vitest、Playwright、axe，每种容易读错的情况 | 加上 node、pnpm、Chromium | 40 秒 |
-| `python3 tests/run.py` | 上面两样 | 同上 | 87 秒 |
-| `python3 tests/walk/walk.py --work <还不存在的目录>` | 从 `init` 走到“全部完成” | 加上 Docker | 约 6 分（三条同时跑） |
-| 同上，加 `--starter node-fastify-next` | 用另一套起步模板再走一遍 | 同上 | 约 6 分（同上） |
-| `sh tests/walk/linux/run.sh [起步模板]` | 在 Linux 容器里走到 `verify` | Docker | 约 2 分，另加第一次建镜像 |
+| `python3 tests/run.py unit` | 查漏、每一种拦人、施工的顺序、并发、超时、密钥 | Python 3.9、git | 约 150 秒 |
+| `python3 tests/run.py tools` | 真的 Vitest、Playwright、axe，每种容易读错的情况 | 加上 node、pnpm、Chromium | 约 50 秒 |
+| `python3 tests/run.py` | 上面两样 | 同上 | 约 150 秒 |
+| `python3 tests/walk/walk.py --work <还不存在的目录>` | 从 `init` 走到“全部完成” | 加上 Docker | 约 5 分（两条同时跑） |
+| 同上，加 `--starter node-fastify-next` | 用另一套起步模板再走一遍 | 同上 | 约 5 分（同上） |
+| `sh tests/walk/linux/run.sh [起步模板]` | 在 Linux 容器里走到 `verify` | Docker | 约 75 秒，另加第一次建镜像 |
 
-单元测试在 Linux 容器里也能跑（24 秒）：`docker run --rm --init -v "$PWD:/repo:ro" ordexa-dev-linux python3 tests/run.py unit`，镜像由 `linux/run.sh` 建。
+单元测试在 Linux 容器里也能跑（38 秒）：`docker run --rm --init -v "$PWD:/repo:ro" ordexa-dev-linux python3 tests/run.py unit`，镜像由 `linux/run.sh` 建。
 
 时间是在 10 核、16 GB 的 Mac 上量的。最多四份同时跑。单独跑一类：`python3 tests/unit/test_refusals.py Review`。
 
@@ -25,7 +25,7 @@
 
 产品是“办公用品申领”，包写在 `walk/toy/package/`，每一步的代码和测试写在 `walk/toy/product/`（Fastify 不同的部分在 `product-node-fastify-next/`）。
 脚本每一步先运行 `next`，核对它指到了该去的地方，再照它打印的命令运行；评审结果由脚本预先写好。
-三个 START：S-0 搭环境，S-1 申领，S-2 记下申领人。S-1 的评审在跑时先做 S-2 的卡；评审中途交回一条 must，手上的卡做完就回去改，第 2 轮只派那一路。终审三路一起，也放一条 must 走第 2 轮。演练的上一版是 S-1，已经能写数据，升级和回滚前后真的比了数据。
+三个 START：S-0 搭环境，S-1 申领，S-2 记下申领人。S-1 的评审在跑时先做 S-2 的卡；评审中途交回一条 must，手上的卡做完就回去改，第 2 轮只派那一路。终审三路一起，也放一条 must 走第 2 轮。第一次演练的上一版是 S-0（S-1 收口时的代码和现在一样），第二次是 S-1，已经能写数据，升级和回滚前后真的比了数据。
 最后打印 red、green、refactor、done 各平均几秒。
 
 容器名都以 `ordexa-dev-` 开头，走完或出错都会清掉。`--work` 目录留着给人看，自己删。
