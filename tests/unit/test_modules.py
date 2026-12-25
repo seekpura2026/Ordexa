@@ -50,7 +50,7 @@ class Whole(Case):
         self.says("各模块都交回了", f"check {step}")
         said = self.run_tool("check", str(step))
         for line in [x for x in said.splitlines() if x.startswith("提醒：")]:
-            self.assertRegex(line, "条需求写了|超过 10 张", "好的样品不该有别的提醒")
+            self.assertRegex(line, "条需求写了|超过 10 张|提醒：排班：", "好的样品不该有别的提醒")
 
     def test_from_init_to_the_package(self):
         write(self.box / "资 料", SOURCES)

@@ -66,7 +66,8 @@ def write(root, files):
 GUARD = "\n## 要防什么\n- 同一张单批两次：第二次拒绝，库存只扣一次\n- 员工批自己的单：403，单子不动\n- 批一张不存在的单：404，不出 500\n"
 
 
-def card(ident, behaviors, depends="", requirements="R-001", operations="", tables="", pages="", risk="none", files="**"):
+def card(ident, behaviors, depends="", requirements="R-001", operations="", tables="", pages="", risk="none", files=""):
+    files = files or ("**" if ident in ("T-01", "T-0001") else "src/**, tests/**")
     return (f"---\nid: {ident}\ntitle: 卡 {ident}\ndepends: {depends}\nrequirements: {requirements}\npages: {pages}\noperations: {operations}\n"
             f"tables: {tables}\nbehaviors: {behaviors}\nfiles: {files}\nrisk: {risk}\n---\n结果。\n" + ("" if risk in ("none", "speed") else GUARD))
 
@@ -135,8 +136,9 @@ class Case(unittest.TestCase):
         (self.box / "真的 目录").mkdir()
         (self.box / "链接").symlink_to(self.box / "真的 目录")
         self.root = self.box / "链接" / "项 目"
-        self.env = {**os.environ, "HOME": str(self.box), "TMPDIR": str(self.box / "tmp"), "GIT_CEILING_DIRECTORIES": str(self.box), "PYTHONDONTWRITEBYTECODE": "1"}
+        self.env = {**os.environ, "HOME": str(self.box), "TMPDIR": str(self.box / "临时"), "GIT_CEILING_DIRECTORIES": str(self.box), "PYTHONDONTWRITEBYTECODE": "1"}
         (self.box / "tmp").mkdir()
+        (self.box / "临时").symlink_to(self.box / "tmp")  # macOS 的临时目录就隔着一层链接
 
     def ordexa(self, *args, ok=0, says=(), env=None, tool=None):
         done = subprocess.run([sys.executable, str(tool or self.root / "package/tool/ordexa.py"), *args], cwd=str(self.root if self.root.is_dir() else self.box),

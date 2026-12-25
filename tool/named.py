@@ -15,7 +15,8 @@ MERGED = re.compile(r"design/(?:api|data)(?:/|$)")
 
 def packed(pack):
     """成包以后 package/ 里有哪些文件。施工方直接看目录；出包时照 release.pack 会放的算。"""
-    from release import SKIP, starter_leaves_out
+    import lines
+    from release import SKIP, page_helpers, starter_leaves_out
 
     def inside(folder, leaves_out=SKIP.__contains__):
         for path in folder.iterdir() if folder.is_dir() else ():
@@ -38,7 +39,8 @@ def packed(pack):
     starter = pack.commands().get("starter")
     if starter:
         names |= {f"starter/{n}" for n in inside(skill / "starters" / starter, starter_leaves_out)}
-    return (names - {"START.md"}) | {"MANIFEST.json"}
+    names = {n for n in names if n != "START.md" and not n.startswith("lines/")}
+    return names | {"MANIFEST.json", *page_helpers(pack), *lines.of(pack).names()}
 
 
 def exists(rest, word, names, folders):

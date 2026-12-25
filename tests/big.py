@@ -74,7 +74,7 @@ def big(things=12, more=0, padding=0):
         files[f"design/pages/{pages[1]}.md"] = page_text(pages[1], f"/{table}/:id", name, needs[3], f"get{code}, pass{code}", "默认, 件数超了",
                                                         f"| 件数 | `get{code}.quantity` | |\n| 备注 | `get{code}.note` | 空时写“没有填” |\n", f"| 通过 | 主管 | `pass{code}` |\n", "没有要填的。\n")
         ident = f"T-{at + 2:02}"
-        files[f"tasks/{ident}.md"] = card(ident, ", ".join(mine), "T-01", ", ".join(needs), ", ".join(v + code for v in ("list", "create", "get", "pass")), table, ", ".join(pages))
+        files[f"tasks/{ident}.md"] = card(ident, ", ".join(mine), "T-01", ", ".join(needs), ", ".join(v + code for v in ("list", "create", "get", "pass")), table, ", ".join(pages), files=f"src/{table}/**, tests/{table}/**")
         units.append({"id": f"U-{at + 2:02}", "title": name, "journeys": [], "tasks": [ident]})
     behaviors.append(behavior("B-002", layer="e2e", journey="J-01"))
     files["tasks/T-01.md"] = card("T-01", "B-001, B-002")
@@ -153,3 +153,32 @@ def by_module(files):
     out["modules.json"] = [{"id": m, "title": title, "does": "管自己的单子", "not": "别人的单子", "tables": tables[m], "uses": uses}
                            for m, title, uses in zip(MODULES, ("申领", "库存", "采购"), (["02"], [], ["02"]))]
     return out
+
+
+def scheduled(files):
+    """by_module() 的包，几块之间有了各种关系：等代码、先用样例、撞文件、撞表、一张谁都往里加的表。"""
+    files = copy.deepcopy(files)
+
+    def head(task, **change):
+        name = f"tasks/{task}.md"
+        for field, more in change.items():
+            files[name] = re.sub(rf"(?m)^{field}: (.*)$", lambda m: f"{field}: " + ", ".join(x for x in (m.group(1), more) if x), files[name])
+    head("T-01005", depends="T-01002")
+    head("T-01008", tables="form_005", files="src/menu/index.ts")
+    head("T-03004", depends="T-02009")
+    head("T-03007", files="src/menu/**")
+    for module, route in (("02", "/api/form_011"), ("03", "/api/form_009")):  # 都往记录里加一条；调拨还改报损的表
+        files[f"design/api/{module}.json"]["paths"][route]["post"]["x-tables"]["write"].append("form_log")
+    files["design/api/02.json"]["paths"]["/api/form_011"]["post"]["x-tables"]["write"].append("form_008")
+    head("T-02012", tables="form_log, form_008")
+    head("T-03010", tables="form_log")
+    files["design/data/00.sql"] = "-- append: 每个写操作\ncreate table form_log (id bigint primary key, what text not null);\n"
+    files["plan.json"]["handoffs"] += [
+        {"id": "H-02", "kind": "code", "from": "T-01002", "to": "T-01005", "what": "releaseForm(tx, id)：放回占用；已经放过的再调一次，什么都不变", "behaviors": ["B-0100305"]},
+        {"id": "H-03", "kind": "data", "from": "T-02006", "to": "T-01008", "what": "盘点单存进 form_005 的数量，常用清单按它排先后，只读", "behaviors": ["B-0100601"]},
+        {"id": "H-04", "from": "T-02009", "to": "T-03004", "what": "listLosses(tx, from, to)：这段时间报损了哪些、各多少", "behaviors": ["B-0300201"]}]
+    files["plan.json"]["needs"] = [{"id": "N-01", "what": "常用清单的真实样例", "who": "行政", "before": "T-01008", "until": "用 examples 里的顶着"}]
+    files["DECISIONS.md"] = "# 给负责人\n## 要您给的\n- 常用清单的真实样例\n"
+    files["tasks/T-01008.md"] += ("\n## 要读的\n- `package/spec/01.md` 全文\n- `package/design/pages/P-01013.md` 的“字段”\n\n## 容易错的规则\n- 一次最多 26 件\n\n"
+                                  "## 不做的\n- 改盘点单的数（T-02006）\n- 导出成表格\n")
+    return files

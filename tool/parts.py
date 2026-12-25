@@ -202,8 +202,13 @@ class Parts:
             if table in out and out[table]["part"] != part:
                 self.bad("格式不对", f"表 {table} 在两个文件里都建了", f"{self.where(name, table)}，{self.where(name, table, 1)}", "一张表只归一个模块，去掉一处")
             elif found:
-                internal = re.match(r"\s*--\s*internal:\s*\S", comment.rsplit("\n", 1)[-1])
-                out[table] = {"internal": bool(internal), "text": text, "part": part, "module": module}
+                marks = set()  # 紧挨着建表语句的一两行
+                for line in reversed(comment.split("\n")):
+                    mark = re.match(r"\s*--\s*(internal|append):\s*\S", line)
+                    if not mark:
+                        break
+                    marks.add(mark.group(1))
+                out[table] = {"internal": "internal" in marks, "append": "append" in marks, "text": text, "part": part, "module": module}
         for part, _, _, text in rows:
             found = CREATES.match(text)
             built.add(found.group(1).replace('"', "") if found else "")
