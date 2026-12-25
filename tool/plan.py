@@ -227,6 +227,10 @@ class Package(Parts):
     def pages(self):
         return self.headers("design/pages", "P", ["id", "route", "title", "roles", "requirements", "operations", "states"])
 
+    def core(self):
+        """核心页面的编号：评审打分不够要拦住。"""
+        return {p for p, head in self.pages().items() if head.get("core") == "yes"}
+
     def tasks(self):
         return self.headers("tasks", "T", ["id", "title", "depends", "requirements", "pages", "operations", "tables", "behaviors", "files", "risk"])
 

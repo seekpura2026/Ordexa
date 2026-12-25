@@ -23,7 +23,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 TOY = HERE / "toy"
 sys.path.insert(0, str(HERE.parent))
-from support import make_skill  # noqa: E402
+from support import make_skill, scored  # noqa: E402
 
 PLAN_FILES = {
     1: ["decisions.json", "requirements.json", "explore/background.json"], 2: ["explore"], 3: ["spec.md", "DECISIONS.md"], 4: ["model.md"],
@@ -102,6 +102,7 @@ class Walk:
                 finding = decided.get(example["role"])
                 example.update(verdict="changes" if finding else "pass", findings=[finding] if finding else [], checked=[
                     {"what": f"第 {i} 项", "command": "预先准备的评审结果", "result": "符合"} for i in (1, 2, 3)])
+                example.update(scored(self.root or self.plan, example))
                 target.write_text(json.dumps(example, ensure_ascii=False), encoding="utf-8")
         return write
 
@@ -211,6 +212,7 @@ class Walk:
         text, _ = self.next()
         assert "等评审" in text, text
         self.step("review S-1", [self.verdict()])
+        assert "| P-02（核心） | 4.0 |" in self.sh("python3 package/tool/ordexa.py status")
         self.step("close S-1", says="axe 扫了 2 页 3 个状态，违规 0。页面规则查了 2 页 3 个状态，三种宽度，要改的 0，提醒 ")
         self.shots()
         self.open_site()
@@ -219,11 +221,13 @@ class Walk:
     def shots(self):
         """每个状态三张图，在 construction/shots，不在 git 里，也不在存下的报告里。"""
         names = sorted(p.relative_to(self.root / "construction/shots").as_posix() for p in (self.root / "construction/shots").rglob("*.jpg"))
-        assert names == [f"{state}-{width}.jpg" for state in ("P-01/默认", "P-02/库存不足", "P-02/默认") for width in ("1280", "390", "768")], names
+        assert names == [f"{state}-员工-{width}.jpg" for state in ("P-01/默认", "P-02/库存不足", "P-02/默认") for width in ("1280", "390", "768")], names
         assert "shots" not in self.sh("git ls-files construction")
         assert not [p for p in (self.root / "construction").rglob("*report.json.gz") if b"shot-390" in gzip.decompress(p.read_bytes())]
         request = (self.root / "construction/reviews/S-1/1-product/REQUEST.md").read_text(encoding="utf-8")
         assert "## 页面规则" in request and "construction/shots" in request, request
+        look = (self.root / "construction/reviews/S-1/1-look/REQUEST.md").read_text(encoding="utf-8")
+        assert "只看核心页面 P-02" in look and "P-01" not in look and "P-01「首页」、P-02「申领页」（核心页面）" in request, look
 
     def open_site(self):
         """照评审请求里写的环境变量和命令打开网站，看一眼，按 Ctrl-C。"""

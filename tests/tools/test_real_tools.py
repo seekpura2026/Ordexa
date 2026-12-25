@@ -304,15 +304,34 @@ class AxeFlow(Case):
         ]:
             self.judge("/login", body, says, "页面没过")
         good = SUPPORT["tests/support/page.ts"]
-        write(self.root, {"tests/support/page.ts": good.replace("  expect([...axe, ...told].length", "  if (told.length) return\n  expect([...axe, ...told].length")})
-        self.judge("/login", "await check('默认'); await leak(); await check('出错')", "状态“出错”有 1 处要改：[raw-id] p#who“申领人：undefined”", "页面没过")
-        write(self.root, SUPPORT)
+        self.loosen("tests/support/page.ts", good.replace("      widths[size.width] = forgive(", "      result.stop = []\n      widths[size.width] = forgive("))
+        self.judge("/login", "await check('默认'); await leak(); await check('出错')", "断言失败", "页面没过")
         self.judge("/login", "await check('默认'); await check('出错')", None, "")
         self.shots_and_notes()
 
+    def loosen(self, name, text):
+        """考过以后把助手改松：红灯已经有了，green 也不认；next 说去考。还原了就接着做，再考一次也行。"""
+        good = (self.root / name).read_text(encoding="utf-8")
+        self.assertNotEqual(text, good)
+        write(self.root, {"src/ready.txt": "no", "tests/pages/one.spec.ts": SPEC % ("/login", "await check('默认'); await check('出错')")})
+        self.ordexa("red", "T-01", "B-005")
+        write(self.root, {"src/ready.txt": "yes", name: text})
+        for command in (("green", "T-01"), ("red", "T-01", "B-006"), ("verify",)):
+            self.ordexa(*command, ok=1, says=["页面助手改过了，再考一次", f"在哪：{name}\n", "ordexa.py exam"])
+        said = self.ordexa("next")
+        for part in (f"页面助手改过了：{name}", "再考一次", "ordexa.py exam"):
+            self.assertIn(part, said)
+        write(self.root, {name: good})
+        self.assertIn("ordexa.py green T-01", self.ordexa("next"), "还原了就不用再考")
+        write(self.root, {name: good + "// 别人合进来的\n"})
+        self.ordexa("green", "T-01", ok=1, says="再考一次")
+        self.ordexa("exam")
+        self.ordexa("green", "T-01")
+        git(self.root, "checkout", "-q", "src")
+
     def shots_and_notes(self):
         folder = self.root / "construction/shots/P-01"
-        names = [f"{s}-{w}.jpg" for s in ("出错", "默认") for w in ("1280", "390", "768")]
+        names = [f"{s}-员工-{w}.jpg" for s in ("出错", "默认") for w in ("1280", "390", "768")]
         self.assertEqual(sorted(p.name for p in folder.iterdir()), names)
         self.assertTrue(all(p.read_bytes()[:2] == b"\xff\xd8" for p in folder.iterdir()))
         self.assertEqual(git(self.root, "ls-files", "construction/shots"), "")
@@ -342,6 +361,11 @@ class AxeFlow(Case):
             yield from (a for t in spec["tests"] for r in t["results"] for a in r["attachments"])
         for child in suite.get("suites") or []:
             yield from self.attachments(child)
+
+    def test_loose_axe(self):
+        self.site()
+        good = SUPPORT["tests/support/axe.ts"]
+        self.loosen("tests/support/axe.ts", good.replace("await testInfo.attach('axe'", "result.violations.length = 0\n  await testInfo.attach('axe'"))
 
     def test_axe(self):
         self.site()
