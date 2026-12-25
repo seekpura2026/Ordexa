@@ -5,14 +5,13 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { open } from '../src/store.js'
+import { fill } from './demo-data.mjs'
 import { BUILT_BIN } from './launch.mjs'
 
 execSync('pnpm pack:dir', { stdio: 'inherit' })
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'supplies-open-'))
 const store = open(path.join(data, 'supplies.db'))
-store.add('A4 纸', 2)
-store.add('订书钉', 1)
-store.receive(1, true)
+fill(store)
 store.close()
 
 const child = spawn(BUILT_BIN, [`--user-data-dir=${data}`], { stdio: 'ignore' })

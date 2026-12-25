@@ -59,7 +59,7 @@ function start() {
 
   const hidden = !!process.env.ORDEXA_HIDDEN // 只管窗口露不露面：跑测试时不抢人的屏幕
   win = new BrowserWindow({
-    width: 900, height: 640, useContentSize: true, minWidth: 640, minHeight: 520, show: !hidden, // 去掉标题栏，里面最小是 640×480
+    width: 900, height: 640, useContentSize: true, minWidth: 640, minHeight: 480, show: !hidden, // 都不算标题栏
     webPreferences: {
       preload: path.join(import.meta.dirname, 'preload.cjs'),
       additionalArguments: [`--calls=${Object.keys(calls)}`], // 登记过的才调得到

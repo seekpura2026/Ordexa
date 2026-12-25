@@ -14,10 +14,12 @@
 |---|---|
 | 程序叫什么 | `package.json` 的 `productName`（只用英文和数字，安装目录、数据目录跟着它）、`author`；`electron-builder.js` 的 `appId`；`src/main.js` 的 `ORIGIN`；`src/index.html`、`src/menu.js` 里的中文名。发出去以后不要再改 `productName`：数据目录会跟着变 |
 | 颜色和间距 | `src/tokens.css`，从 `package/design/tokens.css` 抄，深色也写 |
-| 加一个调用 | `src/calls.js` 加一行，名字就是 `package/design/api.json` 里的 `/ipc/<名字>`。页面用 `window.desk.call('<名字>', 参数)`。没登记的，类型检查和页面测试都会红 |
+| 加一个调用 | `src/calls.js` 加一行，名字就是 `package/design/api.json` 里的 `/ipc/<名字>`。页面用 `src/app.js` 里的 `call('<名字>', 参数)`。没登记的，类型检查和页面测试都会红 |
 | 加一个文件给页面 | `src/main.js` 的 `FILES` 加一行，没写的页面拿不到 |
 | 改表 | `src/store.js` 的 `STEPS` 往后加一步。旧版读不了的，写 `breaks: true` |
 | 加一个命令 | `src/menu.js` 加一条，`src/app.js` 的 `COMMANDS` 加同名的一个。页面上做得到的，菜单里都要有 |
+
+`pnpm start` 打开源码；`node scripts/open.mjs` 打一个包打开，用自己的一份演示数据（`scripts/demo-data.mjs`），关掉就删。
 
 图标还没有：放一张 1024×1024 的 `build/icon.png`，打包时自己用上。
 

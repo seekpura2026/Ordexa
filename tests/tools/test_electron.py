@@ -61,8 +61,10 @@ class Electron(Case):
                 undo()
             bad = [t for t in report.tests if t["status"].startswith("failed")]
             self.assertTrue(bad, "弄坏了，测试还是过")
-            self.assertIn(says, "\n".join(t["message"] for t in bad))
-            print(f"\n弄坏：{changes[0][0]}\n  红在：{bad[0]['title']}\n  说的：{' '.join(bad[0]['message'].split())[:400]}")
+            told = " ".join("\n".join(t["message"] for t in bad).split())
+            self.assertIn(says, told)
+            at = told.index(says)
+            print(f"\n弄坏：{changes[0][0]}\n  红在：{bad[0]['title']}\n  说的：{told[max(0, at - 60):at + 200]}")
 
     def test_good(self):
         self.sh(COMMANDS["check"])

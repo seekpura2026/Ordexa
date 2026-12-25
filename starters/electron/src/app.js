@@ -13,6 +13,11 @@ const el = (id) => /** @type {T} */ (document.getElementById(id))
 const form = /** @type {HTMLFormElement} */ (el('form')), say = el('say'), list = el('list')
 const item = /** @type {HTMLInputElement} */ (el('item')), quantity = /** @type {HTMLInputElement} */ (el('quantity'))
 
+/** 叫主进程做事。连叫都没叫成的（名字没登记），当场报出来，也给人一句话，不让人干等。 @type {typeof window.desk.call} */
+const call = async (name, input) => {
+  try { return await window.desk.call(name, input) } catch (error) { reportError(error); return { error: 'FAILED' } }
+}
+
 /** @param {string} text */
 const tell = (text, bad = false) => { say.textContent = text; say.classList.toggle('bad', bad) }
 
@@ -25,7 +30,7 @@ function show({ data, error }) {
     const row = document.createElement('li'), label = document.createElement('label'), box = document.createElement('input'), words = document.createElement('span')
     Object.assign(box, { type: 'checkbox', id: `received-${one.id}`, checked: one.received })
     box.addEventListener('change', async () => {
-      const answer = await window.desk.call('request-receive', { id: one.id, received: box.checked })
+      const answer = await call('request-receive', { id: one.id, received: box.checked })
       if (answer.error) box.checked = one.received // 没存上，勾也退回去
       show(answer)
     })
@@ -36,11 +41,11 @@ function show({ data, error }) {
   }))
   document.getElementById(focused)?.focus() // 换掉了整个列表，焦点还给原来那一条
 }
-const ask = () => window.desk.call('request-list')
+const ask = () => call('request-list')
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault()
-  const answer = await window.desk.call('request-add', { item: item.value, quantity: quantity.valueAsNumber })
+  const answer = await call('request-add', { item: item.value, quantity: quantity.valueAsNumber })
   show(answer)
   if (answer.data) { item.value = ''; quantity.value = '1' }
   item.focus()
@@ -50,7 +55,7 @@ form.addEventListener('submit', async (event) => {
 const COMMANDS = {
   new: () => item.focus(),
   export: async () => {
-    const { data, error } = await window.desk.call('request-export')
+    const { data, error } = await call('request-export')
     if (error !== undefined) tell(WORDS[error] ?? error, true)
     else if (data) tell(`导出到 ${data} 了。`)
   },
