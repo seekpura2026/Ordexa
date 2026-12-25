@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 from collections import OrderedDict
 
 import modules
@@ -389,10 +390,30 @@ class State:
                 todo += imported(self.project.root, name, data.decode("utf-8", "replace"))
         return out
 
+    def turners(self):
+        """JUnit 层里自己写的那几份的指纹：run 命令里点名的仓库文件（转报告的脚本），和四个小测试。旧包不看。"""
+        out, root = {}, self.project.root
+        for layer in self.package.layers().values() if self.package.has_surfaces() else ():
+            if layer["kind"] == "junit":
+                try:
+                    words = shlex.split(layer["run"])
+                except ValueError:
+                    words = layer["run"].split()
+                names = [layer.get("exam", ""), *(os.path.normpath(os.path.join(layer.get("in", ""), w)) for w in words)]
+                out.update({n: sha((root / n).read_bytes()) for n in names if n and not n.startswith(("/", "..", "package/")) and (root / n).is_file()})
+        return out
+
+    def examined(self):
+        """考测试工具时考的是哪几份文件。"""
+        return {**self.helpers(), **self.turners()}
+
     def helpers_changed(self):
-        """考过以后改过、多出来、不见了的助手文件。改松了的助手什么都放过，所以要再考。"""
-        old, new = self.exam.get("helpers") or {}, self.helpers()
+        """考过以后改过、多出来、不见了的。改松了的助手、转报告的脚本什么都放过，所以要再考。"""
+        old, new = self.exam.get("helpers") or {}, self.examined()
         return sorted(f for f in {*old, *new} if old.get(f) != new.get(f))
+
+    def loose_said(self, loose):
+        return ("转报告的脚本、小测试" if {*loose} & {*self.turners()} else "页面助手") + "改过了"
 
     def begun(self, units=None, but=()):
         """手上做到一半的卡：(start, unit, task)。重开了还没动手的不算。units：只看这几块；but：不看这几块。"""
@@ -512,7 +533,7 @@ def next_building(project):
                    guide("0-setup", "搭骨架", "考测试工具"), cmd("exam"))
     loose = state.helpers_changed()
     if loose:
-        return say("页面助手改过了：" + "、".join(loose), "再考一次。考过以后改的助手，查出来的结果不算数；要是嫌它太严改松的，还原它，去改页面", guide("0-setup", "考测试工具"), cmd("exam"))
+        return say(state.loose_said(loose) + "：" + "、".join(loose), "再考一次。考过以后改的，查出来的结果不算数；要是嫌它太严改松的，还原它，去改页面", guide("0-setup", "考测试工具"), cmd("exam"))
     if project.line:
         return next_in_line(project, state)
     subjects = [i for s in state.plan for i in (*(u["id"] for u in s["units"]), s["id"]) if i in state.reviews]

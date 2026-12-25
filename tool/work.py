@@ -56,7 +56,7 @@ def ready_to_test(project):
         raise Refuse("没通过", "测试工具还没考过，读出来的结果不能信", "package/commands.json 的 test", "先运行 " + project.command("exam"))
     loose = state.helpers_changed() if state.exam else []
     if loose:
-        raise Refuse("没通过", "页面助手改过了，再考一次：考过以后改的，查出来的结果不能信", "、".join(loose), "运行 " + project.command("exam") + "。要是嫌它太严改松的，还原它，去改页面")
+        raise Refuse("没通过", state.loose_said(loose) + "，再考一次：考过以后改的，查出来的结果不能信", "、".join(loose), "运行 " + project.command("exam") + "。要是嫌它太严改松的，还原它，去改页面、改代码")
     return state
 
 
@@ -381,9 +381,12 @@ def own_exam(project, state, recorder, name, layer):
         return [Refuse("没通过", f"{name} 层的小测试" + (f"里没有 {'、'.join(lost)}" if text else f"还没写：没有 {path}"), spot_in, f"在 {path} 里" + how)]
     report, code = run_layer(recorder, name, layer, [path], state.package.sizes_for(name))
     problems, where = broken(recorder, name, [path], report), spot(recorder, name, [path])
+    said = recorder.said(name)
     for ident, (word, fine) in JUNIT_EXAM.items():
         got = outcome(state.package, report, ident)[0]
-        if got not in fine and not (got == "missing" and problems):
+        if got == "missing" and got in fine and not reports.mentions(said, ident):
+            problems.append(Refuse("没通过", f"{name} 层的小测试 {ident} {word}，报告里没有它，这一次的输出里也没有：没真跑过，不算考过", where, f"在 {path} 里真写一个，标题带上 {ident}。报告里不写跳过、崩掉的测试的，让 run 把测试工具的输出原样打印出来，里面要看得到它的名字"))
+        elif got not in fine and not (got == "missing" and problems):
             problems.append(Refuse("没通过", f"{name} 层的小测试 {ident} {word}，应该读成“{WORDS[fine[0]]}”，读出来是“{WORDS[got]}”", where, "看原始输出和报告：崩掉、起不来的要写成 <error>，断言失败的写成 <failure>，跳过的写成 <skipped>；转报告的那一步写错了就改它"))
     if code == 0:
         problems.append(Refuse("没通过", f"{name} 层有测试失败，命令却返回 0", where, "去掉 run 命令里 || true 之类吞掉退出码的写法"))
@@ -395,7 +398,7 @@ def exam(project):
     layers, problems = state.package.layers(), []
     if state.package.problems:
         raise Refusals(state.package.problems)
-    helpers, places = state.helpers(), exam_places(state)  # 开考前的指纹：考的是这一份
+    helpers, places = state.examined(), exam_places(state)  # 开考前的指纹：考的是这一份
     for name, (scans, checks) in places.items():
         place = layers[name].get("in", "")
         folder, whose = f"{place + '/' if place else ''}tests/support/", f"{name} 层看的页面，{place + '/ 的' if place else ''}测试目录里"
@@ -407,6 +410,7 @@ def exam(project):
                                    "照 package/guide/0-setup.md 的“搭骨架”写一个，或从起步模板里抄：export async function expectNoA11yViolations(page, testInfo, state)"))
     recorder = Recorder(project, project.new_dir("runs", "exam"))
     start_services(recorder, state.package.commands())
+    skipped = []  # 工具不会写小测试、项目也没写的
     for name, layer in layers.items():
         target = exam_file(layer["files"][0])
         content = {"vitest": VITEST_EXAM, "playwright": PLAYWRIGHT_EXAM}.get(layer["kind"])
@@ -417,6 +421,7 @@ def exam(project):
                 continue
             if not target.endswith(".py"):
                 project.remind(f"{name} 层：这种语言的小测试工具不会写，没有考。请自己放一个会失败的测试，看 red 认不认")
+                skipped.append(name)
                 continue
             content, expected["B-9904"] = PYTEST_EXAM, "failed:error"
             project.remind(f"{name} 层读的是 JUnit，它看不出重试过：不要给测试开重试")
@@ -449,7 +454,10 @@ def exam(project):
             problems.append(Refuse("没通过", f"{name} 层有测试失败，命令却返回 0", spot(recorder, name, [target]), "去掉 run 命令里 || true 之类吞掉退出码的写法"))
     finish(recorder, problems)
     project.log("exam", layers=state.exam_key(), helpers=helpers, commit=project.head(), run=run_name(project, recorder))
-    return f"测试工具考过了：{'、'.join(layers)} 各层的通过、失败、跳过、重试都读得对。" + (f"axe 助手也考过了：{'、'.join(f for a, _ in places.values() for f in a)}。checkState 也考过了：{'、'.join(f for _, c in places.values() for f in c)}。" if places else "")
+    own = [n for n, x in layers.items() if x["kind"] == "junit"]
+    done, junit = [n for n in layers if n not in own], [n for n in own if n not in skipped]
+    told = [f"{'、'.join(rows)} {'各层' if rows[1:] else '层'}的通过、失败、跳过、{last}都读得对" for rows, last in ((done, "重试"), (junit, "崩掉")) if rows] + [f"{'、'.join(skipped)} 层没有考"] * bool(skipped)
+    return f"测试工具考过了：{'；'.join(told)}。" + (f"axe 助手也考过了：{'、'.join(f for a, _ in places.values() for f in a)}。checkState 也考过了：{'、'.join(f for _, c in places.values() for f in c)}。" if places else "")
 
 
 # ---- red / green / refactor ----

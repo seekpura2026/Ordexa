@@ -656,7 +656,7 @@ def land(project, state, unit, there, strangers):
         merged = conclude(fresh, f"merge {unit}")
         now = State(fresh)
         if not now.exam_ok() or now.helpers_changed():
-            raise Refuse("合不进来", f"两边都动过页面助手或测试命令，合起来的和 {unit} 考过的不一样", "、".join(now.helpers_changed()[:5]) or "package/commands.json 的 test", f"在那一路（{there.root}）里运行 {there.command('line')}，再 {there.command('exam')}，再合")
+            raise Refuse("合不进来", f"两边都动过页面助手、转报告的脚本或测试命令，合起来的和 {unit} 考过的不一样", "、".join(now.helpers_changed()[:5]) or "package/commands.json 的 test", f"在那一路（{there.root}）里运行 {there.command('line')}，再 {there.command('exam')}，再合")
         now = ready_to_test(fresh)
         told = {row for e in own for row in e.get("weakened") or []}
         weak = [(n, r) for n, rows in weakened_tests(fresh, now, before) for r in rows if f"{n}: {r}" not in told]

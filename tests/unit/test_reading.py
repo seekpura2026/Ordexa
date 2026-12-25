@@ -127,6 +127,18 @@ import d from './data.json'\nimport x from 'node:fs'\nimport y from './没有'\n
             '<failure message="App crashed in 提交按钮"/>': "failed:error", '<failure message="Unable to launch app com.example.shop"/>': "failed:error",
             '<failure message="Failed to connect to 127.0.0.1:7001"/>': "failed:error", '<failure message="ConnectionRefusedError: [Errno 61] Connection refused"/>': "failed:error",
             '<failure message="ImportError: cannot import name take"/>': "failed:error", '<error type="NoSuchElementException" message="App crashed"/>': "failed:error",
+            # 认得出异常名的就是出错，不管它叫不叫 Error
+            **{f'<failure message="{said}"/>': "failed:error" for said in ("http.client.RemoteDisconnected: Remote end closed connection", "socket.timeout: timed out", "socket.gaierror: [Errno 8] nodename nor servname provided", "SystemExit: 2", "StopIteration",
+                                                                               "subprocess.TimeoutExpired: Command 'x' timed out after 1 seconds", "tests.test_take.OutOfStock: 3", "Pay::ApiError: 502", "Application com.x is not running")},
+            **{f'<failure type="{name}" message="x"/>': "failed:error" for name in ("Pay::ApiError", "Net::ReadTimeout", "Errno::ENOENT", "JSON::ParserError", "OutOfStock", "App\\Stock\\Empty")},
+            # 标准库取空列表也叫这个名字，那是代码崩了，不是找不到控件
+            '<failure type="java.util.NoSuchElementException" message="No value present"/>': "failed:error", '<error type="java.util.NoSuchElementException" message="x"/>': "failed:error",
+            '<failure message="NoSuchElementException: Collection contains no element matching the predicate."/>': "failed:error",
+            '<failure message="selenium.common.exceptions.NoSuchElementException: Message: no such element"/>': "failed:assertion",
+            # 断言里提到没连上、没装上，还是断言失败
+            **{f'<failure message="{said}"/>': "failed:assertion" for said in ("XCTAssertEqual failed: (&quot;没连上&quot;) is not equal to (&quot;已连上&quot;)", "XCTAssertTrue failed - 打印机没连上时要说一声", "Expectation failed: (status → &quot;is not running&quot;) == &quot;running&quot;",
+                                                                                  "状态应该是“已连上”，实际是“没连上”", "Failed: DID NOT RAISE x", "main_test.go:9: want 3, got 4", "order.total: want 3, got 4", "Value of: Take(1)")},
+            '<failure type="RSpec::Expectations::ExpectationNotMetError" message="expected 3"/>': "failed:assertion", '<failure type="Xunit.Sdk.TrueException" message="x"/>': "failed:assertion", '<failure type="REQUIRE" message="x"/>': "failed:assertion",
             '<error message="fixture failed"/>': "failed:error", "<skipped/>": "skipped", "<flakyFailure/>": "flaky", "": "passed"}
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "r.xml"
@@ -137,6 +149,10 @@ import d from './data.json'\nimport x from 'node:fs'\nimport y from './没有'\n
             path.write_text('<testsuites><testsuite><testcase classname="" name="tests.test_take"><error message="collection failure">tests/test_take.py:1: in &lt;module&gt;\n    import supplies\nE   ModuleNotFoundError: No module named \'supplies\'</error></testcase></testsuite></testsuites>', encoding="utf-8")
             report = reports.read("junit", path)
             self.assertEqual((report.tests, report.problems), ([], ["测试文件 tests.test_take 没能读进来：ModuleNotFoundError: No module named 'supplies'"]))
+            # 关掉的测试没有 skipped 子元素，只写在属性上
+            for more in ('status="notrun" result="suppressed"', 'status="disabled"', 'result="skipped"'):
+                path.write_text(f'<testsuite><testcase name="B-001 x" {more}/></testsuite>', encoding="utf-8")
+                self.assertEqual(reports.read("junit", path).tests[0]["status"], "skipped", more)
             for broken in ("", "<testsuite>", "不是 XML"):
                 path.write_text(broken, encoding="utf-8")
                 self.assertTrue(reports.read("junit", path).problems)

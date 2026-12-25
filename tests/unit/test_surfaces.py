@@ -433,6 +433,59 @@ class Builds(Case):
 class NoPages(Case):
     """没有页面、没有起步模板的：自己写四个小测试考工具，两路评审，装上真用一次。"""
 
+    def test_four_that_were_never_run(self):
+        """小测试只在注释里提了一句、会失败的没报出来、命令把退出码吞了，都不算考过。"""
+        four, files = FOUR["tests/four.exam"], cli()
+        self.build(files, exam=False)
+        for old, new, says in (("B-9903 跳过 | skip\n", "# B-9903 跳过\n", ["B-9903 跳过，报告里没有它，这一次的输出里也没有", "真写一个"]),
+                               ("B-9904 崩掉 | no_such_name\n", "# B-9904 崩掉\n", ["B-9904 崩掉，报告里没有它"]),
+                               ("B-9902 会失败 | 1 == 2\n", "# B-9902 会失败\n", ["B-9902 会失败，应该读成“断言失败”，读出来是“报告里找不到”"])):
+            write(self.root, {"tests/four.exam": four.replace(old, new)})
+            self.ordexa("exam", ok=1, says=says)
+        # 报告里不写跳过的，输出里看得到它就行
+        runner = (self.root / "runner.py").read_text(encoding="utf-8")
+        write(self.root, {"tests/four.exam": four.replace("B-9903 跳过 | skip\n", "# B-9903 跳过\n"), "runner.py": runner + "\nprint('SKIP B-9903 跳过')\n" if "sys.exit" not in runner else runner.replace("sys.exit", "print('SKIP B-9903 跳过'); sys.exit", 1)})
+        self.ordexa("exam", says="unit 层的")
+        self.tearDown(); self.setUp()
+        files["commands.json"]["test"]["unit"]["run"] = f'f() {{ {sys.executable} runner.py "$@" || true; }}; f'
+        self.build(files, exam=False)
+        write(self.root, FOUR)
+        self.ordexa("exam", ok=1, says="unit 层有测试失败，命令却返回 0")
+
+    def test_the_script_that_writes_the_report(self):
+        """考过以后改了转报告的脚本、改了小测试，要重考。旧包照旧。"""
+        files = cli()
+        files["commands.json"]["test"]["unit"]["run"] = f"{sys.executable} runner.py"
+        self.build(files, exam=False)
+        write(self.root, FOUR)
+        self.ordexa("exam")
+        self.first_start()
+        write(self.root, {"runner.py": (self.root / "runner.py").read_text(encoding="utf-8") + "\n# 改松了\n"})
+        self.ordexa("next", says=["转报告的脚本、小测试改过了：runner.py", "再考一次"])
+        self.ordexa("red", "T-02", ok=1, says=["转报告的脚本、小测试改过了，再考一次", "runner.py"])
+        self.ordexa("exam")
+        self.assertNotIn("改过了", self.ordexa("next"))
+
+    def test_reports_of_a_layer_in_a_folder(self):
+        """JUnit 层写了 in：在那个目录里跑，读那里的报告；上一次留下的绿报告不能冒充这一次的。"""
+        files = cli()
+        files["commands.json"]["code"].append("app/src/**")
+        files["commands.json"]["test"]["app"] = {"run": f"{sys.executable} ../runner.py", "kind": "junit", "report": "report.xml", "files": ["app/tests/*.check"], "in": "app", "exam": "app/four.exam"}
+        files["surfaces.json"].append(face("app", "app", "敲", keeps="不存", title="手机", first="app"))
+        files["acceptance.json"].append(behavior("B-009", layer="app", journey="J-01"))
+        files["tasks/T-02.md"] = card("T-02", "B-002, B-003, B-009", "T-01", files="src/**, tests/**, app/**")
+        self.build(files, exam=False)
+        write(self.root, {**FOUR, "app/four.exam": FOUR["tests/four.exam"], "app/src/app.py": "page = 0\n"})
+        self.ordexa("exam")
+        self.first_start()
+        write(self.root, {**self.STUB, **self.T2[0], "app/tests/a.check": "B-009 走一遍 | app.page == 1\n"})
+        self.ordexa("red", "T-02")
+        write(self.root, {**self.T2[1], "app/src/app.py": "page = 1\n"})
+        self.ordexa("green", "T-02")
+        self.assertTrue((self.root / "app/report.xml").is_file())
+        write(self.root, {"app/no-report": "x"})
+        self.ordexa("refactor", "T-02", "--none", "短", ok=1, says="app 这一层没跑好")
+
     def test_exam_with_its_own_four(self):
         self.build(cli(), exam=False)
         self.ordexa("exam", ok=1, says=["unit 层的小测试还没写：没有 tests/four.exam", "test.unit.exam", "B-9901 会过、B-9902 会失败、B-9903 跳过、B-9904 崩掉"])
@@ -441,7 +494,7 @@ class NoPages(Case):
         write(self.root, {"tests/four.exam": FOUR["tests/four.exam"].replace("no_such_name", "1 == 2")})  # 崩了的，报告里写成了断言失败
         self.ordexa("exam", ok=1, says=["B-9904 崩掉，应该读成“出错（不是断言失败）”，读出来是“断言失败”", "exam/unit.report.xml.gz"])
         write(self.root, FOUR)
-        self.ordexa("exam", says="unit 各层")
+        self.assertNotIn("重试", self.ordexa("exam", says="unit 层的通过、失败、跳过、崩掉都读得对"))
         self.first_start()  # 小测试留在仓库里，平时不跑它
 
     def test_two_reviewers_to_the_end(self):

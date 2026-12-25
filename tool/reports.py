@@ -137,25 +137,37 @@ def read_playwright(path, port=None):
 CRASHED = re.compile(r"\bcrash(?:ed|es)?\b|unable to (?:launch|start|connect)|(?:failed|could not|couldn.t|cannot|can.t) (?:to )?(?:launch|start|connect|import|be launched)|connection (?:refused|reset|closed)|lost connection|"
                      r"is not running|not installed|ImportError|ModuleNotFoundError|No module named|没连上|连不上|起不来|崩了|崩溃", re.I)
 # 找不到要看的控件：界面还没做出来，算该有的失败
-NOT_FOUND = re.compile(r"NoMatchingView|NoSuchElement|ElementNotFound|ElementNotVisible|no (?:matching )?(?:elements?|views?|nodes?|widgets?)(?: \w+)? (?:found|match)|(?:unable to|could not|cannot|can.t) (?:find|locate) (?:an? |the )?(?:\w+ )?(?:element|view|node|widget|component)|(?:element|view|widget)\b.{0,80} not found|找不到(?:控件|元素)", re.I)
+NOT_FOUND = re.compile(r"NoMatchingView|(?:selenium|appium|espresso)[\w.]*\.NoSuchElement|ElementNotFound|ElementNotVisible|no (?:matching )?(?:elements?|views?|nodes?|widgets?)(?: \w+)? (?:found|match)|(?:unable to|could not|cannot|can.t) (?:find|locate) (?:an? |the )?(?:\w+ )?(?:element|view|node|widget|component)|(?:element|view|widget)\b.{0,80} not found|找不到(?:控件|元素)", re.I)
+
+# 异常的名字：type 里写的类名；第一行话开头的，带 . 或 :: 的要后面是冒号或到头，免得把“main_test.go:9:”当成名字
+TYPE = re.compile(r"\s*((?:[A-Za-z_]\w*(?:::|[.\\]))+\w+|[A-Z][a-z]\w*[A-Z]\w*|\w*(?:Error|Exception|Failed))\s*$")
+THROWN = re.compile(r"\s*([\w.:]*(?:Error|Exception)\b|(?:[A-Za-z_]\w*(?:::|\.))+(?:[A-Z]\w*|timeout|gaierror|herror|error)(?=:\s|:?\s*(?:\n|$))|(?:SystemExit|KeyboardInterrupt|GeneratorExit|Stop(?:Async)?Iteration|\w+ExceptionGroup|Failed)(?=:\s|:?\s*(?:\n|$)))")
+ASSERTS = re.compile(r"assert|expect|equal|compar|^Xunit\.Sdk\.|(?:^|\.)Failed$", re.I)
+QUOTED = re.compile(r"(?<!\w)'[^'\n]*'(?!\w)|\"[^\"\n]*\"|“[^”\n]*”")
+
+
+def not_found(text):
+    """找不到要看的控件。标准库取空列表的 NoSuchElementException 不是，那是代码崩了。"""
+    return bool(NOT_FOUND.search(text)) and not re.match(r"\s*(?:(?:java|kotlin)\.[\w.]*)?NoSuchElementException\b", text)
 
 
 def junit_status(case):
-    if case.find("skipped") is not None:
+    # GoogleTest 关掉的测试没有 skipped，只写在属性上
+    if case.find("skipped") is not None or case.get("status") in ("notrun", "disabled", "skipped") or case.get("result") in ("suppressed", "skipped"):
         return "skipped", ""
     error, failure = case.find("error"), case.find("failure")
     if error is not None:
         text = f"{error.get('type') or ''} {error.get('message') or ''} {error.text or ''}"
-        return ("failed:assertion" if NOT_FOUND.search(error.get("type") or "") and not CRASHED.search(error.get("message") or "") else "failed:error"), text
+        return ("failed:assertion" if not_found(error.get("type") or "") and not CRASHED.search(error.get("message") or "") else "failed:error"), text
     if failure is None:
         return ("flaky" if case.find("flakyFailure") is not None or case.find("rerunFailure") is not None else "passed"), ""
     text = f"{failure.get('message') or ''}\n{failure.text or ''}"
-    name = re.match(r"\s*([\w.]*(?:Error|Exception))\b", failure.get("type") or "") or re.match(r"\s*([\w.]*(?:Error|Exception))\b", text)
+    name = TYPE.match(failure.get("type") or "") or THROWN.match(text)
     first = f"{failure.get('type') or ''} {next((x for x in text.splitlines() if x.strip()), '')}".strip()
-    if name and re.search(r"assert|expect|equal|compar", name.group(1), re.I) or re.match(r"(?:Error: *)?(?:assert|expect)\b", first, re.I):
+    if name and ASSERTS.search(name.group(1)) or re.match(r"(?:Error: *)?(?:assert\b|expect\b|XCTAssert|XCTFail|Expectation failed)", first, re.I):
         is_assertion = True
     else:
-        is_assertion = not CRASHED.search(first) and (not name or bool(NOT_FOUND.search(first)))
+        is_assertion = not CRASHED.search(QUOTED.sub("", first)) and (not name or not_found(first))
     return ("failed:assertion" if is_assertion and not NOT_READY.search(text) else "failed:error"), text
 
 
