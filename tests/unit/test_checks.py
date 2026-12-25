@@ -1,10 +1,14 @@
 """查漏：每一种漏先报出来，补上就过。出包的目录直接用工具自己的 init 建。"""
 import copy
+import io
 import json
+import tempfile
 import unittest
 import zipfile
+from pathlib import Path
 
 import context  # noqa: F401
+from release import secrets
 from support import Case, behavior, card, git, make_skill, package_files, write
 
 
@@ -23,11 +27,10 @@ def full():
     files["design/data.sql"] = "create table item (id text);\n-- internal: 迁移脚本\ncreate table if not exists log (id text);\n"
     files["acceptance.json"] += [
         behavior("B-004", covers=["list:200", "take:201"]), behavior("B-005", covers=["take:409"]), behavior("B-006", layer="e2e", page="P-01"),
-        behavior("B-007", layer="a11y", page="P-01", state="默认"), behavior("B-008", layer="a11y", page="P-01", state="不够")]
+        behavior("B-007", layer="e2e", page="P-01", states=["默认", "不够"])]
     files["acceptance.json"][2]["layer"] = "e2e"
-    files["tasks/T-02.md"] = card("T-02", "B-002, B-003, B-004, B-005, B-006, B-007, B-008", "T-01", operations="take, list", tables="item, log", pages="P-01")
-    for name in ("e2e", "a11y"):
-        files["commands.json"]["test"][name] = {"run": "x", "kind": "playwright", "files": [f"tests/{name}/*.spec.ts"]}
+    files["tasks/T-02.md"] = card("T-02", "B-002, B-003, B-004, B-005, B-006, B-007", "T-01", operations="take, list", tables="item, log", pages="P-01")
+    files["commands.json"]["test"]["e2e"] = {"run": "x", "kind": "playwright", "files": ["tests/e2e/*.spec.ts"]}
     return files
 
 
@@ -88,14 +91,17 @@ CASES = [
     ("格式不对", swap("tasks/T-02.md", "id: T-02", "id: T-20"), "和文件名对不上"),
     ("格式不对", swap("tasks/T-02.md", "risk: normal\n", ""), "表头缺 risk"),
     ("格式不对", edit("plan.json", lambda d: d["starts"].pop(0)), "第一个 START 不是 S-0"),
-    ("格式不对", edit("commands.json", lambda d: d["test"].pop("a11y")), "没有用 playwright 的 a11y 层"),
+    ("格式不对", edit("commands.json", lambda d: d["test"]["e2e"].update(kind="vitest")), "没有用 playwright 的 e2e 层"),
+    ("格式不对", edit("acceptance.json", lambda d: d[6].update(states="默认")), "B-007 的 states 应该是数组"),
+    ("格式不对", edit("acceptance.json", lambda d: d[6].pop("page")), "B-007 写了 states，却没写 page"),
+    ("格式不对", edit("acceptance.json", lambda d: d[6].update(layer="unit")), "不在 playwright 的层里"),
     ("格式不对", edit("deploy.json", lambda d: d["steps"].pop("backup")), "backup 没有命令"),
     ("格式不对", edit("design/api.json", lambda d: op("post")(d).pop("x-caller")), "external（别的系统、部署脚本、健康检查）"),
     ("格式不对", edit("design/api.json", lambda d: op("post")(d)["x-tables"].pop("read")), "x-tables（read 和 write 都要写）"),
     ("格式不对", edit("plan.json", lambda d: d["starts"][1]["units"][0].update(id="U-01") or d["starts"][1].update(id="S-0")), "用了两次"),
     ("断链", edit("acceptance.json", lambda d: d[0].update(requirements=["R-404"])), "需求 R-404 不存在"),
     ("断链", edit("acceptance.json", lambda d: d[3].update(covers=["take:418", "list:200", "take:201"])), "返回码 418"),
-    ("断链", edit("acceptance.json", lambda d: d[7].update(state="没有这个状态")), "P-01 的状态"),
+    ("断链", edit("acceptance.json", lambda d: d[6].update(states=["默认", "没有这个状态"])), "P-01 的状态"),
     ("断链", edit("explore/compare.json", lambda d: d[0].update(goes_to=["R-009"])), "需求 R-009 不存在"),
     ("断链", swap("design/pages/P-01.md", "take, list", "take, list, gone"), "接口 gone 不存在"),
     ("断链", lambda f: (swap("tasks/T-01.md", "depends: ", "depends: T-02")(f)), "互相等"),
@@ -108,8 +114,8 @@ CASES = [
     ("没归属", swap("design/data.sql", "-- internal: 迁移脚本\n", ""), "没有接口碰表 log"),
     ("没归属", edit("plan.json", lambda d: d["starts"][1]["units"][0].update(tasks=["T-01"])), "T-02 不在计划里"),
     ("没覆盖", lambda f: (edit("requirements.json", lambda d: d[1].update(scope="in"))(f), swap("tasks/T-02.md", "R-001", "R-001, R-002")(f)), "需求 R-002 没有行为"),
-    ("没覆盖", edit("acceptance.json", lambda d: d[5].pop("page")), "P-01 没有 e2e"),
-    ("没覆盖", edit("acceptance.json", lambda d: d[7].update(state="默认")), "“不够”没有 a11y"),
+    ("没覆盖", edit("acceptance.json", lambda d: d[5].pop("page") and d[6].update(layer="unit")), "P-01 没有页面测试"),
+    ("没覆盖", edit("acceptance.json", lambda d: d[6].update(states=["默认"])), "“不够”没有行为扫 axe"),
     ("没覆盖", edit("acceptance.json", lambda d: d[4].pop("covers")), "take 没有被拒的行为"),
     ("没覆盖", edit("acceptance.json", lambda d: d[3].update(covers=["take:201"])), "list 没有成功的行为"),
     ("没覆盖", edit("acceptance.json", lambda d: d[2].pop("journey")), "旅程 J-01"),
@@ -130,8 +136,6 @@ class Shapes(unittest.TestCase):
             yield from self.spots(inner, path + (key,))
 
     def test_any_value_of_any_type(self):
-        import tempfile
-        from pathlib import Path
         import base
         import plan
         import state
@@ -248,20 +252,51 @@ class Checks(Case):
         self.planning()
         files = full()
         files["spec.md"] = "待定：上限\n"
-        files["acceptance.json"] += [behavior(f"B-0{n}") for n in range(20, 30)]
         files["spec.md"] = "待定：上限\n以后再说：采购\n"
-        files["acceptance.json"] += [behavior(f"B-0{n}", layer="a11y", page="P-01", state="默认") for n in range(40, 50)]
-        few, a11y = [", ".join(f"B-0{n}" for n in numbers) for numbers in (range(20, 30), range(40, 50))]
-        files["tasks/T-01.md"] = card("T-01", f"B-001, {few}, {a11y}", pages="P-01")
         self.fill(files)
         said = self.plan("check", "8", says="提醒：像没写完：package/spec.md:1")
-        self.assertNotIn("超过 12 条", said, "a11y 不算")
         self.assertNotIn("采购", said, "“以后再说”是决定，不是没写完")
-        files["acceptance.json"] += [behavior("B-030"), behavior("B-031")]
-        files["tasks/T-01.md"] = card("T-01", f"B-001, {few}, B-030, B-031", pages="P-01")
-        files["acceptance.json"] = [b for b in files["acceptance.json"] if not "B-040" <= b["id"] <= "B-049"]
+
+    def test_too_many(self):
+        """卡 20 条、START 10 张卡、行为是需求的 2 倍而且超过 40 条：到了门槛不说，过了才说。"""
+        self.planning()
+
+        def sized(cards, each):
+            files, names = full(), [f"T-{n}" for n in range(10, 10 + cards)]
+            for at, name in enumerate(names):
+                idents = [f"B-1{at:02}{n:02}" for n in range(each)]
+                files["acceptance.json"] += [behavior(i) for i in idents]
+                files[f"tasks/{name}.md"] = card(name, ", ".join(idents), "T-01")
+            files["plan.json"]["starts"][1]["units"][0]["tasks"] = [*names, "T-02"]
+            self.fill(files)
+            return self.plan("check", "8")
+        said = sized(1, 20)
+        for text in ("超过 20 条", "超过 10 张", "条行为，多半"):
+            self.assertNotIn(text, said)
+        self.assertIn("T-10 有 21 条行为，超过 20 条", sized(1, 21))
+        self.assertNotIn("超过 10 张", sized(9, 1))
+        self.assertIn("S-1 有 11 张卡，超过 10 张", sized(10, 1))
+        self.assertNotIn("多半把同一条规则", sized(3, 11))
+        self.assertIn("1 条需求写了 41 条行为，多半把同一条规则", sized(2, 17))
+
+    def test_questions_for_the_owner_are_printed_at_step_one(self):
+        self.planning()
+        files = full()
+        files["decisions.json"] += [{"id": "D-02", "topic": "保留多久", "status": "proposed", "choice": "一年", "ask": True},
+                                    {"id": "D-03", "topic": "谁审批", "status": "proposed", "choice": "主管", "ask": True, "answer": "主管"}]
         self.fill(files)
-        self.plan("check", "8", says="T-01 有 13 条行为")
+        said = self.plan("check", "1", says=["现在就把这几条发给负责人，不等答复，照建议接着做", "D-02 保留多久：建议 一年"])
+        self.assertNotIn("D-03", said)
+        self.assertNotIn("现在就把", self.plan("check", "2"))
+
+    def test_model_is_reviewed_alone_only_when_the_package_is_big(self):
+        self.planning()
+        files = full()
+        for count, expected in ((60, "check 5"), (61, "review model")):
+            files["requirements.json"] = [{"id": f"R-0{n:02}", "text": "x", "source": ["PRD.md:1"], "origin": "written", "scope": "in"} for n in range(1, count + 1)]
+            self.fill(files)
+            self.assertTrue(self.plan("check", "4").strip().endswith(expected))
+        self.plan("review", "model")
 
     def packed(self, files):
         self.fill(files)
@@ -280,12 +315,14 @@ class Checks(Case):
         self.plan("pack", ok=1, says=["有密钥", "package/design/external.md:1"])
         files["design/external.md"] = "密码从环境变量 DB_PASSWORD 来\n"
         self.fill(files)
-        self.plan("pack", ok=1, says="还没有评过现在的内容")
-        self.packed(files)
-        self.plan("pack", says="成包了")
+        self.plan("check", "8")
+        self.assertTrue(self.plan("next").strip().endswith(" pack"), "过了就是过了")
+        self.plan("pack", says=["成包了", "评审通过之后又改过：package/design/external.md"])
         archive, = self.root.glob("*.zip")
         with zipfile.ZipFile(archive) as stream:
             names = stream.namelist()
+            self.assertEqual(json.loads(stream.read("package/MANIFEST.json"))["after_review"], ["package/design/external.md"])
+        self.assertEqual(self.log_rows("pack")[-1]["after_review"], ["package/design/external.md"])
         self.assertEqual(archive.name, "项 目-package.zip", "中文目录名要留着")
         for name in ("START.md", "AGENTS.md", "package/sources/PRD.md", "package/tool/ordexa.py", "package/guide/1-task.md", "package/roles/final-auditor.md", "package/MANIFEST.json"):
             self.assertIn(name, names)
@@ -300,6 +337,25 @@ class Checks(Case):
         first = archive.read_bytes()
         self.plan("pack")
         self.assertEqual(archive.read_bytes(), first, "同样的内容要成出同样的包")
+
+    def test_package_review_with_a_must(self):
+        self.planning()
+        self.fill(full())
+        self.assertIn("没有单独评过", (self.plan("review", "package"), self.request("reviews/package/1-package-auditor"))[1])
+        self.answer({"id": "F1", "level": "must", "where": "package/spec.md:1", "what": "没写上限"})
+        self.plan("review", "package", ok=1, says="没写上限")
+        self.plan("review", "package", ok=1, says="没写上限")
+        self.plan("pack", ok=1, says="没写上限")
+        write(self.root / "package", {"spec.md": "上限 9\n"})
+        self.plan("check", "8")
+        self.plan("pack", ok=1, says="改过之后还没有再评")
+        self.assertIn("review package", self.plan("next"))
+        self.plan("review", "package", says="第 2 轮")
+        for text in ("只核对", "F1 没写上限", "git diff"):
+            self.assertIn(text, self.request("reviews/package/2-package-auditor"))
+        self.answer()
+        self.plan("review", "package")
+        self.assertNotIn("又改过", self.plan("pack"))
 
     def test_untouched_template(self):
         self.planning()
@@ -363,19 +419,49 @@ class Secrets(unittest.TestCase):
             "sha256 0f343b0931126a20f133d67c2b018a3b5e8f0d3c0a3e8a1f1f1f1f1f1f1f1f1f"]
 
     def test_lines(self):
-        import tempfile
-        from pathlib import Path
-        from release import secrets
         for expected, lines in ((1, self.REAL), (0, self.FINE)):
             for line in lines:
                 with self.subTest(line), tempfile.TemporaryDirectory() as folder:
                     (Path(folder) / "a.md").write_text("第一行\n" + line + "\n", encoding="utf-8")
                     self.assertEqual(len(secrets(folder)), expected)
 
+    def test_right_after_an_escape_in_json(self):
+        for line in (r'{"text": "第一行\nghp_abcdefghij0123456789ABCD"}', r'{"text": "名字\tAKIAIOSFODNN7ABCDEFG"}', r'{"text": "{\"api_key\": \"9f8e7d6c5b4a39281706\"}"}',
+                     r'{"text": "\u5bc6\u7801\uff1aAbcd1234!"}'):
+            with self.subTest(line):
+                self.assertEqual(self.found({"a.json": line.encode()}), ["a.json:1"])
+
+    def test_inside_office_files(self):
+        def zipped(members):
+            box = io.BytesIO()
+            with zipfile.ZipFile(box, "w", zipfile.ZIP_DEFLATED) as archive:
+                for name, data in members.items():
+                    archive.writestr(name, data)
+            return box.getvalue()
+        word = '<?xml version="1.0"?><w:document><w:p><w:r><w:t>密码：</w:t></w:r><w:r><w:t>Abcd</w:t></w:r><w:r><w:t>1234!</w:t></w:r></w:p></w:document>'
+        excel = '<?xml version="1.0"?><connections><connection string="Host=x;Password=hunter2x99"/></connections>'
+        clean = '<?xml version="1.0"?><w:document><w:p><w:r><w:t>密码：至少 8 位</w:t></w:r></w:p></w:document>'
+        self.assertEqual(self.found({"a.docx": zipped({"word/document.xml": word}), "b.xlsx": zipped({"xl/connections.xml": excel}), "c.docx": zipped({"word/document.xml": clean}),
+                                     "d.zip": zipped({"里面.zip": zipped({".env": "x"})})}),
+                         ["a.docx › word/document.xml:1", "b.xlsx › xl/connections.xml:1", "d.zip › 里面.zip › .env"])
+        locked = bytearray(zipped({"word/document.xml": clean}))
+        for mark, at in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
+            locked[locked.index(mark) + at] |= 1  # 标成加了密
+        self.assertEqual(self.found({"锁了.docx": bytes(locked), "坏的.docx": b"PK\x03\x04xx"}), ["坏的.docx", "锁了.docx › word/document.xml"])
+
+    def test_utf16_without_a_mark(self):
+        for code in ("utf-16-le", "utf-16-be"):
+            for text in ("password: hunter2x99", "一二三四五六七八九十，一共十个字\n密码：Abcd1234!"):
+                with self.subTest(code, text=text):
+                    self.assertEqual(len(self.found({"a.txt": text.encode(code)})), 1)
+
+    def found(self, files):
+        with tempfile.TemporaryDirectory() as folder:
+            for name, data in files.items():
+                (Path(folder) / name).write_bytes(data)
+            return [where for where, _ in secrets(folder)]
+
     def test_names_and_utf16(self):
-        import tempfile
-        from pathlib import Path
-        from release import secrets
         with tempfile.TemporaryDirectory() as folder:
             for name in (".env", "server.pem", ".env.example", "docs-secrets.md"):
                 (Path(folder) / name).write_text("x\n")

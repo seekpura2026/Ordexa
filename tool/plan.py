@@ -22,7 +22,7 @@ SHAPES = {
     "decisions.json": [{**dict.fromkeys(("id", "topic", "status", "choice", "reason", "alternative", "answer"), str), "source": [str], "ask": bool}],
     "requirements.json": [{**dict.fromkeys(("id", "text", "origin", "scope", "note"), str), "source": [str]}],
     "explore/compare.json": [{**dict.fromkeys(("id", "found_by", "what", "class", "decided", "why"), str), "goes_to": [str]}],
-    "acceptance.json": [{**dict.fromkeys(("id", "title", "layer", "journey", "page", "state", "given", "when", "then"), str), "requirements": [str], "covers": [str]}],
+    "acceptance.json": [{**dict.fromkeys(("id", "title", "layer", "journey", "page", "given", "when", "then"), str), "requirements": [str], "covers": [str], "states": [str]}],
     "plan.json": {"starts": [{"id": str, "title": str, "goal": str, "units": [{"id": str, "title": str, "journeys": [str], "tasks": [str]}]}]},
     "commands.json": {**dict.fromkeys(("install", "services", "check", "build", "start", "open", "starter"), str), "code": [str],
                       "test": {"*": {"run": str, "kind": str, "files": [str], "report": str}}},
@@ -188,6 +188,9 @@ class Package:
 
     def requirements(self, need=True):
         return self.rows("requirements.json", ["text"], {"origin": ("written", "added", "assumed"), "scope": ("in", "later", "out")}, "R", need)
+
+    def in_scope(self):
+        return [r for r in self.requirements(need=False) if r.get("scope") == "in"]
 
     def compare(self):
         return self.rows("explore/compare.json", ["what", "why"], {
@@ -400,10 +403,8 @@ class Package:
                 self.bad("没归属", f"没有接口碰表 {name}", self.where("design/data.sql", name), "在用它的接口的 x-tables 里写上；确实只有内部用，就在建表语句上一行写 -- internal: 谁在用")
         if pages and not self.commands().get("open"):
             self.project.remind("有页面，可 commands.json 没有 open：评审和负责人没法一条命令打开系统自己用")
-        layers = self.layers()
-        for name in ("e2e", "a11y") if pages else ():
-            if layers.get(name, {}).get("kind") != "playwright":
-                self.bad("格式不对", f"有页面，可 commands.json 里没有用 playwright 的 {name} 层", self.where("commands.json"), f"在 test 里加上 {name}")
+        if pages and self.layers().get("e2e", {}).get("kind") != "playwright":
+            self.bad("格式不对", "有页面，可 commands.json 里没有用 playwright 的 e2e 层", self.where("commands.json"), "在 test 里加上 e2e")
 
     def check_7(self):
         behaviors, tasks = self.behaviors(), self.tasks()
@@ -412,7 +413,13 @@ class Package:
         self.check_behaviors(behaviors, rows, pages, ops, journeys, layers)
         self.check_tasks(tasks, rows, pages, ops, tables, behaviors)
         self.check_order(tasks, journeys, behaviors)
-        in_scope = [r for r in rows.values() if r.get("scope") == "in"]
+        in_scope = self.in_scope()
+        if len(behaviors) > max(40, 2 * len(in_scope)):
+            self.project.remind(f"{len(in_scope)} 条需求写了 {len(behaviors)} 条行为，多半把同一条规则的不同数据拆成了几条：并成一条，用一个测试跑几组数据")
+        for start in self.plan():
+            count = sum(len(u["tasks"]) for u in start["units"])
+            if count > 10:
+                self.project.remind(f"{start['id']} 有 {count} 张卡，超过 10 张，考虑拆成两个 START")
         self.check_owners(tasks, {"requirements": ("需求", [r["id"] for r in in_scope]), "pages": ("页面", pages), "operations": ("接口", ops),
                                   "tables": ("表", tables), "behaviors": ("行为", behaviors)})
         self.check_coverage(in_scope, behaviors, pages, ops, journeys)
@@ -425,14 +432,19 @@ class Package:
             self.link(b.get("layer"), layers, "测试层", spot)
             if b.get("journey"):
                 self.link(b["journey"], journeys, "旅程", spot)
-            if b.get("page") and self.link(b["page"], pages, "页面", spot) and b.get("state"):
-                self.link(b["state"], pages[b["page"]]["states"], f"{b['page']} 的状态", spot)
-            if b.get("layer") == "a11y" and not (b.get("page") and b.get("state")):
-                self.bad("格式不对", f"{ident} 是 a11y，却没写 page 和 state", spot, "写上扫哪一页的哪个状态")
+            if b.get("page") and self.link(b["page"], pages, "页面", spot):
+                for state in b.get("states") or []:
+                    self.link(state, pages[b["page"]]["states"], f"{b['page']} 的状态", spot)
+            if b.get("states") and not (b.get("page") and self.in_browser(b)):
+                self.bad("格式不对", f"{ident} 写了 states，却没写 page，或者不在 playwright 的层里", spot, "写上是哪一页；axe 只能在浏览器里扫")
             for cover in b.get("covers") or []:
                 name, _, code = str(cover).partition(":")
                 if self.link(name, ops, "接口", spot):
                     self.link(code, ops[name]["codes"], f"接口 {name} 的返回码", spot)
+
+    def in_browser(self, behavior):
+        """看这一层用什么跑，不看它叫什么。"""
+        return self.layers().get(behavior.get("layer"), {}).get("kind") == "playwright"
 
     def check_tasks(self, tasks, rows, pages, ops, tables, behaviors):
         known = {"requirements": ("需求", rows), "pages": ("页面", pages), "operations": ("接口", ops), "tables": ("表", tables),
@@ -448,9 +460,8 @@ class Package:
                 self.bad("格式不对", f"{ident} 的 risk 要写 normal 或 high", spot, "涉及钱、权限、库存、并发、删除的写 high")
             if not card["behaviors"]:
                 self.bad("没归属", f"{ident} 没有行为，没法先写失败的测试", spot, "给它行为，或者并进别的卡")
-            count = sum(behaviors.get(b, {}).get("layer") != "a11y" for b in card["behaviors"])  # 每个状态都要有一条 a11y，不算
-            if count > 12:
-                self.project.remind(f"{ident} 有 {count} 条行为（不算 a11y），超过 12 条，考虑拆开")
+            if len(card["behaviors"]) > 20:
+                self.project.remind(f"{ident} 有 {len(card['behaviors'])} 条行为，超过 20 条，考虑拆开")
 
     def check_order(self, tasks, journeys, behaviors):
         spot, place, units = self.where("plan.json"), {}, self.units()
@@ -497,11 +508,12 @@ class Package:
             if not any(r["id"] in (b.get("requirements") or []) for b in every):
                 self.bad("没覆盖", f"需求 {r['id']} 没有行为：{r.get('text', '')[:40]}", spot, "加一条行为：一次操作，一个能读回的结果")
         for ident, page in pages.items():
-            if not any(b.get("page") == ident and b.get("layer") == "e2e" for b in every):
-                self.bad("没覆盖", f"页面 {ident} 没有 e2e 行为", spot, f'加一条 "layer":"e2e","page":"{ident}" 的行为')
+            mine = [b for b in every if b.get("page") == ident and self.in_browser(b)]
+            if not mine:
+                self.bad("没覆盖", f"页面 {ident} 没有页面测试", spot, f'加一条 "layer":"e2e","page":"{ident}" 的行为')
             for state in page["states"]:
-                if not any(b.get("page") == ident and b.get("state") == state and b.get("layer") == "a11y" for b in every):
-                    self.bad("没覆盖", f"页面 {ident} 的状态“{state}”没有 a11y 行为", spot, f'加一条 "layer":"a11y","page":"{ident}","state":"{state}" 的行为')
+                if not any(state in (b.get("states") or []) for b in mine):
+                    self.bad("没覆盖", f"页面 {ident} 的状态“{state}”没有行为扫 axe", spot, f'在走到这个状态的页面测试上写 "page":"{ident}","states":["{state}"]')
         covered = {c for b in every for c in b.get("covers") or []}
         for name, op in ops.items():
             refusals = [c for c in op["codes"] if c[0] in "45"]
@@ -512,7 +524,7 @@ class Package:
             if not refusals:
                 self.project.remind(f"接口 {name} 没写任何会返回的错误，真的不会失败吗")
         for ident, title in journeys.items():
-            if not any(b.get("journey") == ident and (b.get("layer") == "e2e" or not pages) for b in every):
+            if not any(b.get("journey") == ident and (self.in_browser(b) or not pages) for b in every):
                 self.bad("没覆盖", f"旅程 {ident} {title} 没有从头走到尾的 e2e", spot, f'加一条 "layer":"e2e","journey":"{ident}" 的行为')
 
     def check_8(self):
