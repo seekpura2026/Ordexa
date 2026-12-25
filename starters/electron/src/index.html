@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>办公用品申领</title>
+  <link rel="stylesheet" href="/tokens.css">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <main data-main>
+    <h1>办公用品申领</h1>
+    <form id="form" novalidate>
+      <label>物品 <input id="item" name="item" autocomplete="off" aria-describedby="say"></label>
+      <label>数量 <input id="quantity" name="quantity" type="number" min="1" max="99" value="1" aria-describedby="say"></label>
+      <button>申领</button>
+    </form>
+    <p id="say" role="status"></p>
+    <ul id="list" aria-label="申领过的"></ul>
+  </main>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
