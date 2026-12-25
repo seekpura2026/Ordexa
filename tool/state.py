@@ -18,6 +18,7 @@ class Task:
         self.refactor = None      # 最近一次整理成功的那条日志；关卡引用它的浏览器结果
         self.closed = False
         self.done_n = 0
+        self.done_commit = ""     # 上次关上时的提交
         self.reopened = ""        # 为什么重开；还没有新的红灯时非空
         self.tidy = ""            # 重开只为改写法：不用新的红灯
         self.last = {}            # 最近动它的那条日志
@@ -70,7 +71,7 @@ class State:
             elif name == "refactor":
                 task.refactor = e
             elif name == "done":
-                task.closed, task.done_n, task.tidy = True, e["n"], ""
+                task.closed, task.done_n, task.done_commit, task.tidy = True, e["n"], e["commit"], ""
                 self.last_done = e["commit"]
             else:
                 self.reopen(task, "" if e.get("tidy") else e["why"])
@@ -425,10 +426,22 @@ def progress(project):
         lines += [f"- [{'x' if n in state.steps else ' '}] {n} {title}" for n, title in STEPS.items() if n < 8]
     if state.suggestions:
         lines += ["", "## 评审的建议（不拦）", ""] + [f"- {x['id']} {x['where']}：{x['what']}（{x['from']}）" for x in state.suggestions]
+    if state.package.needs():
+        lines += ["", "## 要别人给的", ""] + [f"- {need_line(n)}" for n in state.package.needs()]
+    if state.package.handoffs():
+        lines += ["", "## 谁交给谁", ""] + [f"- {handoff_line(h)}" for h in state.package.handoffs()]
     asked = [d for d in state.package.decisions(need=False) if d.get("ask") and not d.get("answer")]
     if asked:
         lines += ["", "## 等负责人答复（先按建议做）", ""] + [f"- {d['id']} {d['topic']}：现在按“{d['choice']}”做" for d in asked]
     return "\n".join(lines) + "\n"
+
+
+def need_line(n):
+    return f"{n['id']} {n['what']}：找{n['who']}要，最晚 {n['before']} 之前；没给时{n['until']}"
+
+
+def handoff_line(h):
+    return f"{h['id']} {h['from']} 交给 {h['to']}：{h['what']}；{'、'.join(h['behaviors'])} 证明接得上"
 
 
 def need_task(state, ident):

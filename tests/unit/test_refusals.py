@@ -394,6 +394,24 @@ class Gate(Case):
         for text in ("tests/one.check: B-001 库存是 5 | app.stock == 5", "理由：库存数以后会变"):
             self.assertIn(text, self.request("reviews/S-1/1-engineering"))
 
+    def test_files_the_card_did_not_mention(self):
+        """只算这张卡自己的提交；旧包没有 files，不拦也不说。"""
+        self.load("s0", {"tasks/T-02.md": card("T-02", "B-002, B-003", "T-01", files="src/{app,别的}.py, tests/")})
+        write(self.root, {"手工.txt": "x"})
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "别人自己提交的")
+        write(self.root, STUB)
+        self.to_done("T-02", self.T2[0], {**self.T2[1], "lib/多的.py": "x = 1\n"})
+        said = self.ordexa("done", "T-02", says="T-02 还动了卡里 files 没写的文件：lib/多的.py。不拦")
+        self.assertNotIn("手工.txt", said)
+        self.assertNotIn("files 没写", self.tidy("T-02", "名字不清楚", {"src/app.py": self.T2[1]["src/app.py"] + "# 清楚了\n"}), "上次说过的不再说")
+
+    def test_old_package_without_files(self):
+        self.load("s0", {f"tasks/{t}.md": card(t, b, d).replace("files: **\n", "") for t, b, d in (("T-01", "B-001", ""), ("T-02", "B-002, B-003", "T-01"))})
+        self.ordexa("check", says="没写会动哪些文件（表头的 files）：T-01、T-02")
+        self.ordexa("show", "T-02")
+        self.assertNotIn("files 没写", self.card_two() or "")
+
     def test_old_test_broken_by_new_code(self):
         self.load("s0")
         write(self.root, STUB)

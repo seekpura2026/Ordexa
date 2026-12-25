@@ -5,6 +5,7 @@ import json
 
 from base import Refusals, Refuse
 from plan import Package
+from state import handoff_line, need_line
 
 
 def references(value):
@@ -47,6 +48,10 @@ def show(project, ident):
     out = [f"{unit['id']} {unit.get('title', '')}，旅程 {'、'.join(unit.get('journeys', [])) or '没有'}"] if unit else []
     for t in chosen:
         out += ["", f"==== {t} {cards[t]['title']}（package/tasks/{t}.md，risk: {cards[t]['risk']}）"]
+        if cards[t]["files"]:
+            out.append("会动的文件：" + "、".join(cards[t]["files"]))
+        out += ["交接：" + handoff_line(h) for h in pack.handoffs() if t in (h["from"], h["to"])]
+        out += ["这张卡之前要拿到：" + need_line(n) for n in pack.needs() if n["before"] == t]
         for b in (behaviors[b] for b in cards[t]["behaviors"] if b in behaviors):
             out += ["", f"{b['id']} {b.get('title', '')}"]
             out += [f"  {k}: {'、'.join(v) if isinstance(v, list) else v}" for k, v in b.items() if k not in ("id", "title")]

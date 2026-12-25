@@ -2,4 +2,6 @@
  {"id": "S-0", "title": "环境", "goal": "能跑测试、能部署的空系统", "units": [{"id": "U-01", "title": "骨架", "journeys": [], "tasks": ["T-01"]}]},
  {"id": "S-1", "title": "申领", "goal": "员工能申领", "units": [{"id": "U-02", "title": "申领", "journeys": ["J-01"], "tasks": ["T-02"]}]},
  {"id": "S-2", "title": "记下申领人", "goal": "查得到是谁要的", "units": [{"id": "U-03", "title": "申领人", "journeys": [], "tasks": ["T-03"]}]}
-]}
+],
+"handoffs": [{"id": "H-01", "from": "T-02", "to": "T-03", "what": "申领的接口和 request 表；旧的申请没有申领人，也要读得出来", "behaviors": ["B-013"]}],
+"needs": [{"id": "N-01", "what": "真实的用品清单", "who": "负责人", "before": "T-03", "until": "用迁移里写的签字笔"}]}
