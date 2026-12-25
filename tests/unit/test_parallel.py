@@ -1,4 +1,5 @@
 """几路同时写：开、各做各的、合。每一路真的是一份 worktree、一个进程。"""
+import atexit
 import itertools
 import json
 import os
@@ -11,7 +12,7 @@ import unittest
 from unittest import mock
 
 import context  # noqa: F401
-from support import Case, git, lines_package, write
+from support import Case, behavior, card, git, lines_package, write
 
 import review
 import settled
@@ -32,19 +33,24 @@ printf 'v = {want}\\n' > src/{name}.py
 
 
 class Several(Case):
-    joint, saved = "", "lines"
+    joint, saved, clean = "", "lines", True   # clean：样板块评过、演练过了，可以开路
+
+    def files(self):
+        return lines_package(self.joint)
 
     def setUp(self):
         super().setUp()
         if self.saved not in Case._saved:
-            self.build(lines_package(self.joint))
+            self.build(self.files())
             self.first_start()
             self.card_two()
             self.ordexa("close", "U-02")
+            if self.clean:
+                self.passed("U-02")
+                self.ordexa("rehearse", says="第一次部署演练是试演")
             keep = self.box.parent / (self.box.name + "-lines-saved")  # 在 self.box 外面，要自己收
             shutil.copytree(str(self.root), str(keep), symlinks=True)
-            unittest.addModuleCleanup(shutil.rmtree, str(keep), True)
-            unittest.addModuleCleanup(Case._saved.pop, self.saved)
+            atexit.register(shutil.rmtree, str(keep), True)  # addModuleCleanup 在 Python 3.9 里，没有 tearDownModule 就不跑
             Case._saved[self.saved] = keep
         else:
             shutil.copytree(str(Case._saved[self.saved]), str(self.root), symlinks=True)
@@ -177,7 +183,6 @@ class Together(Several):
         write(self.root, {"src/shared.py": "a = 1\n", "src/side.py": "a = 1\n", "src/near.py": near, "tests/rules.txt": "数要对\n单子不动\n库存 1\n"})
         git(self.root, "add", "-A")
         git(self.root, "commit", "-qm", "共用的")
-        self.passed("U-02")
         self.both("U-03", "U-04", "U-05")
         for unit, n in (("U-03", 3), ("U-04", 4)):
             write(self.place(unit), {"src/shared.py": f"a = {n}\n", "src/side.py": f"a = {n}\n", "tests/rules.txt": f"数要对\n单子不动\n库存 {n}\n"})
@@ -655,10 +660,170 @@ class Late(Several):
         self.ordexa("close", "S-1", ok=1, says=["没接上", "S-1 还有接头测试在等：B-017 等 U-06"])
 
 
+class Sample(Several):
+    saved, clean = "sample", False
+
+    def test_sample_comes_first(self):
+        """样板块评审没清、演练没过，line 拦，next 也不叫开；两样都过了才开。"""
+        def shut(why):
+            self.ordexa("line", "U-03", ok=1, says=["开不了路", f"样板块 U-02 {why}"])
+        self.ordexa("next", says="review U-02")
+        shut("还没评审")
+        self.ordexa("review", "U-02")
+        self.ordexa("next", says=["第一次部署演练", "U-02 在等评审", "ordexa.py rehearse"])
+        shut("在等评审")
+        self.ordexa("rehearse")
+        self.assertNotIn("red T-03", self.ordexa("next", says=["样板块 U-02 在等评审", "等它的评审没有必须改的了，才开"]))
+        self.answer({"id": "F1", "level": "must", "where": "src/app.py:2", "what": "名字看不懂", "repro": "看代码", "expected": "改个名字"}, only="engineering")
+        self.answer()
+        self.ordexa("next", says=["交回来了", "review U-02"])
+        self.ordexa("review", "U-02", ok=1)
+        shut("的评审还有要改的")
+        self.tidy("T-02", "F1 名字看不懂", {"src/app.py": self.T2[1]["src/app.py"].replace("take(n): return stock - n", "take(count): return stock - count")})
+        shut("改过了，要再评一轮")
+        self.passed("U-02")
+        self.ordexa("next", says=["现在能开 U-03、U-04、U-05", "发给一个新会话", "开不了新会话", "red T-03", "line U-03 U-04 U-05"])
+        self.ordexa("line", "U-03", says="开好了")
+
+    def test_rehearsed_too(self):
+        """评审过了，演练还没做，一样不开路。"""
+        self.assertIn("ordexa.py rehearse", self.passed("U-02"))
+        self.ordexa("line", "U-03", ok=1, says=["开不了路", "样板块 U-02 还没做第一次部署演练"])
+        self.assertIn("line U-03 U-04 U-05", self.ordexa("rehearse"))
+
+
+class NoLines(Several):
+    saved, clean = "no-lines", False
+
+    def files(self):
+        files = lines_package()
+        del files["plan.json"]["lines"]
+        return files
+
+    def test_no_waiting(self):
+        """不开路的计划：样板块一样先送评审、先演练，可不等评审。"""
+        self.ordexa("next", says="review U-02")
+        self.ordexa("review", "U-02")
+        self.ordexa("next", says="ordexa.py rehearse")
+        self.ordexa("rehearse")
+        self.ordexa("next", says=["red T-03", "U-02 在等评审"])
+
+
+class Watched(Several):
+    """U-03 有动钱的卡：合进来就单独评，评过了那份代码就收走。"""
+    saved = "watched"
+
+    def files(self):
+        files = lines_package()
+        files["tasks/T-03.md"] = card("T-03", "B-013", "T-02", files="src/three.py, tests/three.check", risk="money")
+        return files
+
+    def test_swept_after_review(self):
+        self.both("U-03", "U-04")
+        self.ordexa("next", says="merge U-03")
+        self.ordexa("merge", "U-03")
+        self.ordexa("next", says=["merge U-04"])
+        self.ordexa("merge", "U-04")
+        self.ordexa("next", says=["review U-03"])
+        self.assertTrue(self.place("U-03").is_dir())
+        self.passed("U-03")
+        self.assertFalse(self.place("U-03").exists(), "评过了就收走")
+        self.assertTrue(self.place("U-04").is_dir(), "没单独评的，等 START 收口")
+        self.ordexa("reopen", "T-03", "又有毛病")
+        self.ordexa("line", "U-03", says="开好了")
+        self.walk("U-03", want=5)
+        self.ordexa("merge", "U-03", says="合进主线了")
+        self.one_log()
+
+
+class Next(Several):
+    def test_main_only_directs(self):
+        """主线的 next 从开到合一路说得清：能开谁、在等谁、各做到哪、合哪块、先不开谁；主线不写业务代码。"""
+        self.ordexa("next", says=["现在能开 U-03、U-04、U-05", "先不开 U-06：等 U-03 的代码合进来"])
+        self.ordexa("line", "U-03", "U-04")
+        self.ordexa("next", says=["现在能开 U-05", "U-03 关了 0/1 张卡，正在 T-03「卡 T-03」，还没动手", "line U-05"])
+        for args in (("red", "T-05"), ("green", "T-05"), ("done", "T-05")):
+            self.ordexa(*args, ok=2, says=["还开着 U-03、U-04", "主线不写业务代码", "U-05"])
+        self.ordexa("line", "U-05")
+        write(self.place("U-05"), {"src/five.py": "v = 0\n", "tests/five.check": "B-015 是 1 | __import__('five').v == 1\n"})
+        self.at("U-05", "red", "T-05")
+        self.ordexa("next", says=["开着 3 路，在等 U-03、U-04、U-05", "正在 T-05「卡 T-05」写代码", "ordexa.py next"])
+        self.walk("U-04")
+        self.ordexa("next", says=["U-04 写完了", "merge U-04", "正在 T-05「卡 T-05」写代码"])
+        self.walk("U-03")
+        write(self.place("U-03"), {"tests/six.check": "B-016 是 1 | False\n"})
+        self.ordexa("next", says="merge U-04")
+        git(self.place("U-03"), "add", "-A")
+        git(self.place("U-03"), "commit", "-qm", "多了一个会失败的")
+        self.ordexa("merge", "U-04")
+        self.ordexa("next", says="merge U-03")
+        self.ordexa("merge", "U-03", ok=1, says="别的测试红了")
+        self.ordexa("next", says=["U-03 合的时候退回来了", "把退回的原因告诉 U-03", "merge U-03"])
+        git(self.place("U-03"), "rm", "-q", "tests/six.check")
+        git(self.place("U-03"), "commit", "-qm", "去掉")
+        self.ordexa("merge", "U-03")
+        self.ordexa("next", says=["现在能开 U-06", "line U-06"])
+
+    def test_reopened_goes_first(self):
+        """重开的块先开；S-0 的卡占着全部文件，重开它就不再开新的，说清在等谁；都合完了在主线上做它。"""
+        self.both("U-03", "U-04")
+        self.ordexa("merge", "U-03")
+        self.ordexa("reopen", "T-03", "少了一种情形")
+        self.ordexa("next", says="merge U-04")
+        self.ordexa("reopen", "T-01", "骨架错了")
+        waits = "U-01 的卡占着全部文件，要等 U-04 合完"
+        self.ordexa("next", says=["merge U-04", waits, "先不开 U-05：重开的 U-01 等着先开"])
+        self.ordexa("line", "U-01", ok=1, says=waits)
+        self.ordexa("line", "U-05", ok=1, says=["重开的 U-01 等着先开"])
+        self.ordexa("merge", "U-04")
+        self.ordexa("next", says=["T-01 重开了", "red T-01"])
+        self.tidy_done("T-01")
+        self.ordexa("next", says=["现在能开 U-03、U-05", "重开了，先开它", "line U-03 U-05"])
+
+    def tidy_done(self, task):
+        write(self.root, {"tests/one.check": "B-001 库存是 5 | app.stock == 5 and app.name == 'x'\n", "src/app.py": (self.root / "src/app.py").read_text() + "name = ''\n"})
+        self.ordexa("red", task, "B-001")
+        write(self.root, {"src/app.py": (self.root / "src/app.py").read_text().replace("name = ''", "name = 'x'")})
+        for args in (("green", task), ("refactor", task, "--none", "短"), ("done", task)):
+            self.ordexa(*args)
+
+    def test_one_by_one(self):
+        """开不了新会话的人：同一份计划，在主线上照 next 一张一张做，一路都走得通。"""
+        def edit(package):
+            plan = json.loads((package / "plan.json").read_text(encoding="utf-8"))
+            plan["starts"][1]["units"][1]["tasks"].append("T-07")
+            rows = json.loads((package / "acceptance.json").read_text(encoding="utf-8")) + [behavior("B-018")]
+            write(package, {"plan.json": plan, "acceptance.json": rows, "tasks/T-07.md": card("T-07", "B-018", "T-03", files="src/seven.py, tests/seven.check")})
+        self.change("多一张卡", edit)
+        names = {**{t: (b, n) for t, b, n in NAMES.values()}, "T-07": ("B-018", "seven")}
+        done = []
+        for _ in range(40):
+            said = self.ordexa("next")
+            if done == ["T-03"]:
+                self.assertIn("red T-07", said.splitlines()[-1], "这一块做到一半，接着做它，不再叫开路")
+            if "开不了新会话" in said:
+                task = said.split("red ")[1][:4]
+            elif "red T-" in said:
+                task = said.rsplit("red ", 1)[1][:4]
+            elif "review S-1" in said:
+                self.passed("S-1")
+                continue
+            elif "verify" in said:
+                break
+            else:
+                self.ordexa(*said.strip().rsplit("ordexa.py ", 1)[1].split())
+                continue
+            b, name = names[task]
+            with mock.patch.dict(NAMES, {"这里": (task, b, name)}):
+                self.walk_here("这里")
+            done.append(task)
+        self.assertEqual(done, ["T-03", "T-07", "T-04", "T-05", "T-06"])
+        self.ordexa("verify", says="S-2 也收口了")
+
+
 class Orders(Several):
     def test_every_order(self):
         """三路按六种先后合，重放出来都一样，也和一张一张做出来的一样。"""
-        self.passed("U-02")  # 样板块评过了才开路
         self.both("U-03", "U-04", "U-05")
         ready, seen = self.box / "都写好了", []
         shutil.copytree(str(self.root.resolve().parent), str(ready), symlinks=True)
@@ -680,7 +845,6 @@ class Orders(Several):
                 self.assertEqual(self.without_base(mine), self.without_base(first))
         shutil.rmtree(str(self.root.resolve().parent))
         shutil.copytree(str(Case._saved["lines"]), str(self.root.resolve()), symlinks=True)
-        self.passed("U-02")
         for unit in ("U-03", "U-04", "U-05"):  # 不开路，一张一张做
             self.walk_here(unit)
             self.ordexa("close", unit)

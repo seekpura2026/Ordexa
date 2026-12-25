@@ -736,11 +736,6 @@ def in_browser(package, ident):
     return package.layers()[package.behaviors()[ident]["layer"]]["kind"] == "playwright"
 
 
-def staged(package, ident):
-    """量快慢的那种层：平时只有它自己那张卡跑，阶段末才最后单独跑。"""
-    return package.layers()[package.behaviors()[ident]["layer"]].get("when") == "stage"
-
-
 def done(project, ident, reason=None):
     state = ready_to_test(project)
     task = need_task(state, ident)
@@ -758,7 +753,7 @@ def done(project, ident, reason=None):
     package, commit = state.package, project.head()
     # 只跑这块业务的：全部的在收口时跑，合并时从安装开始跑
     unit = [b for t in state.units[state.home[ident]]["tasks"] if state.tasks[t].closed for b in state.tasks[t].behaviors]
-    mine = [b for b in dict.fromkeys([*state.due(unit), *due]) if not in_browser(package, b) and (b in due or not staged(package, b))]
+    mine = [b for b in dict.fromkeys([*state.due(unit), *due]) if not in_browser(package, b)]
     recorder, runs = run_behaviors(project, state, f"{ident}-done", mine)
     problems, results = judge_pass(state, recorder, runs)
     # 浏览器测试不重跑：代码和刚才那次 refactor 一字不差，那次跑过这张卡的全部测试
@@ -789,11 +784,10 @@ def full_run(project, state, folder, expected, main=None, name="复验不一致"
                 recorder.must(name, commands[name], refusal, "干净克隆里没有你机器上的现成东西：把缺的文件提交，把缺的步骤写进命令")
         tracked = [f for f in project.git("ls-files", "-z", cwd=target).text.split("\0") if f]
         runs = {}
-        layers = sorted(package.layers().items(), key=lambda x: x[1].get("when") == "stage")  # 量快慢的最后单独跑
-        for name, layer in layers:
+        for name, layer in package.layers().items():
             mine = [b for b in expected if package.behaviors()[b]["layer"] == name]
             files = layer_files(tracked, layer)
-            if (files or mine) and not (refusal == "合不进来" and layer.get("when") == "stage"):
+            if files or mine:
                 runs[name] = (mine, files, run_layer(recorder, name, layer, files)[0])
         save_shots(main, package, runs, fresh=True)
         problems, results = judge_pass(state, recorder, runs, name=refusal, closing=True)
@@ -835,7 +829,7 @@ def close_unit(project, state, unit, commit):
         raise Refuse("没通过", f"{unit['id']} 还有卡没关：{'、'.join(left)}", "construction/PROGRESS.md", "先关掉它们。" + project.command("next"))
     package, closed = state.package, state.due(closed_behaviors(state))
     own = {b for t in unit["tasks"] for b in state.tasks[t].behaviors}
-    pages = [b for b in closed if in_browser(package, b) and not staged(package, b)
+    pages = [b for b in closed if in_browser(package, b)
              and (b in own or package.behaviors()[b].get("journey") in (unit.get("journeys") or []) or unit["id"] in state.joints.get(b, ()))]
     recorder, runs = Recorder(project, project.new_dir("runs", f"{unit['id']}-close")), {}
     with Unchanged(project):
@@ -844,7 +838,7 @@ def close_unit(project, state, unit, commit):
             mine = [b for b in (pages if layer["kind"] == "playwright" else closed) if package.behaviors()[b]["layer"] == name]
             files = layer_files(project.files(), layer)
             files = sorted(files_with(project.root, files, mine)) if layer["kind"] == "playwright" else files
-            if (files or mine) and layer.get("when") != "stage":
+            if files or mine:
                 runs[name] = (mine, files, run_layer(recorder, name, layer, files)[0])
     save_shots(project, package, runs)
     problems, results = judge_pass(state, recorder, runs, closing=True)
@@ -881,7 +875,7 @@ def close_start(project, state, start, commit):
     project.save_records(f"{start['id']} close")
     project.git("tag", tag)
     from parallel import sweep
-    sweep(project, start)
+    sweep(project, [u["id"] for u in start["units"]])
     return f"{start['id']} 收口了：干净克隆里 {len(results)} 条行为全过，打了标签 {tag}。" + pages_line(axe, rules)
 
 
@@ -914,5 +908,7 @@ def verify(project):
     project.save_records("verify")
     if tag:
         project.git("tag", tag)
+        from parallel import sweep
+        sweep(project, [u["id"] for u in last["units"]])
     return f"最后的全量过了：干净克隆里 {len(results)} 条行为全过，记录在 {project.rel(folder)}。" + pages_line(axe, rules) \
         + (f"\n{last['id']} 也收口了，打了标签 {tag}。" if tag else "")

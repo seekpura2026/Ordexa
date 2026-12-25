@@ -448,4 +448,4 @@ def rehearse(project):
         raise problem
     project.log("rehearse", trial=trial, tree=project.tree(), commit=project.head(), previous=rehearsal.previous, previous_name=rehearsal.previous_name, notes=rehearsal.notes, run=folder.relative_to(project.construction).as_posix())
     project.save_records("rehearse")
-    return ("这次是试演，不算数，全部 START 收口之后还要再来一次。\n" if trial else "") + f"部署演练过了，跑了 {rehearsal.count} 步，原始输出在 {project.rel(folder)}。" + (f"\n上一版：{rehearsal.previous_name}" if rehearsal.previous else "") + "".join("\n如实列出：" + n for n in rehearsal.notes)
+    return (("第一次部署演练" if not state.tried else "这次") + "是试演，全部 START 收口之后还要再来一次。\n" if trial else "") + f"部署演练过了，跑了 {rehearsal.count} 步，原始输出在 {project.rel(folder)}。" + (f"\n上一版：{rehearsal.previous_name}" if rehearsal.previous else "") + "".join("\n如实列出：" + n for n in rehearsal.notes)

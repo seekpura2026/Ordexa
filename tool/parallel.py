@@ -9,7 +9,8 @@ import tempfile
 from pathlib import Path
 
 from base import Project, Refusals, Refuse, Usage, matches, sha, write_file
-from lines import Lines
+from lines import WHOLE
+from lines import of as lines_of_plan
 from plan import changed_files
 from runner import Recorder, clone, discard, scratch
 from state import State, result_paths, waits_line
@@ -94,9 +95,12 @@ def right_place(project, command, task, behavior):
         if command in WORKING:
             state = State(project)
             task = task or state.package.owner(behavior)
-            mine = next((u for u in open_lines(project, state) if task in state.units[u]["tasks"]), None)
+            opened = open_lines(project, state)
+            mine = next((u for u in opened if task in state.units[u]["tasks"]), None)
             if mine:
                 raise Usage(f"{task} 在 {mine} 那一路里做：到 {home(project, mine)} 去运行")
+            if opened and command != "reopen":
+                raise Usage(f"还开着 {'、'.join(opened)}，主线不写业务代码，只管开路、合、派评审、改包。{task} 归 {state.home.get(task)}：给它也开一路，或者等开着的都合完再在主线上做。" + project.command("next"))
         return
     if command in MAIN_ONLY:
         raise Usage(f"{command} 是主线的命令，这里是 {project.line} 这一路。到 {main_place(project)} 去运行" + ("；包里哪里不对，写进交回的话，由主线改" if command == "change" else ""))
@@ -172,6 +176,73 @@ def keep_records(project):
         project.commit("记录", ["construction"])
 
 
+# ---- 各路做到哪了 ----
+
+def whereabouts(project, state, unit):
+    """开着的这一路：(ready 能合了 / back 合的时候退回来了 / busy 还在写, 一句话)。"""
+    place = worktrees(project.main or project).get(branch(unit))
+    if not place or not place.is_dir():
+        return "busy", f"{unit} 那份代码不见了，运行 {project.command('line ' + unit)} 照分支再摆一份"
+    there = Project(place)
+    if there.git("rev-parse", "-q", "--verify", "MERGE_HEAD", check=False).returncode == 0:
+        return "busy", f"{unit} 正在解和主线的冲突"
+    inside = State(there)
+    tasks = [inside.tasks[t] for t in state.units[unit]["tasks"] if t in inside.tasks]
+    count, begun = f"{unit} 关了 {len([t for t in tasks if t.closed])}/{len(tasks)} 张卡", inside.begun((unit,))
+    left = begun[2] if begun else next((t for t in tasks if not t.closed), None)
+    if left:
+        step = "写测试" if left.pending("none") else "写代码" if inside.due(left.pending("red")) else "整理和关卡"
+        return "busy", f"{count}，正在 {left.id}「{left.card['title']}」" + (step if begun else "，还没动手")
+    dirty = there.dirty()
+    if dirty:
+        return "busy", f"{count}，还有没提交的改动：{'、'.join(dirty[:3])}"
+    last = next((e for e in reversed(state.events) if e["event"] == "merge" and unit in (e.get("task"), e.get("what"))), None)
+    since = max((e["time"] for e in inside.events if e.get("line") == unit), default="")
+    if last and not last.get("ok") and last["time"] >= since:
+        return "back", f"{unit} 合的时候退回来了，还没改：{'；'.join(last.get('why') or [])[:200]}"
+    return "ready", f"{count}，可以合了"
+
+
+def next_with_lines(project, state, back, also):
+    """开路的计划，样板块清完以后主线上的下一步。不开路的、还没到那时候的，是空的。"""
+    from state import guide, next_in_start, next_in_task, say
+    plan, opened, cmd = lines_of_plan(state.package), open_lines(project, state), project.command
+    if not opened and (plan.count < 2 or state.sample_left() or not all(state.unit_closed(state.units[u]) for u in plan.alone)):
+        return ""
+    rows = {u: whereabouts(project, state, u) for u in opened}
+    can, held = ready_units(state, plan, opened)
+    ready = [u for u in opened if rows[u][0] == "ready"]
+    doing = [text for u, (_, text) in rows.items() if u != (ready or [""])[0]]
+    also = [*also, *(["开着的路：" + "；".join(doing)] if doing else [])]
+    if can:
+        also.append(f"还能开 {'、'.join(can)}")
+    also += [f"先不开 {u}：{why}" for u, why in list(held.items())[:4]]
+    if ready:
+        return say(f"{ready[0]} 写完了，{rows[ready[0]][1].split('，')[0].split(' ', 1)[1]}", "合进主线：先对事实，再在干净克隆里合好、从安装开始全跑", guide("7-lines", "合进来"), cmd(f"merge {ready[0]}"), also)
+    for start in state.plan:
+        found = "" if state.start_closed(start) else next_in_start(project, state, start, back, also, cards=False)
+        if found and not (can and found.endswith(cmd(f"close {start['id']}"))):  # 收口要跑几分钟，先把能开的开出去
+            return found
+    also = [x for x in also if not x.startswith("还能开")]
+    half = next((u for u in can if not opened and u not in state.closes and any(state.tasks[t].done_n for t in state.units[u]["tasks"])), None)
+    first = half or (can[0] if can else None)
+    if first:
+        left = [state.tasks[t] for t in state.units[first]["tasks"] if not state.tasks[t].closed]
+        task = next((t for t in left if all(state.tasks[d].closed for d in t.card["depends"])), left[0])
+        if half:  # 开不了新会话的人，正在主线上一张一张做这一块
+            start = next(s for s in state.plan if state.units[half] in s["units"])
+            return next_in_task(project, state, start, state.units[half], task, also)
+        what = "每块得到一份代码和一份派工单，派工单全文各发给一个新会话"
+        if not opened:
+            what += f"。开不了新会话，就不开路，在主线上一张一张做，从 {cmd(('refactor ' if task.tidy else 'red ') + task.id)} 开始"
+        return say(f"现在能开 {'、'.join(can)}" + ("（重开了，先开它）" if first in state.closes else ""), what, guide("7-lines", "开几路"), cmd("line " + " ".join(can)), also)
+    if opened:
+        stuck = [u for u in opened if rows[u][0] == "back"]
+        what = f"把退回的原因告诉 {'、'.join(stuck)} 的会话，在那一路里改；要是跟代码没关系（比如 Docker 没开），修好了再合一次" if stuck else "等它们交回来；这中间主线只管派评审、改包，不写业务代码"
+        return say(f"开着 {len(opened)} 路，在等 {'、'.join(opened)}", what, guide("7-lines", "合进来" if stuck else "开几路"), cmd(f"merge {stuck[0]}" if stuck else "next"), also)
+    return ""
+
+
 # ---- line ----
 
 def line(project, units):
@@ -191,7 +262,7 @@ def start(project, units):
     main = project.git("symbolic-ref", "-q", "--short", "HEAD", check=False).text.strip()
     if not main:
         raise Refuse("开不了路", "主线不在任何分支上", "git status", "先切回主线的分支，或者 git switch -c main")
-    plan, opened = Lines(state.package), open_lines(project, state)
+    plan, opened = lines_of_plan(state.package), open_lines(project, state)
     allowed(state, plan, units, opened, project)
     fresh = [u for u in units if u not in opened]
     for unit in fresh:
@@ -206,9 +277,35 @@ def start(project, units):
     return "\n".join(out) + "\n每一份派工单全文发给一个新会话。它做完交回来，在主线上运行 " + project.command("merge U-…")
 
 
+def ready_units(state, plan, opened):
+    """(现在能开的，按先后；{开不了的: 为什么})。重开的先开；它被开着的路挡着时，会继续挡住它的新块也先不开。"""
+    merged, good, held = [u for u in state.units if u in state.closes], [], {}
+    again = [u for u in merged if u not in opened and any(not state.tasks[t].closed for t in state.units[u]["tasks"])]
+    for u in again:
+        busy = [o for o in [*opened, *good] if plan.told(u, o)]  # 谁等谁不用再看：它的代码早就在主线里了
+        if busy:
+            whole = " 的卡占着全部文件" if any(f in WHOLE for f in plan.files(u)) else "重开了"
+            held[u] = f"{u}{whole}，要等 {'、'.join(busy)} 合完" + ("" if "全部" in whole else f"：{plan.told(u, busy[0])}")
+        elif len(opened) + len(good) >= plan.count:
+            held[u] = f"重开了，可最多同时 {plan.count} 路，满了，等 {'、'.join(opened)} 里有一路合完"
+        else:
+            good.append(u)
+    stuck, left = [u for u in again if u in held], state.sample_left()
+    new, more = plan.startable([u for u in merged if not (left and u == plan.sample)], [*opened, *good])
+    for u in new:
+        block = next((w for w in stuck if plan.told(u, w)), "")
+        if block:
+            held[u] = f"重开的 {block} 等着先开，再开它会接着挡住 {block}：{plan.told(u, block)}"
+        elif u not in merged:
+            good.append(u)
+    for u, why in more.items():
+        held.setdefault(u, f"样板块 {plan.sample} {left}，后面都照它抄，清完才开" if left and plan.sample in merged else why)
+    return good, held
+
+
 def allowed(state, plan, units, opened, project):
     """都能开才开，一块不行就一块都不开。"""
-    problems, opened = [], list(opened)
+    problems = []
     if plan.count < 2 and any(u not in opened for u in units):
         raise Refuse("开不了路", "这个计划不开路，一张一张做", "package/plan.json", project.command("next"))
     begun = state.begun()
@@ -217,20 +314,11 @@ def allowed(state, plan, units, opened, project):
     for unit in units:
         if unit not in state.units:
             raise Refuse("断链", f"计划里没有 {unit}", "package/plan.json", "写计划里有的 U-…：" + "、".join(state.units))
-        if unit in opened:
-            continue
-        merged = {u for u in state.units if u in state.closes}
-        if unit in merged:  # 合过又重开了卡的
-            left = any(not state.tasks[t].closed for t in state.units[unit]["tasks"])
-            hit = next((f"和开着的 {o} 不能同时做：{plan.told(unit, o)}" for o in opened if plan.told(unit, o)), "")  # 谁等谁不用再看：它的代码早就在主线里了
-            why = "已经合完了，没有重开的卡" if not left else hit or (f"最多同时开 {plan.count} 路" if len(opened) >= plan.count else "")
-        else:
-            can, reasons = plan.startable(merged, set(opened))
-            why = "" if unit in can else reasons.get(unit) or "现在还不能开"
-        if why:
-            problems.append(Refuse("开不了路", f"{unit}：{why}", "package/plan.json 和各卡的 files", "等它好了再开，先开别的。" + project.command("next")))
-        else:
-            opened.append(unit)
+    good, held = ready_units(state, plan, opened)
+    for unit in units:
+        if unit not in good and unit not in opened:
+            done = unit in state.closes and all(state.tasks[t].closed for t in state.units[unit]["tasks"])
+            problems.append(Refuse("开不了路", f"{unit}：{'已经合完了，没有重开的卡' if done else held.get(unit) or '现在还不能开'}", "package/plan.json 和各卡的 files", "等它好了再开，先开别的。" + project.command("next")))
     if problems:
         raise Refusals(problems)
 
@@ -482,7 +570,7 @@ def facts(project, state, unit, there):
                 bad(f"{unit} 那边的测试工具要再考一次", str(there.root), f"在那边运行 {there.command('exam')}")
         except Refuse as error:
             problems.append(error)
-    plan = Lines(state.package)
+    plan = lines_of_plan(state.package)
 
     def fits(name, who):
         return matches(name, [f + "**" if f.endswith("/") else f for f in plan.files(who)])
@@ -550,10 +638,16 @@ def step(project, source, before, after):
     project.git(*QUIET, "merge", "-q", "--ff-only", after, alone=True)
 
 
-def sweep(project, start):
-    """这个 START 收口了：合完的那几路，代码和分支收走。里面还有没提交的东西就留着。"""
+def sweep_reviewed(project):
+    """单独评过、没有要改的了：合完的那一路收走。"""
+    state = State(project)
+    sweep(project, [u for u in state.units if u in state.reviews and state.review_state(u, "") == "pass" and state.unit_closed(state.units[u])])
+
+
+def sweep(project, units):
+    """评审过了，或者 START 收口了：合完的那几路，代码和分支收走。里面还有没提交的东西就留着。"""
     state, places = State(project), worktrees(project)
-    for unit in (u["id"] for u in start["units"]):
+    for unit in units:
         name = branch(unit)
         if head_of(project, name) and unit not in state.opened and project.ancestor(name, "HEAD"):
             if name in places and project.git("worktree", "remove", str(places[name]), check=False).returncode:

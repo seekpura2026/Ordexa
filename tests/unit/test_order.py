@@ -99,7 +99,8 @@ class Stage(Case):
             self.assertIn(text, request)
         self.assertNotIn("T-03", request)
         self.answer()
-        self.assertIn("ordexa.py close S-1", self.ordexa("review", "U-02", says="评审过了"))
+        self.assertIn("ordexa.py rehearse", self.ordexa("review", "U-02", says="评审过了"), "样板块收口就做第一次部署演练")
+        self.assertIn("ordexa.py close S-1", self.ordexa("rehearse"))
         self.ordexa("review", "S-1", ok=1, says=["每块都评过了，后来也没改", "close S-1"])
         self.ordexa("close", "S-1")
 
@@ -120,7 +121,8 @@ class Stage(Case):
 
     def test_goes_on_while_the_review_runs(self):
         self.load("closed")
-        said = self.ordexa("review", "U-02")
+        self.assertIn("ordexa.py rehearse", self.ordexa("review", "U-02"))
+        said = self.ordexa("rehearse")
         for text in ("ordexa.py red T-03", "U-02 在等评审", "construction/reviews/U-02/1-engineering/REQUEST.md", "review U-02"):
             self.assertIn(text, said)
         write(self.root, {**self.T3[0], "src/app.py": self.T2[1]["src/app.py"] + "limit = 0\n"})
@@ -198,6 +200,7 @@ class Stage(Case):
         self.load("asked")
         self.answer()
         self.ordexa("review", "U-02")
+        self.ordexa("rehearse")
         said = self.tidy("T-02", "名字不清楚", {"src/app.py": self.T2[1]["src/app.py"] + "# 清楚了\n"})
         self.ordexa("review", "U-02", says="已经过了")
         self.assertIn("ordexa.py review S-1", said, "块不用再评，改过的留到阶段末看")

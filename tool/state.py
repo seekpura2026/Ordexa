@@ -9,6 +9,7 @@ from collections import OrderedDict
 import modules
 import score
 from base import TOOL, Refuse, sha
+from lines import of as lines_of_plan
 from plan import GUIDES, STEPS, Package, changed_files
 
 
@@ -62,6 +63,7 @@ class State:
         self.exam = self.verify = self.rehearse = None
         self.changed_n = 0        # 最近一次改完包
         self.steps, self.packed = set(), None
+        self.tried = False        # 样板块收口以后，部署演练过了一次
         self.last_done = None     # 最近一次关上卡的提交；合进来一路，就是合好的那个提交
         self.opened = {}          # 开着的路：{块: 主线上 line 那条日志}
         self.theirs = ""          # 在一路里最近一次合进来的主线提交
@@ -86,6 +88,14 @@ class State:
     def waits(self, behavior):
         """这条接头测试还在等哪几块；不是接头测试，或者都在了，就是空的。"""
         return [u for u in self.joints.get(behavior, ()) if not self.arrived(u)]
+
+    def sample_left(self):
+        """样板块收口了，可还差什么才算清完；清完了是空的。没清完不开路：后面都照它抄。"""
+        sample = self.package.sample()
+        got = self.review_state(sample, "") if sample in self.closes and self.alone(sample) else "pass"  # 旧的日志里，它跟着阶段末评过
+        if got != "pass":
+            return {"none": "还没评审", "waiting": "在等评审", "again": "改过了，要再评一轮"}.get(got, "的评审还有要改的")
+        return "" if self.tried or sample not in self.closes else "还没做第一次部署演练"
 
     def due(self, idents):
         """现在就该过的：去掉还在等对方的接头测试。"""
@@ -148,6 +158,7 @@ class State:
             self.verify = e
         elif name == "rehearse":
             self.rehearse = e
+            self.tried = self.tried or self.package.sample() in self.closes
         elif name == "change-begin":
             self.change = e
         elif name == "change-end":
@@ -479,6 +490,10 @@ def next_building(project):
     if begun:
         back += [i for i in subjects if state.review_state(i, "") == "changes"]
         return next_in_task(project, state, *begun, [f"{i} 的评审交回来了，这张关了就处理" for i in back] + also)
+    from parallel import next_with_lines
+    found = next_with_lines(project, state, back, also)
+    if found:
+        return found
     for start in state.plan:
         found = "" if state.start_closed(start) else next_in_start(project, state, start, back, also)
         if found:
@@ -505,11 +520,14 @@ def next_in_line(project, state):
     return say(f"{ident}「{unit.get('title', '')}」的卡都关了", f"交回主线的会话。主线在 {main_place(project)}，合进去在那里运行", guide("7-lines", "合进来"), project.command(f"merge {ident}"))
 
 
-def next_in_start(project, state, start, back, also):
-    """这个 START 现在能做的一件事。在等评审、或者轮到最后的全量了，就返回空。"""
+def next_in_start(project, state, start, back, also, cards=True):
+    """这个 START 现在能做的一件事。在等评审、或者轮到最后的全量了，就返回空。cards：没关的卡在主线上做；开着几路时不在这里做。"""
     cmd, ident, wait = project.command, start["id"], False
     for unit in start["units"]:
         left = [state.tasks[t] for t in unit["tasks"] if not state.tasks[t].closed]
+        if left and not cards:
+            wait = True
+            continue
         if left:
             free = [t for t in left if all(state.tasks[d].closed for d in t.card["depends"])]
             return next_in_task(project, state, start, unit, (free or left)[0], also)
@@ -520,6 +538,11 @@ def next_in_start(project, state, start, back, also):
             if said:
                 return said
             wait = wait or got == "waiting"
+        if unit["id"] == state.package.sample() and any(not state.unit_closed(u) for u in state.units.values()):
+            if not state.tried:
+                return say(f"样板块 {unit['id']} 收口了", "做第一次部署演练：后面都照样板块抄，部署脚本现在就要真的跑通。评审不用等，边等边做", guide("4-release", "部署演练"), cmd("rehearse"), also)
+            if wait and lines_of_plan(state.package).count > 1:
+                return say(f"样板块 {unit['id']} 在等评审", "这份计划要开几路，后面都照样板块抄：等它的评审没有必须改的了，才开。把评审请求各交给一个新会话，等它们写出 RESULT.json", guide("2-review", "派评审"), cmd(f"review {unit['id']}"), also)
     if start is state.plan[-1] or wait:
         return ""
     now = f"{ident}「{start.get('title', '')}」的每块都收口了"

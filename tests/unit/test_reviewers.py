@@ -145,7 +145,9 @@ class Flow(Case):
         """样板块第一轮有 must，改了，第二轮过。"""
         said = self.ordexa("review", "U-02")
         self.assertEqual(self.sent("U-02"), ["1-engineering", "1-product"])
-        self.assertIn("ordexa.py red T-03", said, "写完请求接着往下做")
+        self.assertIn("ordexa.py rehearse", said, "写完请求接着往下做")
+        said = self.ordexa("rehearse")
+        self.assertIn("ordexa.py red T-03", said)
         self.assertIn("U-02 在等评审", said)
         self.assertEqual(self.sheet("reviews/U-02/1-product").splitlines()[2:], ["- A1 用“员工”登录一遍，从首页自己找路，走到 P-01", "- A2 旅程 J-01「走一遍」从头走到终态，每一步换成该做的角色"])
         self.assertIn("CHECKLIST.md`，2 条，编号 A1 到 A2。一开始就看", self.request("reviews/U-02/1-product"))

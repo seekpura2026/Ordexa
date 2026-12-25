@@ -143,6 +143,8 @@ def main(argv):
         if project.building and project.has_repo():
             swap.recover(project)
         text, code = run(project, args), 0
+        if project.building and args.command == "review":
+            parallel.sweep_reviewed(project)
         if project.building and args.command in ("review", "audit"):  # 在等谁变了，进度页的头一行跟着变；随下次记录一起提交
             project.write(project.construction / "PROGRESS.md", progress(project))
         if args.command not in ("next", "status", "show") and not (args.command == "check" and project.building):

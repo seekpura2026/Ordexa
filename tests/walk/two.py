@@ -88,8 +88,7 @@ class Line(Walk):
         self.unit, self.root = unit, main.root.resolve().parent / f"{main.root.name}-lines" / unit
 
     def sh(self, command, ok=0):
-        print(f"{self.unit}  ", end="", flush=True)
-        return super().sh(command, ok)
+        return super().sh(f"{command}  # {self.unit}", ok)
 
     def three(self):
         self.step("red T-03", ["t03-tests"])
@@ -108,26 +107,31 @@ class Line(Walk):
 
 class Two(Walk):
     def sample(self):
-        """样板块先评过，才开两路。"""
-        self.step("review S-1")
-        self.verdict()()  # 样板块没清完以前不开路，所以就等在这里
-        self.step("review S-1")
-        self.step("close S-1")
+        """样板块评过、演练过，才开两路；演练不等评审。"""
+        self.step("review U-02")
+        self.step("rehearse", says="第一次部署演练")
+        text, _ = self.next()
+        assert "样板块 U-02 在等评审" in text, text
+        said = self.sh("python3 package/tool/ordexa.py line U-03", ok=1)
+        assert "样板块 U-02 在等评审" in said, said
+        self.verdict()()
+        self.step("review U-02")
 
     def lines(self):
-        tool = "python3 package/tool/ordexa.py"
-        self.sh(f"{tool} line U-03 U-04")
+        self.step("line U-04 U-03")  # 活多的排前面
         three, four = Line(self, "U-03"), Line(self, "U-04")
         started = time.monotonic()
-        with ThreadPoolExecutor(2) as pool:
-            for one in [pool.submit(three.three), pool.submit(four.four)]:
+        with ThreadPoolExecutor(3) as pool:  # 两路在写，主线同时收口 S-1
+            for one in [pool.submit(three.three), pool.submit(four.four), pool.submit(self.step, "close S-1")]:
                 one.result()
         print(f"两路同时做完，用时 {time.monotonic() - started:.0f} 秒", flush=True)
         self.separate(three, four)
-        assert "接头测试 B-021 等 U-03" in self.sh(f"{tool} merge U-04")
+        text, _ = self.next()
+        assert "merge U-03" in text and "U-04 关了 1/1 张卡，可以合了" in text, text
+        assert "接头测试 B-021 等 U-03" in self.sh("python3 package/tool/ordexa.py merge U-04")  # 故意让要数据的先合
         assert "卡关了 3/4 张，需求做到 6/8 条，开着 1 路，合进 3/4 块。在等：U-03 写完；" in (self.root / "construction/PROGRESS.md").read_text(encoding="utf-8")
-        assert "已经合进主线了" in four.sh(f"{tool} next")
-        self.sh(f"{tool} merge U-03")
+        assert "已经合进主线了" in four.sh("python3 package/tool/ordexa.py next")
+        self.step("merge U-03")
         merged = [json.loads(x) for x in (self.root / "construction/log.jsonl").read_text(encoding="utf-8").splitlines()][-1]
         assert merged["event"] == "merge" and merged["behaviors"]["B-021"] == "passed", merged
 
@@ -143,6 +147,7 @@ class Two(Walk):
 
     def finish(self):
         self.step("verify", says="S-2 也收口了")
+        assert not (self.root.resolve().parent / f"{self.root.name}-lines").exists(), "收口了，两路的代码都收走"
         self.step("rehearse")
         self.step("audit")
         self.step("audit", [self.verdict()])
