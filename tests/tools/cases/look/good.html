@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>办公用品申领</title>
+<style>
+  body { margin: 0; font: 16px/1.6 system-ui, sans-serif; color: #1d2521; background: #fff; transition: color .2s }
+  main { padding: 16px 16px 96px; max-width: 960px; margin: 0 auto }
+  button, .tab { min-height: 44px; min-width: 44px; padding: 0 16px; font: inherit; border: 1px solid currentColor; border-radius: 8px; color: #1f6f43; background: #fff; cursor: pointer }
+  button:hover { background: #eef6f1 }
+  button:focus { outline: 3px solid #1f6f43 }
+  .hero { position: relative; height: 220px; display: flex; align-items: end; padding: 16px; background: url(photo.svg) center / cover; color: #fff }
+  .hero::before { content: ""; position: absolute; inset: 0; background: rgb(0 0 0 / .65) } /* 压暗，字才读得出 */
+  .hero p { position: relative; margin: 0; text-decoration: underline }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 0; border-bottom: 1px solid #d5dbd8 }
+  .card { position: relative; padding: 12px; border: 1px solid #d5dbd8 }
+  .card a::after { content: ""; position: absolute; inset: 0 } /* 整张卡都能点：盖在字上，可看不见 */
+  .bar { position: fixed; inset: auto 0 0; height: 64px; display: flex; align-items: center; justify-content: end; gap: 8px; padding: 0 16px; background: #fff; border-top: 1px solid #d5dbd8; z-index: 5 }
+  .sheet { position: fixed; inset: auto 0 0; max-height: 80vh; overflow: auto; padding: 16px; background: #fff; box-shadow: 0 0 40px rgb(0 0 0 / .3); z-index: 10 }
+  .skip { position: absolute; top: -60px } .skip:focus { top: 0 }
+  [hidden] { display: none !important }
+  .off { color: #bbb }
+</style>
+</head>
+<body>
+<a class="skip" href="#rules">跳到规则</a>
+<main>
+  <h1>办公用品申领</h1>
+  <div class="hero"><p>仓库今天开到五点</p></div>
+  <button role="tab" aria-selected="true" onclick="tab.textContent = '全部'">全部</button>
+  <button id="late" onclick="setTimeout(() => { tab.textContent = '收好了' }, 700)">慢慢来</button>
+  <button id="down" onclick="low.hidden = false">加一行到最下面</button>
+  <button aria-pressed="true" onclick="tab.textContent = '全部'">都看</button>
+  <button class="off" disabled>停用的</button>
+  <span id="tab">全部</span>
+  <p>不清楚的看<a href="#rules">领用规则</a>，再来申领。</p>
+  <label style="display:inline-flex;align-items:center;min-height:44px;min-width:44px"><input type="checkbox"> 只看我的</label>
+  <div class="row"><b>SL-20261225-0001</b><span>A4 复印纸 70 克 500 张一包</span><span>市场部</span><span>待审批</span></div>
+  <div class="card"><a href="#card" style="display:block;min-height:44px">签字笔</a><p>黑色 0.5，每人每月两支。</p></div>
+  <div style="height: 900px"></div>
+  <p id="rules">领用规则：每人每月不超过两次。</p>
+  <p id="low" hidden>新的一行</p>
+</main>
+<div class="bar"><button id="ask" onclick="sheet.hidden = false">申领用品</button></div>
+<div id="sheet" class="sheet" role="dialog" aria-label="申领用品" hidden>
+  <p>领什么</p>
+  <button onclick="sheet.hidden = true">取消</button> <button onclick="sheet.hidden = true; tab.textContent = '已提交'">提交</button>
+  <p>提交后主管会收到提醒。</p>
+</div>
+<script>if (location.hash === '#open') sheet.hidden = false</script>
+</body>
+</html>
