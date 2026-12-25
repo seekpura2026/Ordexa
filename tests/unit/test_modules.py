@@ -38,7 +38,7 @@ class Whole(Case):
         """一圈：公共部分 → 各模块交回 → 查漏。"""
         self.says("先写公共部分", "package/" + public[0], "“每一步公共部分写什么”", without=["没交回"])
         self.put(*public)
-        self.says("还差 3 个模块没交回第 %d 步：01 申领、02 库存、03 采购" % step, f"“做第 {step} 步”", f"construction/modules/01-{step}.md", "“每一步怎么转一圈”")
+        self.says("还差 3 个模块没交回第 %d 步：01 申领、02 库存、03 采购" % step, "module-author.md" if step == 3 else f"“做第 {step} 步”", f"construction/modules/01-{step}.md", "“每一步怎么转一圈”")
         self.put(*mine)
         for m in ("01", "03"):
             write(self.root / "construction/modules", {f"{m}-{step}.md": "写了"})
@@ -243,8 +243,9 @@ class Table(Look):
         self.one(row(uses=["09"]), "断链", "模块 02 的 uses 写了 09，没有这个模块", line_of("modules.json", '"id": "02"'), upto=2)
         self.one(row(uses=["02"]), "断链", "那是它自己", upto=2)
         self.one(row(uses=["03"]), "断链", "02 → 03 → 02", "package/modules.json", upto=2)
-        bad, _ = self.look(row(id="2"), upto=2)
-        self.assertIn("第 2 个模块（2）的编号要写两位数字，还要有 title", [b[1] for b in bad])
+        self.one(row(id="2"), "格式不对", "第 2 个模块（2）的编号要写两位数字，还要有 title", "package/modules.json")
+        self.one(row(id="01"), "格式不对", "第 2 个模块（01）的编号用了两次", "package/modules.json")
+        self.one(lambda files: files.update({"modules.json": []}), "格式不对", "一个模块都没有", "package/modules.json")
 
     def test_an_id_of_no_module(self):
         def spoil(files):
@@ -370,6 +371,39 @@ class Table(Look):
             del files["requirements/07.json"][2]["module"]
         bad, _ = self.look(spoil)
         self.assertEqual([b[0] for b in bad], ["断链", "没归属", "没归属", "断链"], bad)
+
+
+class Shapes(Look):
+    def test_any_value_of_any_type(self):
+        """模块表和分开的接口文件里，任何位置写成任何类型，都不许抛 Python 的错。"""
+        def spots(value, path=()):
+            yield path
+            for key, inner in value.items() if isinstance(value, dict) else enumerate(value[:2]) if isinstance(value, list) else ():
+                yield from spots(inner, path + (key,))
+        api = {"openapi": "3.1.0", "paths": {"/api/a": {"get": {"operationId": "a", "x-requirements": ["R-001"], "x-caller": "worker", "x-tables": {"read": ["a"], "write": ["b"]}, "responses": {"200": {}}}}},
+               "components": {"schemas": {"A": {"type": "object"}}}, "tags": [{"name": "x"}]}
+        files = package_files()
+        del files["design/api.json"]
+        files.update({"modules.json": [{"id": "01", "title": "甲", "tables": ["a"], "uses": ["02"]}, {"id": "02", "title": "乙", "tables": ["b"], "uses": []}],
+                      "design/api/00.json": copy.deepcopy(api), "design/api/01.json": api, "design/data/01.sql": "create table a (id int);", "design/data/02.sql": "create table b (id int);"})
+        files["design/api/00.json"]["paths"] = {}
+        with tempfile.TemporaryDirectory() as folder:
+            write(folder, {"sources/PRD.md": "库存不能是负数\n"})
+            write(Path(folder) / "package", files)
+            for name in ("modules.json", "design/api/01.json"):
+                for path in spots(files[name]):
+                    for new in (None, 7, "x", [], {}, [7], {"x": 7}, True):
+                        data = [copy.deepcopy(files[name])]
+                        at = data
+                        for key in (0, *path)[:-1]:
+                            at = at[key]
+                        at[(0, *path)[-1]] = new
+                        write(Path(folder) / "package", {name: data[0]})
+                        with self.subTest(name, path=path, new=new):
+                            pack = plan.Package(base.Project(folder))
+                            pack.check(8)
+                            pack.merged()
+                write(Path(folder) / "package", {name: files[name]})
 
 
 class NextInASmallPackage(Case):

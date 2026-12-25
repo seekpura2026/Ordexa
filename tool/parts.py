@@ -153,11 +153,13 @@ class Parts:
                                          f"{self.spot_of(home[f'{route} 的 {method}'], op['operationId'])}，{self.spot_of(part, op['operationId'])}", "一个接口只归一个模块，去掉一处")
                             else:
                                 put(out["paths"].setdefault(route, {}), method, op, part, f"{route} 的 {method}")
-                elif key == "components" and isinstance(value, dict):
+                elif key == "components" and isinstance(value, dict) and isinstance(out.get(key, {}), dict):
+                    home.setdefault("最外层的 components", part)
                     for kind, entries in value.items():
                         for name, entry in entries.items() if isinstance(entries, dict) else ():
                             put(out.setdefault("components", {}).setdefault(kind, {}), name, entry, part, f"components/{kind}/{name}")
-                elif key == "tags" and isinstance(value, list):
+                elif key == "tags" and isinstance(value, list) and isinstance(out.get(key, []), list):
+                    home.setdefault("最外层的 tags", part)
                     out["tags"] = out.get("tags", []) + [t for t in value if t not in out.get("tags", [])]
                 elif key == "info":
                     out.setdefault(key, value)  # 标题和版本用第一份的

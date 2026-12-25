@@ -25,7 +25,7 @@ def number(ident):
 def table(pack):
     """{编号: 那一行}。写得不对的报一次。"""
     if ("modules",) not in pack._read:
-        good, spot = {}, "package/modules.json"
+        good, spot, before = {}, "package/modules.json", len(pack.problems)
         for at, row in enumerate(pack.json("modules.json"), 1):
             ident = row.get("id", "")
             if not re.fullmatch(r"\d\d", ident) or ident in good or not row.get("title"):
@@ -34,7 +34,7 @@ def table(pack):
                 good[ident] = row
         if not good and not pack.shapes:
             pack.bad("格式不对", "modules.json 里一个模块都没有", spot, "照模板写出模块；小包不用它，删掉")
-        pack._read["modules",] = good
+        pack._read["modules",], pack._read["modules", "sound"] = good, len(pack.problems) == before and bool(good)
     return pack._read["modules",]
 
 
@@ -57,6 +57,8 @@ def check(pack, step, upto):
             pack.project.remind(f"{why}，一个会话写不下来：先切模块，写出 package/modules.json。读 {GUIDE} 的“第 2 步：对账，切模块”")
         return
     known = {"00", *table(pack)}
+    if not pack._read["modules", "sound"]:
+        return  # 模块表自己没写对，别的都是它带出来的
     if step in IDS:
         check_ids(pack, IDS[step], known)
     if step == 2:
@@ -241,7 +243,7 @@ def turn(pack, step):
         return path.is_file() and path.read_bytes().strip()
     wait = [i for i in table(pack) if i != "00" and not back(i)]
     if wait:
-        how = f"第一次发 {TOOL.parent}/roles/module-author.md 全文" if step == 3 else "还是原来那几个会话，各发一句"
-        return (f"公共部分写好了。还差 {len(wait)} 个模块没交回第 {step} 步：{'、'.join(name(pack, i) for i in wait)}。还没派的同时派出去，{how}“做第 {step} 步”；"
+        how = f"发 {TOOL.parent}/roles/module-author.md 全文，填上模块号和“第 3 步”" if step == 3 else f"还是原来那几个会话，各发一句“做第 {step} 步”"
+        return (f"公共部分写好了。还差 {len(wait)} 个模块没交回第 {step} 步：{'、'.join(name(pack, i) for i in wait)}。还没派的同时派出去，{how}；"
                 f"交回的是 " + "、".join(f"construction/modules/{i}-{step}.md" for i in wait)), "每一步怎么转一圈", False
     return f"各模块都交回了。你来{LAST.get(step, '')}看接缝，再查漏；报错按文件名里的模块号发回去改", "每一步怎么转一圈", True

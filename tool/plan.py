@@ -123,7 +123,7 @@ class Package(Parts):
         if key in self._read:
             return self._read[key]
         good, seen = [], {}
-        for row, (part, i) in zip(self.json(name, need), self._read["home", name] if self.json(name, need) else []):
+        for row, (part, i) in zip(self.json(name, need), self._read["home", name]):
             ident = row.get("id", "")
             if not re.fullmatch(re.escape(prefix) + r"-\d{2,}", ident):
                 self.bad("格式不对", f"第 {i} 条的编号不对，应该像 {prefix}-01", f"package/{part}", "补上编号；写过的编号不要改")
