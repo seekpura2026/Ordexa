@@ -31,7 +31,7 @@ class Whole(Case):
             write(self.root / "package", {k: v for k, v in files.items() if k.startswith(wanted)})
             said = run("check", str(step))
             for line in [x for x in said.splitlines() if x.startswith("提醒：")]:
-                self.assertRegex(line, "条需求写了|超过 10 张", "好的样品不该有别的提醒")
+                self.assertRegex(line, "条需求写了|超过 10 张|先切模块", "好的样品不该有别的提醒")
         run("review", "model")
         self.answer()
         run("review", "model")

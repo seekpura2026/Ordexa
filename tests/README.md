@@ -2,7 +2,7 @@
 
 | 命令 | 测什么 | 要什么 | 用时 |
 |---|---|---|---|
-| `python3 tests/run.py unit` | 查漏、每一种拦人、施工的顺序、并发、超时、密钥 | Python 3.9、git | 约 150 到 200 秒 |
+| `python3 tests/run.py unit` | 查漏、每一种拦人、施工的顺序、并发、超时、密钥 | Python 3.9、git | 约 200 到 320 秒 |
 | `python3 tests/run.py tools` | 真的 Vitest、Playwright、axe，每种容易读错的情况 | 加上 node、pnpm、Chromium、Docker | 约 65 到 85 秒 |
 | `python3 tests/run.py` | 上面两样 | 同上 | 约 200 秒 |
 | `python3 tests/walk/walk.py --work <还不存在的目录>` | 从 `init` 走到“全部完成” | 加上 Docker | 约 6 分 |
@@ -38,6 +38,7 @@ S-2 的卡里还有一条上一张卡就做成了的行为：`red` 拦下来，�
 | 缺文件、断链、没归属、没覆盖、出处不对、有密钥 | `unit/test_checks.py` |
 | 没去处；对着原文和字段查的五样（设计 3.7） | `unit/test_trace.py`，每条规则都有过的和不过的 |
 | 大样品从第 1 步到成包，再逐样弄坏；三十万字、三百个接口查一遍的用时 | `unit/test_big.py`，样品由 `big.py` 生成 |
+| 大包：同名目录、模块表、`next` 说轮到谁、整包评审三份、成包时合成一份（设计 3.6）；同样大小的包按模块分开再量一次 | `unit/test_modules.py`，样品由 `big.py` 的 `by_module` 拆出来 |
 | 包被改了、没先失败、测试变了、没通过、没提交、复验不一致、演练失败 | `unit/test_refusals.py` |
 | `proof` 跑到一半真的 `kill -9`，下一条命令把业务代码放回原样 | `unit/test_refusals.py` 的 `Red`，名字里有 `killed`、`after_the_kill` |
 | 评审没过，和评审、终审、收口的顺序 | `unit/test_order.py`；评审结果的格式在 `unit/test_refusals.py` 的 `Review` |

@@ -69,6 +69,10 @@ class Sources:
             if path.is_file() and not any(part.startswith(".") for part in name.split("/")):
                 self.files[plain_name(name)] = path
 
+    def size(self):
+        """文字资料一共多少字。"""
+        return sum(len(line) for n, p in self.files.items() if p.suffix.lower() in TEXT for line in self.lines(n))
+
     def lines(self, name):
         name = plain_name(name)
         if name not in self._lines:
@@ -290,7 +294,7 @@ def check(pack):
     other = [n for n in sources.files if n not in texts and sources.files[n].suffix.lower() not in TEXT]
     if other:
         pack.project.remind(f"sources/ 里这些不是文字资料，工具没法核对。图片、PDF、Word、网页先转成文字再登记；代码把要紧的写进 R 或 D：{listed(other)}")
-    if not (pack.dir / "requirements.json").is_file():
+    if not pack.has("requirements.json"):
         pack.project.remind("还没有 requirements.json，没查原文每一段有没有去处")
         return
     rows = [*pack.requirements(need=False), *pack.decisions(need=False)]
@@ -313,7 +317,7 @@ def read_background(pack, sources):
     out, wrong = {}, []
     if not (pack.dir / "explore/background.json").is_file():
         return out
-    for number, row in enumerate(pack.json("explore/background.json"), 1):
+    for number, row in enumerate(pack.json("explore/background.json", need=False), 1):
         at, spot = row.get("at", ""), f"package/explore/background.json 的第 {number} 条"
         if not at or not row.get("why", "").strip():
             pack.bad("格式不对", f"第 {number} 条缺 " + "、".join(k for k in ("at", "why") if not row.get(k, "").strip()), spot, '写成 {"at": "PRD.md:1-20", "why": "目录"}')
