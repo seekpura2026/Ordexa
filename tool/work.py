@@ -13,7 +13,7 @@ import reports
 from base import Refusals, Refuse, Usage, matches, sha
 from plan import changed_files
 from runner import Recorder, clone, discard, environment, files_with, layer_files, run_layer, scratch, start_services, turn
-from state import HELPERS, State, axe_line, need_task, rules_line, way_back
+from state import HELPERS, State, axe_line, need_task, rules_line, waits_line, way_back
 from swap import mark, put_back, snapshot, swapped
 
 EVERYTHING = [".", ":(exclude)construction"]
@@ -231,10 +231,22 @@ def seen_tests(project, runs):
 
 
 def own_behaviors(task, idents, default):
-    wrong = [i for i in idents if i not in task.behaviors]
+    wrong = [i for i in idents if i not in task.all()]
     if wrong:
         raise Refuse("断链", f"{'、'.join(wrong)} 不归 {task.id} 管", f"package/tasks/{task.id}.md", "写这张卡自己的行为：" + "、".join(task.behaviors))
-    return list(idents) or default
+    return list(dict.fromkeys(idents)) or default
+
+
+def to_borrow(project, state, task, idents):
+    """要借来当红灯的：重开的卡，借别的已关的卡的测试，一个字不许改。"""
+    wanted = [i for i in dict.fromkeys(idents) if i not in task.behaviors and i in state.owner]
+    if not wanted or not task.done_n:
+        return []
+    busy = [i for i in wanted if not state.tasks[state.owner[i]].closed]
+    if busy:
+        raise Refuse("断链", f"{'、'.join(busy)} 归 {state.owner[busy[0]]} 管，那张卡还没关，不能借", f"package/tasks/{state.owner[busy[0]]}.md", "它自己会做；要借的是已经关了、现在又红了的")
+    need_same_tests(project, state, task, wanted, f"借来的红灯，测试一个字不改。测试本身错了，就重开 {state.owner[wanted[0]]} 去改它")
+    return wanted
 
 
 def need_open(task, project):
@@ -381,7 +393,8 @@ def red(project, ident, idents):
     state = ready_to_test(project)
     task = need_task(state, ident)
     need_open(task, project)
-    idents = own_behaviors(task, idents, task.pending("none"))
+    borrowed = to_borrow(project, state, task, idents)
+    idents = [*borrowed, *own_behaviors(task, [i for i in idents if i not in borrowed], [] if borrowed else task.pending("none"))]
     if not idents:
         raise Refuse("没先失败", f"{ident} 的行为都已经先失败过了", f"package/tasks/{ident}.md", "要重做某一条，就在命令后面写上它的编号")
     for d in task.card["depends"]:
@@ -395,8 +408,18 @@ def red(project, ident, idents):
         problems += broken(recorder, layer, files, report, "没先失败")
         for i in mine:
             status, message = results[i]
-            where = spot(recorder, layer, files)
-            if status in ("passed", "axe", "rules"):
+            where, waits = spot(recorder, layer, files), "、".join(state.waits(i))
+            if i in borrowed:
+                if status == "passed":
+                    problems.append(Refuse("没先失败", f"{i} 现在是过的，借不来当红灯", where, "要借的是现在真的红着的；这张卡的毛病，用它自己的行为写一条能重现的测试"))
+                elif status not in ("failed:assertion", "failed:error", "axe", "rules") and not (status == "missing" and report.problems):
+                    problems.append(not_passed(recorder, layer, files, i, status, message, "没先失败"))
+            elif status == "passed" and waits:
+                problems.append(Refuse("没先失败", f"{i} 是接头测试，{waits} 还没合进来它就过了，那它没走 {waits} 的入口", where, f"走 {waits} 真的入口做出数据，不许拿样例顶"))
+            elif status == "failed:error" and waits:
+                problems.append(Refuse("没先失败", f"{i} 是接头测试，在等 {waits}，可它没走到断言，是{WORDS[status]}：{first_lines(message)}", where,
+                                       f"从接口或页面走进去，不要引用 {waits} 还没有的文件：对方没做好时它回 404，断言就会失败"))
+            elif status in ("passed", "axe", "rules"):
                 problems.append(Refuse("没先失败", f"{i} 的测试一上来就过了，没证明它能抓住问题", where,
                                        f"测试写错了就改测试；行为真的早就成立，就用 {project.command(f'proof {i} --break <弄坏它的补丁>')}"))
             elif status != "failed:assertion" and not (status == "missing" and report.problems):
@@ -420,15 +443,24 @@ def red(project, ident, idents):
         project.remind(f"红灯的时候业务代码加了 {sum(touched.values())} 行。空壳只要能让测试走到断言就行；真写了功能的，撤掉，看着测试失败再写")
     start = start_commit(project, state, task)
     project.log("red", task=ident, behaviors={i: results[i][0] for i in idents}, cases=cases, **seen_tests(project, runs), touched_code=touched,
-                base=base, start=start, commit=base, run=run_name(project, recorder))
+                **({"borrowed": borrowed} if borrowed else {}), **waiting_row(state, idents), base=base, start=start, commit=base, run=run_name(project, recorder))
     project.commit(f"{ident} red: {' '.join(idents)}")
-    return f"{'、'.join(idents)} {'都' if idents[1:] else ''}因为断言失败了，测试已提交。"
+    waits = waiting_row(state, idents).get("waiting")
+    return (f"{'、'.join(borrowed)} 借来当 {ident} 的红灯了：测试不动，把它做绿才算完。" if borrowed else "") \
+        + (f"{'、'.join(i for i in idents if i not in borrowed)} {'都' if idents[1:] else ''}因为断言失败了，测试已提交。" if len(idents) > len(borrowed) else "") \
+        + (f"{waits_line(state, waits)}：对方没合进来以前不催它。" if waits else "")
 
 
-def need_same_tests(project, state, task, idents):
+def waiting_row(state, idents):
+    """还在等对方的接头测试，日志里写明等谁。"""
+    found = {i: state.waits(i) for i in idents if state.waits(i)}
+    return {"waiting": found} if found else {}
+
+
+def need_same_tests(project, state, task, idents, again=""):
     """这些行为的测试文件，和最近一次认可（red、proof 或 done）时一字不差。"""
     _, where = pick_files(state.package, project.files(), project.root, idents)
-    again = f"真要改测试，改完重新运行 {project.command('red ' + task.id + ' B-…')}（看不到失败就用 proof）"
+    again = again or f"真要改测试，改完重新运行 {project.command('red ' + task.id + ' B-…')}（看不到失败就用 proof）"
     for ident in idents:
         for name in dict.fromkeys(state.where.get(ident, []) + where.get(ident, [])):
             path = project.root / name
@@ -441,15 +473,19 @@ def need_same_tests(project, state, task, idents):
     need_files(state.package, idents, where, "测试变了")
 
 
-def judge_pass(state, recorder, runs, may_fail=(), name="没通过"):
-    """点名的行为都要过；别的测试不能红，除了 may_fail 里的行为。"""
+def judge_pass(state, recorder, runs, may_fail=(), name="没通过", closing=False):
+    """点名的行为都要过；别的测试不能红，除了 may_fail 里的行为，和还在等对方的接头测试。closing：正在收口。"""
     problems, results = [], results_of(state.package, runs)
+    may_fail = {*may_fail, *(b for b in state.joints if state.waits(b))}
     for layer, (mine, files, report) in runs.items():
         problems += broken(recorder, layer, files, report, name)
         for i in mine:
             status, message = results[i]
             if status != "passed" and not (status == "missing" and report.problems):
-                problems.append(not_passed(recorder, layer, files, i, status, message, name))
+                bad = not_passed(recorder, layer, files, i, status, message, name)
+                if i in state.joints and closing:
+                    bad = Refuse(name if name == "合不进来" else "没接上", f"接头没接上：{bad.what}", bad.where, f"两边都在了，它必须过，由后合的那一块接上：重开它自己的一张卡，用 red T-… {i} 拿它当红灯，测试不改，改到通过")
+                problems.append(bad)
         for test in report.failed():
             ids = re.findall(r"(?<![A-Za-z0-9-])B-\d{2,}", test["title"])
             if not any(i in mine for i in ids) and not (ids and all(i in may_fail for i in ids)):
@@ -461,14 +497,17 @@ def green(project, ident, idents):
     state = ready_to_test(project)
     task = need_task(state, ident)
     need_open(task, project)
-    idents = own_behaviors(task, idents, task.pending("red"))
-    early = [i for i in idents if task.behaviors[i] == "none"]
+    idents = own_behaviors(task, idents, state.due(task.pending("red")))
+    waits = [i for i in idents or task.pending("red") if state.waits(i)]
+    if waits and (idents or not task.pending("none")):
+        raise Refuse("没通过", f"接头测试 {waits_line(state, waits)}，现在过不了", "package/plan.json 的 handoffs", "不用 green 它，" + ("命令后面别写它的编号" if state.due(idents) else "接着做：" + project.command(f"refactor {ident}")))
+    early = [i for i in idents if task.behaviors.get(i) == "none"]
     if early or not idents:
         raise Refuse("没先失败", f"{'、'.join(early) or ident} 还没有先失败过", f"package/tasks/{ident}.md", "先运行 " + project.command(f"red {ident}"))
     need_same_tests(project, state, task, idents)
     commit = project.head()
     recorder, runs = run_behaviors(project, state, f"{ident}-green", idents)
-    waiting = [i for i, s in task.behaviors.items() if s != "green" and i not in idents]
+    waiting = [i for i in task.pending("none", "red") if i not in idents]
     problems, results = judge_pass(state, recorder, runs, waiting)
     finish(recorder, problems)
     project.log("green", task=ident, behaviors=results, tree=project.tree(), commit=commit, run=run_name(project, recorder))
@@ -476,8 +515,8 @@ def green(project, ident, idents):
     return f"{'、'.join(idents)} 通过了，已提交。"
 
 
-def need_all_green(task, project):
-    left = task.pending("none", "red")
+def need_all_green(state, task, project):
+    left = task.pending("none") + state.due(task.pending("red"))
     if left:
         raise Refuse("没通过", f"{task.id} 还有行为没做完：{'、'.join(left)}", f"package/tasks/{task.id}.md", "先走完 red 和 green。" + project.command("next"))
     if task.reopened:
@@ -489,9 +528,9 @@ def refactor(project, ident, reason=None):
     state = ready_to_test(project)
     task = need_task(state, ident)
     need_open(task, project)
-    need_all_green(task, project)
-    idents = list(task.behaviors)
-    need_same_tests(project, state, task, idents)
+    need_all_green(state, task, project)
+    need_same_tests(project, state, task, task.all())
+    idents = state.due(task.all())
     if not project.dirty() and not reason and not task.refactor:
         project.remind("代码没有改动。真没什么可整理的，下次写上 --none \"理由\"")
     commit = project.head()
@@ -658,13 +697,19 @@ def weakened_tests(project, state, closed, since):
     main, out = with_main(project, state, since, names), []
     for name in names:
         old, new = (main[name] if name in main else project.blob(since, name)), project.blob("HEAD", name)
-        old, new = (data and data.decode("utf-8", "replace") for data in (old, new))
-        if old and any(reports.mentions(old, b) for b in closed):
-            rows = list(difflib.unified_diff(old.splitlines(), (new or "").splitlines(), n=0, lineterm=""))[2:]
-            removed = [row[1:].strip() for row in rows if row.startswith("-") and row[1:].strip()]
-            if removed:
-                out.append((name, removed))
+        removed = lost_lines(old, new, closed)
+        if removed:
+            out.append((name, removed))
     return out
+
+
+def lost_lines(old, new, closed):
+    """这个测试文件里有 closed 这些行为的测试，从 old 变成 new 少了哪几行。"""
+    old, new = (data.decode("utf-8", "replace") if data else "" for data in (old, new))
+    if not any(reports.mentions(old, b) for b in closed):
+        return []
+    rows = list(difflib.unified_diff(old.splitlines(), new.splitlines(), n=0, lineterm=""))[2:]
+    return [row[1:].strip() for row in rows if row.startswith("-") and row[1:].strip()]
 
 
 def closed_behaviors(state, but=()):
@@ -687,41 +732,45 @@ def extra_files(project, task):
     return sorted({f for f in names if not matches(f, allowed)})
 
 
+def in_browser(package, ident):
+    return package.layers()[package.behaviors()[ident]["layer"]]["kind"] == "playwright"
+
+
+def staged(package, ident):
+    """量快慢的那种层：平时只有它自己那张卡跑，阶段末才最后单独跑。"""
+    return package.layers()[package.behaviors()[ident]["layer"]].get("when") == "stage"
+
+
 def done(project, ident, reason=None):
     state = ready_to_test(project)
     task = need_task(state, ident)
     need_open(task, project)
-    need_all_green(task, project)
+    need_all_green(state, task, project)
     project.need_clean()
-    if not task.refactor or task.refactor["tree"] != project.tree():
+    due = state.due(task.all())
+    if not task.refactor or task.refactor["tree"] != project.tree() or any(b not in task.refactor["behaviors"] for b in due):
         raise Refuse("没通过", f"{ident} 的代码在最近一次 refactor 之后又变了，或者还没跑过 refactor", "construction/log.jsonl", "先运行 " + project.command(f"refactor {ident}"))
-    need_same_tests(project, state, task, list(task.behaviors))
+    need_same_tests(project, state, task, task.all())
     weak = weakened_tests(project, state, closed_behaviors(state, [ident]), state.last_done)
     if weak and not reason:
         raise Refuse("测试变了", "已关任务的旧测试被改掉或删掉了 " + str(sum(len(r) for _, r in weak)) + " 行",
                      "；".join(f"{n}：{r[0][:80]}" for n, r in weak[:4]), f"还原它们；真该改就写理由：{project.command(f'done {ident} --tests-changed 理由')}")
     package, commit = state.package, project.head()
-    expected = [b for t in state.tasks.values() if t.closed or t is task for b in t.behaviors]
-    recorder = Recorder(project, project.new_dir("runs", f"{ident}-done"))
-    runs = {}
-    with Unchanged(project):
-        start_services(recorder, package.commands())
-        for name, layer in package.layers().items():
-            mine = [b for b in expected if package.behaviors()[b]["layer"] == name]
-            files = layer_files(project.files(), layer)
-            if layer["kind"] != "playwright" and (files or mine):
-                runs[name] = (mine, files, run_layer(recorder, name, layer, files)[0])
+    # 只跑这块业务的：全部的在收口时跑，合并时从安装开始跑
+    unit = [b for t in state.units[state.home[ident]]["tasks"] if state.tasks[t].closed for b in state.tasks[t].behaviors]
+    mine = [b for b in dict.fromkeys([*state.due(unit), *due]) if not in_browser(package, b) and (b in due or not staged(package, b))]
+    recorder, runs = run_behaviors(project, state, f"{ident}-done", mine)
     problems, results = judge_pass(state, recorder, runs)
     # 浏览器测试不重跑：代码和刚才那次 refactor 一字不差，那次跑过这张卡的全部测试
-    browser = {b: task.refactor["behaviors"][b] for b in task.behaviors if package.layers()[package.behaviors()[b]["layer"]]["kind"] == "playwright"}
+    browser = {b: task.refactor["behaviors"][b] for b in due if in_browser(package, b)}
     finish(recorder, problems)
     extra = extra_files(project, task)
     if extra:
         project.remind(f"{ident} 还动了卡里 files 没写的文件：{'、'.join(extra[:8])}" + ("…" if len(extra) > 8 else "") + "。不拦，会写进评审请求")
-    project.log("done", task=ident, behaviors={**results, **browser}, browser_from=task.refactor["run"] if browser else None, extra_files=extra, **every_test(project, package, expected),
+    project.log("done", task=ident, behaviors={**results, **browser}, browser_from=task.refactor["run"] if browser else None, extra_files=extra, **waiting_row(state, task.behaviors), **every_test(project, package, [*closed_behaviors(state), *task.behaviors]),
                 tree=project.tree(), tests_changed=reason, weakened=[f"{n}: {line}" for n, rows in weak for line in rows], commit=commit, run=run_name(project, recorder))
     project.save_records(f"{ident} done")
-    return f"{ident} 关了。这次跑了 {len(results)} 条行为" + (f"，另外 {len(browser)} 条浏览器的结果引用 construction/{task.refactor['run']}。" if browser else "。")
+    return f"{ident} 关了。这次跑了这块业务的 {len(results)} 条行为" + (f"，另外 {len(browser)} 条浏览器的结果引用 construction/{task.refactor['run']}。" if browser else "。")
 
 
 # ---- 收口和最后的全量 ----
@@ -740,13 +789,14 @@ def full_run(project, state, folder, expected, main=None, name="复验不一致"
                 recorder.must(name, commands[name], refusal, "干净克隆里没有你机器上的现成东西：把缺的文件提交，把缺的步骤写进命令")
         tracked = [f for f in project.git("ls-files", "-z", cwd=target).text.split("\0") if f]
         runs = {}
-        for name, layer in package.layers().items():
+        layers = sorted(package.layers().items(), key=lambda x: x[1].get("when") == "stage")  # 量快慢的最后单独跑
+        for name, layer in layers:
             mine = [b for b in expected if package.behaviors()[b]["layer"] == name]
             files = layer_files(tracked, layer)
-            if files or mine:
+            if (files or mine) and not (refusal == "合不进来" and layer.get("when") == "stage"):
                 runs[name] = (mine, files, run_layer(recorder, name, layer, files)[0])
         save_shots(main, package, runs, fresh=True)
-        problems, results = judge_pass(state, recorder, runs, name=refusal)
+        problems, results = judge_pass(state, recorder, runs, name=refusal, closing=True)
         for name, (_, files, report) in runs.items():
             quiet = [t["title"] for t in report.tests if t["status"] == "skipped"]
             if quiet:
@@ -783,18 +833,25 @@ def close_unit(project, state, unit, commit):
     left = [t for t in unit["tasks"] if not state.tasks[t].closed]
     if left:
         raise Refuse("没通过", f"{unit['id']} 还有卡没关：{'、'.join(left)}", "construction/PROGRESS.md", "先关掉它们。" + project.command("next"))
-    behaviors = state.package.behaviors()
-    idents = [i for i, b in behaviors.items() if b.get("journey") in (unit.get("journeys") or [])]
-    if not idents:
-        project.remind(f"{unit['id']} 没有旅程，收口时没有东西可跑")
-        project.log("close", what=unit["id"], commit=commit)
-    else:
-        recorder, runs = run_behaviors(project, state, f"{unit['id']}-close", idents)
-        problems, results = judge_pass(state, recorder, runs)
-        finish(recorder, problems)
-        project.log("close", what=unit["id"], behaviors=results, commit=commit, run=run_name(project, recorder))
+    package, closed = state.package, state.due(closed_behaviors(state))
+    own = {b for t in unit["tasks"] for b in state.tasks[t].behaviors}
+    pages = [b for b in closed if in_browser(package, b) and not staged(package, b)
+             and (b in own or package.behaviors()[b].get("journey") in (unit.get("journeys") or []) or unit["id"] in state.joints.get(b, ()))]
+    recorder, runs = Recorder(project, project.new_dir("runs", f"{unit['id']}-close")), {}
+    with Unchanged(project):
+        start_services(recorder, package.commands())
+        for name, layer in package.layers().items():
+            mine = [b for b in (pages if layer["kind"] == "playwright" else closed) if package.behaviors()[b]["layer"] == name]
+            files = layer_files(project.files(), layer)
+            files = sorted(files_with(project.root, files, mine)) if layer["kind"] == "playwright" else files
+            if (files or mine) and layer.get("when") != "stage":
+                runs[name] = (mine, files, run_layer(recorder, name, layer, files)[0])
+    save_shots(project, package, runs)
+    problems, results = judge_pass(state, recorder, runs, closing=True)
+    finish(recorder, problems)
+    project.log("close", what=unit["id"], behaviors=results, commit=commit, run=run_name(project, recorder))
     project.save_records(f"{unit['id']} close")
-    return f"{unit['id']} 收口了，跑了 {len(idents)} 条旅程行为。"
+    return f"{unit['id']} 收口了：全部非浏览器测试，和这块的页面测试、旅程，{len(results)} 条行为全过。"
 
 
 def need_units(project, state, start):
@@ -810,7 +867,10 @@ def close_start(project, state, start, commit):
     need_units(project, state, start)
     if state.reviewed_alone(start):
         need_review(project, state, start["id"])
-    expected = [b for t in state.tasks.values() if t.closed for b in t.behaviors]
+    seams = [b for u in start["units"] for t in u["tasks"] for b in state.tasks[t].behaviors if state.waits(b)]
+    if seams:
+        raise Refuse("没接上", f"{start['id']} 还有接头测试在等：{waits_line(state, seams)}", "package/plan.json 的 handoffs", "先把等的那几块做完、合进来。" + project.command("next"))
+    expected = state.due(closed_behaviors(state))
     recorder, results, axe, rules = full_run(project, state, project.new_dir("runs", f"{start['id']}-close"), expected)
     tag = free_tag(project, start["id"])
     project.log("close", what=start["id"], behaviors=results, axe=axe, rules=rules, tag=tag, commit=commit, run=run_name(project, recorder))

@@ -133,6 +133,7 @@ class Project:
         self.skipped_log_lines = 0
         self.notes = []
         self._line = None
+        self.main = None    # 合并用的干净克隆里：主线那份。开着哪几路要问它，克隆里没有那些分支
 
     @property
     def line(self):

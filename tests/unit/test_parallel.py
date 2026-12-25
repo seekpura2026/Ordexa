@@ -8,11 +8,13 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 
 import context  # noqa: F401
 from support import Case, git, lines_package, write
 
 from base import Project
+from runner import worker_count
 from state import State, progress
 
 NAMES = {"U-03": ("T-03", "B-013", "three"), "U-04": ("T-04", "B-014", "four"), "U-05": ("T-05", "B-015", "five"), "U-06": ("T-06", "B-016", "six")}
@@ -28,20 +30,22 @@ printf 'v = {want}\\n' > src/{name}.py
 
 
 class Several(Case):
+    joint, saved = "", "lines"
+
     def setUp(self):
         super().setUp()
-        if "lines" not in Case._saved:
-            self.build(lines_package())
+        if self.saved not in Case._saved:
+            self.build(lines_package(self.joint))
             self.first_start()
             self.card_two()
             self.ordexa("close", "U-02")
-            keep = self.box.parent / (self.box.name + "-lines-saved")
+            keep = self.box.parent / (self.box.name + "-lines-saved")  # 在 self.box 外面，要自己收
             shutil.copytree(str(self.root), str(keep), symlinks=True)
             unittest.addModuleCleanup(shutil.rmtree, str(keep), True)
-            unittest.addModuleCleanup(Case._saved.pop, "lines")
-            Case._saved["lines"] = keep
+            unittest.addModuleCleanup(Case._saved.pop, self.saved)
+            Case._saved[self.saved] = keep
         else:
-            shutil.copytree(str(Case._saved["lines"]), str(self.root), symlinks=True)
+            shutil.copytree(str(Case._saved[self.saved]), str(self.root), symlinks=True)
 
     def place(self, unit):
         return self.root.resolve().parent / f"{self.root.name}-lines" / unit
@@ -60,6 +64,14 @@ class Several(Case):
         script = WALK.format(place=f"'{self.place(unit)}'", tool=f"'{sys.executable}' package/tool/ordexa.py", t=task, b=b, name=name, want=want)
         process = subprocess.Popen(["/bin/sh", "-c", script], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         return self.over(process) if wait else process
+
+    def walk_here(self, unit):
+        """不开路，在主线上做。"""
+        kept, self.place = self.place, lambda _: self.root
+        try:
+            self.walk(unit)
+        finally:
+            self.place = kept
 
     def over(self, process):
         text = process.communicate()[0]
@@ -357,6 +369,239 @@ class Catching(Several):
         self.ordexa("proof", "B-016", "--break", str(self.box / "b.patch"), says="代码弄坏时测试会失败")
 
 
+    def shared(self):
+        """两路都新建了 tests/共用.check，U-03 先合进去；U-04 那边把主线合进来，正停在冲突里。返回主线那一行。"""
+        self.ordexa("line", "U-03", "U-04")
+        for unit in ("U-03", "U-04"):
+            task, b, name = NAMES[unit]
+            there = self.place(unit)
+            write(there, {f"src/{name}.py": "v = 0\n", "tests/共用.check": f"{b} 共用的 | __import__('{name}').v == 1\n"})
+            self.at(unit, "red", task)
+            write(there, {f"src/{name}.py": "v = 1\n"})
+            for args in (("green", task), ("refactor", task, "--none", "短"), ("done", task)):
+                self.at(unit, *args)
+        self.ordexa("merge", "U-03")
+        self.at("U-04", "line", ok=1, says=["要手工解", "tests/共用.check"])
+        return "B-013 共用的 | __import__('three').v == 1", "B-014 共用的 | __import__('four').v == 1"
+
+    def test_weakened_while_solving(self):
+        """解冲突时把别人那条改松：line 当场拦，说出是哪一行；照它说的放回去，就转得出来、合得进去。"""
+        three, four = self.shared()
+        there = self.place("U-04")
+        head = git(there, "rev-parse", "HEAD")
+        for text in (f"B-013 共用的 | True\n{four}\n", f"{four}\n"):
+            write(there, {"tests/共用.check": text})
+            git(there, "add", "-A")
+            self.at("U-04", "line", ok=1, says=["解冲突的时候", "tests/共用.check", three, "放回去", "--tests-changed"])
+            self.assertEqual(git(there, "rev-parse", "HEAD"), head, "合并还没提交")
+        write(there, {"tests/共用.check": f"{three}\n{four}\n"})
+        git(there, "add", "-A")
+        self.at("U-04", "line", says="合进来了")
+        self.ordexa("merge", "U-04", says="合进主线了")
+
+    def test_weakened_and_committed(self):
+        """改松了以后自己 git commit 了合并：line 一样拦，放回去再提交就好。"""
+        three, four = self.shared()
+        there = self.place("U-04")
+        write(there, {"tests/共用.check": f"B-013 共用的 | True\n{four}\n"})
+        git(there, "add", "-A")
+        git(there, "commit", "-qm", "自己合")
+        self.at("U-04", "line", ok=1, says=["少了别的块的测试 1 行", three, "git commit"])
+        write(there, {"tests/共用.check": f"{three}\n{four}\n"})
+        git(there, "commit", "-qam", "放回去")
+        self.at("U-04", "line", says="合进来了")
+        self.ordexa("merge", "U-04", says="合进主线了")
+
+    def test_nothing_left_after_merge(self):
+        """合完的那一路：说清已经合进去了，没有事做；主线重开卡、再开这一路，又能接着做。"""
+        self.both("U-03", "U-04")
+        self.ordexa("merge", "U-03")
+        root = str(self.root.resolve())
+        self.assertNotIn("merge U-03", self.at("U-03", "next", says=["已经合进主线了", "没有事做", "由主线重开", root]))
+        self.at("U-03", "line", says=["已经合进主线了", "没有事做"])
+        self.at("U-03", "reopen", "T-03", "想改", ok=2, says=["已经合进主线了", root])
+        self.at("U-03", "review", "S-1", ok=2, says=f"到 {root} 去运行")
+        self.assertIn("merge U-04", self.at("U-04", "next"))
+        self.ordexa("reopen", "T-03", "F1 少了一种情形")
+        self.at("U-03", "next", says="已经合进主线了")
+        self.ordexa("line", "U-03")
+        self.at("U-03", "next", says=["T-03 重开了", "F1 少了一种情形"])
+
+    def test_one_line_tells_all(self):
+        """PROGRESS.md 最上面一行：关了几张卡、需求做到几条、开着几路、合进几块、在等谁。测试的进程数按开着几路平分。"""
+        def top():
+            return (self.root / "construction/PROGRESS.md").read_text(encoding="utf-8").splitlines()[2]
+        self.ordexa("line", "U-03", "U-04")
+        self.assertEqual(top(), "**卡关了 2/6 张，需求做到 0/1 条，开着 2 路，合进 2/6 块。在等：U-03、U-04 写完。**")
+        for unit in ("U-03", "U-04"):
+            self.walk(unit)
+        for cores, want in ((16, 4), (8, 2), (2, 1)):
+            with mock.patch.dict(os.environ), mock.patch("os.cpu_count", return_value=cores):
+                os.environ.pop("ORDEXA_WORKERS", None)
+                for place in (self.root, self.place("U-03")):
+                    self.assertEqual(worker_count(Project(place)), want)
+        self.ordexa("merge", "U-03")
+        self.assertEqual(top(), "**卡关了 3/6 张，需求做到 0/1 条，开着 1 路，合进 3/6 块。在等：U-04 写完。**")
+        self.assertEqual(git(self.root, "status", "--porcelain"), "")
+        self.ordexa("merge", "U-04")
+        self.walk_here("U-05")
+        self.ordexa("close", "U-05")
+        self.ordexa("review", "S-1")
+        self.assertIn("在等：S-1 的评审（engineering", top())
+        self.answer()
+        self.ordexa("review", "S-1")
+        self.ordexa("close", "S-1")
+        self.walk_here("U-06")
+        self.assertEqual(top(), "**卡关了 6/6 张，需求做到 1/1 条，开着 0 路，合进 5/6 块。在等：没有。**")
+
+    def test_done_runs_its_own(self):
+        """done 只跑这块业务的；close U-… 跑全部，带坏了谁在这里拦，重开卡，借那条红的当红灯。"""
+        self.walk_here("U-03")
+        self.ordexa("close", "U-03")
+        write(self.root, {"src/four.py": "v = 0\n", "tests/four.check": "B-014 是 1 | __import__('four').v == 1\n"})
+        self.ordexa("red", "T-04", "B-002", ok=1, says=["B-002 不归 T-04 管"])
+        self.ordexa("red", "T-04")
+        good = (self.root / "src/app.py").read_text(encoding="utf-8")
+        write(self.root, {"src/four.py": "v = 1\n", "src/app.py": good.replace("stock - n", "stock - n + 1")})
+        for args in (("green", "T-04"), ("refactor", "T-04")):
+            self.ordexa(*args)
+        self.ordexa("done", "T-04", says="这块业务的 1 条行为")
+        self.assertEqual(self.log_rows("done")[-1]["behaviors"], {"B-014": "passed"})
+        self.ordexa("close", "U-04", ok=1, says=["B-002 断言失败", "B-003 断言失败"])
+        self.ordexa("reopen", "T-04", "带坏了 B-002")
+        self.ordexa("next", says="借来当红灯")
+        self.ordexa("red", "T-04", "B-013", ok=1, says=["B-013 现在是过的", "没先失败"])
+        self.ordexa("red", "T-04", "B-015", ok=1, says="那张卡还没关，不能借")
+        two = (self.root / "tests/two.check").read_text(encoding="utf-8")
+        write(self.root, {"tests/two.check": two.replace("== 3", "== 9")})
+        self.ordexa("red", "T-04", "B-002", ok=1, says=["测试变了", "一个字不改", "重开 T-02"])
+        write(self.root, {"tests/two.check": two})
+        self.ordexa("red", "T-04", "B-002", says="B-002 借来当 T-04 的红灯了")
+        self.ordexa("refactor", "T-04", ok=1, says="还有行为没做完：B-002")
+        write(self.root, {"tests/two.check": two.replace("== 3", "== 4")})
+        self.ordexa("green", "T-04", ok=1, says=["测试变了", "tests/two.check"])
+        write(self.root, {"tests/two.check": two, "src/app.py": good})
+        self.ordexa("green", "T-04", says="B-002 通过了")
+        self.ordexa("refactor", "T-04", "--none", "短")
+        self.ordexa("done", "T-04", says="这块业务的 2 条行为")
+        self.ordexa("close", "U-04", says="收口了")
+        self.assertEqual(sorted(self.log_rows("close")[-1]["behaviors"]), ["B-001", "B-002", "B-003", "B-013", "B-014"])
+        state = State(Project(self.root))
+        self.assertEqual((state.tasks["T-04"].all(), state.tasks["T-02"].closed), (["B-014"], True))
+
+
+class Joints(Several):
+    """T-04 要 T-03 写进库的 w：B-017 是接头测试。"""
+    joint, saved = "T-03", "joints"
+    TEST = "B-014 是 1 | __import__('four').v == 1\nB-017 三交给四 | os.path.exists('src/three.py') and getattr(__import__('three'), 'w', 0) == 1\n"
+
+    def four(self):
+        there = self.place("U-04")
+        write(there, {"src/four.py": "v = 0\n", "tests/four.check": self.TEST.replace("os.path.exists('src/three.py') and getattr(__import__('three'), 'w', 0)", "1")})
+        self.at("U-04", "next", says=["B-017 是接头测试", "走 U-03 真的入口", "现在失败是对的"])
+        self.at("U-04", "red", "T-04", ok=1, says=["U-03 还没合进来它就过了", "不许拿样例顶"])
+        write(there, {"tests/four.check": self.TEST.replace("os.path.exists('src/three.py') and ", "")})
+        self.at("U-04", "red", "T-04", ok=1, says=["B-017 是接头测试", "没走到断言", "404"])
+        write(there, {"tests/four.check": self.TEST})
+        self.at("U-04", "red", "T-04", says="B-017 等 U-03")
+        self.assertEqual([r for r in self.rows("U-04") if r["event"] == "red"][-1]["waiting"], {"B-017": ["U-03"]})
+        write(there, {"src/four.py": "v = 1\n"})
+        self.at("U-04", "green", "T-04", "B-017", ok=1, says=["B-017 等 U-03", "现在过不了"])
+        self.at("U-04", "green", "T-04", says="B-014 通过了")
+        self.at("U-04", "green", "T-04", ok=1, says="refactor T-04")
+        self.at("U-04", "next", says=["整理", "B-017 等 U-03"])
+        self.at("U-04", "refactor", "T-04", "--none", "短")
+        self.at("U-04", "done", "T-04", says="关了")
+
+    def three(self, w):
+        there = self.place("U-03")
+        write(there, {"src/three.py": "v = 0\n", "tests/three.check": "B-013 是 1 | __import__('three').v == 1\n"})
+        self.at("U-03", "red", "T-03")
+        write(there, {"src/three.py": f"v = 1\nw = {w}\n"})
+        for args in (("green", "T-03"), ("refactor", "T-03", "--none", "短"), ("done", "T-03")):
+            self.at("U-03", *args)
+
+    def test_taker_first(self):
+        """要数据的先合：不催它，说清在等谁；出数据的后合，合好的代码上它必须过，接得上就一次合完。"""
+        self.ordexa("line", "U-03", "U-04")
+        self.four()
+        self.ordexa("merge", "U-04", says=["合进主线了", "接头测试 B-017 等 U-03"])
+        page = (self.root / "construction/PROGRESS.md").read_text(encoding="utf-8")
+        self.assertIn("在等：U-03 写完；接头测试 B-017 等 U-03", page)
+        self.assertIn("| 1/2 通过，B-017 等 U-03 | 已关 |", page)
+        self.three(1)
+        self.ordexa("merge", "U-03", says="合进主线了")
+        state = State(Project(self.root))
+        self.assertEqual(state.tasks["T-04"].behaviors["B-017"], "green")
+        self.assertNotIn("B-017", self.log_rows("merge")[0]["behaviors"])
+        self.assertEqual(self.log_rows("merge")[1]["behaviors"]["B-017"], "passed")
+
+    def test_taker_first_does_not_meet(self):
+        """要数据的先合，出数据的写错了：退回出数据的那一路，借别人的接头测试当红灯，改到通过。"""
+        self.ordexa("line", "U-03", "U-04")
+        self.four()
+        self.ordexa("merge", "U-04")
+        self.three(2)
+        before = self.still()
+        self.ordexa("merge", "U-03", ok=1, says=["接头没接上：B-017", "合不进来", "由后合的那一块接上", "line"])
+        self.assertEqual(self.still(), before)
+        self.at("U-03", "line", says="合进来了")
+        self.at("U-03", "reopen", "T-03", "接头 B-017 没接上")
+        self.at("U-03", "red", "T-03", "B-017", says="借来当 T-03 的红灯了")
+        write(self.place("U-03"), {"src/three.py": "v = 1\nw = 1\n"})
+        self.at("U-03", "green", "T-03", says="B-017 通过了")
+        self.at("U-03", "refactor", "T-03", "--none", "短")
+        self.at("U-03", "done", "T-03")
+        self.ordexa("merge", "U-03", says="合进主线了")
+        self.assertEqual(State(Project(self.root)).tasks["T-04"].behaviors["B-017"], "green")
+        self.one_log()
+
+    def test_giver_first(self):
+        """出数据的先合，接得上：要数据的那一路不用做什么，合的时候跑到它过了。"""
+        self.ordexa("line", "U-03", "U-04")
+        self.three(1)
+        self.four()
+        self.ordexa("merge", "U-03")
+        self.ordexa("merge", "U-04", says="合进主线了")
+        self.assertEqual(self.log_rows("merge")[1]["behaviors"]["B-017"], "passed")
+
+    def test_giver_first_does_not_meet(self):
+        """出数据的先合，接不上：退回要数据的那一路，重开自己的卡；对方的文件没人占着，这时可以改，会列出来。"""
+        self.ordexa("line", "U-03", "U-04")
+        self.three(2)
+        self.four()
+        self.ordexa("merge", "U-03")
+        self.ordexa("merge", "U-04", ok=1, says=["接头没接上：B-017", "合不进来"])
+        self.at("U-04", "line", says=["接头测试 B-017 等的 U-03 到了", "red T-04 B-017"])
+        self.at("U-04", "reopen", "T-04", "接头没接上")
+        self.at("U-04", "next", says="B-017")
+        self.at("U-04", "red", "T-04", "B-017", says="因为断言失败了")
+        write(self.place("U-04"), {"src/three.py": "v = 1\nw = 1\n"})
+        self.at("U-04", "green", "T-04", says="B-017 通过了")
+        self.at("U-04", "refactor", "T-04", "--none", "短")
+        self.at("U-04", "done", "T-04", says="2 条行为")
+        self.ordexa("merge", "U-04", says=["合进主线了", "没有哪一路占着的文件：src/three.py"])
+        self.one_log()
+
+
+class Late(Several):
+    """接头测试等的那块排在后一个 START：查漏不许这样排，真走到了收口也要拦。"""
+    joint, saved = "T-06", "late"
+
+    def test_start_with_open_joint(self):
+        self.walk_here("U-03")
+        write(self.root, {"src/four.py": "v = 0\n", "tests/four.check": Joints.TEST.replace("three", "six")})
+        self.ordexa("red", "T-04", says="B-017 等 U-06")
+        write(self.root, {"src/four.py": "v = 1\n"})
+        for args in (("green", "T-04"), ("refactor", "T-04"), ("done", "T-04"), ("close", "U-04")):
+            self.ordexa(*args)
+        self.walk_here("U-05")
+        self.ordexa("close", "U-03")
+        self.ordexa("close", "U-05")
+        self.passed("S-1")
+        self.ordexa("close", "S-1", ok=1, says=["没接上", "S-1 还有接头测试在等：B-017 等 U-06"])
+
+
 class Orders(Several):
     def test_every_order(self):
         """三路按六种先后合，重放出来都一样，也和一张一张做出来的一样。"""
@@ -382,10 +627,7 @@ class Orders(Several):
         shutil.rmtree(str(self.root.resolve().parent))
         shutil.copytree(str(Case._saved["lines"]), str(self.root.resolve()), symlinks=True)
         for unit in ("U-03", "U-04", "U-05"):  # 不开路，一张一张做
-            main = self.place
-            self.place = lambda _: self.root
-            self.walk(unit)
-            self.place = main
+            self.walk_here(unit)
             self.ordexa("close", unit)
         self.assertEqual(self.without_base(self.shape()), self.without_base(seen[0][0]))
         self.assertEqual(self.ordexa("next"), seen[0][1])

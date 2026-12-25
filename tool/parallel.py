@@ -12,7 +12,7 @@ from base import Project, Refusals, Refuse, Usage, matches, sha, write_file
 from lines import Lines
 from plan import changed_files
 from runner import Recorder, clone, discard, scratch
-from state import State, result_paths
+from state import State, result_paths, waits_line
 
 LOG, PAGE = "construction/log.jsonl", "construction/PROGRESS.md"
 QUIET = ("-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false")   # 合并是工具做的，不跑项目自己的钩子
@@ -47,13 +47,42 @@ def worktrees(project):
 
 def open_lines(project, state):
     """开着的路：日志里开了还没合，分支也还在。删掉分支就是不要它了。"""
-    return [u for u in state.units if u in state.opened and head_of(project, branch(u))]
+    return [u for u in state.units if u in state.opened and head_of(project.main or project, branch(u))]
 
 
-def main_place(project, state):
+def main_branch(project):
+    """在一路里问：主线是哪个分支。看最近一次开这一路的记录。"""
+    return next((e["branch"] for e in reversed(project.events()) if e["event"] == "line" and e.get("what") == project.line), "")
+
+
+def main_place(project):
     """在一路里问：主线那份代码在哪。"""
-    name = state.opened[project.line]["branch"] if project.line in state.opened else ""
-    return worktrees(project).get(name, "主线那份代码")
+    return worktrees(project).get(main_branch(project), "主线那份代码")
+
+
+def main_rows(project):
+    """主线的日志。在一路里，看主线分支上提交了的那份。"""
+    project = project.main or project
+    if not project.line:
+        return project.events()
+    name = main_branch(project)
+    return parse(project.blob(name, LOG)) if name else []
+
+
+def lines_of(rows):
+    """{块: 开着没有}：日志里开过的每一路，开了还没合是 True。"""
+    return {e["what"]: e["event"] == "line" for e in rows if e["event"] in ("line", "merge") and e.get("ok")}
+
+
+def how_many(project):
+    """此刻开着几路，测试分几个进程跑要照它平分。"""
+    rows = main_rows(project) if any(e["event"] == "line" for e in project.events()) else []
+    return len([u for u, still in lines_of(rows).items() if still and head_of(project.main or project, branch(u))])
+
+
+def landed(project):
+    """在一路里问：这一路是不是已经合进主线、没有再开。"""
+    return lines_of(main_rows(project)).get(project.line) is False
 
 
 def right_place(project, command, task, behavior):
@@ -70,8 +99,10 @@ def right_place(project, command, task, behavior):
                 raise Usage(f"{task} 在 {mine} 那一路里做：到 {home(project, mine)} 去运行")
         return
     if command in MAIN_ONLY:
-        raise Usage(f"{command} 是主线的命令，这里是 {project.line} 这一路。到 {main_place(project, State(project))} 去运行" + ("；包里哪里不对，写进交回的话，由主线改" if command == "change" else ""))
+        raise Usage(f"{command} 是主线的命令，这里是 {project.line} 这一路。到 {main_place(project)} 去运行" + ("；包里哪里不对，写进交回的话，由主线改" if command == "change" else ""))
     if command in WORKING:
+        if landed(project):
+            raise Usage(f"{project.line} 已经合进主线了，在这里做的合不进去。真要改，在主线（{main_place(project)}）上重开卡，再运行 line {project.line}")
         state = State(project)
         mine = state.units.get(project.line, {"tasks": []})["tasks"]
         task = task or state.package.owner(behavior)
@@ -243,9 +274,11 @@ def write_sheet(project, state, plan, unit):
 
 def follow(project):
     """把主线的新东西合进来。有冲突就停在那里，解好了再运行一次接着来。"""
+    if landed(project):
+        return f"{project.line} 已经合进主线了，这里没有事做，不用再跟上主线。"
     unit, halfway = project.line, project.git("rev-parse", "-q", "--verify", "MERGE_HEAD", check=False).text.strip()
     state = State(project)
-    main = state.opened[unit]["branch"] if unit in state.opened else ""
+    main = main_branch(project)
     target = head_of(project, main)
     if not target:
         raise Usage(f"找不到主线的分支 {main or '（日志里没有开这一路的记录）'}")
@@ -276,12 +309,58 @@ def follow(project):
         loose = [f for f in project.git("diff", "--name-only", "-z", "--", ".", ":(exclude)construction").text.split("\0") if f]
         if loose:
             raise Refuse("没提交", "有改动还没 git add", "、".join(loose[:8]), "解冲突改的就 git add；别的还原，再运行 " + project.command("line"))
+        need_kept(project, unit, halfway, project.head(), "改好以后 git add")
         project.git("add", "-A", "--", "construction")  # 停在冲突里的时候，没过的那几次也记了日志
         conclude(project, f"{unit} 合进主线的新东西")
+    ours, theirs, _ = span_of(project, unrecorded(project, State(project), target))  # 有人自己提交了合并，也在这里看
+    need_kept(project, unit, theirs, ours, "改好以后 git commit")
     install(project, project, unit)
+    waiting = joints_waiting(state)
     settled = record(project, unit, target)
     project.save_records(f"{unit} 跟上主线")
-    return "主线的新东西合进来了。" + (f"手工解过冲突的测试：{'、'.join(settled)}，合进主线时会再看一遍有没有改弱。" if settled else "")
+    now = State(project)
+    for b in waiting:
+        if not now.waits(b):
+            project.remind(f"接头测试 {b} 等的 {'、'.join(state.waits(b))} 到了，合进主线时会跑它。先跑一遍看看；没接上就重开自己的卡（reopen {state.owner[b]}），用 red {state.owner[b]} {b} 看着它红，再改到通过")
+    return "主线的新东西合进来了。" + (f"手工解过冲突的测试：{'、'.join(settled)}。" if settled else "")
+
+
+def joints_waiting(state):
+    """这一路卡都写到了、还在等对方的接头测试。"""
+    return [b for t in state.units.get(state.project.line, {"tasks": []})["tasks"] for b in state.tasks[t].pending("red") if state.waits(b)]
+
+
+def span_of(project, commits):
+    """这几次合并：(合之前自己的提交, 合进来的主线, 两边分开的地方)。"""
+    ours, theirs = project.git("rev-parse", commits[0] + "^1").text.strip(), project.git("rev-parse", commits[-1] + "^2").text.strip()
+    return ours, theirs, project.git("merge-base", ours, theirs).text.strip()
+
+
+def by_hand(project, name, digest, base, ours, theirs):
+    """这个测试文件主线动过，而且现在的样子不是 git 自己能合出来的：手工解过。"""
+    a, o, t = (data if data is None else sha(data) for data in (project.blob(c, name) for c in (base, ours, theirs)))
+    return t != a and digest != (t if o == a else joined(project, name, base, ours, theirs))
+
+
+def need_kept(project, unit, theirs, ours, then):
+    """解冲突解松了，当场就拦：手工解过的测试和主线的比，少了别的块的行，又没写过理由。"""
+    from runner import layer_files
+    from work import closed_behaviors, lost_lines
+    main, base = State(project, parse(project.blob(theirs, LOG))), project.git("merge-base", ours, theirs).text.strip()
+    others = closed_behaviors(main, main.units.get(unit, {"tasks": []})["tasks"])
+    told = {row for e in own_rows(project.events(), unit) for row in e.get("weakened") or []}
+    names = {f for f in project.git("diff", "--name-only", "--no-renames", "-z", theirs, "--", ".", ":(exclude)construction").text.split("\0") if f}
+    problems = []
+    for name in sorted({f for layer in main.package.layers().values() for f in layer_files(names, layer)}):
+        path = project.root / name
+        now = path.read_bytes() if path.is_file() else None
+        if by_hand(project, name, now and sha(now), base, ours, theirs):
+            gone = [r for r in lost_lines(project.blob(theirs, name), now, others) if f"{name}: {r}" not in told]
+            if gone:
+                problems.append(Refuse("测试变了", f"解冲突的时候，{name} 少了别的块的测试 {len(gone)} 行", f"{name}，少了这几行：" + "；".join(r[:120] for r in gone[:6]) + ("…" if gone[6:] else ""),
+                                       f"把这几行照原样放回去，和你自己的留在一起，{then}，再运行 {project.command('line')}。真该改的，先照主线的合好，再重开自己的一张卡去改，done 的时候用 --tests-changed 写理由"))
+    if problems:
+        raise Refusals(problems)
 
 
 def unrecorded(project, state, target):
@@ -297,12 +376,11 @@ def record(project, unit, target):
     只在这一路里动过的测试，还认原来认可的样子：改了没再 red 的，合一次主线也洗不白。"""
     from work import closed_behaviors, every_test
     commits = unrecorded(project, State(project), target)
-    ours, theirs = project.git("rev-parse", commits[0] + "^1").text.strip(), project.git("rev-parse", commits[-1] + "^2").text.strip()
+    ours, theirs, base = span_of(project, commits)
     main, before = project.blob(theirs, LOG) or b"", parse(project.blob(ours, LOG))
     own = own_rows([*before, *project.events()], unit, parse(main))
     project.write(project.log_file, join_log(main, own))
     was, state = State(project, before), State(project)
-    base = project.git("merge-base", ours, theirs).text.strip()
     known = {r.get("id") for r in parse(main) if r.get("id")}
     seen = len([r for r in before if r.get("line") != unit or r.get("id") in known])  # 主线的日志只追加：以前看过前面这么多条
     changes = [r for r in parse(main)[seen:] if r["event"] == "change-end" and r.get("ok")]
@@ -312,7 +390,7 @@ def record(project, unit, target):
     for name, digest in now["files"].items():
         a, o, t = (data if data is None else sha(data) for data in (project.blob(c, name) for c in (base, ours, theirs)))
         sneaked = o is not None and o != a and was.accepted.get(name) != o   # 这一路改过，又没有红过
-        if t != a and digest != (t if o == a else joined(project, name, base, ours, theirs)):
+        if by_hand(project, name, digest, base, ours, theirs):
             settled.append(name)
         if t == a or sneaked:
             if o == a and digest == o:
@@ -418,7 +496,7 @@ def facts(project, state, unit, there):
 
 def land(project, state, unit, there, strangers):
     """在干净克隆里合好、从安装开始全跑，全过了主线才往前走一步。断在哪里，主线都没动过。"""
-    from work import closed_behaviors, every_test, finish, full_run, pages_line, ready_to_test, run_name, weakened_tests
+    from work import closed_behaviors, every_test, finish, full_run, pages_line, ready_to_test, run_name, waiting_row, weakened_tests
     before, tip = project.head(), there.head()
     target = clone(project, before, scratch(project, f"merge-{unit}"))
     try:
@@ -427,6 +505,7 @@ def land(project, state, unit, there, strangers):
             if value:
                 project.git("config", key, value, cwd=target)
         fresh = Project(target)
+        fresh.main = project
         main = fresh.blob("HEAD", LOG) or b""
         own = own_rows(parse(there.blob(tip, LOG)), unit, parse(main))
         clash = bring(fresh, tip, join_log(main, own), f"merge {unit}")
@@ -439,24 +518,26 @@ def land(project, state, unit, there, strangers):
         if weak:
             raise Refuse("合不进来", f"{unit} 改掉或删掉了别的块的旧测试 {len(weak)} 行，又没写过理由", "；".join(f"{n}：{r[:80]}" for n, r in weak[:4]),
                          f"多半是解冲突时丢的。在 {there.root} 里还原它们；真该改，在那边重开一张卡，done 的时候用 --tests-changed 写理由")
-        expected = closed_behaviors(now)
+        expected, closed = now.due(closed_behaviors(now)), closed_behaviors(now)
         folder = fresh.new_dir("runs", f"{unit}-merge")
         try:
             recorder, results, axe, rules = full_run(fresh, now, folder, expected, main=project, name="合不进来")
         except (Refuse, Refusals):
             shutil.copytree(str(folder), str(project.construction / "runs" / folder.name), dirs_exist_ok=True)  # 主线上看得到为什么没过
-            project.remind(f"主线一步没动。到 {there.root} 里运行 {there.command('line')}，把主线合进来，重开自己的卡改好，再回来合")
+            project.remind(f"主线一步没动。到 {there.root} 里运行 {there.command('line')}，把主线合进来，重开自己的卡，拿红的那条当红灯（red T-… B-…，测试不改），改好再回来合")
             raise
         finally:
             for note in fresh.notes:
                 project.remind(note)
-        fresh.log("merge", what=unit, behaviors=results, axe=axe, rules=rules, **every_test(fresh, now.package, expected), others=strangers, tip=tip,
+        fresh.log("merge", what=unit, behaviors=results, axe=axe, rules=rules, **waiting_row(now, closed), **every_test(fresh, now.package, closed), others=strangers, tip=tip,
                   settled=[f for e in own if e["event"] == "synced" for f in e["settled"]], commit=merged, run=run_name(fresh, recorder))
         fresh.save_records(f"{unit} 合进主线")
         step(project, target, before, fresh.head())
+        waits = [b for b in closed if now.waits(b)]
     finally:
         discard(target)
     return f"{unit} 合进主线了，也收口了：合好的代码从安装开始跑，{len(results)} 条行为全过。" + pages_line(axe, rules) \
+        + (f"\n接头测试 {waits_line(now, waits)}：等它合进来的时候再跑。" if waits else "") \
         + (f"\n它还动了没有哪一路占着的文件：{'、'.join(strangers[:8])}" + ("…" if strangers[8:] else "") if strangers else "")
 
 

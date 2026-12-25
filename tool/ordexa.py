@@ -4,7 +4,7 @@
 环境变量（都可以不设）：
   ORDEXA_TIMEOUT       每条命令最多跑几秒，默认 1800
   ORDEXA_PORTS         测试用的端口范围，例如 4200-4239；默认由系统挑
-  ORDEXA_WORKERS       测试分几路同时跑，默认 4，但不超过处理器个数的一半
+  ORDEXA_WORKERS       测试分几路同时跑，默认 4，但不超过处理器个数的一半；开着几路业务就平分
   ORDEXA_COMPOSE_NAME  开发用容器的项目名，默认按主仓库的位置算
 """
 from __future__ import annotations
@@ -143,6 +143,8 @@ def main(argv):
         if project.building and project.has_repo():
             swap.recover(project)
         text, code = run(project, args), 0
+        if project.building and args.command in ("review", "audit"):  # 在等谁变了，进度页的头一行跟着变；随下次记录一起提交
+            project.write(project.construction / "PROGRESS.md", progress(project))
         if args.command not in ("next", "status", "show") and not (args.command == "check" and project.building):
             text += "\n\n" + next_step(project)
     except (Refuse, Refusals) as error:

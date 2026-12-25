@@ -696,7 +696,8 @@ class Gate(Case):
         self.load("s0")
         write(self.root, STUB)
         self.to_done("T-02", {"tests/two.check": "B-002 拿走 2 剩 4 | app.take(2) == 4\nB-003 走一遍 | app.take(6) == 0\n"}, {"src/app.py": "stock = 6\ndef take(n): return stock - n\n"})
-        self.ordexa("done", "T-02", ok=1, says="B-001 断言失败")
+        self.ordexa("done", "T-02", says="这块业务的 2 条行为")
+        self.ordexa("close", "U-02", ok=1, says=["没通过", "B-001 断言失败"])  # 别的块的在收口时跑
 
     def test_clean_clone_differs(self):
         self.load("s0")

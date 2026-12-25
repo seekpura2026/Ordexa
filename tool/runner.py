@@ -117,9 +117,12 @@ def free_port():
         time.sleep(0.3)
 
 
-def worker_count():
-    """测试分几路同时跑。"""
-    return max(1, int(os.environ.get("ORDEXA_WORKERS") or min(4, (os.cpu_count() or 1) // 2)))
+def worker_count(project):
+    """测试分几路同时跑。没设就看处理器，开着几路业务就平分。"""
+    if os.environ.get("ORDEXA_WORKERS"):
+        return max(1, int(os.environ["ORDEXA_WORKERS"]))
+    from parallel import how_many
+    return max(1, min(4, (os.cpu_count() or 1) // 2 // max(1, how_many(project))))
 
 
 def site_ports(count, spare=0):
@@ -158,7 +161,7 @@ def new_run():
 def environment(project, lending=True):
     """端口一直占着，到 release 或命令结束：同时写两份评审请求时不会给出同一个；范围窄也要给第二份剩一个。
     lending：写进请求给评审用的，命令结束以后也尽量不再挑它们。"""
-    env = {"COMPOSE_PROJECT_NAME": project_name(project), **site_ports(worker_count(), spare=1), "ORDEXA_RUN": new_run()}
+    env = {"COMPOSE_PROJECT_NAME": project_name(project), **site_ports(worker_count(project), spare=1), "ORDEXA_RUN": new_run()}
     if lending and port_range():
         for port in env["E2E_PORTS"].split(","):
             lend(port)
@@ -335,7 +338,8 @@ def run_layer(recorder, name, layer, files):
     with tempfile.TemporaryDirectory(prefix="ordexa-report-") as folder:
         report_file = Path(folder) / ("report.xml" if kind == "junit" else "report.json")
         # 每一层都用新端口和新名字
-        env = {**site_ports(worker_count() if kind == "playwright" else 1), "ORDEXA_RUN": new_run(), "ORDEXA_WORKERS": str(worker_count())}
+        workers = worker_count(recorder.project)
+        env = {**site_ports(workers if kind == "playwright" else 1), "ORDEXA_RUN": new_run(), "ORDEXA_WORKERS": str(workers)}
         if kind == "vitest":
             extra = f" --reporter=json --outputFile={shlex.quote(str(report_file))} --retry=0"
             chosen = files

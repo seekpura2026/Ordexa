@@ -7,6 +7,7 @@
 | `python3 tests/run.py` | 上面两样 | 同上 | 约 200 秒 |
 | `python3 tests/walk/walk.py --work <还不存在的目录>` | 从 `init` 走到“全部完成” | 加上 Docker | 约 6 分 |
 | 同上，加 `--starter node-fastify-next` | 用另一套起步模板再走一遍 | 同上 | 约 6 分 |
+| `python3 tests/walk/two.py --work <还不存在的目录>` | 两路同时写：样板块之后两块一起做，接头测试先等着，合进来，到“全部完成” | 同上 | 约 6 分 |
 | `sh tests/walk/linux/run.sh [起步模板]` | 在 Linux 容器里走到 `verify` | Docker | 约 2 分，另加第一次建镜像 |
 
 单元测试在 Linux 容器里也能跑（约 40 秒）：`docker run --rm --init -v "$PWD:/repo:ro" ordexa-dev-linux python3 tests/run.py unit`，镜像由 `linux/run.sh` 建。
@@ -29,6 +30,8 @@
 S-2 的卡里还有一条上一张卡就做成了的行为：`red` 拦下来，用 `proof` 证明，真的把业务代码换回旧的、打上补丁各跑一次 Vitest。
 最后打印 red、green、refactor、done 各平均几秒。
 
+`two.py` 用同一个包，自己另摆一份再加一页“领用人”（代码和测试在 `walk/two/`），`plan.json` 写 `lines: 2`。两路各开一个线程照 `next` 走，核对库的名字没有撞、测试进程数平分了；要数据的那一路先合，它的接头测试等到另一路合进来才跑过。只走 Node + Next.js 那套起步模板。
+
 容器名都以 `ordexa-dev-` 开头，走完或出错都会清掉。`--work` 目录留着给人看，自己删。
 
 ## 各种拒绝在哪
@@ -43,7 +46,7 @@ S-2 的卡里还有一条上一张卡就做成了的行为：`red` 拦下来，�
 | 排班：两个通配撞不撞、谁等谁、开几路、现在能开哪几块、派工单写得全不全；第 7 步跟它有关的拦和提醒（设计 5.1）；大包算一次的用时 | `unit/test_lines.py`，样品由 `big.py` 的 `scheduled` 加上各种关系；写成人话的那份在 `office.py` |
 | 包被改了、没先失败、测试变了、没通过、没提交、复验不一致、演练失败 | `unit/test_refusals.py` |
 | `proof` 跑到一半真的 `kill -9`，下一条命令把业务代码放回原样 | `unit/test_refusals.py` 的 `Red`，名字里有 `killed`、`after_the_kill` |
-| 几路同时写：真的 worktree、真的同时跑，合日志、冲突、合到一半 `kill -9`、合之前对事实 | `unit/test_parallel.py` |
+| 几路同时写：真的 worktree、真的同时跑，合日志、冲突、解冲突改松了当场拦、合到一半 `kill -9`、合之前对事实；接头测试两种先后、接得上和接不上；借来的红灯；进度页的总数 | `unit/test_parallel.py` |
 | 评审没过，和评审、终审、收口的顺序 | `unit/test_order.py`；评审结果的格式在 `unit/test_refusals.py` 的 `Review` |
 | `exam` 考 axe 助手和 `checkState`，十四种坏助手 | `tools/test_real_tools.py` 的 `AxeHelper` |
 | 考过以后把助手改松：跑测试的命令都拦，`next` 指到 `exam`，再考就行 | `tools/test_real_tools.py` 的 `AxeFlow`：`test_rules` 改 `page.ts`，`test_loose_axe` 改 `axe.ts` |
