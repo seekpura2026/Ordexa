@@ -69,8 +69,8 @@ async function start(home, count, opening, signal) {
   const env = { ...process.env, E2E_PORT: String(ports[0]), E2E_PORTS: ports.join(',') }
   const script = opening ? 'scripts/open.mjs' : 'scripts/e2e-server.mjs'
   if (opening) { delete env.E2E_PORTS; console.log('下面先开后端，它说的“系统开着”是后端的网址；小程序的网址最后打印。') }
-  // 它的标准输入接着我们：我们被直接杀掉，管子断了，它自己会停、会删库
-  const child = spawn(process.execPath, [script], { cwd: home, env, stdio: ['pipe', opening ? 'pipe' : 'inherit', 'inherit'] })
+  // 它的标准输入接着我们：我们被直接杀掉，管子断了，它自己会停、会删库。open.mjs 不看管子，替它带上 leash.mjs
+  const child = spawn(process.execPath, [...(opening ? ['--import', new URL('leash.mjs', import.meta.url).href] : []), script], { cwd: home, env, stdio: ['pipe', opening ? 'pipe' : 'inherit', 'inherit'] })
   let ready = !opening // open 放好演示数据才算开好
   child.stdout?.on('data', (data) => { process.stdout.write(data); if (String(data).includes('系统开着')) ready = true })
   let over, asked = false

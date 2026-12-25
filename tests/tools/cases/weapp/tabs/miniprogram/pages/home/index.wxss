@@ -1,0 +1,1 @@
+.line { min-height: 96rpx; line-height: 96rpx; padding: 0 32rpx; }

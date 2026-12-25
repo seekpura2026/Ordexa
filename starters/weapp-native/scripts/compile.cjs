@@ -24,7 +24,9 @@ const leave = (code) => { fs.rmSync(temp, { recursive: true, force: true }); pro
   fs.writeFileSync(path.join(flat, 'project.config.json'), JSON.stringify({ appid: 'touristappid', compileType: 'miniprogram', setting: JSON.parse(fs.readFileSync(path.join(root, 'project.config.json'), 'utf8')).setting }))
   const built = local(flat, []), parts = {}
   for (const f of (await ci.analyseCode(built)).files) if (f.moduleId !== null) { const name = f.subPackage || '主包'; parts[name] = (parts[name] ?? 0) + f.size }
-  const bad = (await ci.checkCodeQuality(built)).filter((x) => !x.success).map((x) => `${x.name} ${x.text}`)
+  const bad = require('../preview/wxml.cjs')(path.join(root, 'miniprogram')) // 官方编译会放过的一种没闭合
+  // 官方的质量检查还建议主包不到 1.5 MB：只是建议，说一声，不拦
+  for (const x of (await ci.checkCodeQuality(built)).filter((one) => !one.success)) if (x.name === 'PACKAGE_SIZE_LIMIT') console.log(`提醒：${x.text}`); else bad.push(`${x.name} ${x.text}`)
   for (const [name, size] of Object.entries(parts)) { console.log(`${name} ${Math.ceil(size / 1024)} KB`); if (size > ONE * MB) bad.push(`${name} ${(size / MB).toFixed(2)} MB，超过 ${ONE} MB`) }
   const all = Object.values(parts).reduce((a, b) => a + b, 0)
   if (all > ALL * MB) bad.push(`合计 ${(all / MB).toFixed(2)} MB，超过 ${ALL} MB`)

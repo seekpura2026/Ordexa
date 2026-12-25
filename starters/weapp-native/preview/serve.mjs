@@ -1,5 +1,5 @@
 // 先把小程序编成网页，再开网站：E2E_PORTS 里每个端口一个，各有各的后端和数据。由 playwright.config.ts 启动。
-// node preview/serve.mjs open：给人看，挑一个空端口，后端带演示数据，按 Ctrl-C 停。
+// node scripts/open.mjs：给人看，挑一个空端口，后端带演示数据，按 Ctrl-C 停。
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'

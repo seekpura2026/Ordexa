@@ -10,7 +10,7 @@
     "theme": "node scripts/theme.mjs",
     "check": "node scripts/theme.mjs --check && tsc -p tsconfig.json && tsc -p tests/tsconfig.json && oxlint --deny-warnings miniprogram preview scripts tests",
     "compile": "node scripts/compile.cjs",
-    "open": "node preview/serve.mjs open",
+    "open": "node scripts/open.mjs",
     "upload": "node scripts/upload.mjs",
     "device": "node scripts/device.mjs",
     "old": "node scripts/old-weapp.mjs"

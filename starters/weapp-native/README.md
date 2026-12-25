@@ -53,7 +53,7 @@
 ```
 
 3. `package/deploy.json` 照后端的写，只在 `build` 后面接上 ` && pnpm --dir weapp install --frozen-lockfile && node weapp/scripts/compile.cjs`。
-4. 打开看：`node weapp/preview/serve.mjs open`，后端带演示数据和账号一起开。
+4. 打开看：`node weapp/scripts/open.mjs`，后端带演示数据和账号一起开。
 
 只有小程序、没有后端的，`deploy.json` 就用这里这份：`build` 是官方编译，其余 13 步没有服务器可以演练，理由写在 `not_needed`。
 
@@ -65,6 +65,20 @@
 4. 负责人给：AppID、代码上传密钥、（开了白名单的）这台机器的出口 IP、登记好的域名、类目、《用户隐私保护指引》、备案。密钥放在仓库外面。
 5. `WEAPP_APPID=… WEAPP_KEY_FILE=… node scripts/upload.mjs preview`，照 `device-check.json` 在真机上走，看完填上谁、哪天、什么手机、哪个提交；`node scripts/device.mjs` 过。看过以后又改了小程序，要重看。
 6. `node scripts/upload.mjs upload 1.2.0 "这一版改了什么"`，在公众平台设成体验版，再提审、分阶段发布。有账号的，给审核的人一个测试账号。
+
+## 数字从哪来
+
+2026-12-25 打开原页核过。微信会改，上线前再看一眼。
+
+| 数字 | 原页 |
+|---|---|
+| 单个分包、主包 2 MB，合计 30 MB，服务商代开发 20 MB | https://developers.weixin.qq.com/miniprogram/dev/framework/subpackages.html |
+| 域名要 https、要备案，不能是 IP 或 localhost；同时最多 10 个请求；默认等 60 秒；有回话就进 `success`；`api.weixin.qq.com` 不能在小程序里调 | https://developers.weixin.qq.com/miniprogram/dev/framework/ability/network.html |
+| 登录的 code 只能用一次；`session_key` 不下发给小程序 | https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/login.html |
+| 页面最多叠十层 | https://developers.weixin.qq.com/miniprogram/dev/api/route/wx.navigateTo.html |
+| 底部栏 2 到 5 个；`"style": "v2"` 是启用新版组件样式 | https://developers.weixin.qq.com/miniprogram/dev/reference/configuration/app.html |
+| 用 TDesign 要去掉 `"style": "v2"` | https://github.com/Tencent/tdesign-miniprogram/blob/develop/packages/tdesign-miniprogram/site/docs/getting-started.md |
+| 上传要代码上传密钥；IP 白名单可以不开，官方建议开 | https://developers.weixin.qq.com/miniprogram/dev/devtools/ci.html |
 
 ## 依赖和许可
 

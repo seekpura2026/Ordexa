@@ -6,13 +6,16 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
-import sys
+import time
 import unittest
+import urllib.request
 from pathlib import Path
 from unittest import mock
 
 import test_starters
+import runner
 from base import Project
 from support import Case, REPO, behavior, card, git, write
 
@@ -125,6 +128,14 @@ class Alone(Weapp):
         self.assertEqual(shots, {"shot-375", "shot-320", "shot-430"})
         self.run_in("pnpm exec vitest run && node -e ''", says="2 passed")  # 不带路径也不会把 .spec.ts 捡进来
 
+    def test_tabs(self):
+        """有底部栏、到底加载、自定义导航栏的。"""
+        self.alone()
+        shutil.copytree(str(CASES / "tabs"), str(self.weapp), dirs_exist_ok=True)
+        self.run_in("node scripts/compile.cjs", says="官方编译过了")
+        report, code, _ = self.weapp_layer("e2e", "tests/e2e/tabs.spec.ts")
+        self.assertEqual((self.statuses(report), code, report.problems), ({"B-040": "passed"}, 0, []), report.tests)
+
     def test_page_ts_is_the_same_one(self):
         """page.ts 和网页那两套只差宽度从哪来、包在哪一层；axe.ts 一个字不差。"""
         web = REPO / "starters/node-next/tests/support"
@@ -147,7 +158,8 @@ class Broken(Weapp):
         big = "miniprogram/utils/big.ts"
         write(self.weapp, {big: "export const big = '" + os.urandom(1_200_000).hex() + "'\n"})
         for name, old, new, says in [
-            (f"{page}.wxml", "</view>\n  <view class=\"bottom\">", "\n  <view class=\"bottom\">", ["官方编译不过 10038", "pages/requests/index.wxml"]),
+            (f"{page}.wxml", "</text>", "", ["官方编译不过 10038", "pages/requests/index.wxml", "unexpected end tag: view"]),
+            (f"{page}.wxml", "</t-button></view>\n</view>", "</t-button></view>\n", ["检查不过", "pages/requests/index.wxml 第 1 行：这个标签没有闭合"]),
             (f"{page}.json", "tdesign-miniprogram/tag/tag", "tdesign-miniprogram/tag/tagg", ["官方编译不过 10009", "pages/requests/index.json"]),
             ("miniprogram/app.json", "pages/parts/index", "pages/none/index", ["官方编译不过 10005", "pages/none/index"]),
             (f"{page}.ts", "import { ApiError, call } from", "import { big } from '../../utils/big'\nconsole.log(big)\nimport { ApiError, call } from", ["检查不过", "超过 2 MB"]),
@@ -157,6 +169,7 @@ class Broken(Weapp):
                 said = self.run_in("node scripts/compile.cjs", 1, says)
                 back()
                 print("\n官方编译：" + "\n".join(line for line in said.splitlines() if "不过" in line)[:400])
+        self.stops(f"{page}.wxml", "</text>", "", "pages/requests/index.wxml 第 11 行：这个标签没有闭合")
         self.stops(f"{page}.json", "tdesign-miniprogram/tag/tag", "tdesign-miniprogram/tag/tagg", "找不到组件：pages/requests/index.json 里的 tdesign-miniprogram/tag/tagg")
         self.stops(f"{page}.wxml", '<view class="bottom">', '<map longitude="1" /><view class="bottom">', "pages/requests/index.wxml：<map> 没在 usingComponents 里登记，浏览器替身里也没有这个内置组件")
         self.stops("miniprogram/pages/parts/index.wxml", "<scroll-view ", '<scroll-view refresher-enabled bind:refresherrefresh="more" ', "浏览器替身不认 <scroll-view> 的属性 refresher-enabled", "浏览器替身不认 <scroll-view> 的事件 refresherrefresh")
@@ -181,7 +194,7 @@ class Broken(Weapp):
         self.alone("app", "fake")
         for name, old, new, ident, says in [
             ("miniprogram/app.wxss", "--td-warning-color: #8a4b00", "--td-warning-color: #e37318", "B-010", ["“默认”有", "[axe]", "color-contrast"]),
-            ("miniprogram/pages/requests/index.wxml", '<t-button block theme="primary" size="large"', '<t-button block theme="primary" size="small"', "B-010", ["[touch] 375、320 宽", "“新建申请”", "手机上至少 40×40"]),
+            ("miniprogram/pages/requests/index.wxml", '<t-button block theme="primary" size="large"', '<t-button block theme="primary" size="small"', "B-010", ["[touch] 320、375、430 宽", "“新建申请”", "手机上至少 40×40"]),
             ("miniprogram/pages/requests/index.ts", "onShow() { this.load() },", "onShow() { try { wx.scanCode({}) } catch { /* 不说 */ } this.load() },", "B-010", ["[console] 控制台", "浏览器替身没有 wx.scanCode"]),
         ]:
             with self.subTest(says):
@@ -200,7 +213,7 @@ class Backend(Weapp):
 
     databases = test_starters.Starter.databases
 
-    def together(self, starter):
+    def join(self, starter):
         self.prepare(starter, [BLOCKS / "both/base", BLOCKS / starter / "base", BLOCKS / "both/requests", BLOCKS / starter / "requests"])
         self.lay("app", folder="weapp")
         self.weapp = self.root
@@ -211,6 +224,9 @@ class Backend(Weapp):
         git(self.root, "add", "-A")
         git(self.root, "commit", "-qm", "小程序 1.0")
         git(self.root, "tag", "v1.0")
+
+    def together(self, starter):
+        self.join(starter)
         with mock.patch.dict(test_starters.LAYERS, self.layers["test"]):
             report, code, _ = self.layer("weapp-unit", "weapp/tests/unit/requests.test.ts")
             self.assertEqual(([t["status"] for t in report.tests], code), (["passed", "passed"], 0), report.problems)
@@ -228,13 +244,38 @@ class Backend(Weapp):
         self.run_in("node weapp/scripts/old-weapp.mjs v1.0", 1, ["1 failed", "旧小程序配新后端没过"], E2E_PORT=port)
         self.assert_clean([port])
 
+    def opened(self, kill):
+        """打开看：后端带着演示数据一起开。Ctrl-C 或者被直接杀掉，后端、库、端口都不留下。"""
+        port = str(test_starters.quiet_range(1))
+        with open(str(self.box / "output.txt"), "w", encoding="utf-8") as stream:
+            process = subprocess.Popen(["node", "weapp/scripts/open.mjs"], cwd=str(self.root), env={**os.environ, "E2E_PORT": port}, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
+        self.addCleanup(lambda: process.poll() is None and runner.stop_all(process))
+        end = time.monotonic() + 90
+        while "按 Ctrl-C 停。\n" not in self.output().rpartition("浏览器替身开着")[2]:
+            self.assertIsNone(process.poll(), self.output())
+            self.assertLess(time.monotonic(), end, self.output())
+            time.sleep(0.2)
+        self.assertIn("账号 lilei", self.output())
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/") as reply:
+            self.assertIn("浏览器替身", reply.read().decode())
+        family = runner.descendants(process.pid)
+        process.send_signal(kill)
+        process.wait(20)
+        self.assert_clean([port], family, wait=10)
+
     def test_node_next(self):
         self.together("node-next")
         self.run_in(self.layers["check"])
+        self.run_in(self.layers["build"], says="官方编译过了")
         self.old_and_new("lib/request-list.ts", "r.item")
 
     def test_node_fastify_next(self):
         self.together("node-fastify-next")
+
+    def test_open(self):
+        self.join("node-next")
+        self.opened(signal.SIGINT)
+        self.opened(signal.SIGKILL)
 
 
 class OneCard(Case):
@@ -245,17 +286,15 @@ class OneCard(Case):
         for case in ("app", "fake"):
             shutil.copytree(str(CASES / case), str(self.root), dirs_exist_ok=True)
         shutil.rmtree(str(self.root / "miniprogram/pages/home"))
-        page = "---\nid: P-01\ntitle: 我的申请\nroute: /pages/requests/index\nroles: 员工\njourneys: J-01\noperations: \nrequirements: R-001\n---\n列表。\n"
+        page = "---\nid: P-01\ntitle: 我的申请\nroute: /pages/requests/index\nroles: 员工\njourneys: J-01\noperations: \nrequirements: R-001\nstates: 加载失败\n---\n列表。\n"
         commands = {k: v for k, v in json.loads((STARTER / "commands.json").read_text(encoding="utf-8")).items() if k != "starter"}
         commands["install"] = "pnpm install --frozen-lockfile --prefer-offline"
         rows = [behavior("B-013", layer="e2e", page="P-01", states=["加载失败"]), behavior("B-011")]
         files = {"design/pages/P-01.md": page, "commands.json": commands, "acceptance.json": rows, "deploy.json": json.loads((STARTER / "deploy.json").read_text(encoding="utf-8")),
                  "tasks/T-01.md": card("T-01", "B-013, B-011", pages="P-01"), "plan.json": {"lines": 1, "starts": [{"id": "S-0", "title": "申领", "goal": "g", "units": [{"id": "U-01", "title": "申领", "journeys": ["J-01"], "tasks": ["T-01"]}]}]}}
         shutil.copyfile(str(self.root / ".gitignore"), str(self.box / "ignore"))
-        with mock.patch.dict(os.environ, {}):
-            self.build(files, exam=False)
-        for name in ("package/tasks/T-02.md",):
-            (self.root / name).unlink() if (self.root / name).exists() else None
+        self.build(files, exam=False)
+        (self.root / "package/tasks/T-02.md").unlink()  # 最小包里带的，用不着
         shutil.copyfile(str(self.box / "ignore"), str(self.root / ".gitignore"))
         for extra in ("src", "runner.py"):
             path = self.root / extra
@@ -278,7 +317,7 @@ class OneCard(Case):
         write(self.root, good)
         self.ordexa("green", "T-01")
         shots = sorted(p.name for p in (self.root / "construction/shots/P-01").iterdir())
-        self.assertEqual(shots, [f"加载失败-员工-{w}.jpg" for w in ("320", "375", "430")])
+        self.assertEqual([s for s in shots if s.startswith("加载失败")], [f"加载失败-员工-{w}.jpg" for w in ("320", "375", "430")])
         print(self.ordexa("refactor", "T-01", "--none", "很短", says="页面规则查了 1 页 1 个状态"))
         print(self.ordexa("done", "T-01"))
 

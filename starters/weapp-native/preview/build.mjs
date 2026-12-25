@@ -8,6 +8,7 @@ import { builtins, files, unknown } from './builtins.mjs'
 
 const need = createRequire(import.meta.url)
 const { GlassEaselMiniprogramWebpackPlugin: Plugin, GlassEaselMiniprogramWxmlLoader: wxml, GlassEaselMiniprogramWxssLoader: wxss, GlassEaselMiniprogramWxsLoader: wxs } = need('glass-easel-miniprogram-webpack-plugin')
+const broken = need('./wxml.cjs')
 const root = path.resolve(import.meta.dirname, '..'), work = path.join(root, '.preview'), code = path.join(work, 'code')
 export const out = path.join(work, 'dist'), assets = code
 const json = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch (e) { throw new Error(`${path.relative(root, file)} 读不出来：${e.message}`) } }
@@ -29,7 +30,7 @@ export async function build() {
   }
 
   // 从页面出发，找出真的用到的组件；没用到的删掉它的 json，插件就不编它
-  const app = json(path.join(code, 'app.json')), wrong = []
+  const app = json(path.join(code, 'app.json')), wrong = broken(code)
   if (app.tabBar?.custom) wrong.push('app.json 的 tabBar.custom：浏览器替身没有自定义底部栏')
   const paths = [...app.pages, ...(app.subPackages ?? app.subpackages ?? []).flatMap((s) => s.pages.map((p) => path.posix.join(s.root, p)))]
   const used = new Set(Object.keys(builtins).map((n) => `__builtin/${n}/index`))

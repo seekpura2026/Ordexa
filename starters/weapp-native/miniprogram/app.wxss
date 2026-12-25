@@ -21,13 +21,13 @@ page {
   --td-brand-color-light: #e7f0ed;
   --td-warning-color: #8a4b00; /* 5.85:1 */
   --td-warning-color-active: #6e3c00;
-  --td-warning-color-light: #f3ede6;
+  --td-warning-color-1: #f3ede6;
   --td-error-color: #b3261e; /* 5.55:1 */
   --td-error-color-active: #8f1e18;
-  --td-error-color-light: #f7e9e9;
+  --td-error-color-1: #f7e9e9;
   --td-success-color: #146c43; /* 5.57:1 */
   --td-success-color-active: #105636;
-  --td-success-color-light: #e8f0ec;
+  --td-success-color-1: #e8f0ec;
   --td-text-color-primary: #1d2521; /* 14.32:1 */
   --td-text-color-secondary: #55605b; /* 5.97:1 */
   --td-text-color-placeholder: #55605b; /* 5.97:1 */

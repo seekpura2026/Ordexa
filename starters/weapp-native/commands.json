@@ -3,8 +3,8 @@
   "install": "pnpm install --frozen-lockfile",
   "check": "pnpm check",
   "build": "node scripts/compile.cjs",
-  "start": "node preview/serve.mjs open",
-  "open": "node preview/serve.mjs open",
+  "start": "node scripts/open.mjs",
+  "open": "node scripts/open.mjs",
   "code": ["miniprogram/**"],
   "test": {
     "unit": {"run": "pnpm exec vitest run", "kind": "vitest", "files": ["tests/unit/**/*.test.ts"]},

@@ -68,9 +68,9 @@ put('--td-brand-color-light', hex(soft(primary)))
 // 默认的橙色标签 2.82:1、红色文字按钮 4.32:1，都不够 4.5
 for (const [td, own] of [['warning', '--color-warning'], ['error', '--color-danger'], ['success', '--color-success']]) {
   const c = color(own), ground = soft(c)
-  ink(`--td-${td}-color`, c, surface, ground)
+  ink(`--td-${td}-color`, c, surface, ground, ...(light(surface) > 0.18 ? [WHITE] : [])) // 实心标签上是白字
   put(`--td-${td}-color-active`, hex(mix(c, BLACK, 0.2)))
-  put(`--td-${td}-color-light`, hex(ground))
+  put(`--td-${td}-color-1`, hex(ground)) // 浅色标签的底
 }
 ink('--td-text-color-primary', color('--color-text'), surface, page)
 ink('--td-text-color-secondary', color('--color-muted'), surface, page)
