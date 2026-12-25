@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import re
 
 import match
 import trace
-from base import Project, Refuse, TOOL, mentions
+from base import Project, Refuse, TOOL, matches, mentions
 
 STEPS = {1: "对齐真源", 2: "双轴探索", 3: "定规格", 4: "建模", 5: "页面、设计系统、Demo", 6: "工程合同", 7: "任务和验收", 8: "成包"}
 GUIDES = {1: "1-sources", 2: "2-explore", 3: "3-spec", 4: "4-model", 5: "5-pages", 6: "6-contracts", 7: "7-tasks", 8: "8-pack"}
@@ -34,6 +35,15 @@ SHAPES = {
     "deploy.json": {"steps": {"*": str}, "not_needed": {"*": str}},
     "design/api.json": {"openapi": str, "paths": {"*": dict.fromkeys(METHODS, OPERATION)}},
 }
+DOCS = {"md", "mdx", "txt", "rst", "adoc"}
+ROOT_CONFIG = {*DOCS, "json", "jsonc", "yml", "yaml", "toml", "ini", "cfg", "conf", "lock", "xml", "properties", "gradle", "mod", "sum", "env"}
+
+
+def kind_of(name):
+    """文件的后缀；通配里没写后缀的是空的。"""
+    return name.rpartition(".")[2] if re.search(r"\.\w+$", name) else ""
+
+
 NAMES = {str: "文字", bool: "true 或 false", list: "数组", dict: "对象"}
 
 
@@ -443,6 +453,7 @@ class Package:
         self.check_order(tasks, journeys, behaviors)
         self.check_handoffs(tasks, behaviors)
         self.check_needs(tasks)
+        self.check_code(tasks)
         in_scope = self.in_scope()
         if len(behaviors) > max(40, 2 * len(in_scope)):
             self.project.remind(f"{len(in_scope)} 条需求写了 {len(behaviors)} 条行为，多半把同一条规则的不同数据拆成了几条：并成一条，用一个测试跑几组数据")
@@ -566,6 +577,35 @@ class Package:
         extra = [r for r in rows if not re.match(r"(没有|无|暂无)", r) and not any(n["what"] in r or mentions(r, n["id"]) for n in self.needs())]
         if extra:
             self.project.remind("DECISIONS.md 的“要您给的”有，plan.json 的 needs 没写：" + "、".join(r[:30] for r in extra))
+
+    def check_code(self, tasks):
+        """卡会动的文件，既不算业务代码也不算测试的，列出来：真是业务代码，“先失败再写”那几条规矩就看不见它。"""
+        code, tests = self.commands().get("code") or [], [p for layer in self.layers().values() for p in layer["files"]]
+        if not code:
+            return
+
+        def folder(pattern):
+            """通配之前的那一段目录，根目录是空的。"""
+            return "/".join(itertools.takewhile(lambda part: not re.search(r"[*?{]", part), pattern.split("/")[:-1]))
+        test_tops = {p.split("/")[0] for p in tests if folder(p)} - {p.split("/")[0] for p in code}
+
+        def known(pattern):
+            name = pattern.split("/")[-1]
+            if "/" not in pattern:  # 根目录：只看像程序的，main.py 算，vite.config.ts、Dockerfile、compose.yml 不算
+                stem, _, kind = name.partition(".")
+                if "*" in name or not re.fullmatch(r"[A-Za-z]+", kind) or kind in ROOT_CONFIG or re.search(r"config|setup", stem):
+                    return True
+            elif not folder(pattern) or pattern.split("/")[0] in {"public", "docs", "doc", *test_tops} or kind_of(name) in DOCS:
+                return True  # ** 和 **/x 说不出是哪个目录
+            if matches(re.sub(r"\*+", "x", pattern), code + tests):
+                return True
+            inside = [folder(p) for p in code if folder(p) and p.endswith("*")]
+            return "*" in pattern and not kind_of(name) and any(f"{folder(pattern)}/".startswith(top + "/") for top in inside)
+        lost = {folder(f) + "/" if folder(f) else f for card in tasks.values() for f in card["files"] if not known(f)}
+        lost = sorted(d for d in lost if not any(d != other and other.endswith("/") and d.startswith(other) for other in lost))
+        if lost:
+            self.project.remind("卡的 files 里，这些既不算 commands.json 的 code，也不算哪一层测试：" + "、".join(lost[:10]) + (f"…（共 {len(lost)} 处）" if lost[10:] else "")
+                                + "。里面有业务代码，就把它写进 commands.json 的 code")
 
     def check_owners(self, tasks, kinds):
         for field, (what, idents) in kinds.items():
