@@ -214,7 +214,7 @@ class Stage(Case):
         self.tidy("T-02", "名字还不清楚", {"src/app.py": self.T2[1]["src/app.py"] + "# 清楚了吧\n"})
         self.assertIn("ordexa.py red T-03", self.ordexa("close", "S-1"), "阶段末也过了，改过不用再评")
         said = self.tidy("T-01", "再改一处", {"src/app.py": self.T2[1]["src/app.py"] + "# 更清楚了\n"})
-        self.assertIn("ordexa.py red T-03", said, "重开过的卡关上以后，块和 START 仍算收口")
+        self.assertIn("ordexa.py red T-03", said, "块再收口一次，START 不用")
         self.ordexa("review", "U-02", says="已经过了")
 
     def test_dispute(self):
@@ -374,8 +374,7 @@ class AfterAudit(Case):
         code = (self.root / "src/app.py").read_text(encoding="utf-8")
         write(self.root, {"src/app.py": code + "high = 0\n"})
         self.card_done("T-05", {"tests/five.check": "B-006 上沿 | app.high == 7\n"}, {"src/app.py": code + "high = 7\n"})
-        if start == "S-3":
-            self.ordexa("close", "U-04")
+        self.ordexa("close", "U-04" if start == "S-3" else "U-03")
         self.ready()
 
     def place(self, plan, start):

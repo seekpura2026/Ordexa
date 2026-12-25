@@ -47,6 +47,7 @@ S-2 的卡里还有一条上一张卡就做成了的行为：`red` 拦下来，�
 | 包被改了、没先失败、测试变了、没通过、没提交、复验不一致、演练失败 | `unit/test_refusals.py` |
 | `proof` 跑到一半真的 `kill -9`，下一条命令把业务代码放回原样 | `unit/test_refusals.py` 的 `Red`，名字里有 `killed`、`after_the_kill` |
 | 几路同时写：真的 worktree、真的同时跑，合日志、冲突、解冲突改松了当场拦、合到一半 `kill -9`、合之前对事实；接头测试两种先后、接得上和接不上；借来的红灯；进度页的总数；手工解冲突时改的、丢的，评审请求里看得到 | `unit/test_parallel.py` |
+| 几条骗得过去的路，和 `next` 原地打转的地方：等着的接头当红灯、两边都重开、手工合了没登记、旧测试少一行、重开的块再收口、开路时手上有卡做到一半 | `unit/test_loopholes.py`，一条路一个测试 |
 | 评审没过，和评审、终审、收口的顺序 | `unit/test_order.py`；评审结果的格式在 `unit/test_refusals.py` 的 `Review` |
 | `exam` 考 axe 助手和 `checkState`，十四种坏助手 | `tools/test_real_tools.py` 的 `AxeHelper` |
 | 考过以后把助手改松：跑测试的命令都拦，`next` 指到 `exam`，再考就行 | `tools/test_real_tools.py` 的 `AxeFlow`：`test_rules` 改 `page.ts`，`test_loose_axe` 改 `axe.ts` |

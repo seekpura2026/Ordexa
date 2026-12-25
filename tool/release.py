@@ -19,7 +19,7 @@ import lines
 from base import TOOL, Project, Refusals, Refuse, Usage, sha, to_json, write_file
 from plan import TRACED, Package, affected, changed_files, manifest
 from runner import Recorder, clone, discard, free_port, project_name, scratch, tail
-from state import State, need_task, package_commit
+from state import State, need_task, package_commit, progress
 
 SKILL = TOOL.parent
 SKIP = {".git", "node_modules", "__pycache__", ".DS_Store"}
@@ -297,10 +297,16 @@ def change_end(project):
             stream.extractall(folder)
         hit, behaviors = affected(Package(Project(folder)), pack_now)
     reopened = [t for t in hit if t in state.tasks and state.tasks[t].closed]
+    meant = {b for h in pack_now.handoffs() if h.get("kind") == "data" for b in h["behaviors"]}
+    left = [b for t in state.tasks.values() if t.closed and t.id not in hit for b in t.pending("red") if b not in meant]
+    if left:
+        raise Refuse("断链", f"接头测试 {'、'.join(left)} 还没过，本来在等别的块，可改完以后没有哪块交给它了", "package/plan.json 的 handoffs",
+                     f"在 handoffs 里写清现在由哪张卡交给 {state.owner[left[0]]}；这个联动不要了，就把它从 acceptance.json 和 {state.owner[left[0]]} 的 behaviors 里去掉。改好再运行 " + project.command("change end"))
     write_lines(pack_now, project.root)
     old = json.loads((project.package / "MANIFEST.json").read_text(encoding="utf-8"))
     project.write(project.package / "MANIFEST.json", to_json({**old, "files": manifest(project.package)}))
     project.log("change-end", why=state.change["why"], changed=changed, tasks=hit, reopened=reopened, behaviors=behaviors, commit=project.head())
+    project.write(project.construction / "PROGRESS.md", progress(project))
     project.commit(f"change: {state.change['why']}", ["package", "construction"])
     vague = [c for c in changed if not re.match(TRACED + r"|LINES\.md$|lines/", c)]
     if vague:
@@ -311,7 +317,8 @@ def change_end(project):
 def reopen(project, ident, why, tidy=False):
     from work import ready
     state = ready(project)
-    if not need_task(state, ident).closed:
+    task = need_task(state, ident)
+    if not task.closed and not (tidy and task.reopened):  # 重开错了走法，还没有新的红灯，可以改成只改写法
         raise Refuse("没通过", f"{ident} 还没关，不用重开", "construction/log.jsonl", "直接接着做：" + project.command("next"))
     project.log("reopen", task=ident, why=why, tidy=tidy, commit=project.head())
     project.save_records(f"{ident} reopen: {why}")

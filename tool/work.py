@@ -13,7 +13,7 @@ import reports
 from base import Refusals, Refuse, Usage, matches, sha
 from plan import changed_files
 from runner import Recorder, clone, discard, environment, files_with, layer_files, run_layer, scratch, start_services, turn
-from state import HELPERS, State, axe_line, need_task, rules_line, waits_line, way_back
+from state import HELPERS, State, axe_line, latest_done, need_task, repair, rules_line, waits_line, way_back
 from swap import mark, put_back, snapshot, swapped
 
 EVERYTHING = [".", ":(exclude)construction"]
@@ -242,9 +242,12 @@ def to_borrow(project, state, task, idents):
     wanted = [i for i in dict.fromkeys(idents) if i not in task.behaviors and i in state.owner]
     if not wanted or not task.done_n:
         return []
-    busy = [i for i in wanted if not state.tasks[state.owner[i]].closed]
+    busy = [i for i in wanted if not state.tasks[state.owner[i]].closed and not (state.tasks[state.owner[i]].done_n and state.green(i))]
     if busy:
-        raise Refuse("断链", f"{'、'.join(busy)} 归 {state.owner[busy[0]]} 管，那张卡还没关，不能借", f"package/tasks/{state.owner[busy[0]]}.md", "它自己会做；要借的是已经关了、现在又红了的")
+        raise Refuse("断链", f"{'、'.join(busy)} 归 {state.owner[busy[0]]} 管，那张卡还没关，不能借", f"package/tasks/{state.owner[busy[0]]}.md", "它自己会做；要借的是做成过、现在又红了的")
+    early = [i for i in wanted if state.waits(i, task.id)]
+    if early:
+        raise Refuse("没先失败", f"接头测试 {waits_line(state, early, task.id)}，本来就红着，借来证明不了这张卡的毛病", "package/plan.json 的 handoffs", "用这张卡自己的行为写一条能重现毛病的测试")
     need_same_tests(project, state, task, wanted, f"借来的红灯，测试一个字不改。测试本身错了，就重开 {state.owner[wanted[0]]} 去改它")
     return wanted
 
@@ -397,6 +400,8 @@ def red(project, ident, idents):
     idents = [*borrowed, *own_behaviors(task, [i for i in idents if i not in borrowed], [] if borrowed else task.pending("none"))]
     if not idents:
         raise Refuse("没先失败", f"{ident} 的行为都已经先失败过了", f"package/tasks/{ident}.md", "要重做某一条，就在命令后面写上它的编号")
+    if task.reopened and not borrowed and not state.due(idents):
+        raise Refuse("没先失败", f"接头测试 {waits_line(state, idents)}，本来就红着，证明不了 {ident} 重开的毛病（{task.reopened}）", "package/plan.json 的 handoffs", "写一条能重现毛病的测试：已有这条行为就加强它的测试，没有就加一条行为；和这条接头测试一起 red 也行")
     for d in task.card["depends"]:
         if not state.tasks[d].closed:
             project.remind(f"{ident} 依赖的 {d} 还没关")
@@ -443,17 +448,17 @@ def red(project, ident, idents):
         project.remind(f"红灯的时候业务代码加了 {sum(touched.values())} 行。空壳只要能让测试走到断言就行；真写了功能的，撤掉，看着测试失败再写")
     start = start_commit(project, state, task)
     project.log("red", task=ident, behaviors={i: results[i][0] for i in idents}, cases=cases, **seen_tests(project, runs), touched_code=touched,
-                **({"borrowed": borrowed} if borrowed else {}), **waiting_row(state, idents), base=base, start=start, commit=base, run=run_name(project, recorder))
+                **({"borrowed": borrowed} if borrowed else {}), **waiting_row(state, idents, ident), base=base, start=start, commit=base, run=run_name(project, recorder))
     project.commit(f"{ident} red: {' '.join(idents)}")
-    waits = waiting_row(state, idents).get("waiting")
+    waits = waiting_row(state, idents, ident).get("waiting")
     return (f"{'、'.join(borrowed)} 借来当 {ident} 的红灯了：测试不动，把它做绿才算完。" if borrowed else "") \
         + (f"{'、'.join(i for i in idents if i not in borrowed)} {'都' if idents[1:] else ''}因为断言失败了，测试已提交。" if len(idents) > len(borrowed) else "") \
         + (f"{waits_line(state, waits)}：对方没合进来以前不催它。" if waits else "")
 
 
-def waiting_row(state, idents):
+def waiting_row(state, idents, me=""):
     """还在等对方的接头测试，日志里写明等谁。"""
-    found = {i: state.waits(i) for i in idents if state.waits(i)}
+    found = {i: state.waits(i, me) for i in idents if state.waits(i, me)}
     return {"waiting": found} if found else {}
 
 
@@ -473,23 +478,28 @@ def need_same_tests(project, state, task, idents, again=""):
     need_files(state.package, idents, where, "测试变了")
 
 
-def judge_pass(state, recorder, runs, may_fail=(), name="没通过", closing=False):
-    """点名的行为都要过；别的测试不能红，除了 may_fail 里的行为，和还在等对方的接头测试。closing：正在收口。"""
+def judge_pass(state, recorder, runs, may_fail=(), name="没通过", closing=None):
+    """点名的行为都要过；别的测试不能红，除了 may_fail 里的行为，和两边还没都做好的接头测试。
+    closing：正在收口哪一块、哪个 START；最后的全量和合并是空的。这时没有开着的卡，修要先重开。"""
+    def later(reds):
+        return repair(recorder.project, "" if name == "合不进来" else latest_done(state, closing), reds)
     problems, results = [], results_of(state.package, runs)
-    may_fail = {*may_fail, *(b for b in state.joints if state.waits(b))}
+    may_fail = {*may_fail, *(b for b in state.givers if state.loose(b))}
     for layer, (mine, files, report) in runs.items():
         problems += broken(recorder, layer, files, report, name)
         for i in mine:
             status, message = results[i]
             if status != "passed" and not (status == "missing" and report.problems):
                 bad = not_passed(recorder, layer, files, i, status, message, name)
-                if i in state.joints and closing:
+                if closing is not None and status == "failed:assertion" and i not in state.joints:
+                    bad.fix = later([i])
+                if i in state.joints and closing is not None:
                     bad = Refuse(name if name == "合不进来" else "没接上", f"接头没接上：{bad.what}", bad.where, f"两边都在了，它必须过，由后合的那一块接上：重开它自己的一张卡，用 red T-… {i} 拿它当红灯，测试不改，改到通过")
                 problems.append(bad)
         for test in report.failed():
             ids = re.findall(r"(?<![A-Za-z0-9-])B-\d{2,}", test["title"])
             if not any(i in mine for i in ids) and not (ids and all(i in may_fail for i in ids)):
-                problems.append(Refuse(name, f"别的测试红了：{test['title']}：{first_lines(test['message'], 2)}", spot(recorder, layer, files), "修好它；不许用改弱旧测试的办法"))
+                problems.append(Refuse(name, f"别的测试红了：{test['title']}：{first_lines(test['message'], 2)}", spot(recorder, layer, files), later([i for i in ids if i in state.owner]) if closing is not None else "修好它；不许用改弱旧测试的办法"))
     return problems, {i: s for i, (s, _) in results.items()}
 
 
@@ -613,10 +623,10 @@ def with_main(project, state, commit, names):
 
 
 def red_commit(project, event, span="HEAD"):
-    """那次 red 之后工具自己做的提交：第一个带着这行记录的。合并过、改写过历史，找不到就是空的。"""
+    """那次 red（或 proof）之后工具自己做的提交：第一个带着这行记录的。合并过、改写过历史，找不到就是空的。"""
     rows = project.git("log", "--reverse", "--format=%H %s", "-S" + json.dumps(event["run"]), span, "--", "construction/log.jsonl").text.splitlines()
     commit, _, subject = (rows or [" "])[0].partition(" ")
-    return commit if subject.startswith(f"{event['task']} red: ") else ""
+    return commit if subject.startswith(f"{event['task']} {event['event']}: ") else ""
 
 
 def need_code_after_test(project, state, task, ident):
@@ -688,28 +698,54 @@ def proof(project, ident, patch_file):
 
 # ---- 关卡 ----
 
-def weakened_tests(project, state, closed, since):
-    """since 这个提交以来，已关任务的测试（closed 这些行为的）里被改掉或删掉的行：[(文件, 行)]。"""
+def weakened_tests(project, state, since):
+    """since 这个提交以来，有人守着的测试（卡关着、重开着都算，别人的、自己的都算）里被改掉或删掉的行：[(文件, 行)]。"""
     if not since:
         return []
     names = [n for n in project.git("diff", "--name-only", "--no-renames", "-z", since, "HEAD").text.split("\0") if n]
     names = sorted({f for layer in state.package.layers().values() for f in layer_files(names, layer)})
     main, out = with_main(project, state, since, names), []
     for name in names:
-        old, new = (main[name] if name in main else project.blob(since, name)), project.blob("HEAD", name)
-        removed = lost_lines(old, new, closed)
+        removed = [row for row, _ in gone_rows(project, state, name, main[name] if name in main else project.blob(since, name), project.blob("HEAD", name))]
         if removed:
             out.append((name, removed))
     return out
 
 
-def lost_lines(old, new, closed):
-    """这个测试文件里有 closed 这些行为的测试，从 old 变成 new 少了哪几行。"""
-    old, new = (data.decode("utf-8", "replace") if data else "" for data in (old, new))
-    if not any(reports.mentions(old, b) for b in closed):
+TEST_LINE = re.compile(r"\s*(?:(?:test|it|describe)\b[\w.]*\s*\(|(?:async\s+)?def\s+test)")
+
+
+def gone_rows(project, state, name, old, new, span="HEAD"):
+    """这个测试文件从 old 变成 new，有人守着的测试少了哪几行：[(行, 哪张卡的)]。
+
+    一行归它上面最近一条写着编号的测试；在那以前的（引用、共用的准备）和没有编号的测试，归全文件。
+    自己重新 red 过、那时就已经没有了的，是自己改的，不算少。span：到哪些提交里找那次 red。"""
+    old, new = ([row for row in (data or b"").decode("utf-8", "replace").splitlines()] for data in (old, new))
+    marks = [re.findall(r"(?<![A-Za-z0-9-])B-\d{2,}(?![0-9])", row) or ([""] if TEST_LINE.match(row) else None) for row in old]
+    guard = state.guarded()
+    here = {b for ids in marks for b in ids or () if b in guard}
+    if not here:
         return []
-    rows = list(difflib.unified_diff(old.splitlines(), new.splitlines(), n=0, lineterm=""))[2:]
-    return [row[1:].strip() for row in rows if row.startswith("-") and row[1:].strip()]
+    texts, out = {}, []
+
+    def redone(b, row):
+        """b 最近一次 red 或 proof 认的这个文件里，已经没有这一行了。"""
+        if b not in texts:
+            e = next((e for e in reversed(state.events) if e.get("ok") and e["event"] in ("red", "proof") and b in e["behaviors"] and b not in (e.get("borrowed") or ()) and name in e["files"]), None)
+            commit = e and red_commit(project, e, span)
+            texts[b] = {x.strip() for x in (project.blob(commit, name) or b"").decode("utf-8", "replace").splitlines()} if commit else None
+        return texts[b] is not None and row not in texts[b]
+    for tag, start, end, _, _ in difflib.SequenceMatcher(None, old, new).get_opcodes():
+        for at in range(start, end) if tag in ("delete", "replace") else ():
+            row, ids = old[at].strip(), next((ids for ids in reversed(marks[:at + 1]) if ids), [""])
+            mine = [b for b in ids if b in here]
+            if not row or (not mine and "" not in ids):
+                continue
+            cards = {state.owner[b] for b in here}
+            ok = all(redone(b, row) for b in mine) if mine else len(cards) == 1 and any(redone(b, row) for b in here)
+            if not ok:
+                out.append((row, state.owner[(mine or sorted(here))[0]]))
+    return out
 
 
 def closed_behaviors(state, but=()):
@@ -746,10 +782,10 @@ def done(project, ident, reason=None):
     if not task.refactor or task.refactor["tree"] != project.tree() or any(b not in task.refactor["behaviors"] for b in due):
         raise Refuse("没通过", f"{ident} 的代码在最近一次 refactor 之后又变了，或者还没跑过 refactor", "construction/log.jsonl", "先运行 " + project.command(f"refactor {ident}"))
     need_same_tests(project, state, task, task.all())
-    weak = weakened_tests(project, state, closed_behaviors(state, [ident]), state.last_done)
+    weak = weakened_tests(project, state, state.last_done)
     if weak and not reason:
-        raise Refuse("测试变了", "已关任务的旧测试被改掉或删掉了 " + str(sum(len(r) for _, r in weak)) + " 行",
-                     "；".join(f"{n}：{r[0][:80]}" for n, r in weak[:4]), f"还原它们；真该改就写理由：{project.command(f'done {ident} --tests-changed 理由')}")
+        raise Refuse("测试变了", "关过的任务的旧测试被改掉或删掉了 " + str(sum(len(r) for _, r in weak)) + " 行",
+                     "；".join(f"{n}：{r[0][:80]}" for n, r in weak[:4]), f"还原它们；是这张卡自己的，就重新 red 那一条；真该改别人的，就写理由：{project.command(f'done {ident} --tests-changed 理由')}")
     package, commit = state.package, project.head()
     # 只跑这块业务的：全部的在收口时跑，合并时从安装开始跑
     unit = [b for t in state.units[state.home[ident]]["tasks"] if state.tasks[t].closed for b in state.tasks[t].behaviors]
@@ -770,10 +806,10 @@ def done(project, ident, reason=None):
 
 # ---- 收口和最后的全量 ----
 
-def full_run(project, state, folder, expected, main=None, name="复验不一致"):
+def full_run(project, state, folder, expected, main=None, name="复验不一致", what=""):
     """干净克隆里：安装、起服务、检查、构建、全部测试。返回 (recorder, 结果, axe, 页面规则)。
 
-    合并的时候 project 自己就是那份干净克隆，直接在里面跑；main 是主线，容器和截图用它的。"""
+    合并的时候 project 自己就是那份干净克隆，直接在里面跑；main 是主线，容器和截图用它的。what：收口哪个 START。"""
     refusal, main = name, main or project
     package, commands = state.package, state.package.commands()
     target = clone(project, project.head(), scratch(project, f"full-{folder.parent.name}-{folder.name}")) if main is project else project.root
@@ -790,7 +826,7 @@ def full_run(project, state, folder, expected, main=None, name="复验不一致"
             if files or mine:
                 runs[name] = (mine, files, run_layer(recorder, name, layer, files)[0])
         save_shots(main, package, runs, fresh=True)
-        problems, results = judge_pass(state, recorder, runs, name=refusal, closing=True)
+        problems, results = judge_pass(state, recorder, runs, name=refusal, closing=what)
         for name, (_, files, report) in runs.items():
             quiet = [t["title"] for t in report.tests if t["status"] == "skipped"]
             if quiet:
@@ -841,7 +877,7 @@ def close_unit(project, state, unit, commit):
             if files or mine:
                 runs[name] = (mine, files, run_layer(recorder, name, layer, files)[0])
     save_shots(project, package, runs)
-    problems, results = judge_pass(state, recorder, runs, closing=True)
+    problems, results = judge_pass(state, recorder, runs, closing=unit["id"])
     finish(recorder, problems)
     project.log("close", what=unit["id"], behaviors=results, commit=commit, run=run_name(project, recorder))
     project.save_records(f"{unit['id']} close")
@@ -869,7 +905,7 @@ def close_start(project, state, start, commit):
     if seams:
         raise Refuse("没接上", f"{start['id']} 还有接头测试在等：{waits_line(state, seams)}", "package/plan.json 的 handoffs", "先把等的那几块做完、合进来。" + project.command("next"))
     expected = state.due(closed_behaviors(state))
-    recorder, results, axe, rules = full_run(project, state, project.new_dir("runs", f"{start['id']}-close"), expected)
+    recorder, results, axe, rules = full_run(project, state, project.new_dir("runs", f"{start['id']}-close"), expected, what=start["id"])
     tag = free_tag(project, start["id"])
     project.log("close", what=start["id"], behaviors=results, axe=axe, rules=rules, tag=tag, commit=commit, run=run_name(project, recorder))
     project.save_records(f"{start['id']} close")

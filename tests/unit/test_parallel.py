@@ -778,6 +778,8 @@ class Next(Several):
         self.ordexa("merge", "U-04")
         self.ordexa("next", says=["T-01 重开了", "red T-01"])
         self.tidy_done("T-01")
+        self.ordexa("next", says="close U-01")
+        self.ordexa("close", "U-01")
         self.ordexa("next", says=["现在能开 U-03、U-05", "重开了，先开它", "line U-03 U-05"])
 
     def tidy_done(self, task):

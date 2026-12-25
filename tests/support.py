@@ -250,11 +250,14 @@ class Case(unittest.TestCase):
         self.card_done("T-04", {"tests/four.check": "B-005 下限 | app.low == 1\n"}, {"src/app.py": self.T3[1]["src/app.py"] + "low = 1\n"})
 
     def tidy(self, task, why, code):
-        """重开一张卡，只改写法，再关上。"""
+        """重开一张卡，只改写法，再关上；它那块收过口的，再收口一次。"""
         self.ordexa("reopen", task, why, "--tidy")
         write(self.root, code)
         self.ordexa("refactor", task)
-        return self.ordexa("done", task)
+        said = self.ordexa("done", task)
+        plan = json.loads((self.root / "package/plan.json").read_text(encoding="utf-8"))
+        unit = next(u["id"] for s in plan["starts"] for u in s["units"] if task in u["tasks"])
+        return self.ordexa("close", unit) if any(r.get("what") == unit for r in self.log_rows("close")) else said
 
     def card_two(self, *more):
         write(self.root, self.STUB)

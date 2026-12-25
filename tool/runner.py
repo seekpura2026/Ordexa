@@ -120,7 +120,10 @@ def free_port():
 def worker_count(project):
     """测试分几路同时跑。没设就看处理器，开着几路业务就平分。"""
     if os.environ.get("ORDEXA_WORKERS"):
-        return max(1, int(os.environ["ORDEXA_WORKERS"]))
+        try:
+            return max(1, int(os.environ["ORDEXA_WORKERS"]))
+        except ValueError:
+            raise Usage(f"ORDEXA_WORKERS 写的是 {os.environ['ORDEXA_WORKERS']!r}：写一个整数，或者不设")
     from parallel import how_many
     return max(1, min(4, (os.cpu_count() or 1) // 2 // max(1, how_many(project))))
 

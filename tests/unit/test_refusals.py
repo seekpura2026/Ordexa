@@ -558,7 +558,8 @@ class Package(Case):
         self.ordexa("change", "end", says=["受影响的卡：T-01", "重开的卡：T-01"])
         self.assertIn("red T-01", self.ordexa("next"))
         self.card_done("T-01", {"tests/one.check": "B-001 库存是 6 | app.stock == 6\n"}, {"src/app.py": "stock = 6\n"})
-        self.assertIn("red T-02", self.ordexa("next"), "重开的卡关上，S-0 仍算收口")
+        self.assertIn("ordexa.py close U-01", self.ordexa("next"), "S-0 的块重开过，要再收口一次")
+        self.assertIn("red T-02", self.ordexa("close", "U-01"), "S-0 不用再收")
 
     def test_reopen_needs_a_test_that_shows_the_problem(self):
         self.load("s0")
@@ -597,7 +598,8 @@ class Review(Case):
         write(self.root, {"src/app.py": "stock = 5\ndef take(n):\n    return max(stock - n, 0)\n"})
         for step in ("green", "refactor", "done"):
             said = self.ordexa(step, "T-02")
-        self.assertIn("第 2 轮", said)
+        self.assertIn("ordexa.py close U-02", said)
+        self.assertIn("第 2 轮", self.ordexa("close", "U-02"))
 
     def test_tidy(self):
         self.load("asked")

@@ -294,6 +294,8 @@ def check_handoff(pack, lines, h, spot):
         pack.bad("断链", f"{h['id']}：{h['from']} 在 {lines.units[a]['start']['id']}，比 {h['to']} 的 {lines.units[b]['start']['id']} 还晚", spot, "交出东西的那块不能排在后面的 START：调计划，或者改 from、to")
     if h.get("kind") != "data" or a == b:
         return
+    if b == lines.sample and a not in {u["id"] for u in pack.plan()[0]["units"]}:
+        pack.bad("断链", f"{h['id']}：样板块 {b} 要等后面的 {a} 给数据", spot, f"样板块第一个做，后面都照它抄，不能等谁。把要这份数据的卡（{h['to']}）挪到后面的块，或者把交出数据的卡（{h['from']}）挪进样板块")
     joined = [f"{t} 依赖 {d}" for t, card in pack.tasks().items() for d in card["depends"] if {lines.home.get(t), lines.home.get(d)} == {a, b}]
     if not joined and (a in lines.behind(b) or b in lines.behind(a)):
         late, early = (b, a) if a in lines.behind(b) else (a, b)
