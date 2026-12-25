@@ -191,34 +191,36 @@ def attachment_json(item):
     return json.loads(Path(item["path"]).read_text(encoding="utf-8"))
 
 
-def axe_problem(test, route):
-    """核对 axe 原始结果：是 axe-core、扫的是这一页、扫到了东西、没有违规。返回 (问题, 提醒)。"""
-    items = [a for a in test["attachments"] if a.get("name") == "axe"]
-    if not items:
-        return "没有附上 axe 的原始结果", ""
-    reminder = ""
+def axe_problem(tests, states, route):
+    """逐个状态核对 axe 的原始结果：扫过、是 axe-core、是这一页、扫到了东西、没有违规。返回 (问题, 提醒)。"""
+    found = {"axe": [], "page": []}
     try:
-        pages = [attachment_json(a) for a in test["attachments"] if a.get("name") == "page"]
-        if not pages:
-            return "没有附上这一页的网址和状态码（附件 page），扫到错误页也看不出来", ""
-        for page in pages:
+        for item in [a for t in tests for a in t["attachments"] if a.get("name") in found]:
+            found[item["name"]].append(attachment_json(item))
+        scanned = list(dict.fromkeys(str(r.get("state") or "（没写状态名）") for r in found["axe"]))
+        for state in states:
+            if state not in scanned:
+                return f"状态“{state}”没有扫：没有附上它的 axe 原始结果" + (f"，附上的是 {'、'.join(scanned)}" if scanned else ""), ""
+            if not any(p.get("state") == state for p in found["page"]):
+                return f"状态“{state}”没有附上这一页的网址和状态码（附件 page），扫到错误页也看不出来", ""
+        for page in found["page"]:
             if int(page.get("status") or 0) >= 400:
-                return f"扫的页面返回 {page['status']}：{page.get('url')}", ""
-        for result in map(attachment_json, items):
+                return f"状态“{page.get('state')}”扫的页面返回 {page.get('status')}：{page.get('url')}", ""
+        unsure = []
+        for result in found["axe"]:
+            name = f"状态“{result.get('state')}”"
             if (result.get("testEngine") or {}).get("name") != "axe-core":
-                return "附上的不是 axe-core 的结果", ""
+                return f"{name}附上的不是 axe-core 的结果", ""
             url = str(result.get("url") or "")
-            if route and not route_regex(route).fullmatch(urlsplit(url).path or "/"):
-                return f"扫的不是这一页：应该是 {route}，实际是 {url}", ""
+            # 同一个测试还可能替别的行为扫别的页，那几份只查有没有违规
+            if result.get("state") in states and route and not route_regex(route).fullmatch(urlsplit(url).path or "/"):
+                return f"{name}扫的不是这一页：应该是 {route}，实际是 {url}", ""
             if not result.get("passes"):
-                return "axe 什么都没扫到（passes 是 0）", ""
+                return f"{name}axe 什么都没扫到（passes 是 0）", ""
             bad = result.get("violations")
             if bad is None or bad:
-                names = "；".join(f"{v.get('id')}（{v.get('help')}）{len(v.get('nodes') or [])} 处" for v in (bad or [])[:6])
-                return f"有无障碍违规：{names}", ""
-            unsure = [v.get("id") for v in result.get("incomplete") or []]
-            if unsure:
-                reminder = "axe 拿不准、要人看一眼的：" + "、".join(map(str, unsure))
+                return f"{name}有无障碍违规：" + "；".join(f"{v.get('id')}（{v.get('help')}）{len(v.get('nodes') or [])} 处" for v in (bad or [])[:6]), ""
+            unsure += [str(v.get("id")) for v in result.get("incomplete") or []]
     except (ValueError, OSError, KeyError, AttributeError, TypeError) as error:
         return f"axe 附件读不出来：{error}", ""
-    return "", reminder
+    return "", "axe 拿不准、要人看一眼的：" + "、".join(dict.fromkeys(unsure)) if unsure else ""
