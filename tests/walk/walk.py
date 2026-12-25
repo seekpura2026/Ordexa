@@ -191,6 +191,7 @@ class Walk:
         self.step("review U-02")
         text, _ = self.next()
         assert "U-02 在等评审" in text and "1-engineering/REQUEST.md" in text and "1-product/REQUEST.md" in text and "1-security/REQUEST.md" in text, text
+        self.step("rehearse", says="第一次部署演练")  # 样板块收口就做，不等评审
         self.step("red T-03", ["t03-tests"], "B-013")
         finding = {"id": "F1", "level": "must", "where": "migrations/001-items.sql:4", "what": "数据库没有拦住负数库存", "repro": "update item set stock = -1", "expected": "被约束拒绝"}
         self.verdict(("engineering", finding))()
