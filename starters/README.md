@@ -15,7 +15,7 @@
 
 1. `commands.json`、`deploy.json` 在出包第 6 步抄进 `package/`，按项目改。
 2. `commands.json` 里已经写着 `starter`，`pack` 照它把其余文件放进 `package/starter/`。S-0 搭骨架时抄到项目根目录（连同点开头的），运行 `pnpm install`。
-3. 骨架里没有写健康检查和首页内容，它们是第一张卡，要先有失败的测试。`Dockerfile` 和冒烟脚本会访问 `/api/health`。
+3. 骨架里没有写健康检查和首页内容，它们是第一张卡，要先有失败的测试。`Dockerfile` 和冒烟脚本会访问 `/api/health`。没建表时它可以回 503：`deploy.json` 里 `up` 和 `wipe` 只起数据库，应用等 `migrate`、`restore` 做完才起来。所以 `wipe` 之后 `read` 读不出来是对的。没有数据库的项目，`migrate` 写进 `not_needed`，应用就要在 `up` 里起：去掉末尾的 `db`。
 4. `deploy/mark.sh` 和 `deploy/read.sh` 要自己写：一个从正式接口写进一个对象，一个读出来打印。`read` 只打印各版本都有、不会自己变的字段。
 5. `open`（`node scripts/open.mjs`）给人打开系统自己用：建一个自己的库，放演示数据，正式构建、正式启动，打印网址和每个角色的账号；Ctrl-C 停，库一起删。还打印库的地址，只在本机用，想看存成什么样就连它。演示数据在 `scripts/demo/`，骨架里还没有：做登录的那张卡放每个角色一个账号（只看本部门的角色放两个人、两个部门），后面的块各加一个文件。
 
@@ -454,8 +454,10 @@ perl -pi -e 's/>Close</>关闭</; s/^(\s+)Close$/$1关闭/; s/"Close toast"/"关
 - `tests/support/page.ts`：页面测试的 `test`、`expect` 从它这里来。走到一个状态、断言看到了它，就在原地调用 `checkState(page, testInfo, '库存不足', { role: '员工', fails: ['409 /api/requests'] })`，状态名和 `acceptance.json` 的 `states` 一字不差，`fails` 写这个状态本来就该失败的请求。它扫 axe，在 `package/surfaces.json` 写的几种宽度（没写就是 390、768、1280）各照 `package/tool/page_rules.js` 查一遍、截一张图，附上 `axe`、`page`、`rules` 和每种宽度一张 `shot-*`；少一份、名字对不上、有要改的，工具都不认。截图由工具挪到 `construction/shots/`，不进 git。它不关 CSP，登录后的页面直接用测试里的 `page`。
   - 它只看，不替页面动手：除了换窗口宽窄、把整页从头滚到底一次，什么都不改。滚到才浮现、之后留着的，查得到；滚走又收起来的，没查。弹窗、菜单开着时后面的页面不滚。
   - 里面自己滚的框（`main` 自己滚的后台、长弹窗、横着滚的一排）它不滚：滚在外面的字只查写得对不对（`undefined`、内部编号、没格式化的时间、禁用词、日期和金额的写法），图里只有露出来的那一段。
+  - 原来的宽度看得见、换了宽度就没了的（跟着鼠标的提示、没写 `role` 的下拉），里面露着 `undefined` 这类字照样拦，另写一条提醒说这块没查。
+  - 导航、页头、侧栏里的 `role=menu`（antd 的 `Menu`）当成一直在那儿的导航，不算弹层：窄屏收起来不拦，正文照样滚。
   - 没查到的都写成 `unseen` 提醒，说是哪一块。要查，就在测试里滚到那里、断言看到它，再调一次。
-  - 换了宽度，开着的弹层自己关了，报 `closed`：查的已经是关着的页面。先让它不关；组件库自己这样、改不了的，传 `reopen: () => page.getByRole('combobox', { name: '状态' }).click()`，关了就再打开。
+  - 换了宽度，开着的弹层自己关了，报 `closed`：查的已经是关着的页面。先让它不关；组件库自己这样、改不了的，传 `reopen: () => page.getByRole('combobox', { name: '状态' }).click()`，关了就再打开；查完、窗口还原以后又关了，也再打开一次。
   - 页面自己回 404、403，本来就该这样的，写进 `fails`；“服务出错”那个状态本来就回 500 的，也这样写，会记一条提醒，请评审看截图是不是设计里的出错页。
 - `tests/support/axe.ts`：`checkState` 用的那一份 axe 助手，测试里不用单独调用。
 - `scripts/site.mjs`：浏览器测试的网站和 `open` 共用这一份，构建、启动、停止、删库都在里面。任何一个网站自己停了，就全部停，这次测试不算过。

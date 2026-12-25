@@ -116,9 +116,10 @@ const settle = (page: Page) => page.evaluate(async () => {
 type Layer = { el: Element; box: Element; element: string; text: string; shown: () => boolean; same: () => boolean }
 
 /** 现在开着的弹层：弹窗、菜单、下拉、气泡，浮在页面上面的那种。只看，不碰。
- *  占满窗口一整边的是导航、提示条，不算；放在 aria-live 里的是过几秒自己收起来的提示，也不算。 */
+ *  占满窗口一整边的是导航、提示条，不算；导航、页头、侧栏里的菜单多半一直在那儿（antd 的 Menu 就是 role=menu），也不算，从里面弹出来的小菜单宁可漏掉；放在 aria-live 里的是过几秒自己收起来的提示，也不算。 */
 const layers = (page: Page) => page.evaluateHandle(() => {
-  const out: Layer[] = []
+  const out: Layer[] = [], inside = ':is(main, article, dialog, [role=dialog]) *' // 正文、弹窗里自己的 header 不是页头，菜单照样算弹层
+  const BARS = `nav, [role=navigation], :is(header, [role=banner], aside, [role=complementary]):not(${inside})`
   const chain = (el: Element | null): Element[] => (el && el !== document.body ? [el, ...chain(el.parentElement)] : [])
   const marks = (el: Element) => chain(el).map((at) => (at.cloneNode() as Element).outerHTML + at.matches(':popover-open')).join('')
   const edge = (r: DOMRect) => (r.height > innerHeight * 0.8 && (r.left <= 1 || r.right >= innerWidth - 1)) || (r.width > innerWidth * 0.9 && (r.top <= 1 || r.bottom >= innerHeight - 1))
@@ -131,6 +132,7 @@ const layers = (page: Page) => page.evaluateHandle(() => {
   }
   for (const el of document.querySelectorAll(':modal, :popover-open:not([popover=manual]), [aria-modal=true]')) add(el, el)
   for (const el of document.querySelectorAll('dialog, [role=dialog], [role=alertdialog], [role=menu], [role=listbox], .ant-select-dropdown, .ant-picker-dropdown, .ant-dropdown, .ant-popover')) {
+    if (el.matches('[role=menu]') && el.closest(BARS)) continue
     const box = chain(el).find((at) => /absolute|fixed/.test(getComputedStyle(at).position))
     if (box && !edge(box.getBoundingClientRect())) add(el, box)
   }
@@ -143,6 +145,21 @@ const gone = (page: Page, first: Layers, now: Layers) => page.evaluate(([old, op
   const fresh = open!.filter((one) => !old!.some((was) => was.el === one.el)).length
   return old!.filter((one) => !one.shown()).slice(fresh).map((one) => ({ element: one.element, text: one.text, styled: one.same() }))
 }, [first, now])
+
+/** 原来的宽度看得见的字，一块一块记着。换一种宽度就叫一次 seen，还看得见的划掉；left 说剩下的：哪种宽度都没再看见，就是没查。
+ *  弹层里的由 closed 说；过几秒自己收起来的提示不算。 */
+const shownNow = (page: Page, first: Layers) => page.evaluateHandle((open) => {
+  const shown = (el: Element) => el.isConnected && el.checkVisibility({ visibilityProperty: true, opacityProperty: true }), flat = (text: string) => text.replace(/\s+/g, ' ').trim()
+  const rest = new Map<Element, string>()
+  for (const el of document.querySelectorAll('body *')) {
+    const text = flat([...el.childNodes].map((node) => (node.nodeType === 3 ? node.textContent : '')).join(''))
+    if (text && shown(el) && !open.some((one) => one.box.contains(el)) && !el.closest('[aria-live=polite], [aria-live=assertive], [role=status], [role=alert], [role=log]')) rest.set(el, text)
+  }
+  return {
+    seen: () => { const here = flat(document.body.innerText); for (const [el, text] of rest) if (shown(el) || here.includes(text)) rest.delete(el) },
+    left: (): Finding[] => (rest.size ? [{ rule: 'unseen', element: '页面', text: [...rest.values()][0]!.slice(0, 40), why: `原来看得见的这块，换了宽度就没了，没查${rest.size > 1 ? `（这样的有 ${rest.size} 处）` : ''}`, count: 1 }] : []),
+  }
+}, first)
 
 /** 把整页从头滚到底，再回到原来的地方：滚到才浮现的内容、滚到才下载的图，这样才看得见、查得到。最多 40 屏。
  *  弹层开着时不滚，滚了它们会收起来。返回一个函数：叫它，说整页里有什么没查到。里面自己滚的框由 page_rules.js 说。 */
@@ -247,7 +264,7 @@ function tell(findings: Finding[]) {
 /**
  * 走到一个状态、断言看到了它，就在原地调用。state 和 acceptance.json 里这条行为的 states 一字不差。
  * role：现在是谁在看。fails：这个状态本来就该失败的请求，例如 ['409 /api/requests']；本来就是 404、403 的页，写页面自己的 ['404 /works/no-such']；“服务出错”那个状态本来就回 500 的一样写，它会记一条提醒，请评审看这一页。
- * reopen：有的弹层窗口一变宽窄就自己关，关了就调用它再打开。
+ * reopen：有的弹层窗口一变宽窄就自己关，关了就调用它再打开；查完、窗口还原以后又关了，也再打开一次。
  * 附件：rules（每种尺寸各查到什么）和 shot-390 这样的截图，一种尺寸一张。查完把窗口宽度还原。
  */
 export async function checkState(page: Page, testInfo: TestInfo, state: string, options: Options = {}): Promise<void> {
@@ -297,8 +314,9 @@ async function inspect(page: Page, testInfo: TestInfo, state: string, log: Log, 
   }
   await settle(page)
   const first = await layers(page), before = await filled(page)
+  const kept = await shownNow(page, first), start = (await check(usual.width)).stop
   // 焦点只在原来的宽度算数：我们来回换宽度，可能会把它弄丢
-  const focusLost = (await check(usual.width)).stop.some((one) => one.rule === 'dialog-focus')
+  const focusLost = start.some((one) => one.rule === 'dialog-focus')
   let told_: string[] = [] // 已经说过关了的弹层，后面几种宽度不再说
   try {
     if (sizes.every((size) => size.view.width !== usual.width)) { await look(); await scan() } // 有一种和现在一样宽，就等查到它再扫，不另滚一遍
@@ -308,6 +326,7 @@ async function inspect(page: Page, testInfo: TestInfo, state: string, log: Log, 
       let now = await look()
       if (reopen && now.closed.some((one) => !one.styled)) { await reopen(); now = await look() }
       const { open, closed, unseen } = now, result = await check(size.view.width, size.zoomed)
+      await kept.evaluate((all) => all.seen())
       result.note.push(...(await unseen.evaluate((say) => say())))
       for (const { styled, ...one } of closed.filter((row) => !told_.includes(row.element + row.text))) {
         if (styled) result.note.push({ rule: 'closed', ...one, why: '这种宽度的样式把它藏起来了，查的是关着的页面', count: 1 })
@@ -334,6 +353,11 @@ async function inspect(page: Page, testInfo: TestInfo, state: string, log: Log, 
       scrollTo({ left, top, behavior: 'instant' })
     })
   }
+  if (reopen && (await gone(page, first, await layers(page))).some((one) => !one.styled)) await reopen()
+  // 字写得对不对跟宽度没关系：原来的宽度查出来、后来哪种宽度都没再看见的，照样算。排版的不算，那种宽度不一定要查
+  const again = new Set(Object.values(widths).flatMap((one) => [...one.stop, ...one.note]).map((one) => one.rule + one.text))
+  whole.stop.push(...start.filter((one) => /^(raw-.*|placeholder|words|(date|money)-format)$/.test(one.rule) && !again.has(one.rule + one.text)).map((one) => ({ ...one, why: `${one.why}（换了宽度就看不到它了）` })))
+  whole.note.push(...(await kept.evaluate((all) => all.left())))
   const back = lost(before, await filled(page), String(usual.width)) // 还原以后再比一次
   if (!Object.values(widths).some((one) => one.stop.some((f) => f.rule === 'lost-input'))) whole.stop.push(...back)
   if (ownFail && status.status >= 500) whole.note.push({ rule: 'server-error', element: pathOf(page.url()), text: '', why: `按 ${status.status} 扫的：看截图，要是设计里的出错页，不是框架自带的那张`, count: 1 })

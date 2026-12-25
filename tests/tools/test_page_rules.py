@@ -55,7 +55,7 @@ class PageRules(RealTools):
         self.passes("tests/pages/late.spec.ts", 1, env={"ORDEXA_SIZES": "390"})
 
     def test_layers_that_close(self):
-        self.passes("tests/pages/layers.spec.ts", 5)
+        self.passes("tests/pages/layers.spec.ts", 9)
 
     def test_meant_to_be_404_and_hash_routes(self):
         self.passes("tests/pages/meant.spec.ts", 4)

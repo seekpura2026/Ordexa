@@ -58,3 +58,40 @@ test('过几秒自己收起来的提示条，组件库给它 role=dialog 的，�
   await open(page, toast(''), away)
   await expect(checkState(page, testInfo, '已提交')).rejects.toThrow(/\[closed\] .*“已提交”/)
 })
+
+const LINKS = '<ul role="menu" style="list-style:none;margin:0;padding:0"><li role="menuitem" tabindex="0">作品</li><li role="menuitem" tabindex="-1">关于</li></ul>'
+const LONG = Array.from({ length: 60 }, (_, i) => `<p>第 ${i + 1} 行</p>`).join('')
+
+test('一直在那儿的导航写了 role=menu，又不贴边：窄屏收起来不拦，正文照样滚到底', async ({ page }, testInfo) => {
+  for (const [bar, small] of [
+    [`<aside style="position:fixed;left:16px;top:16px;bottom:16px;width:160px">${LINKS}</aside>`, '<header><button>菜单</button></header>'],
+    [`<nav aria-label="主导航" style="position:fixed;right:16px;top:16px;width:160px">${LINKS}</nav>`, '<header><button>菜单</button></header>'],
+    [`<header style="height:120px"><div style="position:absolute;left:50%;top:0;transform:translateX(-50%)">${LINKS}</div></header>`, '<header><button>菜单</button></header>'],
+  ] as const) {
+    await open(page, `<div style="padding-left:200px">${LONG}</div>`, `const at=document.createElement('div');document.body.prepend(at);const q=matchMedia('(max-width:900px)');const f=()=>{at.innerHTML=q.matches?${JSON.stringify(small)}:${JSON.stringify(bar)}};q.onchange=f;f()`)
+    await checkState(page, testInfo, '默认')
+    expect(rules(testInfo).widths[1280].note).toEqual([])
+    expect(rules(testInfo).note).toEqual([])
+  }
+})
+
+test('正文里自己的 header 弹出来的菜单，还是弹层', async ({ page }, testInfo) => {
+  await open(page, `<header><button>更多</button><div class="pop" id="x">${LINKS}</div></header>`, 'addEventListener("resize",()=>document.getElementById("x")?.remove())')
+  await expect(checkState(page, testInfo, '更多打开')).rejects.toThrow('[closed] 390 宽 ul[role=menu]“作品 关于”')
+})
+
+test('换了宽度就没了、又认不出是弹层的：里面写错的照样拦，没写错的说一句没查', async ({ page }, testInfo) => {
+  const away = 'addEventListener("resize",()=>{document.getElementById("x").hidden=true})'
+  await open(page, '<div class="pop" id="x">转给 undefined</div>', away)
+  await expect(checkState(page, testInfo, '更多打开')).rejects.toThrow('“更多打开”有 1 处要改：\n- [raw-id] 1280 宽 div#x“转给 undefined”：')
+  await open(page, '<div class="pop" id="x">转给王芳</div>', away)
+  await checkState(page, testInfo, '更多打开')
+  expect(rules(testInfo).note).toEqual([expect.objectContaining({ rule: 'unseen', text: '转给王芳', why: '原来看得见的这块，换了宽度就没了，没查' })])
+})
+
+test('给了 reopen 的，查完还开着，接着能选', async ({ page }, testInfo) => {
+  await open(page, SELECT, TOGGLE + 'addEventListener("resize",()=>show(false))')
+  await page.getByRole('combobox').click()
+  await checkState(page, testInfo, '下拉打开', { reopen: () => page.getByRole('combobox').click() })
+  await page.getByRole('option', { name: '已批准' }).click({ timeout: 2000 })
+})
