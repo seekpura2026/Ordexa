@@ -858,6 +858,10 @@ def need_units(project, state, start):
     left = [u["id"] for u in start["units"] if not state.unit_closed(u)]
     if left:
         raise Refuse("没通过", f"{start['id']} 还有没收口的块：{'、'.join(left)}", "construction/PROGRESS.md", "先收口它们。" + project.command("next"))
+    from review import need_review
+    for unit in start["units"]:
+        if state.alone(unit["id"]):  # 收口就评的块，自己那次要先过
+            need_review(project, state, unit["id"])
 
 
 def close_start(project, state, start, commit):

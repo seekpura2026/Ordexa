@@ -114,6 +114,26 @@ class Spoiled(unittest.TestCase):
             files["design/api.json"]["paths"]["/api/form_002/{id}"]["post"]["x-roles"] = {"仓库": "全部"}
         self.one(swap, "断链", "P-04 的“动作”说 passForm002 给 主管 用", "package/design/pages/P-04.md:20")
 
+    def test_every_operation_tried_by_every_role(self):
+        def untold(files):
+            for b in files["acceptance.json"]:
+                b["covers"] = [c for c in b.get("covers", []) if c != "passForm002:roles"]
+        self.one(untold, "没覆盖", "接口 passForm002 没有哪条行为拿每个角色试它", "package/acceptance.json")
+
+        def exempt(files):
+            untold(files)
+            files["design/api.json"]["paths"]["/api/form_002/{id}"]["post"]["x-caller"] = "worker"
+        self.assertFalse([b for b in self.look(exempt)[0] if "每个角色" in str(b)])
+
+        def open_to_all(files):
+            untold(files)
+            files["design/api.json"]["paths"]["/api/form_002/{id}"]["post"]["x-roles"] = {"公开": "全部"}
+        self.assertFalse([b for b in self.look(open_to_all)[0] if "每个角色" in str(b)])
+
+        def bare(files):
+            del files["design/api.json"]["paths"]["/api/form_002/{id}"]["post"]["x-roles"]
+        self.assertTrue([b for b in self.look(bare)[0] if "要拿每个角色试 passForm002，可它没写 x-roles" in str(b)])
+
     def test_an_example_with_a_column_the_table_lacks(self):
         def spoil(files):
             files["examples/form_003.json"][1]["amount"] = files["examples/form_003.json"][1].pop("quantity")

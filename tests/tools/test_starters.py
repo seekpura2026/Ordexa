@@ -26,7 +26,8 @@ from support import Case, REPO, git, write  # noqa: E402
 
 CASES = Path(__file__).resolve().parent / "cases/starters"
 LAYERS = {"e2e": {"run": "pnpm exec playwright test", "kind": "playwright", "files": ["tests/e2e/*.spec.ts"]},
-          "api": {"run": "pnpm exec vitest run --config vitest.api.ts", "kind": "vitest", "files": ["tests/api/*.test.ts"]}}
+          "api": {"run": "pnpm exec vitest run --config vitest.api.ts", "kind": "vitest", "files": ["tests/api/*.test.ts"]},
+          "speed": {"run": "pnpm exec vitest run --config vitest.speed.ts", "kind": "vitest", "files": ["tests/speed/*.test.ts"]}}
 TOOL = """import sys
 sys.path[:0] = [sys.argv[1]]
 from base import Project
@@ -120,9 +121,10 @@ class Ports(unittest.TestCase):
 class Starter(Case):
     """骨架加上一个会写库、会倒下的小页面，自己的数据库容器。"""
 
-    def prepare(self, starter):
+    def prepare(self, starter, cases=(CASES,)):
         shutil.copytree(str(REPO / "starters" / starter), str(self.root), ignore=shutil.ignore_patterns("node_modules", ".next"))
-        shutil.copytree(str(CASES), str(self.root), dirs_exist_ok=True)
+        for case in cases:
+            shutil.copytree(str(case), str(self.root), dirs_exist_ok=True)
         git(self.root, "init", "-q")
         git(self.root, "commit", "-q", "--allow-empty", "-m", "x")
         name = f"ordexa-dev-starters-{os.getpid()}"

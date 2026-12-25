@@ -24,6 +24,7 @@ process.exit(await serve('open', port, async (site) => {
   const accounts = await loadDemoData(site)
   console.log(`\n系统开着：${site.url}`)
   for (const { role, login, password } of accounts) console.log(`  ${role}：账号 ${login}，密码 ${password}`)
-  if (accounts.length === 0) console.log('  没有账号（scripts/demo-data.mjs 没有返回）')
+  if (accounts.length === 0) console.log('  没有账号（scripts/demo/ 里还没有哪一块返回账号）')
+  console.log(`  数据库，只在本机用：DATABASE_URL=${site.databaseUrl}`)
   console.log('按 Ctrl-C 停，数据库会一起删掉。跑测试、重新构建之前先停掉它。\n')
 }))

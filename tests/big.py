@@ -62,7 +62,7 @@ def big(things=12, more=0, padding=0):
             mine.append(f"B-{at + 1:03}{len(mine) + 1:02}")
             behaviors.append(behavior(mine[-1], title=title, **extra))
         for number, cover in enumerate((f"list{code}:200", f"list{code}:401", f"get{code}:200", f"get{code}:404", f"create{code}:201", f"create{code}:409", f"pass{code}:200", f"pass{code}:403")):
-            act(f"{name} {cover}", covers=[cover], requirements=[needs[number % 6]])
+            act(f"{name} {cover}", covers=[cover] + ([f"{v}{code}:roles" for v in ("list", "get", "create", "pass")] if number == 7 else []), requirements=[needs[number % 6]])
         for page, states in zip(pages, (["默认", "没有单子"], ["默认", "件数超了"])):
             for state in states:
                 act(f"{name}：{state}", layer="e2e", page=page, states=[state], requirements=[needs[0]])
