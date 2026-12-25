@@ -312,6 +312,8 @@ def record(project, unit, target):
     for name, digest in now["files"].items():
         a, o, t = (data if data is None else sha(data) for data in (project.blob(c, name) for c in (base, ours, theirs)))
         sneaked = o is not None and o != a and was.accepted.get(name) != o   # 这一路改过，又没有红过
+        if t != a and digest != (t if o == a else joined(project, name, base, ours, theirs)):
+            settled.append(name)
         if t == a or sneaked:
             if o == a and digest == o:
                 files[name] = digest
@@ -319,8 +321,6 @@ def record(project, unit, target):
                 files[name] = was.accepted[name]
             continue
         files[name] = digest
-        if digest != (t if o == a else joined(project, name, base, ours, theirs)):
-            settled.append(name)
     project.log("synced", what=unit, main=theirs, commit=commits[-1], files=files, tests=now["tests"], settled=settled,
                 reopened=[t for t in mine if state.tasks[t].closed and any(t in e["tasks"] for e in changes)],
                 behaviors=[b for t in mine for b in state.tasks[t].behaviors if any(b in e["behaviors"] for e in changes)])

@@ -93,7 +93,8 @@ class Several(Case):
         self.assertEqual(len(ids), len(set(ids)))
         runs = [r["run"] for r in rows if r.get("run")]
         for run in runs:
-            self.assertTrue((self.root / "construction" / run / "record.json").is_file(), run)
+            json.loads((self.root / "construction" / run / "record.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(runs), len(set(runs)), "运行记录的目录撞了")
         return rows
 
 
@@ -134,20 +135,22 @@ class Together(Several):
         git(self.root, "commit", "-qm", "共用的")
         self.both("U-03", "U-04")
         for unit, value in (("U-03", 3), ("U-04", 4)):
-            write(self.place(unit), {"src/shared.py": f"a = {value}\n"})
+            two = (self.place(unit) / "tests/two.check").read_text(encoding="utf-8")
+            write(self.place(unit), {"src/shared.py": f"a = {value}\n", "tests/two.check": two + f"B-002 第 {value} 组 | app.take({value}) == {5 - value}\n"})
             git(self.place(unit), "commit", "-qam", "顺手改了共用的")
         self.ordexa("merge", "U-03", says=["没有哪一路占着的文件", "src/shared.py"])
         before = self.still()
         said = self.ordexa("merge", "U-04", ok=1, says=["U-04 和主线冲突（合不进来）", "src/shared.py", "line"])
         self.assertNotIn("log.jsonl", said)
         self.assertEqual(self.still(), before)
-        self.at("U-04", "line", ok=1, says=["1 个文件要手工解", "src/shared.py"])
+        self.at("U-04", "line", ok=1, says=["2 个文件要手工解", "src/shared.py", "tests/two.check"])
         self.at("U-04", "red", "T-04", "B-014", ok=1, says="合并做到一半")
         self.ordexa("merge", "U-04", ok=1, says="合到一半")
         self.at("U-04", "line", ok=1, says="要手工解")
-        write(self.place("U-04"), {"src/shared.py": "a = 7\n"})
         git(self.place("U-04"), "add", "src/shared.py")
-        self.at("U-04", "line", says="合进来了")
+        write(self.place("U-04"), {"src/shared.py": "a = 7\n", "tests/two.check": two + "B-002 第 3 组 | app.take(3) == 2\nB-002 第 4 组 | app.take(4) == 1\n"})
+        git(self.place("U-04"), "add", "src/shared.py", "tests/two.check")
+        self.at("U-04", "line", says=["合进来了", "手工解过冲突的测试：tests/two.check"])
         self.assertEqual(git(self.place("U-04"), "status", "--porcelain"), "")
         self.assertIn("交回主线的会话", self.at("U-04", "next"))
         self.ordexa("merge", "U-04", says="合进主线了")
