@@ -55,7 +55,7 @@ S-2 的卡里还有一条上一张卡就做成了的行为：`red` 拦下来，�
 | 页面打分：少一页、少一项、写了 6 分、两份取低的、核心页面不够分、普通页面三轮以后记账 | `unit/test_score.py` |
 | 页面没过：少状态、少宽度、别的页、有要改的却过了；截图挪到 `construction/shots/` | `tools/test_real_tools.py` 的 `AxeFlow.test_rules` |
 | 页面规则自己准不准；`checkState` | `tools/test_page_rules.py` |
-| 起步模板：两个分支各加一块，合起来不冲突、构建和测试都过；重名说清是哪两个文件；`tryEveryRole`、比迁移、量快慢，好的过、坏的因为断言失败 | `tools/test_blocks.py`，两块业务在 `tools/cases/blocks/` |
+| 起步模板：两个分支各加一块，合起来不冲突、构建和测试都过；重名说清是哪两个文件；后台任务不占光网站的连接、几个实例只有一个在做；`tryEveryRole`、比迁移、量快慢，好的过、坏的因为断言失败 | `tools/test_blocks.py`，两块业务在 `tools/cases/blocks/` |
 | 每个接口有没有拿每个角色试过（`covers` 写 `…:roles`） | `unit/test_big.py` 的 `Spoiled` |
 | 无障碍；`done` 引用 `refactor` 的浏览器结果 | `tools/test_real_tools.py` 的 `AxeFlow` |
 
