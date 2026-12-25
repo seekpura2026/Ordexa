@@ -2,7 +2,7 @@
 
 | 命令 | 测什么 | 要什么 | 用时 |
 |---|---|---|---|
-| `python3 tests/run.py unit` | 查漏、每一种拦人、施工的顺序、并发、超时、密钥 | Python 3.9、git | 约 200 到 320 秒 |
+| `python3 tests/run.py unit` | 查漏、每一种拦人、施工的顺序、并发、超时、密钥 | Python 3.9、git | 约 200 到 320 秒；和走一遍同时跑时约 11 分 |
 | `python3 tests/run.py tools` | 真的 Vitest、Playwright、axe，每种容易读错的情况 | 加上 node、pnpm、Chromium、Docker | 约 6 分（和走一遍同时跑时量的） |
 | `python3 tests/run.py` | 上面两样 | 同上 | 两样的用时加起来 |
 | `python3 tests/walk/walk.py --work <还不存在的目录>` | 从 `init` 走到“全部完成” | 加上 Docker | 约 6 分 |
