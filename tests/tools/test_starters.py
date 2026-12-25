@@ -10,6 +10,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -49,6 +50,11 @@ class Ports(unittest.TestCase):
 
     def setUp(self):
         self.addCleanup(lambda: [runner.release(p) for p in list(runner.HELD)])
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        patch = mock.patch("runner.port_folder", return_value=Path(folder.name))
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def test_how_many(self):
         for wanted, cores, count in [("", 10, 4), ("", 6, 3), ("", 1, 1), ("2", 10, 2), ("6", 10, 6), ("0", 10, 1)]:
@@ -81,6 +87,34 @@ class Ports(unittest.TestCase):
             self.assertEqual(list(runner.HELD), [busy])
             requests = [runner.environment(Project(REPO)) for _ in range(2)]  # 只剩两个，两份评审请求各一个
             self.assertEqual({env["E2E_PORTS"] for env in requests}, {str(first + n) for n in range(3)} - {str(busy)})
+
+    def test_ports_in_review_requests_are_left_alone(self):
+        """写进评审请求的端口，命令结束以后也先不挑；只剩它们时照样拿，过了 3 小时就不算。"""
+        first, project = quiet_range(20), Project(REPO)
+
+        def numbers(env):
+            return [int(p) for p in env["E2E_PORTS"].split(",")]
+        with mock.patch.dict(os.environ, {"ORDEXA_PORTS": f"{first}-{first + 19}", "ORDEXA_WORKERS": "4"}):
+            requests = [runner.environment(project) for _ in range(2)]
+            given = {p for env in requests for p in numbers(env)}
+            self.assertEqual(len(given), 8)
+            for env in requests:
+                runner.release_ports(env)
+            for _ in range(50):
+                env = runner.site_ports(4)
+                self.assertEqual((len(numbers(env)), given & {*numbers(env)}), (4, set()))
+                runner.release_ports(env)
+            Recorder(project, Path(runner.port_folder()) / "x")  # 工具自己跑命令，不算给出去
+            self.assertEqual({p for p in range(first, first + 20) if runner.lent(p)}, given)
+            others = [runner.free_port() for _ in range(12)]
+            self.assertEqual(given & {*others}, set())
+            begin = time.monotonic()
+            env = runner.site_ports(4)
+            self.assertLess(time.monotonic() - begin, 2)
+            self.assertEqual((len(numbers(env)), {*numbers(env)} <= given), (4, True))
+            for port in given:
+                os.utime(str(runner.port_folder() / f"{port}.lent"), (time.time() - 4 * 3600,) * 2)
+            self.assertFalse(any(runner.lent(p) for p in given))
 
 
 class Starter(Case):
@@ -177,6 +211,8 @@ class Together(Starter):
         report, code, env = self.layer("e2e", "tests/e2e/own.spec.ts")
         self.assertEqual((self.statuses(report), code, report.problems), ({"B-301": "passed", "B-302": "passed"}, 0, []), report.tests)
         self.assertEqual(len(env["E2E_PORTS"].split(",")), 2)
+        report, code, _ = self.layer("e2e", "tests/e2e/cached.spec.ts")
+        self.assertEqual((self.statuses(report), code, report.problems), ({"B-309": "passed", "B-310": "passed"}, 0, []), report.tests)
         report, code, _ = self.layer("api", "tests/api/same1.test.ts", "tests/api/same2.test.ts")
         self.assertEqual((self.statuses(report), code, report.problems), ({"B-311": "passed", "B-312": "passed"}, 0, []), report.tests)
 

@@ -31,11 +31,30 @@ def limit_seconds():
 HELD = {}  # 正在用的端口：锁着的文件；系统挑的没有文件
 
 
-def hold(port):
-    """几个工具同时跑时，不让它们从同一段范围里挑中同一个端口。"""
+LENT_FOR = 3 * 3600  # 写进评审请求的端口，这么久之内尽量不给别人
+
+
+def port_folder():
     folder = Path("/tmp") / f"ordexa-ports-{os.getuid()}"
     folder.mkdir(exist_ok=True)
-    stream = open(folder / str(port), "w")
+    return folder
+
+
+def lend(port):
+    """写进评审请求的端口记一笔：命令结束锁就放了，可评审晚些才用它。标记的时间就是文件的修改时间。"""
+    (port_folder() / f"{port}.lent").touch()
+
+
+def lent(port):
+    try:
+        return time.time() - (port_folder() / f"{port}.lent").stat().st_mtime < LENT_FOR
+    except FileNotFoundError:
+        return False
+
+
+def hold(port):
+    """几个工具同时跑时，不让它们从同一段范围里挑中同一个端口。"""
+    stream = open(port_folder() / str(port), "w")
     try:
         fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -72,9 +91,9 @@ def port_range():
 
 
 def idle_ports():
-    """范围里现在空着的，拿一个占一个。"""
+    """范围里现在空着的，拿一个占一个。先挑没写进评审请求的，不够了才用写进去的。"""
     low, high = port_range()
-    for port in random.sample(range(low, high + 1), high - low + 1):
+    for port in sorted(random.sample(range(low, high + 1), high - low + 1), key=lent):
         if port not in HELD and not taken(port) and hold(port):
             yield port
 
@@ -136,9 +155,14 @@ def new_run():
     return f"ordexa_{uuid.uuid4().hex[:10]}"
 
 
-def environment(project):
-    """端口一直占着，到 release 或命令结束：同时写两份评审请求时不会给出同一个；范围窄也要给第二份剩一个。"""
-    return {"COMPOSE_PROJECT_NAME": project_name(project), **site_ports(worker_count(), spare=1), "ORDEXA_RUN": new_run()}
+def environment(project, lending=True):
+    """端口一直占着，到 release 或命令结束：同时写两份评审请求时不会给出同一个；范围窄也要给第二份剩一个。
+    lending：写进请求给评审用的，命令结束以后也尽量不再挑它们。"""
+    env = {"COMPOSE_PROJECT_NAME": project_name(project), **site_ports(worker_count(), spare=1), "ORDEXA_RUN": new_run()}
+    if lending and port_range():
+        for port in env["E2E_PORTS"].split(","):
+            lend(port)
+    return env
 
 
 # ---- 一条命令 ----
@@ -219,7 +243,7 @@ class Recorder:
     def __init__(self, project, folder, cwd=None, env=None, only_layer=None):
         self.project, self.folder, self.cwd = project, Path(folder), Path(cwd or project.root)
         self.only_layer = only_layer  # 只跑一层时，文件就叫 output.txt 和 report.json.gz
-        self.env = env or environment(project)
+        self.env = env or environment(project, lending=False)
         release_ports(self.env)  # 安装、构建这些命令用不到它；真要占端口的，每层测试另外挑
         self.rows = []
 

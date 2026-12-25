@@ -2,12 +2,12 @@
 
 | 命令 | 测什么 | 要什么 | 用时 |
 |---|---|---|---|
-| `python3 tests/run.py unit` | 查漏、每一种拦人、施工的顺序、并发、超时、密钥 | Python 3.9、git | 约 150 秒 |
-| `python3 tests/run.py tools` | 真的 Vitest、Playwright、axe，每种容易读错的情况 | 加上 node、pnpm、Chromium | 约 50 秒 |
-| `python3 tests/run.py` | 上面两样 | 同上 | 约 150 秒 |
-| `python3 tests/walk/walk.py --work <还不存在的目录>` | 从 `init` 走到“全部完成” | 加上 Docker | 约 5 分（两条同时跑） |
-| 同上，加 `--starter node-fastify-next` | 用另一套起步模板再走一遍 | 同上 | 约 5 分（同上） |
-| `sh tests/walk/linux/run.sh [起步模板]` | 在 Linux 容器里走到 `verify` | Docker | 约 75 秒，另加第一次建镜像 |
+| `python3 tests/run.py unit` | 查漏、每一种拦人、施工的顺序、并发、超时、密钥 | Python 3.9、git | 约 150 到 200 秒 |
+| `python3 tests/run.py tools` | 真的 Vitest、Playwright、axe，每种容易读错的情况 | 加上 node、pnpm、Chromium、Docker | 约 65 到 85 秒 |
+| `python3 tests/run.py` | 上面两样 | 同上 | 约 200 秒 |
+| `python3 tests/walk/walk.py --work <还不存在的目录>` | 从 `init` 走到“全部完成” | 加上 Docker | 约 6 分 |
+| 同上，加 `--starter node-fastify-next` | 用另一套起步模板再走一遍 | 同上 | 约 6 分 |
+| `sh tests/walk/linux/run.sh [起步模板]` | 在 Linux 容器里走到 `verify` | Docker | 约 2 分，另加第一次建镜像 |
 
 单元测试在 Linux 容器里也能跑（38 秒）：`docker run --rm --init -v "$PWD:/repo:ro" ordexa-dev-linux python3 tests/run.py unit`，镜像由 `linux/run.sh` 建。
 
