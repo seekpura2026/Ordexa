@@ -401,9 +401,11 @@ function pageRules(config) {
   }
 
   const SHORT = 6
+  const WHEN = /\d{4}([-/.])\d{1,2}\1\d{1,2}|(?:\d{4}\s?年\s?)?\d{1,2}\s?月\s?\d{1,2}\s?日|\d{4}\s?年\s?\d{1,2}\s?月|\d{1,2}:\d{2}(?::\d{2})?/g // 一个日期或时间，中间不该断
   for (const [el, own_] of blocks) {
     const whole = own_.map((i) => i.text).join('')
-    if (letters(whole) > SHORT || letters(whole) < 2 || !/[\p{Script=Han}\d]/u.test(whole) || starts.has(el) || own_.some((i) => squeezed.has(i.el) || breaks(i))) continue
+    if (letters(whole) > SHORT && letters(whole.replace(WHEN, '')) > SHORT) continue // 日期、时间再长也算短词
+    if (letters(whole) < 2 || !/[\p{Script=Han}\d]/u.test(whole) || starts.has(el) || own_.some((i) => squeezed.has(i.el) || breaks(i))) continue
     if (lines(own_.flatMap((i) => i.rects)) < 2 || el.querySelector('br')) continue
     const m = info.get(el), button = climb(el, (e) => buttons.has(e), 4)
     if (button && squeezed.has(button)) continue
@@ -411,17 +413,21 @@ function pageRules(config) {
     const kind = button ?? climb(el, (e) => /^(TD|TH|LABEL)$/.test(e.tagName) || /^(cell|gridcell|columnheader|rowheader)$/.test(role(e)), 4) ?? (tag ? el : null)
     if (!kind) continue
     // 一个字一个字找断在哪：断在顿号、斜杠后面，或者“张三 李四”两个词中间，是正常折行
-    const rows = ['']
-    let last = null
-    for (const i of own_) for (let at = 0; at < i.text.length; at++) {
-      if (!i.text[at].trim()) { rows[rows.length - 1] += ' '; continue }
-      const r = place(i, at)
-      if (!r) continue
-      if (last && middle(r) > last.b) rows.push('')
-      rows[rows.length - 1] += i.text[at]
-      last = r
+    const rows = [''], cuts = [] // cuts：每一行从第几个字开始
+    let last = null, before = 0
+    for (const i of own_) {
+      for (let at = 0; at < i.text.length; at++) {
+        if (!i.text[at].trim()) { rows[rows.length - 1] += ' '; continue }
+        const r = place(i, at)
+        if (!r) continue
+        if (last && middle(r) > last.b) { rows.push(''); cuts.push(before + at) }
+        rows[rows.length - 1] += i.text[at]
+        last = r
+      }
+      before += i.text.length
     }
-    const bad = rows.slice(1).some((next, n) => !/[、，；,;/·|]\s*$/.test(rows[n]) && !(/(^|\s)\p{Script=Han}{2,}\s+$/u.test(rows[n]) && /^\p{Script=Han}{2,}(\s|$)/u.test(next)))
+    const when = [...whole.matchAll(WHEN)].some((m) => cuts.some((at) => at > m.index && at < m.index + m[0].length))
+    const bad = when || letters(whole) <= SHORT && rows.slice(1).some((next, n) => !/[、，；,;/·|]\s*$/.test(rows[n]) && !(/(^|\s)\p{Script=Han}{2,}\s+$/u.test(rows[n]) && /^\p{Script=Han}{2,}(\s|$)/u.test(next)))
     if (bad) once('short-wrap', kind, whole, `${letters(whole)} 个字折成了 ${rows.length} 行“${rows.map((t) => t.trim()).join(' / ')}”：留够宽度，或者写 white-space: nowrap`)
   }
 
