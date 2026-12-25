@@ -197,6 +197,8 @@ def copy_starters(places, target):
     """起步模板跟着包走，几套叠成一份骨架，点开头的文件也带上。两份 json 包里已经有了，不带；编译和打包出来的也不带。"""
     for place, name in sorted(places.items(), key=lambda x: x[0] != "."):
         shutil.copytree(str(SKILL / "starters" / name), str(target / place), ignore=lambda _, names: [n for n in names if starter_leaves_out(n)], dirs_exist_ok=True)
+        if not (SKILL / "starters" / name / "README.md").is_file():  # 网站的两套共用一份说明
+            shutil.copyfile(str(SKILL / "starters/README.md"), str(target / place / "README.md"))
 
 
 def page_helpers(package):
@@ -352,6 +354,8 @@ class Rehearsal:
         self.data = scratch(project, f"rehearse-{folder.name}")
         self.new, self.old, self.last = None, None, None
         self.previous, self.previous_name = None, None
+        self.final = state.all_closed()   # 全部做完以后的那次，样样都要成
+        self.at = ""   # 正在跑哪一步
         self.on = {}   # 现在装着的是哪一版：空的是这一版；旧版是它的目录和提交
 
     def step(self, name, where=None, here=None, want=True):
@@ -365,7 +369,7 @@ class Rehearsal:
         values = {"name": self.name, "port": self.port, "dir": shlex.quote(str(self.data)), "here": here or self.commit, "prev": self.previous or ""}
         for key, value in values.items():
             command = command.replace("{" + key + "}", value)
-        self.count += 1
+        self.count, self.at = self.count + 1, name
         label = f"{self.count:02d}-{name}"
         saved = self.data / "stdout.txt"
         # 标准输出单独留一份，read 前后比的就是它
@@ -398,7 +402,7 @@ class Rehearsal:
         self.new = clone(project, self.commit, self.data / "new")
         for name in ("build", "up", "migrate", "smoke"):
             self.step(name)
-        self.mark("这一版", self.commit, final=state.all_closed())
+        self.mark("这一版", self.commit, final=self.final)
         self.step("restart")
         self.same("重启之后")
         self.step("backup")
@@ -419,9 +423,19 @@ class Rehearsal:
         """用上一版从头起一套，写进数据，升上来，再退回去。退回去的是旧版，看它、读它都用它自己的脚本。"""
         self.old = clone(self.project, self.previous, self.data / "old")
         self.on = old = {"where": self.old, "here": self.previous}
-        for name in ("build", "up", "migrate", "smoke"):
-            self.step(name, **old)
-        self.mark(f"上一版（{before['what']}）", self.previous)
+        whose = f"上一版（{before['what']}）"
+        try:
+            for name in ("build", "up", "migrate", "smoke"):
+                self.step(name, **old)
+            self.mark(whose, self.previous)
+        except Refuse:
+            if self.final:
+                raise
+            # 旧提交改不了：脚本的毛病在这一版已经修好了，就不能让它一直拦着
+            self.notes.append(f"{whose}的 {self.at} 没成，这次没有演练升级和退回。原始输出 {self.recorder.where(f'{self.count:02d}-{self.at}')}")
+            self.step("stop", want=None)
+            self.sweep()
+            return
         self.step("build")
         for action, when in (("upgrade", "升级之后"), ("rollback", "回滚之后")):
             if self.step(action) is not None:
@@ -458,11 +472,14 @@ class Rehearsal:
     def clean(self):
         """出错时也要把容器和卷收走。"""
         if self.started:
-            try:
-                self.step("down")
-            except Refuse as error:
-                self.project.remind("收拾演练的容器没成，请手动清理名字以 " + self.name + " 开头的容器和卷：" + error.what)
+            self.sweep()
         discard(self.data)
+
+    def sweep(self):
+        try:
+            self.step("down")
+        except Refuse as error:
+            self.project.remind("收拾演练的容器没成，请手动清理名字以 " + self.name + " 开头的容器和卷：" + error.what)
 
 
 def rehearse(project):

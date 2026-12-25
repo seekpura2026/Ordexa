@@ -6,14 +6,13 @@ import re
 import shlex
 from collections import Counter
 
-import globs
 import modules
 import score
 import settled
 import tries
 from base import TOOL, Refusals, Refuse, matches, to_json
 from plan import ATTACKED, Package
-from runner import clone, discard, environment, scratch
+from runner import chosen, clone, discard, environment, scratch
 from state import State, passed, waits_line
 
 EXAMPLE = {"role": "", "commit": "", "verdict": "pass 或 changes",
@@ -152,7 +151,7 @@ def not_yet(project, state, subject):
     else:
         fix += "。不同意某条，就把理由写进同一目录的 DISPUTE.md，再运行一次 review"
     if subject == "audit":
-        fix = "把每条 must 写成新卡，先运行 " + project.command('change begin "终审的发现"') + "。不同意某条，就写 DISPUTE.md 再运行一次 audit"
+        fix = "原来某张卡的毛病，重开那张卡来改：" + project.command('reopen T-… "F1 …"') + "；清单里没有的行为，先运行 " + project.command('change begin "终审的发现"') + "，加进最相关的卡；真是一块新东西才开新卡。不同意某条，就写 DISPUTE.md 再运行一次 audit"
     must, untried = [m for r in bad for m in r["must"]], [f"{r['role']} 的 {x['item']}（{x['why']}）" for r in bad for x in r.get("not_tried") or []]
     if untried and not must:
         fix = "把挡路的解决了，再运行一次 " + project.command("audit" if subject == "audit" else f"review {subject}") + "，下一轮只试这几条"
@@ -233,7 +232,7 @@ def how_to(project, state, role, head, target, folder, job=None):
         lines += [commands[k] for k in ("install", "services", "check", "build") if commands.get(k)]
         if commands.get("open"):
             lines.append(f"{commands['open']}    # 打开系统自己用；会打印网址和账号，按 Ctrl-C 停")
-        lines += [f"{how_to_run(state.package, name, layer)}    # {name} 层；只跑几个文件，就把 $(…) 换成文件名" for name, layer in state.package.layers().items()] + ["```", ""]
+        lines += [how_to_run(project, state.package, name, layer) for name, layer in state.package.layers().items()] + ["```", ""]
     example = dict(EXAMPLE, role=role, commit=head)
     if job and job.items:
         example["checked"] = [{**EXAMPLE["checked"][0], "covers": list(job.items)[:1]}]
@@ -255,12 +254,14 @@ def how_to(project, state, role, head, target, folder, job=None):
 """
 
 
-def how_to_run(package, name, layer):
-    """评审自己跑一层测试：写了 in 的进那个目录，尺寸和这一层自己的文件也给上。用括号包着，几行接着跑也各在各的目录。"""
+def how_to_run(project, package, name, layer):
+    """评审自己跑一层测试：写了 in 的进那个目录，尺寸和这一层自己的文件也给上，和工具自己跑的一样。用括号包着，几行接着跑也各在各的目录。"""
+    mine = [f for f in project.files() if matches(f, layer["files"]) and not f.startswith(("package/", "construction/"))]
+    if not mine:
+        return f"# {name} 层：这一层还没有测试"
     sizes = package.sizes_for(name) if layer["kind"] == "playwright" else ""
     ready = ([f"cd {shlex.quote(layer['in'])}"] if layer.get("in") else []) + ([f"export ORDEXA_SIZES={sizes}"] if sizes else [])
-    mine = " ".join(shlex.quote(":(top,glob)" + one) for f in layer["files"] for one in globs.spread(f) or [f])
-    return f"({' && '.join([*ready, layer['run']])} $(git ls-files -co --exclude-standard {mine}))"
+    return f"({' && '.join([*ready, layer['run']])}{chosen(layer, mine)})    # {name} 层；只跑几个文件，就只留那几个文件名"
 
 
 def request(project, state, subject, role, number, head, target, folder, job):

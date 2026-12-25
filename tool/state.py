@@ -686,8 +686,8 @@ def next_after_starts(project, state):
     cmd, tree = project.command, project.tree()
     audit = state.review_state("audit", tree)
     if audit == "changes":
-        return say("终审查出了问题", "把每条必须改的发现写成新卡（任务、行为、计划都要加）；原来某张卡的毛病也可以直接 reopen 它。结果在：" + "、".join(result_paths(state, "audit")),
-                   guide("5-audit", "处理终审的发现"), cmd('change begin "终审的发现"'))
+        return say("终审查出了问题", f"原来某张卡的毛病，重开那张卡来改；清单里没有的行为，先运行 {cmd('change begin')} \"终审的发现\"，加进最相关的卡；真是一块新东西才开新卡。结果在：" + "、".join(result_paths(state, "audit")),
+                   guide("5-audit", "处理终审的发现"), cmd('reopen T-… "F1 …"'))
     if not state.all_closed() or not state.current(state.verify, tree):
         count, owed = len([x for x in state.suggestions if not x.get("page")]), score.booked_line(state)
         also = [f"评审留下 {count} 条建议（{cmd('status')} 里有清单）：值得改的现在一次改完，其余写进 README 的“已知问题”"] if count else []

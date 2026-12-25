@@ -638,6 +638,10 @@ class Review(Case):
         line = "node scripts/open.mjs    # 打开系统自己用；会打印网址和账号，按 Ctrl-C 停"
         self.assertIn(line, text)
         self.assertLess(text.index("怎么把项目跑起来"), text.index(line))
+        self.assertIn("# unit 层：这一层还没有测试", text)
+        write(self.root, {"tests/单子.check": "x", "tests/(shop)/[id] x.check": "x"})
+        text = review.how_to(Project(self.root), State(Project(self.root)), "product", "x", "x", "x")
+        self.assertIn(f"({sys.executable} runner.py 'tests/(shop)/[id] x.check' 'tests/单子.check')    # unit 层；", text)
         self.assertLess(text.index(line), text.index("# unit 层"))
 
 

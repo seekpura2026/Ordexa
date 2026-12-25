@@ -299,7 +299,7 @@ class Suggestions(Case):
         self.ordexa("review", "U-02")
         self.rewrite(not_tried=[{"item": "A1", "why": "没有账号"}])
         self.assertIn("review U-02", self.ordexa("next"))
-        self.ordexa("close", "S-1", ok=1, says="还有没试成的")
+        self.ordexa("close", "S-1", ok=1, says="U-02")
         self.rewrite(not_tried=[])
         self.assertNotIn("review U-02", self.ordexa("next"))
         self.ordexa("review", "U-02", says="已经过了")
@@ -356,7 +356,8 @@ class Audit(Case):
         self.answer(MUST, only="1-engineering")
         self.answer(only="1-final")
         self.ordexa("audit", ok=1, says="会变负数")
-        self.assertIn("终审查出了问题", self.ordexa("next"))
+        self.ordexa("audit", ok=1, says=["重开那张卡来改", "加进最相关的卡", "真是一块新东西才开新卡"])
+        self.ordexa("next", says=["终审查出了问题", "ordexa.py reopen T-…", "加进最相关的卡"])
         self.ordexa("rehearse")
         self.ordexa("audit", ok=1, says="会变负数")
         code = self.T3[1]["src/app.py"] + "low = 1\n"

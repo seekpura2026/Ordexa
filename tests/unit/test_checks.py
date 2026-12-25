@@ -267,6 +267,7 @@ class Checks(Case):
             stream.extractall(str(self.box / "包"))
         starter = self.box / "包/package/starter"
         self.assertTrue((starter / ".gitignore").is_file() and (starter / "tests/support/axe.ts").is_file())
+        self.assertTrue((starter / "README.md").is_file(), "0-setup.md 叫施工的人看它")
         self.assertFalse((starter / "commands.json").exists() or (starter / "deploy.json").exists())
         self.assertIn("starter/.gitignore", json.loads((self.box / "包/package/MANIFEST.json").read_text(encoding="utf-8"))["files"])
         tool = self.box / "包/package/tool/ordexa.py"

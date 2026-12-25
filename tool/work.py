@@ -413,6 +413,7 @@ def exam(project):
         if not scans:
             problems.append(Refuse("没通过", f"有页面，可{whose if len(places) > 1 else '测试目录里'}没有哪个文件导出 expectNoA11yViolations，页面没法扫 axe", folder + "axe.ts",
                                    "照 package/guide/0-setup.md 的“搭骨架”写一个，或从起步模板里抄：export async function expectNoA11yViolations(page, testInfo, state)"))
+    when = {f: (project.root / f).stat().st_mtime_ns for f in state.turners()}
     recorder = Recorder(project, project.new_dir("runs", "exam"))
     start_services(recorder, state.package.commands())
     skipped, quiet = [], []  # 工具不会写小测试、项目也没写的；跳过了连名字都看不到的
@@ -460,6 +461,8 @@ def exam(project):
         problems += [Refuse("页面没过", what, spot(recorder, name, [target]), fix) for what, fix in reports.exam_rules(report, rules, [s.name for s in state.package.sizes(name)])]
         if code == 0:
             problems.append(Refuse("没通过", f"{name} 层有测试失败，命令却返回 0", spot(recorder, name, [target]), "去掉 run 命令里 || true 之类吞掉退出码的写法"))
+    problems += [Refuse("没通过", f"{f} 是跑测试时写出来的，却没写进 .gitignore：留着它，以后每条命令都会说转报告的脚本改过了", f, f"把 {f} 写进 .gitignore（已经提交了的，先 git rm --cached），再考一次")
+                 for f in state.turners() if when.get(f) != (project.root / f).stat().st_mtime_ns]
     finish(recorder, problems)
     project.log("exam", layers=state.exam_key(), helpers=helpers, commit=project.head(), run=run_name(project, recorder))
     own = [n for n, x in layers.items() if x["kind"] == "junit"]
@@ -519,7 +522,7 @@ def red(project, ident, idents):
             if cases[i]["passed"]:
                 project.remind(f"{i} 的 {len(tests)} 个情形里有 {len(cases[i]['passed'])} 个一上来就过了，看它们测没测到东西：" + "、".join(cases[i]["passed"]))
             if results[i][0] == "failed:assertion" and state.package.layers()[layer]["kind"] == "junit":
-                said[i] = cases[i]["said"] = reports.one_line(reports.first_line(results[i][1]))
+                said[i] = cases[i]["said"] = reports.one_line(reports.said_line(results[i][1]))
     rows = [r.split("\t") for r in project.git("diff", "--numstat", "--no-renames", "-z", "HEAD", "--", *EVERYTHING).text.split("\0") if r]
     added = {name: int(plus) if plus.isdigit() else 0 for plus, _, name in rows}
     for name in filter(None, project.git("ls-files", "-o", "--exclude-standard", "-z").text.split("\0")):

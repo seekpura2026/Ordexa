@@ -138,10 +138,13 @@ def read_playwright(path, port=None):
 NAME = re.compile(r"\s*([\w.:\\$+]*\w)(?=\s*:\s|\s*$)")
 ASSERTS = re.compile(r"(?:^|[.:\\$+])(?:\w*(?:Assert|Expectation|MultipleFailures|TestFailed)\w*|ComparisonFailure)$|^org\.mockito\.exceptions\.verification\.|^Xunit\.Sdk\.(?!TestTimeout)", re.I)
 # 找不到要看的控件：界面还没做出来，算该有的失败。标准库取空列表也叫 NoSuchElementException，那是崩了
-NOT_FOUND = re.compile(r"(?:selenium|webdriver|appium|espresso)\W.*(?:NoSuchElement|ElementNot|NoMatchingView|Timeout)\w*$|(?:^|\W)(?:UiObjectNotFound|NoMatchingView|TestingLibraryElement)\w+$", re.I)
-# 第一行话：这样开头的是断言；没有异常名又提到这些的，是没跑起来、连不上、超时
+NOT_FOUND = re.compile(r"(?:selenium|webdriver|appium|espresso)\W.*(?:NoSuchElement|ElementNot|NoMatchingView|Timeout)\w*$|(?:^|\W)(?:UiObjectNotFound|NoMatchingView|TestingLibraryElement)\w+$"
+                       # 替身没被调用、等不到结果、条件不成立：空的实现正好这样
+                       r"|(?:^|[.:\\$+])(?:ReceivedCalls|InvalidCount|ConditionTimeout|ConditionNotSatisfied|Too(?:Few|Many)Invocations|ElementNotFound)(?:Error|Exception)$", re.I)
+ERRORS = re.compile(r"(?:Error|Exception|[.:]\w*timeout|TimeoutExpired)$", re.I)
+# 第一行话：这样开头的是断言；没有异常名又提到这些的，是没跑起来、连不上。超时只认测试工具自己固定的那几句：文件名、测试名、自己写的话里也会有这两个字
 SAID = re.compile(r"(?:Error: *|Failed: *)?(?:assert|expect|XCTAssert|XCTFail|Failed asserting|DID NOT RAISE|Test Failed: No )", re.I)
-STOPPED = re.compile(r"^(?:failed: )?caught error|^panic:|^(?:OneTime)?SetUp\s*:|time(?:d )?-?out|超时|\bcrash(?:ed|es)?\b|(?:unable|failed|could not|cannot) (?:to )?(?:launch|start|connect)|connection (?:refused|reset|closed)|is not running|" + NOT_READY.pattern, re.I)
+STOPPED = re.compile(r"^(?:failed: )?caught error|^panic:|^(?:OneTime)?SetUp\s*:|Test exceeded Timeout value of|Test exceeded execution time allowance|exceeded execution timeout period|test (?:execution )?timed out after|from pytest-timeout|\bcrash(?:ed|es)?\b|(?:unable|failed|could not|cannot) (?:to )?(?:launch|start|connect)|connection (?:refused|reset|closed)|is not running|" + NOT_READY.pattern, re.I)
 
 
 def first_line(text):
@@ -150,12 +153,23 @@ def first_line(text):
     return next((x for x in rows if not re.match(r"Failed$|=== |--- FAIL", x)), rows[0] if rows else "")
 
 
+# 只有位置、只有测试名的行：Rust、GoogleTest、testify、PHPUnit 把真正的话写在它们后面
+PLACE = re.compile(r"(?:Failed|=== .*|--- FAIL.*|unknown file|thread '.*' (?:\(\d+\) )?panicked at \S+|\S+\.\w+:\d+(?::\d+)*|Error Trace:.*|[\w\\]*Test\w*::\w+(?: with data set .*)?):?")
+
+
+def said_line(text):
+    """给人看的那一行原话：跳过只有位置、测试名的。说到一半（冒号结尾）的带上下一行；一行有内容的都没有，就给头两行。"""
+    rows = [x.strip() for x in text.splitlines() if x.strip()]
+    real = [x for x in rows if not PLACE.fullmatch(x)]
+    return " ".join(real[:2] if real and real[0].endswith(":") else real[:1] or rows[:2])
+
+
 def junit_failure(kind, text):
     first = first_line(text)
     names = [m.group(1) for m in (NAME.match(kind), NAME.match(first)) if m]
     if SAID.match(first) or any(ASSERTS.search(n) or NOT_FOUND.search(n) for n in names):
         return "failed:assertion"
-    return "failed:error" if any(re.search(r"(?:Error|Exception)$", n, re.I) for n in names) or STOPPED.search(kind) or STOPPED.search(first) else "failed:assertion"
+    return "failed:error" if any(ERRORS.search(n) for n in names) or STOPPED.search(kind) or STOPPED.search(first) else "failed:assertion"
 
 
 def junit_status(case):
