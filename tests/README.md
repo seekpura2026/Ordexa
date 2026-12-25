@@ -57,6 +57,7 @@ S-2 的卡里还有一条上一张卡就做成了的行为：`red` 拦下来，�
 | 页面没过：少状态、少宽度、别的页、有要改的却过了；截图挪到 `construction/shots/` | `tools/test_real_tools.py` 的 `AxeFlow.test_rules` |
 | 页面规则自己准不准；`checkState` | `tools/test_page_rules.py` |
 | 起步模板：两个分支各加一块，合起来不冲突、构建和测试都过；重名说清是哪两个文件；后台任务不占光网站的连接、几个实例只有一个在做；`tryEveryRole`、比迁移、量快慢，好的过、坏的因为断言失败 | `tools/test_blocks.py`，两块业务在 `tools/cases/blocks/` |
+| 两套网页模板装组件库：照 `starters/README.md`“装组件库”的代码块装 Ant Design 和 shadcn/ui，正式构建，没有 CSP 报错、不闪、三种宽度过 axe 和页面规则、英文浏览器里日期还是中文、改一个变量颜色一起变；样式的随机数去掉、脚本放开都红；骨架放上标题就过 | `tools/test_uilibs.py`，要网络（`shadcn add` 现拿组件），一个个跑共约 2 分 |
 | 小程序起步模板：从空目录装、官方编译、页面三种宽度；坏样都红；有设计的首屏；测试替手机答；只有小程序时的部署演练；接两套真后端；走一张卡 | `tools/test_weapp.py`，`Backend` 那一类还要 Docker。都没有在微信里看过 |
 | 桌面起步模板：从空目录装，源码和打好的包各跑一遍，弄坏的每样都红 | `tools/test_electron.py`，要 macOS，会真的开程序，窗口不露面，约 5 分 |
 | 每个接口有没有拿每个角色试过（`covers` 写 `…:roles`） | `unit/test_big.py` 的 `Spoiled` |
