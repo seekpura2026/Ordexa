@@ -129,7 +129,7 @@ def office():
                 "responses": {good: {"description": "成", "content": {"application/json": {"schema": answer}}}, bad: {"description": "不行", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}}}
             act(f"{said}：做成了，再查一遍是对的", covers=[f"{op}:{good}"])
             act(f"{said}：不该做的被拒，什么都不变", covers=[f"{op}:{bad}"])
-        act("每个角色能不能进，和接口表一样")
+        act("每个角色能不能进，和接口表一样", covers=[f"{d[0]}:roles" for d in one["does"]])
         for number in range(one["extra"]):
             act(f"“{one['title']}”的第 {number + 1} 种难办的情形")
         if one["page"]:

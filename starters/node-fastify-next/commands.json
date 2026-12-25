@@ -6,10 +6,11 @@
   "build": "pnpm build",
   "start": "pnpm start",
   "open": "node scripts/open.mjs",
-  "code": ["app/**", "lib/**", "server/**", "migrations/**", "proxy.ts"],
+  "code": ["app/**", "lib/**", "server/**", "migrations/**", "proxy.ts", "instrumentation.ts", "scripts/demo/**"],
   "test": {
     "unit": {"run": "pnpm exec vitest run", "kind": "vitest", "files": ["tests/unit/**/*.test.ts"]},
     "api": {"run": "pnpm exec vitest run --config vitest.api.ts", "kind": "vitest", "files": ["tests/api/**/*.test.ts"]},
-    "e2e": {"run": "pnpm exec playwright test", "kind": "playwright", "files": ["tests/e2e/**/*.spec.ts"]}
+    "e2e": {"run": "pnpm exec playwright test", "kind": "playwright", "files": ["tests/e2e/**/*.spec.ts"]},
+    "speed": {"run": "pnpm exec vitest run --config vitest.speed.ts", "kind": "vitest", "files": ["tests/speed/**/*.test.ts"], "when": "stage"}
   }
 }
