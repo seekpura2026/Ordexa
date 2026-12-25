@@ -21,7 +21,7 @@ from runner import worker_count
 from state import State, progress
 
 NAMES = {"U-03": ("T-03", "B-013", "three"), "U-04": ("T-04", "B-014", "four"), "U-05": ("T-05", "B-015", "five"), "U-06": ("T-06", "B-016", "six")}
-WALK = """cd {place} && set -e
+WALK = """set -e; cd {place}
 printf 'v = 0\\n' > src/{name}.py
 printf '%s\\n' "{b} 是 {want} | __import__('{name}').v == {want}" > tests/{name}.check
 {tool} red {t} {b}
