@@ -26,6 +26,24 @@
 - 登录：`wx.login` 拿到的 code 交给自己的后端去换 openid，只能用一次。AppSecret 只放后端，`api.weixin.qq.com` 不许在小程序里调。替身给的 code 是假的，测试时后端把换 openid 的请求发给一个假的微信。
 - 下拉刷新在浏览器里做不出，测试写 `await page.evaluate(() => preview.pullDown())`。
 
+**用一个 TDesign 组件**，三步。抄自 skill 的 `tests/tools/cases/weapp/app/`，那几页在浏览器替身里跑过，也过了官方编译：
+
+1. 页面的 `index.json` 的 `usingComponents` 里点名，用一个写一个，路径是 `tdesign-miniprogram/<名字>/<名字>`。漏写或写错，编译停下来报“找不到组件”：
+
+   ```json
+   { "usingComponents": { "t-button": "tdesign-miniprogram/button/button", "t-tag": "tdesign-miniprogram/tag/tag", "t-input": "tdesign-miniprogram/input/input" } }
+   ```
+
+2. `index.wxml` 里照名字写。事件用 `bind:`，输入框的值在 `event.detail.value`：
+
+   ```html
+   <t-tag wx:if="{{item.bulk}}" variant="light" theme="warning">大宗</t-tag>
+   <t-input label="数量" type="number" value="{{quantity}}" maxlength="3" t-class-input="field" bind:change="setQuantity" />
+   <t-button block theme="primary" size="large" bind:tap="add">新建申请</t-button>
+   ```
+
+3. 颜色不在页面里写。`theme="primary"` 的底色是 `app.wxss` 里的 `--td-brand-color`，`warning`、`danger`、`success` 也各有一个，都是 `node scripts/theme.mjs` 从 `tokens.css` 的 `--color-primary`、`--color-warning`、`--color-danger`、`--color-success` 算出来的。换颜色改 `tokens.css`，再跑它一遍；自己写的 `view` 用 `var(--color-primary)`，两边就是一个颜色。
+
 ## 做得有设计
 
 替身里有画布、自己的字、满屏的头部、动效、震动和声音。一整页的例子（满屏头部、画布上一串会晃的回形针、一款标题字）在 skill 的 `tests/tools/cases/weapp/hero/`，主包一共 48 KB。

@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
 import { checkState, expect, test } from '../support/page'
 
@@ -29,10 +30,10 @@ test('服务自己出错的页：没写的拦；写了的过，记一条提醒�
 
 test('换到别的页、原地变好了：打开时的 404、403 不再算数，不用再声明', async ({ page }, testInfo) => {
   const pages = () => testInfo.attachments.filter((a) => a.name === 'page').map((a) => JSON.parse(String(a.body)).status)
-  await open(page, 'http://toy.test/works/no-such', 404, '<button style="min-height:44px;min-width:44px;font-size:16px" onclick="history.pushState(null,\'\',\'/works\');document.querySelector(\'h1\').textContent=\'作品\'">看别的</button>')
+  await open(page, 'http://toy.test/works/no-such', 404, '<button style="min-height:44px;min-width:44px;font-size:16px" onclick="history.pushState(null,\'\',\'/\');document.querySelector(\'h1\').textContent=\'首页\'">回到首页</button>')
   await checkState(page, testInfo, '不存在', { fails: ['404 /works/no-such'] })
-  await page.getByRole('button', { name: '看别的' }).click()
-  await checkState(page, testInfo, '列表')
+  await page.getByRole('button', { name: '回到首页' }).click()
+  await checkState(page, testInfo, '首页')
   expect(pages()).toEqual([404, 404, 0, 0])
   await open(page, 'http://toy.test/admin', 403, '<button style="min-height:44px;min-width:44px;font-size:16px" onclick="document.querySelector(\'h1\').textContent=\'后面\'">登录</button>')
   await checkState(page, testInfo, '没登录', { fails: ['403 /admin'] })
@@ -55,4 +56,13 @@ test('页面在 # 后面换：认得是哪一页', async ({ page }, testInfo) =>
     await checkState(page, testInfo, '默认')
     expect(rules(testInfo).page, url).toBe(id) // # 前后都要对
   }
+  // 静态托管、直接打开的文件：# 前面多了 index.html，还是同一页
+  await open(page, 'http://toy.test/index.html#/settings', 200, '<p>一切正常</p>')
+  await checkState(page, testInfo, '默认')
+  expect(rules(testInfo).page).toBe('P-09')
+  const file = testInfo.outputPath('index.html')
+  writeFileSync(file, await page.content())
+  await page.goto(`file://${file}#/settings`)
+  await checkState(page, testInfo, '默认')
+  expect(rules(testInfo).page).toBe('P-09')
 })

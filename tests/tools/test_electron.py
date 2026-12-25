@@ -9,7 +9,7 @@ import subprocess
 import unittest
 
 import test_page_rules
-from support import REPO, Case, git, write
+from support import REPO, Case, behavior, card, face, git, write
 from test_real_tools import Project, Recorder, run_layer
 
 STARTER = REPO / "starters/electron"
@@ -89,6 +89,25 @@ class Electron(Case):
         self.spoil("electron-builder.js", "enableNodeCliInspectArguments: false", "enableNodeCliInspectArguments: true")
         self.sh("pnpm pack:dir")
         self.assertIn("正式包的调试开关没关", self.sh("pnpm test:packed -g 只用键盘", code=1))
+
+
+class Exam(Case):
+    def test_exam(self):
+        """照说明放进一个项目，`exam` 真的开 Electron：四个小测试、坏掉的 axe 和 checkState 都考得出来。"""
+        self.env = {**self.env, "HOME": os.environ["HOME"], "ORDEXA_WORKERS": "1"}  # 下载好的 Electron 在 HOME 里
+        shutil.copytree(str(STARTER), str(self.root), ignore=shutil.ignore_patterns("node_modules", "dist"))
+        ignored = (self.root / ".gitignore").read_text(encoding="utf-8")
+        self.build({
+            "design/pages/P-01.md": "---\nid: P-01\nroute: /index.html\ntitle: 申领\nroles: 员工\nrequirements: R-001\noperations:\nstates: 默认\n---\n",
+            "surfaces.json": [face("desk", sizes=["640x480", "900x640", "900x640@2"])], "commands.json": {k: v for k, v in COMMANDS.items() if k != "starter"},
+            "acceptance.json": [behavior("B-001", layer="e2e", page="P-01", states=["默认"], journey="J-01")], "design/rules.json": {"rules": []},
+            "tasks/T-01.md": card("T-01", "B-001", pages="P-01"),
+            "plan.json": {"lines": 1, "starts": [{"id": "S-0", "title": "x", "goal": "g", "units": [{"id": "U-01", "title": "x", "journeys": ["J-01"], "tasks": ["T-01"]}]}]}}, exam=False)
+        write(self.root, {".gitignore": ignored})
+        done = subprocess.run(COMMANDS["install"], shell=True, cwd=str(self.root), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        said = self.ordexa("exam", says=["e2e", "读得对"])
+        self.assertNotIn("没有考", said)
 
 
 class SharedHelper(test_page_rules.PageRules):
