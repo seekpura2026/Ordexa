@@ -2,9 +2,10 @@
 //
 // 每个文件：
 //   export const after = ['staff']                 要先有哪几块的数据，写文件名；不用等就不写
-//   export default async function ({ url, databaseUrl, accounts }) { … return [{ role, login, password }] }
+//   export default async function ({ url, databaseUrl, accounts, fakes }) { … return [{ role, login, password }] }
 //
 // accounts 是前面几块已经放好的账号，拿来登录；自己放了新账号才返回，会打印给人看。
+// fakes 是开着的假服务 [{ file, name, url }]：登录要验证码的，去它的 url + '/received' 里读。
 // 该有的：每个角色一个账号，只看本部门的角色放两个人、两个部门；每种对象在每个状态各有几个，让人一打开就能看到真的内容。
 // 照产品自己的办法建：调用 url 上的正式接口（先登录，再提交、审批……），不要直接往表里插。
 // 只有产品自己也建不出来的第一个账号，才用 databaseUrl。
@@ -12,7 +13,7 @@ import { readdir } from 'node:fs/promises'
 
 const folder = new URL('./demo/', import.meta.url)
 
-/** @param {{ url: string, databaseUrl: string }} site
+/** @param {{ url: string, databaseUrl: string, fakes: { file: string, name: string, url: string }[] }} site
  *  @returns {Promise<{ role: string, login: string, password: string }[]>} 打印给人看的账号 */
 export async function loadDemoData(site) {
   const files = await readdir(folder).catch((error) => { if (error.code === 'ENOENT') return []; throw error })

@@ -1,0 +1,6 @@
+{"openapi": "3.1.0", "info": {"title": "办公用品申领", "version": "1"}, "paths": {
+ "/api/requests": {"post": {"operationId": "createRequest", "x-roles": {"员工": "自己的"},
+  "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/NewRequest"}}}},
+  "responses": {"201": {"description": "成功"}, "409": {"description": "库存不够"}}}}},
+ "components": {"schemas": {"NewRequest": {"type": "object", "required": ["item", "quantity"],
+  "properties": {"item": {"type": "string"}, "quantity": {"type": "integer", "minimum": 1}, "note": {"type": ["string", "null"]}}}}}}

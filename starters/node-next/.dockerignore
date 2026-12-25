@@ -7,9 +7,11 @@ tests
 test-results
 playwright-report
 .env*
-# 只给开发和试用的脚本，正式镜像里不许有演示账号
+# 只给开发和试用的脚本，正式镜像里不许有演示账号、假服务
 scripts/demo-data.mjs
 scripts/demo
+scripts/fakes.mjs
+scripts/fakes
 scripts/open.mjs
 scripts/e2e-server.mjs
 scripts/site.mjs
