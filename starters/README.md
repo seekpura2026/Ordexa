@@ -15,9 +15,10 @@
 
 1. `commands.json`、`deploy.json` 在出包第 6 步抄进 `package/`，按项目改。
 2. `commands.json` 里已经写着 `starter`，`pack` 照它把其余文件放进 `package/starter/`。S-0 搭骨架时抄到项目根目录（连同点开头的），运行 `pnpm install`。
-3. 骨架里没有写健康检查和首页内容，它们是第一张卡，要先有失败的测试。`Dockerfile` 和冒烟脚本会访问 `/api/health`。
+3. 骨架里没有写健康检查和首页内容，它们是第一张卡，要先有失败的测试。`Dockerfile` 和冒烟脚本会访问 `/api/health`。没建表时它可以回 503：`deploy.json` 里 `up` 和 `wipe` 只起数据库，应用等 `migrate`、`restore` 做完才起来。所以 `wipe` 之后 `read` 读不出来是对的。没有数据库的项目，`migrate` 写进 `not_needed`，应用就要在 `up` 里起：去掉末尾的 `db`。
 4. `deploy/mark.sh` 和 `deploy/read.sh` 要自己写：一个从正式接口写进一个对象，一个读出来打印。`read` 只打印各版本都有、不会自己变的字段。
 5. `open`（`node scripts/open.mjs`）给人打开系统自己用：建一个自己的库，放演示数据，正式构建、正式启动，打印网址和每个角色的账号；Ctrl-C 停，库一起删。还打印库的地址，只在本机用，想看存成什么样就连它。演示数据在 `scripts/demo/`，骨架里还没有：做登录的那张卡放每个角色一个账号（只看本部门的角色放两个人、两个部门），后面的块各加一个文件。
+6. 页面用的类型：`pnpm types` 照 `package/design/api.json` 写出 `lib/api-types.ts`，提交它，不手改；`api.json` 改了就再跑一次。页面里 `import type { operations } from '@/lib/api-types'`。这个生成工具要旧的 TypeScript，所以用时另外下载，不装进项目，第一次跑要联网。
 
 **小程序**（`weapp-native/`）有自己的 `README.md`：三层各说明什么、怎么接后端、上线清单、依赖和许可。先记住两句：浏览器里看过不等于微信里看过，截图不叫“小程序截图”；没有 AppID 和上传密钥时，预览、上传、真机都写“没做”。画布、自己的字、满屏头部、扫码付款怎么测、只有小程序时怎么演练部署，也都在那里。下面几节讲的是网页的两套。
 
@@ -63,6 +64,24 @@ export default { 'requests.remind': { every: 60, run: remindManagers } } satisfi
 - 两块登记了同一个名字，构建或启动时就停，说清是哪两个文件。名字用块名开头就不会重。
 - `lib/` 里的由 `import.meta.glob` 收（Turbopack 和 Vitest 都认，不要换成 webpack 构建），`server/` 和 `scripts/` 里的照目录读。页面里别引 `server/`。
 - 菜单、文案会进浏览器，里面不写密钥，也不写不该让人看见的事。
+
+## 外面服务的替身
+
+短信、支付这类公司外面的服务，测试和试用都连本机的假服务。一个服务一个文件 `scripts/fakes/<名字>.mjs`，只写它怎么回话：
+
+```js
+// scripts/fakes/sms.mjs
+export const name = '短信'
+export const env = 'SMS_URL' // 网站从这个环境变量读短信服务的地址
+export default ({ body }) => (body.phone.endsWith('0000') ? { status: 403, body: { error: 'blocked' } } : { body: { ok: true } })
+```
+
+- 谁启动它：页面测试和 `open` 起网站之前自动起，把地址写进那个环境变量，网站停它也停；接口测试也一样。不用自己开，也没有端口要配。没有 `scripts/fakes/` 就什么都不多。
+- 它收到了什么：测试里 `import { received } from '../../scripts/fakes.mjs'`，`(await received('sms')).at(-1)?.body.code` 就是刚发的验证码；刚点完可能还没到，用 `expect.poll` 等。试用的人打开 `open` 打印的“收到的都在这里看”。
+- 一个网站、一个测试进程各有自己的一份，几路同时跑不会串；同一个进程里前后几条测试共用，所以各用各的手机号。
+- 要演超时、要回头通知网站（支付成功）、演示数据里要读验证码，看 `scripts/fakes.mjs` 和 `scripts/demo-data.mjs` 开头。
+- 部署演练也自动带上它们（`deploy.json` 走 `deploy/rehearse.sh`）。要做的只有一处：在 `deploy/compose.yml` 的 `app` 里写上地址变量，例如 `SMS_URL: ${SMS_URL:?}`，正式部署时由部署的人给真的地址，没给就起不来。冒烟、`mark`、`read` 的第二个参数是这次演练的名字，验证码这样读：`docker exec "$2-fakes-1" node rehearse-fakes.mjs received sms`，打印的和 `received('sms')` 一样。
+- 正式镜像、`deploy/compose.sh` 和 `deploy/compose.yml` 里都没有假服务，正式部署只用这两份。假服务的文件只用 Node 自带的东西，演练的容器里没有装依赖。
 
 ## 测试助手
 
@@ -451,7 +470,14 @@ perl -pi -e 's/>Close</>关闭</; s/^(\s+)Close$/$1关闭/; s/"Close toast"/"关
   - 项目要加整个网站共用的东西（假时钟、假邮箱、上传目录、临时文件），就按 `ORDEXA_RUN` 起名分开放。几个网站共用一份 `.next`：用到 Next 自己的缓存（`unstable_cache`、`fetch` 的缓存、定时重新生成的页面）时，靠 `next.config.ts` 里的 `experimental: { isrFlushToDisk: false }` 分开，已经写好，不要去掉，不然会从磁盘读到别的网站的内容。不要因为“网站只有一个时钟”把 `workers`、`maxWorkers` 改成 1，也不要关掉 `fullyParallel`。
   - 同一个测试进程里前后几条测试共用一个库，谁先谁后不一定：每条测试自己准备要用的数据，不要指望前一条留下的。
 - `playwright.config.ts`：端口用 `E2E_PORTS`、`E2E_PORT`；`reuseExistingServer: false`，端口上有旧网站时报错而不是拿来测；不开重试。
-- `tests/support/page.ts`：页面测试的 `test`、`expect` 从它这里来。走到一个状态、断言看到了它，就在原地调用 `checkState(page, testInfo, '库存不足', { role: '员工', fails: ['409 /api/requests'] })`，状态名和 `acceptance.json` 的 `states` 一字不差，`fails` 写这个状态本来就该失败的请求。它扫 axe，在 390、768、1280 三种宽度各照 `package/tool/page_rules.js` 查一遍、截一张图，附上 `axe`、`page`、`rules` 和三张 `shot-*`；少一份、名字对不上、有要改的，工具都不认。截图由工具挪到 `construction/shots/`，不进 git。它不关 CSP，登录后的页面直接用测试里的 `page`。
+- `tests/support/page.ts`：页面测试的 `test`、`expect` 从它这里来。走到一个状态、断言看到了它，就在原地调用 `checkState(page, testInfo, '库存不足', { role: '员工', fails: ['409 /api/requests'] })`，状态名和 `acceptance.json` 的 `states` 一字不差，`fails` 写这个状态本来就该失败的请求。它扫 axe，在 `package/surfaces.json` 写的几种宽度（没写就是 390、768、1280）各照 `package/tool/page_rules.js` 查一遍、截一张图，附上 `axe`、`page`、`rules` 和每种宽度一张 `shot-*`；少一份、名字对不上、有要改的，工具都不认。截图由工具挪到 `construction/shots/`，不进 git。它不关 CSP，登录后的页面直接用测试里的 `page`。
+  - 它只看，不替页面动手：除了换窗口宽窄、把整页从头滚到底一次，什么都不改。滚到才浮现、之后留着的，查得到；滚走又收起来的，没查。弹窗、菜单开着时后面的页面不滚。
+  - 里面自己滚的框（`main` 自己滚的后台、长弹窗、横着滚的一排）它不滚：滚在外面的字只查写得对不对（`undefined`、内部编号、没格式化的时间、禁用词、日期和金额的写法），图里只有露出来的那一段。
+  - 原来的宽度看得见、换了宽度就没了的（跟着鼠标的提示、没写 `role` 的下拉），里面露着 `undefined` 这类字照样拦，另写一条提醒说这块没查。
+  - 导航、页头、侧栏里的 `role=menu`（antd 的 `Menu`）当成一直在那儿的导航，不算弹层：窄屏收起来不拦，正文照样滚。
+  - 没查到的都写成 `unseen` 提醒，说是哪一块。要查，就在测试里滚到那里、断言看到它，再调一次。
+  - 换了宽度，开着的弹层自己关了，报 `closed`：查的已经是关着的页面。先让它不关；组件库自己这样、改不了的，传 `reopen: () => page.getByRole('combobox', { name: '状态' }).click()`，关了就再打开；查完、窗口还原以后又关了，也再打开一次。
+  - 页面自己回 404、403，本来就该这样的，写进 `fails`；“服务出错”那个状态本来就回 500 的，也这样写，会记一条提醒，请评审看截图是不是设计里的出错页。
 - `tests/support/axe.ts`：`checkState` 用的那一份 axe 助手，测试里不用单独调用。
 - `scripts/site.mjs`：浏览器测试的网站和 `open` 共用这一份，构建、启动、停止、删库都在里面。任何一个网站自己停了，就全部停，这次测试不算过。
 - `scripts/test-db.mjs`：每次跑测试用 `ORDEXA_RUN` 起名建库，跑完删，中途被停掉也删。设了 `DATABASE_URL` 就用那台数据库，不起 Docker。

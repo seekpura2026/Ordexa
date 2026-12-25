@@ -12,7 +12,8 @@
     "start": "next start",
     "typecheck": "next typegen && tsc --noEmit",
     "lint": "oxlint --deny-warnings app lib scripts tests",
-    "migrate": "node scripts/migrate.mjs"
+    "migrate": "node scripts/migrate.mjs",
+    "types": "pnpm dlx --package typescript@5.9.3 --package openapi-typescript@7.13.0 openapi-typescript package/design/api.json -o lib/api-types.ts"
   },
   "dependencies": {
     "next": "^16.5.3",

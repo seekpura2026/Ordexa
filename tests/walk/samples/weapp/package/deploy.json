@@ -1,0 +1,20 @@
+{
+ "steps": {
+  "build": "test -f src/app.py && test -f weapp/src/app.py",
+  "up": "mkdir -p {dir}/site && cp src/app.py {dir}/site/app.py && touch {dir}/site/orders",
+  "smoke": "grep -q page {dir}/site/app.py",
+  "mark": "echo A-1 >> {dir}/site/orders",
+  "read": "cat {dir}/site/orders",
+  "restart": "true",
+  "backup": "cp {dir}/site/orders {dir}/orders.bak",
+  "wipe": ": > {dir}/site/orders",
+  "restore": "cp {dir}/orders.bak {dir}/site/orders",
+  "upgrade": "cp src/app.py {dir}/site/app.py",
+  "rollback": "git show {prev}:src/app.py > {dir}/site/app.py",
+  "stop": "rm {dir}/site/app.py",
+  "down": "rm -rf {dir}/site"
+ },
+ "not_needed": {
+  "migrate": "没有数据库"
+ }
+}

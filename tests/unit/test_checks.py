@@ -3,15 +3,18 @@ import copy
 import io
 import json
 import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 import zipfile
 from datetime import date
 from pathlib import Path
+from unittest import mock
 
 import context  # noqa: F401
 from release import secrets
-from support import GUARD, REPO, Case, behavior, card, git, make_skill, package_files, three_starts, write
+from support import face, faced, GUARD, REPO, Case, behavior, card, git, make_skill, nodded, package_files, three_starts, write
 
 
 def full():
@@ -40,7 +43,7 @@ def full():
                                             {"id": "G-03", "text": "一个说法", "check": "review", "from": "默认"}],
                                   "except": [{"rule": "touch", "page": "P-01", "state": "默认", "why": "老设备", "by": "负责人 12-24：“先这样”", "until": "2999-01-31"}]}
     files["commands.json"]["test"]["e2e"] = {"run": "x", "kind": "playwright", "files": ["tests/e2e/*.spec.ts"]}
-    return files
+    return faced(files, face())
 
 
 def edit(name, change):
@@ -107,10 +110,10 @@ CASES = [
     ("格式不对", swap("tasks/T-02.md", "risk: none\n---\n", "risk: money, access\n---\n## 要防什么\n- 批两次\n  只扣一次\n- 越权\n## 不做的\n- 发货\n"), "“要防什么”只有 2 条"),
     ("格式不对", swap("design/pages/P-01.md", "roles: 员工", "roles: 员工\ncore: true"), "P-01 的 core 写的是 'true'"),
     ("格式不对", edit("plan.json", lambda d: d["starts"].pop(0)), "第一个 START 不是 S-0"),
-    ("格式不对", edit("commands.json", lambda d: d["test"]["e2e"].update(kind="vitest")), "没有用 playwright 的 e2e 层"),
+    ("无障碍", edit("commands.json", lambda d: d["test"]["e2e"].update(kind="vitest")), "a11y 写 axe，可它的 walk 层 e2e 不是 playwright"),
     ("格式不对", edit("acceptance.json", lambda d: d[6].update(states="默认")), "B-007 的 states 应该是数组"),
     ("格式不对", edit("acceptance.json", lambda d: d[6].pop("page")), "B-007 写了 states，却没写 page"),
-    ("格式不对", edit("acceptance.json", lambda d: d[6].update(layer="unit")), "不在 playwright 的层里"),
+    ("格式不对", edit("acceptance.json", lambda d: d[6].update(layer="unit")), "不在 看这一页的 e2e 层"),
     ("格式不对", edit("deploy.json", lambda d: d["steps"].pop("backup")), "backup 没有命令"),
     ("格式不对", edit("design/api.json", lambda d: op("post")(d).pop("x-caller")), "external（别的系统、部署脚本、健康检查）"),
     ("格式不对", edit("design/api.json", lambda d: op("post")(d)["x-tables"].pop("read")), "x-tables（read 和 write 都要写）"),
@@ -264,6 +267,7 @@ class Checks(Case):
             stream.extractall(str(self.box / "包"))
         starter = self.box / "包/package/starter"
         self.assertTrue((starter / ".gitignore").is_file() and (starter / "tests/support/axe.ts").is_file())
+        self.assertTrue((starter / "README.md").is_file(), "0-setup.md 叫施工的人看它")
         self.assertFalse((starter / "commands.json").exists() or (starter / "deploy.json").exists())
         self.assertIn("starter/.gitignore", json.loads((self.box / "包/package/MANIFEST.json").read_text(encoding="utf-8"))["files"])
         tool = self.box / "包/package/tool/ordexa.py"
@@ -284,6 +288,7 @@ class Checks(Case):
         self.tool = self.skill / "tool/ordexa.py"
         self.plan = lambda *a, **k: self.ordexa("--root", str(self.root), *a, tool=self.tool, **k)
         self.plan("init", str(self.box / "资 料"))
+        write(self.root, {"construction/style/review.md": "样品：看过样板了"})
 
     def test_every_gap(self):
         self.planning()
@@ -300,8 +305,10 @@ class Checks(Case):
 
     def test_only_looks_as_far_as_the_step(self):
         self.planning()
-        self.plan("check", ok=1, says="缺 decisions.json")
+        self.plan("check", ok=1, says="缺 surfaces.json")
         write(self.root / "package", {"decisions.json": []})
+        self.plan("check", ok=1, says=["缺 surfaces.json", "谁从哪进来用它"])
+        write(self.root / "package", {"surfaces.json": [{k: v for k, v in face().items() if k in ("id", "title", "used", "who", "enter")}]})
         self.plan("check", says="查到第 1 步")
         self.plan("check", ok=1, says="缺 explore/product.md")
 
@@ -433,11 +440,16 @@ class Checks(Case):
     def test_model_is_reviewed_alone_only_when_the_package_is_big(self):
         self.planning()
         files = full()
-        for count, expected in ((60, "check 5"), (61, "review model")):
-            files["requirements.json"] = [{"id": f"R-0{n:02}", "text": "x", "source": ["PRD.md:1"], "origin": "written", "scope": "in"} for n in range(1, count + 1)]
+        for count, expected in ((100, "check 5"), (101, "review model")):
+            files["requirements.json"] = [{"id": f"R-{n:03}", "text": "x", "source": ["PRD.md:1"], "origin": "written", "scope": "in"} for n in range(1, count + 1)]
             self.fill(files)
             self.assertTrue(self.plan("check", "4").strip().endswith(expected))
         self.plan("review", "model")
+        self.answer(self.HINT, verdict="changes")
+        self.plan("review", "model", says=["这一份算过", "第 1 轮评审过了"])
+        self.assertIn("check 5", self.plan("next"))
+
+    HINT = {"id": "F1", "level": "should", "where": "package/requirements.json:1", "what": "可以更清楚"}
 
     def packed(self, files):
         self.fill(files)
@@ -447,7 +459,7 @@ class Checks(Case):
 
     def test_pack(self):
         self.planning()
-        self.plan("pack", ok=1, says="缺 decisions.json")
+        self.plan("pack", ok=1, says="缺 surfaces.json")
         self.fill(full())
         self.plan("pack", ok=1, says=["评审没过", "还没有评审"])
         files = full()
@@ -479,6 +491,19 @@ class Checks(Case):
         self.plan("pack")
         self.assertEqual(archive.read_bytes(), first, "同样的内容要成出同样的包")
 
+    def test_package_review_with_suggestions_only(self):
+        """写了 changes、只有 should：过了，改完 should 直接成包，不开第 2 轮。"""
+        self.planning()
+        self.fill(full())
+        self.plan("review", "package")
+        self.answer(self.HINT, verdict="changes")
+        self.plan("review", "package", says=["F1 都是建议，没有 must，这一份算过", "第 1 轮评审过了"])
+        write(self.root / "package", {"spec.md": "上限 9\n"})
+        self.plan("check", "8")
+        self.assertIn("成包", self.plan("next"))
+        self.plan("pack", says="又改过")
+        self.assertFalse(list((self.root / "construction/reviews/package").glob("2-*")))
+
     def test_package_review_with_a_must(self):
         self.planning()
         self.fill(full())
@@ -503,7 +528,44 @@ class Checks(Case):
         write(self.skill / "templates", {"decisions.json": []})
         self.fill(full())
         write(self.root / "package", {"decisions.json": (self.skill / "templates/decisions.json").read_text(encoding="utf-8")})
-        self.plan("check", "1", ok=1, says="还是没动过的模板")
+        self.plan("check", "1", ok=1, says=["还是没动过的模板", "用不上就删掉"])
+        write(self.skill / "templates", {"spec.md": "# 规格\n"})
+        self.fill({**full(), "spec.md": "# 规格\n"})
+        said = self.plan("check", "3", ok=1, says="spec.md 还是没动过的模板")
+        self.assertNotIn("用不上就删掉", said, "必须写的，删了只会换成“缺文件”")
+
+    def test_pack_waits_for_the_sample_page_word(self):
+        self.planning()
+        files = nodded(full(), answer="")
+        self.packed(files)
+        self.plan("check", "8")
+        self.assertIn("另外：还差负责人对样板页的一句话", self.plan("next"))
+        self.plan("pack", ok=1, says=["还差负责人对样板页的一句话", "decisions.json"])
+        self.assertEqual(list(self.root.glob("*.zip")), [])
+        self.packed(nodded(files))
+        self.assertNotIn("样板页的一句话", self.plan("next"))
+        seen = self.root / "construction/style/review.md"
+        seen.unlink()
+        self.assertIn("没参与的人还没把样板用过一遍", self.plan("check", "8"))
+        self.plan("pack", ok=1, says=["没参与的人还没把样板用过一遍", "看样板"])
+        write(self.root, {"construction/style/review.md": "样品：看过样板了", "package/sources/request.md": "负责人后来的话"})
+        self.plan("pack", ok=1, says=["package/sources/ 里自己放了东西", "移到工作目录的 sources/"])
+        shutil.rmtree(self.root / "package/sources")
+        self.packed(files)
+        self.plan("pack", says="成包了")
+
+    def test_commits_work_when_git_does_not_know_who(self):
+        """新电脑没设 git 身份：init 以后在这个目录里提交，也不会失败；设过的不动。"""
+        config = self.box / "gitconfig"
+        env = {k: v for k, v in self.env.items() if not re.match(r"GIT_(AUTHOR|COMMITTER)_|EMAIL$", k)}
+        for known, text in ((True, "[user]\nname = t\nemail = t@t\n"), (False, "[user]\nuseConfigOnly = true\n")):
+            with self.subTest(known), mock.patch.object(self, "env", {**env, "GIT_CONFIG_GLOBAL": str(config), "GIT_CONFIG_NOSYSTEM": "1"}):
+                config.write_text(text, encoding="utf-8")
+                shutil.rmtree(self.root, True)
+                self.planning()
+                write(self.root, {"package/spec.md": "x"})
+                done = subprocess.run("git add -A && git commit -qm 写规格 && git log -1 --format=%an", shell=True, cwd=self.root, env=self.env, capture_output=True, text=True)
+                self.assertEqual((done.returncode, done.stdout.strip()), (0, "t" if known else "ordexa"), done.stderr)
 
     def test_any_file_left_as_the_template(self):
         self.skill = make_skill(self.box / "技 能")

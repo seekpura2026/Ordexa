@@ -9,10 +9,11 @@ from pathlib import Path
 
 import context  # noqa: F401
 import base
+import modules
 import named
 import plan
 from big import MODULES, big, by_module
-from support import REPO, Case, make_skill, package_files, write
+from support import REPO, Case, faced, make_skill, package_files, write
 
 SOURCES, SMALL = big()
 FILES = by_module(SMALL)
@@ -57,16 +58,17 @@ class Whole(Case):
         self.tool = make_skill(self.box / "技 能") / "tool/ordexa.py"
         shutil.copytree(str(REPO / "templates"), str(self.box / "技 能/templates"))
         self.run_tool("init", str(self.box / "资 料"))
+        write(self.root, {"construction/style/review.md": "样品：看过样板了"})
         package = self.root / "package"
         for stem in SPLIT:  # 0-modules.md 里的那几句 mv
             (package / stem).mkdir(parents=True, exist_ok=True)
             old, = package.glob(stem + ".*")
             old.rename(package / stem / ("00" + old.suffix))
-        self.put("decisions/", "requirements/", "explore/background.json")
+        self.put("surfaces.json", "decisions/", "requirements/", "explore/background.json")
         self.run_tool("check", "1")
-        self.says("第 2 步", "范围内的需求有 72 条", "“第 2 步：对账，切模块”")
+        self.says("第 2 步", without=["写不下来"])  # 72 条还不到线；要不要切，写包的人也可以自己定
         self.put("explore/")
-        self.assertIn("先切模块", self.run_tool("check", "2"))
+        self.assertNotIn("先切模块", self.run_tool("check", "2"))
         self.put("modules.json")
         self.assertNotIn("提醒", self.run_tool("check", "2"))
         self.turn(3, ["spec/00.md", "design/rules.json", "DECISIONS.md"], ["spec/"])
@@ -76,7 +78,7 @@ class Whole(Case):
         self.assertIn("`package/model/`", self.request("reviews/model/1-package-auditor"))
         self.answer()
         self.run_tool("review", "model")
-        self.turn(5, ["design/system.md", "design/tokens.css", "demo/"], ["design/pages/"])
+        self.turn(5, ["design/system.md", "design/tokens.css", "demo/"], ["design/pages/", "design/look/"])
         self.turn(6, ["design/architecture.md", "design/external.md", "commands.json", "deploy.json", "design/api/00.json", "design/data/00.sql"], ["design/api/", "design/data/"])
         self.turn(7, ["plan.json"], ["acceptance/", "tasks/", "examples/"])
         self.put("START.md")
@@ -95,6 +97,7 @@ class Whole(Case):
             self.assertIn("01 申领、02 库存、03 采购", text)
             self.assertIn(f'"role": "{role}"', text)
         self.answer({"id": "F1", "level": "must", "where": "package/model/01.md:1", "what": "a", "repro": "b", "expected": "c"}, only="1-cards")
+        self.answer({"id": "F1", "level": "should", "where": "package/model/01.md:1", "what": "a"}, only="1-pages", verdict="changes")  # 只有建议的不用再派
         self.answer()
         self.run_tool("review", "package", ok=1, says="F1")
         write(self.root / "package", {"model/01.md": "# 模块 01 的对象，改过"})
@@ -131,7 +134,7 @@ class Look(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             home = Path(folder) / ("package" if building else "") / "sources"
             write(home, sources)
-            write(Path(folder) / "package", files)
+            write(Path(folder) / "package", files if building else faced(files))
             if building:
                 write(Path(folder) / "package", {"MANIFEST.json": {"files": {}}})
                 write(folder, {"START.md": "开始"})
@@ -192,6 +195,14 @@ class Folders(Look):
             for place in places:
                 self.assertIn("package/" + place, found[0][2])
 
+    def test_a_module_that_was_not_written(self):
+        """modules.json 里列了的模块，规格、模型缺哪个就报哪个。"""
+        self.one(lambda files: files.pop("model/02.md"), "缺文件", "还缺 package/model/02.md", upto=4)
+        def two(files):
+            del files["spec/01.md"]
+            del files["spec/03.md"]
+        self.one(two, "缺文件", "还缺 package/spec/01.md、package/spec/03.md", upto=3)
+
     def test_the_old_troubles_point_into_the_folder(self):
         def field(files):
             del files["design/api/02.json"]["components"]["schemas"]["Form002"]["properties"]["note"]
@@ -237,8 +248,25 @@ class Table(Look):
 
     def test_a_long_source_or_many_needs_are_reminded(self):
         self.reminded(None, "资料有 40,000 字，一个会话写不下来", files=package_files(), sources={"PRD.md": "库存不能是负数。" * 5000 + "\n"}, upto=2)
-        self.reminded(None, "范围内的需求有 72 条，一个会话写不下来", files=SMALL, upto=2)
-        self.reminded(None, "一个会话写不下来", 0, files=SMALL, upto=3)
+        def many(count):
+            row = SMALL["requirements.json"][0]
+            return {**SMALL, "requirements.json": [{**row, "id": f"R-{n:03}", "scope": "in"} for n in range(1, count + 1)]}
+        for count, step, times in ((100, 2, 0), (101, 2, 1), (101, 3, 0)):
+            notes = self.look(files=many(count), upto=step)[1]
+            self.assertEqual(len([n for n in notes if "范围内的需求有 101 条，一个会话写不下来" in n]), times, notes)
+        with tempfile.TemporaryDirectory() as folder:
+            write(Path(folder), {"sources/PRD.md": "x\n"})
+            write(Path(folder) / "package", many(101))
+            said, = modules.hint(plan.Package(base.Project(folder)), 2)
+            self.assertIn("范围内的需求有 101 条，对完账接着切模块", said)
+            self.assertIn("“第 2 步：对账，切模块”", said)
+
+    def test_short_ids_from_before_the_cut(self):
+        """切模块之前编的 P-09、R-001、D-09 留着，算公共的，不报断链。"""
+        def spoil(files):
+            files["design/pages/P-09.md"] = files["design/pages/P-02003.md"].replace("P-02003", "P-09")
+            files["decisions/00.json"] = [*files.get("decisions/00.json", []), {**files["decisions/03.json"][0], "id": "D-09"}]
+        self.assertFalse([b for b in self.look(spoil, upto=5)[0] if "哪个模块" in b[1]])
 
     def test_the_table_itself(self):
         def row(**change):
@@ -266,7 +294,7 @@ class Table(Look):
 
     def test_the_old_short_decisions_are_public(self):
         def spoil(files):
-            files["decisions/00.json"] = [{**files["decisions/01.json"][0], "id": "D-07"}]
+            files["decisions/00.json"] = [{**files["decisions/01.json"][0], "id": "D-07"}, *files["decisions/00.json"]]
         self.assertEqual(self.look(spoil)[0], [])
 
     def test_a_row_in_the_wrong_file(self):

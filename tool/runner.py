@@ -294,6 +294,10 @@ class Recorder:
         if code != 0:
             raise failed_command(self, name, command, code, text, refusal, fix)
 
+    def said(self, name):
+        """这条命令的原始输出，照存下来的读。"""
+        return (self.folder / self.file(name, "output.txt")).read_text(encoding="utf-8", errors="replace")
+
     def where(self, name):
         return self.project.rel(self.folder / self.file(name, "output.txt"))
 
@@ -335,28 +339,38 @@ def files_with(root, files, idents):
     return out
 
 
-def run_layer(recorder, name, layer, files):
-    """只跑给出的文件，关掉重试，读原始报告。返回 (Report, 退出码)。"""
-    kind = layer["kind"]
+def chosen(layer, files):
+    """接在 run 后面的文件名，加好引号：从 in 那个目录算起。"""
+    place = layer.get("in", "")
+    files = [f[len(place) + 1:] if place and f.startswith(place + "/") else f for f in files]
+    if layer["kind"] == "playwright":  # 它把参数当正则
+        files = [re.sub(r"([\\^$.*+?()\[\]{}|])", r"\\\1", f) + "$" for f in files]
+    return "".join(" " + shlex.quote(f) for f in files)
+
+
+def run_layer(recorder, name, layer, files, sizes=""):
+    """只跑给出的文件，关掉重试，读原始报告。返回 (Report, 退出码)。sizes：在哪几种尺寸看，空的就用测试助手自己的默认。
+
+    layer 写了 in 的在那个目录里跑：文件名从那里算起，报告也写在那里。"""
+    kind, place = layer["kind"], layer.get("in", "")
+    where = recorder.cwd / place
     with tempfile.TemporaryDirectory(prefix="ordexa-report-") as folder:
         report_file = Path(folder) / ("report.xml" if kind == "junit" else "report.json")
         # 每一层都用新端口和新名字
-        workers = worker_count(recorder.project)
-        env = {**site_ports(workers if kind == "playwright" else 1), "ORDEXA_RUN": new_run(), "ORDEXA_WORKERS": str(workers)}
+        workers = 1 if layer.get("when") == "stage" else worker_count(recorder.project)  # 量快慢的一条一条来，不互相抢机器
+        env = {**site_ports(workers if kind == "playwright" else 1), "ORDEXA_RUN": new_run(), "ORDEXA_WORKERS": str(workers), **({"ORDEXA_SIZES": sizes} if sizes else {})}
         if kind == "vitest":
             extra = f" --reporter=json --outputFile={shlex.quote(str(report_file))} --retry=0"
-            chosen = files
         elif kind == "playwright":
             extra = " --reporter=json --retries=0"
             env["PLAYWRIGHT_JSON_OUTPUT_FILE"] = str(report_file)
-            chosen = [re.sub(r"([\\^$.*+?()\[\]{}|])", r"\\\1", f) + "$" for f in files]  # 它把参数当正则
         else:
-            extra, chosen = "", files
-            declared = recorder.cwd / layer["report"]
+            extra = ""
+            declared = where / layer["report"]
             if declared.is_file():
                 declared.unlink()  # 旧报告不能冒充这一次的
-        command = layer["run"] + extra + "".join(" " + shlex.quote(f) for f in chosen)
-        code, text = recorder.run(name, command, env)
+        command = layer["run"] + extra + chosen(layer, files)
+        code, text = recorder.run(name, command, env, where)
         if kind == "junit" and declared.is_file():
             shutil.copyfile(str(declared), str(report_file))
         report = reports.read(kind, report_file, env["E2E_PORT"])

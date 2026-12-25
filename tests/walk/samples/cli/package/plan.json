@@ -1,0 +1,37 @@
+{
+ "starts": [
+  {
+   "id": "S-0",
+   "title": "骨架",
+   "goal": "装得上、报得出版本",
+   "units": [
+    {
+     "id": "U-01",
+     "title": "骨架",
+     "journeys": [],
+     "tasks": [
+      "T-01"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "S-1",
+   "title": "清点",
+   "goal": "能用",
+   "units": [
+    {
+     "id": "U-02",
+     "title": "清点",
+     "journeys": [
+      "J-01"
+     ],
+     "tasks": [
+      "T-02"
+     ]
+    }
+   ]
+  }
+ ],
+ "needs": []
+}

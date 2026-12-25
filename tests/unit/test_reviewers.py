@@ -184,7 +184,7 @@ class Flow(Case):
                 self.answer(**change)
                 self.ordexa("review", "U-04", ok=1, says=["评审没过", says])
                 (self.root / "construction/reviews/U-04/1-security/RESULT.json").unlink()
-        self.answer(checked=some, not_tried=cut, verdict="changes")
+        self.answer({"id": "F1", "level": "should", "where": "src/app.py:1", "what": "名字可以更清楚"}, checked=some, not_tried=cut, verdict="changes")  # 只有建议，可有没试成的，照样没过
         self.ordexa("review", "U-04", ok=1, says=["还有没试成的：security 的 A2（没有主管的账号）", "review U-04"])
         self.assertIn("上一轮有没试成的", self.ordexa("next"))
         self.ordexa("close", "S-1", ok=1, says="U-04")

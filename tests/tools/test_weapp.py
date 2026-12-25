@@ -18,7 +18,7 @@ from unittest import mock
 import test_starters
 import runner
 from base import Project
-from support import Case, REPO, behavior, card, git, write
+from support import Case, REPO, behavior, card, face, git, write
 
 STARTER, CASES = REPO / "starters/weapp-native", Path(__file__).resolve().parent / "cases/weapp"
 BLOCKS = Path(__file__).resolve().parent / "cases/blocks"
@@ -138,17 +138,6 @@ class Alone(Weapp):
         report, code, _ = self.weapp_layer("e2e", "tests/e2e/tabs.spec.ts")
         self.assertEqual((self.statuses(report), code, report.problems), ({"B-040": "passed"}, 0, []), report.tests)
 
-    def test_page_ts_is_the_same_one(self):
-        """page.ts 和网页那两套只差宽度从哪来、包在哪一层；axe.ts 一个字不差。"""
-        web = REPO / "starters/node-next/tests/support"
-        mine = STARTER / "tests/support"
-        self.assertEqual((mine / "axe.ts").read_bytes(), (web / "axe.ts").read_bytes())
-        ours, theirs = ((folder / "page.ts").read_text(encoding="utf-8").splitlines() for folder in (mine, web))
-        only = [line for line in ours if line not in theirs]
-        self.assertEqual(len(only), 12, only)
-        self.assertTrue(all(re.search(r"SIZES|TALL|NARROW|ORDEXA_SIZES|shot-375|root|covered|自定义导航栏", line) for line in only), only)
-        self.assertEqual(len([line for line in theirs if line not in ours]), 4)
-
 
 class Broken(Weapp):
     """故意弄坏，每样都红，说得出是什么。"""
@@ -260,7 +249,7 @@ class Backend(Weapp):
         config = json.loads((self.root / "tsconfig.json").read_text(encoding="utf-8"))
         config["exclude"].append("weapp")
         write(self.root, {"tsconfig.json": json.dumps(config, indent=2)})
-        self.layers = json.loads(re.search(r"```json\n(.*?)```", (STARTER / "README.md").read_text(encoding="utf-8"), re.S).group(1))
+        self.layers = json.loads(re.search(r"^```json\n(.*?)```", (STARTER / "README.md").read_text(encoding="utf-8").split("## 放进别的项目")[1], re.S | re.M).group(1))
         git(self.root, "add", "-A")
         git(self.root, "commit", "-qm", "小程序 1.0")
         git(self.root, "tag", "v1.0")
@@ -353,36 +342,34 @@ class Rehearse(Case):
         path.write_text(text.replace(old, new), encoding="utf-8")
 
     def test_whole(self):
-        """换了首屏的字以后演练：装、开、看、停、升、退都走到，手机里存的没变；没上传、没发布写在报告里。"""
+        """换了首屏的字以后演练：装、开、看、停、升、退都走到，手机里存的没变（工具自己比）；没上传、没发布写在报告里。"""
         self.begin()
         self.later("这个月领了", "本月领了")
         self.card_two()
-        print("\n" + self.ordexa("rehearse", says=["试演", "上一版（S-0）", "真正的上传、提审、发布没跑，要负责人给 AppID 和上传密钥"]))
+        print("\n" + self.ordexa("rehearse", says=["试演", "上一版：S-0"]))
         said = self.outputs()
         order = [name.split("-")[1] for name in sorted(said)]
-        self.assertEqual(order, "build up smoke mark read restart read read down build up smoke build upgrade smoke rollback smoke stop smoke down".split())
-        by = {name: next(text for key, text in sorted(said.items(), reverse=True) if key.endswith(name)) for name in ("upgrade", "rollback")}
-        for text in by.values():
-            self.assertIn("手机里存的没有变：以后送到 二楼行政部", text)
+        self.assertEqual(order, "build up smoke read mark read restart read read stop smoke down build up smoke read mark read build upgrade smoke read rollback smoke read stop down".split())
+        self.assertEqual({said[key].strip() for key, after in zip(sorted(said), order[1:]) if key.endswith("read") and after != "mark"}, {"以后送到 二楼行政部"})
         self.assertIn("没跑：真正的上传、提审、发布", said["02-up"])
         smokes = [said[key] for key in sorted(said) if key.endswith("smoke")]
-        self.assertEqual(["本月领了" in text for text in smokes], [True, False, True, False, False])
-        self.assertEqual(["这个月领了" in text for text in smokes], [False, True, False, True, False])
-        self.assertIn("ERR_CONNECTION_REFUSED", smokes[-1])
+        self.assertEqual(["本月领了" in text for text in smokes], [True, False, False, True, False])
+        self.assertEqual(["这个月领了" in text for text in smokes], [False, False, True, False, True])
+        self.assertIn("ERR_CONNECTION_REFUSED", smokes[1])
         self.nothing_left()
 
     def test_lost(self):
-        """新版换了存的名字，没管旧的：升级那一步红，说出之前之后，也收拾干净。"""
+        """新版换了存的名字，没管旧的：升级之后读回来不一样，说出之前之后，也收拾干净。"""
         self.begin()
         for name in ("hero", "place"):
             self.later("StorageSync('place'", "StorageSync('address'", f"miniprogram/pages/{name}/index.ts")
         self.card_two()
-        print("\n" + self.ordexa("rehearse", ok=1, says=["演练失败", "upgrade 没成", "手机里存的不一样了。之前：以后送到 二楼行政部；之后：没有了"]))
+        print("\n" + self.ordexa("rehearse", ok=1, says=["演练失败", "升级之后，读回来的不一样", "之前：以后送到 二楼行政部"]))
         self.nothing_left()
 
 
 class OneCard(Case):
-    """用 ordexa.py 真走一张卡。工具还不认 375、320、430，只在这份副本里换掉那三个数。"""
+    """用 ordexa.py 真走一张卡，三种宽度从 surfaces.json 来。"""
 
     def test_card(self):
         shutil.copytree(str(STARTER), str(self.root), ignore=JUNK)
@@ -393,7 +380,7 @@ class OneCard(Case):
         commands = {k: v for k, v in json.loads((STARTER / "commands.json").read_text(encoding="utf-8")).items() if k != "starter"}
         commands["install"] = "pnpm install --frozen-lockfile --prefer-offline"
         rows = [behavior("B-013", layer="e2e", page="P-01", states=["加载失败"]), behavior("B-011")]
-        files = {"design/pages/P-01.md": page, "commands.json": commands, "acceptance.json": rows, "deploy.json": json.loads((STARTER / "deploy.json").read_text(encoding="utf-8")),
+        files = {"design/pages/P-01.md": page, "surfaces.json": [face("weapp", sizes=[375, 320, 430], keeps="不存，都在服务端")], "commands.json": commands, "acceptance.json": rows, "deploy.json": json.loads((STARTER / "deploy.json").read_text(encoding="utf-8")),
                  "tasks/T-01.md": card("T-01", "B-013, B-011", pages="P-01"), "plan.json": {"lines": 1, "starts": [{"id": "S-0", "title": "申领", "goal": "g", "units": [{"id": "U-01", "title": "申领", "journeys": ["J-01"], "tasks": ["T-01"]}]}]}}
         shutil.copyfile(str(self.root / ".gitignore"), str(self.box / "ignore"))
         self.build(files, exam=False)
@@ -402,10 +389,6 @@ class OneCard(Case):
         for extra in ("src", "runner.py"):
             path = self.root / extra
             shutil.rmtree(str(path)) if path.is_dir() else path.unlink()
-        reports = self.root / "package/tool/reports.py"
-        text = reports.read_text(encoding="utf-8")
-        self.assertIn('WIDTHS = ("390", "768", "1280")', text)
-        write(self.root, {"package/tool/reports.py": text.replace('("390", "768", "1280")', '("375", "320", "430")')})
         # 从还没做的样子开始：断网不说，大宗算错
         good = {name: (self.root / name).read_text(encoding="utf-8") for name in ("miniprogram/pages/requests/index.ts", "miniprogram/utils/requests.ts")}
         write(self.root, {"miniprogram/pages/requests/index.ts": good["miniprogram/pages/requests/index.ts"].replace("else this.setData({ state: 'failed' })", "else this.setData({ state: 'ready' })"),

@@ -1,0 +1,28 @@
+{
+ "install": "true",
+ "check": "python3 -m compileall -q src weapp/src",
+ "build": "true",
+ "start": "true",
+ "open": "true",
+ "code": [
+  "src/**",
+  "weapp/src/**"
+ ],
+ "test": {
+  "e2e": {
+   "run": "python3 fake_playwright.py",
+   "kind": "playwright",
+   "files": [
+    "tests/e2e/*.page"
+   ]
+  },
+  "weapp": {
+   "run": "python3 ../fake_playwright.py",
+   "kind": "playwright",
+   "files": [
+    "weapp/tests/e2e/*.page"
+   ],
+   "in": "weapp"
+  }
+ }
+}

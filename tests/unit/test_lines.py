@@ -18,7 +18,7 @@ import plan
 from big import big, by_module, scheduled
 from globs import overlap
 from office import office
-from support import Case, behavior, card, make_skill, package_files, write
+from support import Case, behavior, card, faced, make_skill, package_files, write
 
 BIG, FILES = big()
 SCHEDULED = scheduled(by_module(FILES))
@@ -28,7 +28,7 @@ def package(files, sources=None, building=False):
     folder = tempfile.mkdtemp()
     atexit.register(shutil.rmtree, folder, ignore_errors=True)
     write(Path(folder) / ("package" if building else "."), {"sources/" + k: v for k, v in (sources or {"PRD.md": "库存不能是负数\n"}).items()})
-    write(Path(folder) / "package", files)
+    write(Path(folder) / "package", files if building else faced(files))
     if building:
         write(folder, {"package/MANIFEST.json": {"files": {}}, "START.md": "开始"})
     return plan.Package(base.Project(folder))
@@ -168,7 +168,7 @@ class Schedule(unittest.TestCase):
         self.assertEqual(good, ["U-03", "U-07", "U-05"], "后面拖着最长一串的先开，同样长照计划的先后")
         self.assertEqual(held["U-04"], "等 U-03 的代码合进来")
         self.assertIn("和先开的 U-05 都要动", held["U-06"])
-        self.assertEqual(held["U-08"], "最多同时 3 路，满了")
+        self.assertEqual(held["U-08"], "最多同时 3 路，还没开满，这次先开 U-03、U-07、U-05，它排在后面")
         good, held = got.startable({"U-01", "U-02", "U-03"}, ["U-05", "U-07"])
         self.assertEqual(good, ["U-04"])
         self.assertIn("和开着的 U-05 都要动", held["U-06"])
@@ -287,6 +287,34 @@ class Rules(unittest.TestCase):
         self.assertEqual(len(lost), 1)
         self.assertNotIn("T-07", lost[0], "同一条不说两遍")
 
+    def heavy(self, many):
+        """样板块多四张卡：T-41 走旅程，T-42 谁也用不到，T-43 改部署脚本，T-44 是 T-43 要的。many：T-41 几条行为。"""
+        files = self.wide()
+        unit = files["plan.json"]["starts"][1]["units"][0]
+        unit["journeys"] = ["J-01"]
+        for ident, count, depends, place in (("T-41", many, "T-02", "src/m41/**"), ("T-42", 5, "T-41", "src/m42/**"), ("T-43", 1, "T-44", "scripts/smoke.sh"), ("T-44", 1, "T-01", "src/m44/**")):
+            ids = [f"B-{ident[2:]}{k:02}" for k in range(1, count + 1)]
+            files["acceptance.json"] += [behavior(i, **({"journey": "J-01"} if i == "B-4101" else {})) for i in ids]
+            files[f"tasks/{ident}.md"] = card(ident, ", ".join(ids), depends, files=place)
+            unit["tasks"].append(ident)
+        return files
+
+    def test_a_sample_block_that_holds_everyone_up(self):
+        said = "样板块占了全部行为的 45%（42 条），别的路都在等它。它的旅程用不到的卡：T-42。能挪到后面的块就挪。"
+        self.assertIn(said, self.look(self.heavy(30))[1])
+        self.assertFalse([n for n in self.look(self.heavy(5))[1] if "样板块占了" in n], "不到三分之一不说")
+        files = self.heavy(30)
+        files["tasks/T-41.md"] = files["tasks/T-41.md"].replace("depends: T-02", "depends: T-02, T-42")
+        files["tasks/T-42.md"] = files["tasks/T-42.md"].replace("depends: T-41", "depends: T-02")
+        self.assertIn("样板块占了全部行为的 45%（42 条），别的路都在等它。", self.look(files)[1], "都用得到，就不说挪")
+
+    def test_a_chain_longer_than_half(self):
+        pack = package(chain())
+        pack.check(7)
+        self.assertIn("排班：14 张卡，最长一串 超过一半（14/14）：U-01 → U-02", "\n".join(pack.project.notes))
+        self.assertIn("最长的一串：超过一半（14/14）：U-01 →", lines.of(pack).page())
+        self.assertNotIn("超过一半", "\n".join(self.look(self.wide())[1]))
+
     def test_where_to_look_for_the_right_shape(self):
         """出包时说得出模板在哪；S-0 的卡不叫死编号。"""
         for spoil in ([], {"a": 1}):
@@ -333,6 +361,24 @@ class Sheets(unittest.TestCase):
         cls.lines = lines.of(cls.pack)
         sources, files = office()
         cls.office = lines.of(package(files, sources))
+
+    def test_shared_things_it_must_use(self):
+        """architecture.md 的“共用的”那张表：这一块要用的几行原样印出来。"""
+        head = "| 什么 | 签名和文件 | 哪张卡做 | 哪几块用 | 最容易弄错 |\n|---|---|---|---|---|\n"
+        mine, others, every = "| 占用库存 | `lib/reserve.ts`：`reserve(tx \\| db)` | T-02 | U-03 申领 | 同一个事务 |", "| 弹窗 | `app/dialog.tsx` | T-03 | U-04 | 关掉再打开 |", "| 写日志 | `lib/log.ts` | T-01 | 每一块 | 只加不改 |"
+        named = "| 查快递 | `lib/ship.ts` | T-02 | 发货、退回、盘点 | 查不到要说 |"
+        files = units(row("U-02"), row("U-03"), row("U-04"), lines=2)
+        for title in ("### 共用的", "### 2.1 共用的"):
+            files["design/architecture.md"] = f"# 架构\n\n{title}\n先读这张表。\n\n{head}<!-- 例子\n| 例子 | x | T-03 | U-03 | x |\n-->\n{mine}\n{others}\n{every}\n\n## 3. 别的\n"
+            files["design/architecture.md"] = files["design/architecture.md"].replace(every, f"{every}\n{named}")
+            text = lines.of(package(files)).sheet("U-03")
+            self.assertIn(f"{head}{mine}\n{every}\n{named}\n\n", text, "写的是块名、认不出归谁的，照样印")
+            self.assertNotIn(others, text)
+            self.assertNotIn("| 例子 |", text)
+        self.assertIn("该共用的：是什么，在哪个文件，还有谁会用到", text)
+        self.assertIn("共用的函数和组件各归哪张卡做，看下面列的", text)
+        self.assertNotIn("公共组件", text)
+        self.assertNotIn("这几样这一块要用", self.lines.sheet("U-01008"), "没有这张表就不说")
 
     def test_one_that_borrows(self):
         text = self.lines.sheet("U-01008")
@@ -388,6 +434,7 @@ class Packed(Case):
         write(self.box / "资 料", BIG)
         self.tool = make_skill(self.box / "技 能") / "tool/ordexa.py"
         self.run_tool("init", str(self.box / "资 料"))
+        write(self.root, {"construction/style/review.md": "样品：看过样板了"})
         self.run_tool("show", "lines", ok=1, says="还没有计划或任务卡")
         write(self.root / "package", SCHEDULED)
         write(self.root / "package", {"LINES.md": "手写的", "lines/U-99.md": "旧的"})

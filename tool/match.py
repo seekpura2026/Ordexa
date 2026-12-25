@@ -230,7 +230,7 @@ class Fields:
     """一页一页对。拿不准的放进 unsure，最后合成几条提醒。"""
 
     def __init__(self, pack):
-        self.pack, self.api = pack, Api(pack.json("design/api.json"))
+        self.pack, self.api = pack, Api(pack.api())
         self.wrong, self.unsure, self.vague, self.shape, self.guests, self.empty = [], [], set(), [], [], []
 
     def run(self):
@@ -503,8 +503,8 @@ def check_examples(pack):
     """第 7 步。examples/ 一张表一个 JSON：文件名是表名，字段是列名，有状态的每个状态至少一条。"""
     folder = pack.dir / "examples"
     files = sorted(p for p in folder.glob("*.json") if not p.name.startswith(".")) if folder.is_dir() else []
-    if not files:
-        return
+    if not files or not (pack.tables() or any(op["reads"] or op["writes"] for op in pack.operations().values())):
+        return  # 没有库、接口也没提到表的，样例想叫什么就叫什么
     sql = without_notes(pack.text("design/data.sql", need=False))
     enums = {folded(name): re.findall(r"'((?:[^']|'')*)'", values) for name, values in re.findall(r'create\s+type\s+(?:\w+\.)?("[^"]+"|\w+)\s+as\s+enum\s*\(([^)]*)\)', sql, re.I)}
     tables = {}

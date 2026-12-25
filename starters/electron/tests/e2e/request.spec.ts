@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { STEPS, open as openStore } from '../../src/store.js'
-import { answerDialog, checkState, chooseMenu, expect, mainOf, openSecond, test } from '../support/desk'
+import { answerDialog, checkState, chooseMenu, expect, mainOf, openSecond, sizesOf, test } from '../support/desk'
 
 const EMPTY = '还没有申领过。写上物品和数量，按回车。'
 
@@ -80,11 +80,11 @@ test('页面碰不到系统，也去不了别处', async ({ desk }) => {
   await expect(page.evaluate(() => (window.desk.call as (name: string) => Promise<unknown>)('request-remove'))).rejects.toThrow('没登记的调用 /ipc/request-remove')
 })
 
-test('窗口的安全设置一项没关；最小就是 ORDEXA_SIZES 的第一个', async ({ desk }) => {
+test('窗口的安全设置一项没关；最小就是要查的几种尺寸里的第一个', async ({ desk }, info) => {
   const seen = await mainOf(desk).evaluate(({ webContents }) => (webContents.getAllWebContents()[0] as any).getLastWebPreferences())
   expect(seen).toMatchObject({ contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true })
   const least = await mainOf(desk).evaluate(({ BrowserWindow }) => { const [win] = BrowserWindow.getAllWindows(); win?.setSize(300, 300); return win?.getContentSize().join('x') })
-  expect(least).toBe(process.env.ORDEXA_SIZES?.split(',')[0])
+  expect(least).toBe(sizesOf(info)[0])
 })
 
 test('菜单里的命令都管用：新申领、领到了、导出', async ({ desk, data }) => {

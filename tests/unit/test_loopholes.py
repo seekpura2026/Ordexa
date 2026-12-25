@@ -105,6 +105,20 @@ class Waiting(Lines):
         self.ordexa("merge", "U-04", says="合进主线了")
         self.assertEqual(self.state().tasks["T-04"].behaviors["B-017"], "green")
 
+    def test_reopened_when_the_other_side_is_here(self):
+        """对方到了以后重开自己的卡：`next` 先叫 red，照它走到底，不绕回来。"""
+        self.ordexa("line", "U-03", "U-04")
+        self.three(2)
+        self.four()
+        self.ordexa("merge", "U-03")
+        self.at("U-04", "line", says="B-017 等的 U-03 到了")
+        self.at("U-04", "reopen", "T-04", "接头没接上")
+        self.at("U-04", "next", says=["第 1 步", "B-017", "做完运行：python3 package/tool/ordexa.py red T-04 B-017"])
+        self.at("U-04", "red", "T-04", "B-017", says="green T-04")
+        self.write_at("U-04", {"src/three.py": "v = 1\nw = 1\n"})
+        for step, then in ((("green", "T-04"), "refactor T-04"), (("refactor", "T-04", "--none", "短"), "done T-04"), (("done", "T-04"), "merge U-04")):
+            self.at("U-04", *step, says=then)
+
     def test_guarded_while_the_owner_is_reopened(self):
         """主人那张卡重开着，它的接头测试一样不许改松。"""
         self.ordexa("line", "U-03", "U-04")
@@ -154,6 +168,31 @@ class Waiting(Lines):
         self.write_at("U-04", {"src/shared.py": "a = 7\n"})
         git(self.place("U-04"), "add", "-A")
         self.at("U-04", "line", says=["合进来了", "接头测试 B-017 等的 U-03 到了"])
+
+
+class Damaged(Lines):
+    """日志里有一行不是工具写的。"""
+    joint, saved = "T-03", "joints"
+
+    def spoil(self, root, *rows):
+        path = root / "construction/log.jsonl"
+        path.write_text("".join(path.read_text(encoding="utf-8").splitlines(True)[:1] + [r + "\n" for r in rows] + path.read_text(encoding="utf-8").splitlines(True)[1:]), encoding="utf-8")
+
+    def test_every_command_tells_the_line(self):
+        self.spoil(self.root, "7", '"字"', "[]", "null", "{}", '{"n": 1')
+        for args in (("next",), ("status",), ("line", "U-04")):
+            said = self.ordexa(*args, says=["construction/log.jsonl 第 2、3、4、5、6、7 行", "删掉"])
+            self.assertNotIn("Traceback", said)
+
+    def test_inside_a_line(self):
+        """主线的日志坏了一行，在一路里读到它也说清楚；合并照样合。"""
+        self.ordexa("line", "U-03")
+        self.spoil(self.root, "7")
+        git(self.root, "commit", "-qam", "日志坏了一行")
+        said = self.at("U-03", "next", says=["主线", "第 2 行", "删掉"])
+        self.assertNotIn("Traceback", said)
+        self.three()
+        self.ordexa("merge", "U-03", says=["合进主线了", "第 2 行"])
 
 
 class Dropped(Lines):

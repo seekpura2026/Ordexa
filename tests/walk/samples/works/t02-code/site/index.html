@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>海报作品</title><link rel="stylesheet" href="/style.css"><link rel="icon" href="data:,"></head>
+<body>
+<main data-main>
+  <h1>海报作品</h1>
+  <section class="work on"><h2>纸杯</h2><svg viewBox="0 0 200 200" role="img" aria-label="一只纸杯"><path d="M50 40h100l-14 130H64z" fill="#b8462b"/></svg><p><a href="/works/cup">看“纸杯”</a></p></section>
+  <section class="work"><h2>回形针</h2><svg viewBox="0 0 200 200" role="img" aria-label="一枚回形针"><path d="M70 40v100a30 30 0 0 0 60 0V60a18 18 0 0 0-36 0v74" fill="none" stroke="#1f5c8b" stroke-width="8"/></svg><p><a href="/works/clip">看“回形针”</a></p></section>
+</main>
+<script>
+const seen = new IntersectionObserver((rows) => rows.forEach((row) => row.isIntersecting && row.target.classList.add('on')), { threshold: 0.2 })
+document.querySelectorAll('.work').forEach((one) => seen.observe(one))
+</script>
+</body>
+</html>

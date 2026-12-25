@@ -580,7 +580,8 @@ class Review(Case):
         self.load("asked")
         self.ordexa("review", "U-02", ok=1, says="还没交回结果")
         bad = [({"checked": []}, "至少要三条"), ({"commit": "0" * 40}, "要评的是"), ({"verdict": "pass", "findings": [MUST]}, "却写了 pass"),
-               ({"findings": [{**MUST, "where": "src/app.py:99"}]}, "位置不存在"), ({"role": "product"}, "应该是 engineering"), ({"verdict": "ok"}, "只能写 pass 或 changes")]
+               ({"findings": [{**MUST, "where": "src/app.py:99"}]}, "位置不存在"), ({"role": "product"}, "应该是 engineering"), ({"verdict": "ok"}, "只能写 pass 或 changes"),
+               ({"verdict": "changes"}, "没有一条发现")]
         for change, says in bad:
             self.answer(**change)
             self.ordexa("review", "U-02", ok=1, says=["评审没过", says])
@@ -637,6 +638,10 @@ class Review(Case):
         line = "node scripts/open.mjs    # 打开系统自己用；会打印网址和账号，按 Ctrl-C 停"
         self.assertIn(line, text)
         self.assertLess(text.index("怎么把项目跑起来"), text.index(line))
+        self.assertIn("# unit 层：这一层还没有测试", text)
+        write(self.root, {"tests/单子.check": "x", "tests/(shop)/[id] x.check": "x"})
+        text = review.how_to(Project(self.root), State(Project(self.root)), "product", "x", "x", "x")
+        self.assertIn(f"({sys.executable} runner.py 'tests/(shop)/[id] x.check' 'tests/单子.check')    # unit 层；", text)
         self.assertLess(text.index(line), text.index("# unit 层"))
 
 
@@ -737,13 +742,13 @@ class Rehearse(Case):
         self.assertEqual([p.name for p in self.box.iterdir() if p.name.startswith("ordexa-dev")], [], "失败后也要收拾干净")
         self.fix("restore")
         self.ordexa("verify")
-        self.ordexa("rehearse", says="没有写数据的接口")
+        self.assertNotIn("没有比数据", self.ordexa("rehearse"), "写了 mark 的，升级和退回也比")
 
     def test_smoke_passes_after_stop(self):
         self.with_script("smoke", "true\n")
-        self.ordexa("rehearse", ok=1, says=["演练失败", "没有真的在看网站"])
+        self.ordexa("rehearse", ok=1, says=["演练失败", "smoke 没在看装上的那一份"])
         self.fix("smoke")
-        self.ordexa("rehearse")
+        self.ordexa("rehearse", says="部署演练过了")  # 旧版那份改不了了：停不停得掉只看这一版的
         self.assertIn("verify", self.ordexa("next"), "代码变了，最后的全量要重跑")
 
     def test_trial_after_the_first_start(self):
@@ -752,18 +757,18 @@ class Rehearse(Case):
         self.first_start()
         self.ordexa("rehearse", says=["试演", "没有上一版"])
         self.card_two()
-        self.ordexa("rehearse", says=["试演", "上一版（S-0）"])
+        self.ordexa("rehearse", says=["试演", "上一版：S-0"])
         self.ordexa("close", "U-02")
         self.passed("U-02")
         self.assertIn("ordexa.py rehearse", self.ordexa("verify"), "试演不算数")
-        self.assertNotIn("试演", self.ordexa("rehearse", says="上一版（S-0）"))
+        self.assertNotIn("试演", self.ordexa("rehearse", says="上一版：S-0"))
 
     def test_previous_is_not_the_last_start(self):
         """最后一个 START 收口后又改过：上一版还是它前面那个，不是它自己。"""
         self.load("all")
         self.tidy("T-02", "名字不清楚", {"src/app.py": self.T2[1]["src/app.py"] + "# 清楚了\n"})
         self.ordexa("verify")
-        self.ordexa("rehearse", says=["上一版（S-0）", "上一版：S-0 收口时的提交"])
+        self.ordexa("rehearse", says="上一版：S-0 收口时的提交")
 
 
 class Ports(unittest.TestCase):
@@ -871,7 +876,7 @@ class Machine(Case):
         with open(self.root / "construction/log.jsonl", "a", encoding="utf-8") as stream:
             stream.write('{"n":999,"ev')
         self.ordexa("reopen", "T-01", "x")
-        self.assertIn("有 1 行读不出来", self.ordexa("next"))
+        self.ordexa("next", says=["log.jsonl 第 8 行", "跳过了"])
 
     def test_symlinked_records_are_not_followed(self):
         self.load("fresh")

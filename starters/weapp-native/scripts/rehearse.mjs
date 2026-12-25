@@ -67,19 +67,6 @@ const stored = async (name) => {
   return phone((await import(pathToFileURL(file).href))[name])
 }
 
-/** 换版本，前后各读一遍手机里存的，不一样就不过。手机里还没有东西就先写一个。原来那一版还不会存的，没有东西可比，说一声。 */
-async function change(to) {
-  const { now, versions } = load(), can = fs.existsSync(path.join(versions[now] ?? '', 'scripts/stored.mjs'))
-  if (can && !await stored('read')) await stored('mark')
-  const before = can ? await stored('read') : ''
-  if (can && !before) throw new Error('mark 之后 read 什么都没读到，换版本前后没有东西可比')
-  await start(to)
-  if (!can) return console.log('手机里存的东西没有比：原来那一版没有 scripts/stored.mjs')
-  const after = await stored('read')
-  if (after !== before) throw new Error(`换成 ${to} 以后，手机里存的不一样了。之前：${before}；之后：${after || '没有了'}`)
-  console.log(`手机里存的没有变：${after}`)
-}
-
 const steps = {
   build: async () => (await import('../preview/build.mjs')).build(),
   up: () => { install(); return start(version) },
@@ -87,8 +74,8 @@ const steps = {
   mark: () => stored('mark'),
   read: async () => console.log(await stored('read')),
   restart: () => start(load().now),
-  upgrade: () => { install(); return change(version) },
-  rollback: () => change(need(version, '版本')),
+  upgrade: () => { install(); return start(version) },
+  rollback: () => start(need(version, '版本')),
   stop,
   down: async () => { await stop(); fs.rmSync(home, { recursive: true, force: true }) },
 }

@@ -21,7 +21,7 @@ import work  # noqa: E402
 from base import Project  # noqa: E402
 from plan import Package  # noqa: E402
 from runner import Recorder, free_port, run_layer  # noqa: E402
-from support import Case, REPO, behavior, card, git, write  # noqa: E402
+from support import Case, REPO, behavior, card, face, git, nodded, package_files, write  # noqa: E402
 
 CASES = Path(__file__).resolve().parent / "cases"
 STARTER = REPO / "starters/node-next"
@@ -67,6 +67,50 @@ class RealTools(Case):
             else:
                 self.assertIn(problem, "\n".join(report.problems))
             return report
+
+
+class TwoPlaces(Case):
+    """两个面、两个目录、两组宽度，真的 Playwright、真的助手：从 exam 走到 verify。"""
+    HTML = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{0}</title><link rel="icon" href="data:,"></head><body style="background:#fff;color:#111"><main data-main><h1>{1}</h1></main></body></html>'
+    SPEC = "import {{ checkState, expect, test }} from '../support/page'\ntest('{0} 看得到', async ({{ page }}, testInfo) => {{\n  await page.goto('{1}')\n  await expect(page.getByRole('heading', {{ name: '{2}' }})).toBeVisible()\n  await checkState(page, testInfo, '默认')\n}})\n"
+    PAGE = "---\nid: {0}\nroute: {1}\ntitle: 页\nroles: 员工\nrequirements: R-001\noperations:\nstates: 默认\nsurface: {2}\n---\n"
+
+    def test_to_verify(self):
+        self.env = {**self.env, "HOME": os.environ["HOME"], "ORDEXA_WORKERS": "2"}
+        run, one, files = "pnpm exec playwright test", "pnpm install --frozen-lockfile --prefer-offline", nodded(package_files())
+        files["surfaces.json"] = [face("admin", sizes=[390, 1280], first="e2e"), face("phone", "phone", sizes=[320, 375, 430], first="phone", keeps="不存")]
+        files["commands.json"] = {"install": f"{one} && cd phone && {one}", "check": "true", "build": "node scripts/build.mjs", "start": "true", "open": "true", "code": ["site/**", "phone/site/**"],
+                                  "test": {"e2e": {"run": run, "kind": "playwright", "files": ["tests/e2e/*.spec.ts"]}, "phone": {"run": run, "kind": "playwright", "files": ["phone/tests/e2e/*.spec.ts"], "in": "phone"}}}
+        files["design/pages/P-01.md"], files["design/pages/P-02.md"] = self.PAGE.format("P-01", "/", "admin"), self.PAGE.format("P-02", "/menu", "phone")
+        files["model.md"] = "模型\n### J-01 看\n### J-02 扫码\n"
+        files["acceptance.json"] = [behavior("B-001", layer="e2e", page="P-01", states=["默认"], journey="J-01"), behavior("B-002", layer="phone", page="P-02", states=["默认"], journey="J-02")]
+        files["plan.json"] = {"lines": 1, "starts": [{"id": "S-0", "title": "x", "goal": "g", "units": [{"id": "U-01", "title": "x", "journeys": ["J-01", "J-02"], "tasks": ["T-01"]}]}]}
+        files["tasks/T-01.md"] = card("T-01", "B-001, B-002", pages="P-01, P-02", files="**")
+        self.build(files, exam=False)
+        shutil.rmtree(str(self.root / "src"))
+        (self.root / "runner.py").unlink()
+        (self.root / "package/tasks/T-02.md").unlink()
+        for place, name, title in (("", "index", "后台"), ("phone", "menu", "点单")):
+            at = self.root / place
+            shutil.copytree(str(REPO / "tests/walk/samples/works/t01-skeleton"), str(at), dirs_exist_ok=True)
+            shutil.copytree(str(STARTER / "tests/support"), str(at / "tests/support"), dirs_exist_ok=True)
+            for extra in ("package.json", "pnpm-lock.yaml"):
+                shutil.copyfile(str(STARTER / extra), str(at / extra))
+            write(at, {f"site/{one}.html": self.HTML.format(title, "还没做") for one in {name, "index"}})
+        write(self.root, {".gitignore": "node_modules/\ndist/\ntest-results/\n"})
+        self.stamp()
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "骨架")
+        done = subprocess.run(files["commands.json"]["install"], shell=True, cwd=str(self.root), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.ordexa("exam", says=["e2e、phone"])
+        write(self.root, {"tests/e2e/a.spec.ts": self.SPEC.format("B-001", "/", "后台"), "phone/tests/e2e/a.spec.ts": self.SPEC.format("B-002", "/menu", "点单")})
+        self.ordexa("red", "T-01")
+        write(self.root, {"site/index.html": self.HTML.format("后台", "后台"), "phone/site/menu.html": self.HTML.format("点单", "点单")})
+        for step in (("green", "T-01"), ("refactor", "T-01", "--none", "短"), ("done", "T-01"), ("close", "U-01"), ("verify",)):
+            self.ordexa(*step)
+        shots = self.root / "construction/shots"
+        self.assertEqual({p.relative_to(shots).as_posix() for p in shots.rglob("*.jpg")}, {*(f"P-01/默认-{w}.jpg" for w in (390, 1280)), *(f"P-02/默认-{w}.jpg" for w in (320, 375, 430))})
 
 
 class Vitest(RealTools):
@@ -241,8 +285,8 @@ class AxeHelper(Case):
         bad = {
             "swallow": (last, "  if (told.length) return console.log('有要改的')\n" + last, "露出了 undefined，checkState 却没有因为断言失败（通过了）"),
             "thrown": (last, "  if (told.length) throw new Error('坏了')\n" + last, "露出了 undefined，checkState 却没有因为断言失败"),
-            "narrow": ("{ width: 768, height: 1024 }, ", "", "少查了宽度 768"),
-            "edited": ("      widths[size.width] = forgive(", "      if (size.width === 390) result.stop = []\n      widths[size.width] = forgive(", "rules 里 390 宽却没有这一条"),
+            "narrow": ("'390,768,1280'", "'390,1280'", "少查了宽度 768"),
+            "edited": ("      widths[size.name] = forgive(", "      if (size.name === '390') result.stop = []\n      widths[size.name] = forgive(", "rules 里 390 宽却没有这一条"),
             "blind": ("await testInfo.attach(`shot-", "if (!size) await testInfo.attach(`shot-", "没有附上 390、768、1280 宽的截图"),
             "always": (last, "  expect(1).toBe(2)\n" + last, "没毛病的一页也没过"),
         }
@@ -256,6 +300,14 @@ class AxeHelper(Case):
                 self.assertRegex(said, f"不行：tests/support/{name}.ts：.*{says}.*（页面没过）")
         self.assertNotIn("support/page.ts：", said, "好的那个不该报")
         self.assertFalse((self.root / "construction/shots").exists(), "考试的图不留")
+        for name in bad:
+            (self.root / f"tests/support/{name}.ts").unlink()
+        # 转手导出 checkState、自己另有 test 的（桌面那套就是）：考在用的那一份，用它的 test，给它的时间不改小
+        write(self.root, {"tests/support/desk.ts": "import { test as base } from './page'\nexport { checkState, expect } from './page'\n"
+                          "export const test = base.extend({ page: async ({ page }, use, info) => { console.log('用的是 desk'); await use(page); if (info.title.includes('checkState') && info.timeout < 90_000) throw new Error('时间改小了') } })\n",
+                          "playwright.config.ts": (self.root / "playwright.config.ts").read_text(encoding="utf-8").replace("timeout: 4000", "timeout: 90_000", 1)})
+        self.ordexa("exam", says="checkState 也考过了：tests/support/desk.ts。")
+        self.assertIn("用的是 desk", max((self.root / "construction/runs").glob("*-exam/e2e.output.txt")).read_text(encoding="utf-8") + gzip.decompress(max((self.root / "construction/runs").glob("*-exam/e2e.report.json.gz")).read_bytes()).decode())
 
     def test_no_pages_no_axe(self):
         layers = {"e2e": {"run": "pnpm exec playwright test", "kind": "playwright", "files": ["tests/e2e/*.spec.ts"]}}
@@ -275,7 +327,7 @@ class AxeFlow(Case):
         server = (CASES / "playwright/server.mjs").read_text(encoding="utf-8")
         server = "import fs from 'node:fs'\n" + server.replace('<html lang="zh">', '<html lang="zh" data-ready="${fs.readFileSync(\'src/ready.txt\', \'utf8\')}">')
         write(self.root, {"server.mjs": server, "playwright.config.ts": (CASES / "playwright/playwright.config.ts").read_text(encoding="utf-8"), **SUPPORT, "src/ready.txt": "no"})
-        self.ordexa("exam", says="e2e、pages、unit 各层")
+        self.ordexa("exam", says=["e2e、pages 各层的通过、失败、跳过、重试都读得对", "unit 层没有考"])
         self.assertEqual(sorted(p.name for p in (self.root / "tests").iterdir()), ["e2e", "pages", "support"])
 
     def judge(self, path, body, says, name):
@@ -304,7 +356,7 @@ class AxeFlow(Case):
         ]:
             self.judge("/login", body, says, "页面没过")
         good = SUPPORT["tests/support/page.ts"]
-        self.loosen("tests/support/page.ts", good.replace("      widths[size.width] = forgive(", "      result.stop = []\n      widths[size.width] = forgive("))
+        self.loosen("tests/support/page.ts", good.replace("      widths[size.name] = forgive(", "      result.stop = []\n      widths[size.name] = forgive("))
         self.judge("/login", "await check('默认'); await leak(); await check('出错')", "断言失败", "页面没过")
         self.judge("/login", "await check('默认'); await check('出错')", None, "")
         self.shots_and_notes()

@@ -184,11 +184,19 @@ class Files(Bench):
     def unread(self, sources, *rows, **more):
         return [name for b in self.look(sources, *rows, **more)[0] if "没人读过" in b for name in b.split("｜")[2].split()]
 
+    def test_a_few_lines_of_a_json(self):
+        """接口文档点到一行就算读过，可要说一声只点到几行；全点到、写进背景的不说。"""
+        sources = {"PRD.md": "员工提申请。\n", "openapi.yaml": "a: 1\nb: 2\n\nc: 3\n", "价格.json": '{\n"a": 1,\n"b": 2\n}\n'}
+        some = r(1, ["PRD.md:1", "openapi.yaml:2", "价格.json:2"])
+        bad, notes = self.look(sources, some)
+        self.assertEqual((bad, notes), ([], ["JSON、YAML 点到几行就算读过了，没点到的看看有没有漏：openapi.yaml 点到 1 行、共 3 行、价格.json 点到 1 行、共 2 行"]))
+        self.assertEqual(self.look(sources, r(1, ["PRD.md:1", "openapi.yaml:1-4", "价格.json:2"]), background=["价格.json:3"]), ([], []))
+
     def test_only_the_prd_was_read(self):
         sources = {"PRD.md": "员工提申请。\n", "原型.html": self.PROTO, "物品清单.xlsx": b"PK\x03\x04\0", "发货页.png": b"\x89PNG\0", "制度.docx": b"PK\x03\x04\0", "openapi.yaml": "a: 1\nb: 2\n", "旧代码/app.ts": "x\n"}
         one = r(1, "PRD.md:1")
         self.assertEqual(self.unread(sources, one), sorted(f"sources/{n}" for n in sources if n != "PRD.md"))
-        self.assertEqual(self.look(sources, one, r(2, "openapi.yaml:2"), background=["原型.html", "物品清单.xlsx", "发货页.png", "制度.docx", "旧代码/"]), ([], []))
+        self.assertEqual(self.look(sources, one, r(2, "openapi.yaml:1-2"), background=["原型.html", "物品清单.xlsx", "发货页.png", "制度.docx", "旧代码/"]), ([], []))
 
     def test_only_a_prototype(self):
         rows = [r(1, "原型.html.md:3")]
@@ -223,6 +231,17 @@ class Numbers(Bench):
     def lost(self, line, *texts, **more):
         _, notes = self.check(1, {"decisions.json": [], "requirements.json": [r(n, "PRD.md:1", t, **more) for n, t in enumerate(texts, 1)]}, {"PRD.md": line + "\n"})
         return [n for n in notes if n.startswith("原文这几行的数")]
+
+    def test_one_table_is_said_once(self):
+        """一张价目表二十行，合成一处说；隔着标题的是另一张。写进背景的不说。"""
+        table = "| 名称 | 单价 |\n|---|---|\n" + "".join(f"| 笔 {n} 号 | {n}00 元 |\n" for n in range(11, 15))
+        text = "# 价目\n\n" + table + "\n# 另一张\n\n" + table + "\n最多 50 件\n"
+        files = {"decisions.json": [], "requirements.json": [r(1, "PRD.md:1-18", "照价目表")]}
+        note, = [n for n in self.check(1, files, {"PRD.md": text})[1] if n.startswith("原文这几行的数")]
+        self.assertIn("都没写：PRD.md:5-8 这张表里 4 行 的 11，1100，12，1200，13，1300，14，1400、PRD.md:14-17 这张表里 4 行 的 ", note)
+        self.assertIn("、PRD.md:19 的 50。", self.check(1, {**files, "requirements.json": [r(1, "PRD.md:1-19", "照价目表")]}, {"PRD.md": text})[1][-1])
+        files["explore/background.json"] = [{"at": "PRD.md:3-17", "why": "价目表整张照搬"}]
+        self.assertEqual([n for n in self.check(1, files, {"PRD.md": text})[1] if n.startswith("原文这几行的数")], [])
 
     def test_kept(self):
         for line, text in [

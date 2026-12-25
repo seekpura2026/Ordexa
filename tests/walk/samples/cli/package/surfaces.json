@@ -1,0 +1,3 @@
+[
+ {"id": "cli", "title": "命令行", "used": "敲", "who": "行政，在自己电脑的终端里", "enter": "supplies --help", "first": "unit", "walk": "cli", "a11y": "B-004", "look": "帮助、三种报错的原话", "keeps": "存在用户自己那里：库存在他电脑用户目录的 .supplies.json", "ship": "一个文件，放进 bin；换版本不动用户目录"}
+]

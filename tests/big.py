@@ -3,7 +3,7 @@ import copy
 import json
 import re
 
-from support import behavior, card, package_files
+from support import behavior, card, face, nodded, package_files
 
 BLOCKS = [("申领", ["申请单", "退回单", "常用清单", "借用单"]), ("库存", ["入库单", "盘点单", "报损单", "调拨单"]), ("采购", ["采购单", "供应商", "报价单", "验收单"])]
 
@@ -81,8 +81,11 @@ def big(things=12, more=0, padding=0):
     files["plan.json"]["starts"] = [files["plan.json"]["starts"][0], {"id": "S-1", "title": "全部单子", "goal": "g", "units": units}]
     files["commands.json"]["test"]["e2e"] = {"run": "x", "kind": "playwright", "files": ["tests/e2e/*.spec.ts"]}
     files["commands.json"]["open"] = "x"
+    files["surfaces.json"] = [face()]
+    nodded(files)
+    files["commands.json"]["test"]["unit"]["exam"] = "tests/four.exam"
     files.update({"requirements.json": rows, "acceptance.json": behaviors, "explore/background.json": back, "design/data.sql": "\n".join(sql),
-                  "design/system.md": "白底", "design/tokens.css": ":root{}", "design/rules.json": {"words": [], "formats": {"date": ["YYYY-MM-DD"], "money": []}, "rules": [], "except": []}, "demo/index.html": "<h1>x</h1>"})
+                  "design/system.md": "白底\n\n## 2. 招牌\n样品：货架", "design/tokens.css": ":root{}", "design/rules.json": {"words": [], "formats": {"date": ["YYYY-MM-DD"], "money": []}, "rules": [], "except": []}, "demo/index.html": "<h1>x</h1>"})
     files["design/api.json"]["paths"] = paths
     return {"PRD.md": "\n".join(lines) + "\n"}, files
 
@@ -144,7 +147,7 @@ def by_module(files):
         out[f"design/data/{m}.sql"] = "\n".join(sql[m])
         out[f"spec/{m}.md"], out[f"model/{m}.md"] = f"# 模块 {m} 的规格", f"# 模块 {m} 的对象"
         out[f"decisions/{m}.json"] = [{"id": f"D-{m}01", "topic": "默认排序", "status": "code", "choice": "新的在前", "source": [], "reason": "好找", "alternative": "", "ask": False}]
-    out["spec/00.md"], out["model/00.md"], out["decisions/00.json"] = files["spec.md"], files["model.md"], []
+    out["spec/00.md"], out["model/00.md"], out["decisions/00.json"] = files["spec.md"], files["model.md"], files["decisions.json"]
     out["design/api/01.json"]["paths"]["/api/form_001"]["post"]["x-tables"]["write"].append("form_002")
     card_one = out["tasks/T-01002.md"].replace("depends: T-0001", "depends: T-0001, T-02003").replace("tables: form_001", "tables: form_001, form_002")
     out["tasks/T-01002.md"] = card_one

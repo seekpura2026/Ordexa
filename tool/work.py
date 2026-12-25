@@ -13,7 +13,7 @@ import reports
 from base import Refusals, Refuse, Usage, matches, sha
 from plan import changed_files
 from runner import Recorder, clone, discard, environment, files_with, layer_files, run_layer, scratch, start_services, turn
-from state import HELPERS, State, axe_line, latest_done, need_task, repair, rules_line, waits_line, way_back
+from state import HELPERS, State, axe_line, imported, latest_done, need_task, repair, rules_line, waits_line, way_back
 from swap import mark, put_back, snapshot, swapped
 
 EVERYTHING = [".", ":(exclude)construction"]
@@ -56,7 +56,7 @@ def ready_to_test(project):
         raise Refuse("没通过", "测试工具还没考过，读出来的结果不能信", "package/commands.json 的 test", "先运行 " + project.command("exam"))
     loose = state.helpers_changed() if state.exam else []
     if loose:
-        raise Refuse("没通过", "页面助手改过了，再考一次：考过以后改的，查出来的结果不能信", "、".join(loose), "运行 " + project.command("exam") + "。要是嫌它太严改松的，还原它，去改页面")
+        raise Refuse("没通过", state.loose_said(loose) + "，再考一次：考过以后改的，查出来的结果不能信", "、".join(loose), "运行 " + project.command("exam") + "。要是嫌它太严改松的，还原它，去改页面、改代码")
     return state
 
 
@@ -72,11 +72,11 @@ def outcome(package, report, ident):
             if test["status"] == status:
                 return status, test["message"]
     behavior = package.behaviors().get(ident, {})
-    if behavior.get("states"):
+    if behavior.get("states") and package.in_browser(behavior):
         problem, reminder = reports.axe_problem(tests, behavior["states"], package.pages().get(behavior.get("page"), {}).get("route"))
         if problem:
             return "axe", problem
-        problem = reports.rules_problem(tests, behavior["states"], package.pages().get(behavior.get("page"), {}).get("route"))
+        problem = reports.rules_problem(tests, behavior["states"], package.pages().get(behavior.get("page"), {}).get("route"), [s.name for s in package.sizes(behavior["layer"])])
         if problem:
             return "rules", problem
         if reminder:
@@ -90,7 +90,9 @@ def first_lines(text, count=4):
 
 
 def spot(recorder, layer, files):
-    return f"{'、'.join(files[:3]) or '（没有测试文件）'}，报告 {recorder.project.rel(recorder.folder / recorder.file(layer, 'report.json.gz'))}"
+    """测试文件，和真的写出来了的那份报告。"""
+    saved = next((p for p in (recorder.folder / recorder.file(layer, f"report.{kind}.gz") for kind in ("json", "xml")) if p.is_file()), None)
+    return f"{'、'.join(files[:3]) or '（没有测试文件）'}，" + (f"报告 {recorder.project.rel(saved)}" if saved else "没有报告")
 
 
 def not_passed(recorder, layer, files, ident, status, message, name="没通过"):
@@ -98,7 +100,7 @@ def not_passed(recorder, layer, files, ident, status, message, name="没通过")
     if status == "axe":
         return Refuse("无障碍", f"{ident} {message}", where, "有违规就改页面。少扫了、扫错了，就在走到那个状态、断言看到了它之后，调用 tests/support/axe.ts 的 expectNoA11yViolations(page, testInfo, '状态名')，状态名和 acceptance.json 的 states 一字不差；自己写的助手，要附上 axe 和 page 两份，里面都写 state")
     if status == "rules":
-        return Refuse("页面没过", f"{ident} {message}", where, "有要改的就改页面。少查了、查错了，就在走到那个状态、断言看到了它之后，调用 tests/support/page.ts 的 checkState(page, testInfo, '状态名', {role: '谁在看'})，状态名和 acceptance.json 的 states 一字不差；三种宽度它自己会换，助手和 page_rules.js 都不要改")
+        return Refuse("页面没过", f"{ident} {message}", where, "有要改的就改页面。少查了、查错了，就在走到那个状态、断言看到了它之后，调用 tests/support/page.ts 的 checkState(page, testInfo, '状态名', {role: '谁在看'})，状态名和 acceptance.json 的 states 一字不差；每种宽度它自己会换，助手和 page_rules.js 都不要改")
     fixes = {"skipped": "去掉 skip、todo、only，让它真的跑", "flaky": "找出不稳定的原因，去掉重试，一次就要过",
              "missing": f"测试标题里要写 {ident}，并且确实被跑到", "failed:assertion": "改业务代码，让它满足断言；测试文件不要动",
              "failed:error": "先看报错：缺模块、连不上、钩子出错都要先修好"}
@@ -155,7 +157,7 @@ def run_behaviors(project, state, label, idents, only=None, keep_shots=True):
     recorder = Recorder(project, project.new_dir("runs", label), only_layer=next(iter(chosen)) if len(chosen) == 1 else None)
     with Unchanged(project):
         start_services(recorder, package.commands())
-        out = {layer: (mine, files, run_layer(recorder, layer, package.layers()[layer], files)[0]) for layer, (mine, files) in chosen.items()}
+        out = {layer: (mine, files, run_layer(recorder, layer, package.layers()[layer], files, package.sizes_for(layer))[0]) for layer, (mine, files) in chosen.items()}
     if keep_shots:
         save_shots(project, package, out)
     return recorder, out
@@ -168,7 +170,7 @@ def page_of(package, test, rules):
     for ident, b in package.behaviors().items():
         page = package.pages().get(b.get("page"))
         if page and rules.get("state") in (b.get("states") or []) and reports.mentions(test["title"], ident) \
-                and reports.route_regex(page["route"]).fullmatch(reports.urlsplit(str(rules.get("url") or "")).path or "/"):
+                and reports.on_route(page["route"], str(rules.get("url") or "")):
             return b["page"]
     return str(rules.get("page") or "别的页")
 
@@ -184,7 +186,7 @@ def shot_name(rules, width):
 
 
 def save_shots(project, package, runs, fresh=False):
-    """每页每个状态每个角色三张图，只留最近一次。fresh：跑的是全部，先清掉旧的，改了名的状态就不会留下来。"""
+    """每页每个状态每个角色一种宽度一张图，只留最近一次。fresh：跑的是全部，先清掉旧的，改了名的状态就不会留下来。"""
     folder = project.construction / "shots"
     found = [(test, *one) for _, _, report in runs.values() for test in report.tests for one in reports.shots(test)]
     if fresh and found and folder.is_dir() and not folder.is_symlink():
@@ -199,14 +201,26 @@ def rules_count(package, runs):
     for mine, _, report in runs.values():
         for ident in mine:
             b = package.behaviors()[ident]
+            if not package.in_browser(b):
+                continue
             checked |= {(b["page"], s) for s in b.get("states") or []}
             for note in reports.rules_notes(report.of(ident), b["states"]) if b.get("states") else ():
                 notes.add((b["page"], note["rule"], note["element"]))
                 rows.setdefault((b["page"], note["state"], note["rule"]), {})[note["element"]] = note["what"]
     if not checked:
         return None
-    return {"pages": len({p for p, _ in checked}), "states": len(checked), "stop": 0, "notes": len(notes), "checked": sorted(map(list, checked)),
+    counts = {len(package.sizes(package.behaviors()[i]["layer"])) for mine, _, _ in runs.values() for i in mine if package.in_browser(package.behaviors()[i])}
+    return {"pages": len({p for p, _ in checked}), "states": len(checked), "widths": counts.pop() if len(counts) == 1 else 0, "stop": 0, "notes": len(notes), "checked": sorted(map(list, checked)),
             "rows": [{"page": p, "state": s, "rule": r, "count": len(found), "what": next(iter(found.values()))} for (p, s, r), found in rows.items()]}
+
+
+def evidence(runs):
+    """测试自己交代的，写进日志。phone：替手机答了什么，扫码、付款这些浏览器里只能由测试说；speed：量到的数。没有就不写。"""
+    out = {}
+    for kind in ("phone", "speed"):
+        found = {i: list(dict.fromkeys(x for t in report.of(i) for x in t[kind])) for mine, _, report in runs.values() for i in mine}
+        out.update({kind: {i: said for i, said in found.items() if said}} if any(found.values()) else {})
+    return out
 
 
 def results_of(package, runs):
@@ -266,9 +280,10 @@ test('B-9902 会失败', () => { expect(1).toBe(2) })
 test.skip('B-9903 跳过', () => { expect(1).toBe(1) })
 test('B-9904 重试才过', { retry: 2 }, () => { tries += 1; expect(tries).toBe(2) })
 """
-PLAYWRIGHT_EXAM = """import { expect, test } from '@playwright/test'
-test('B-9901 会过', async ({ page }) => { await page.goto('/'); expect(1).toBe(1) })
-test('B-9902 会失败', async ({ page }) => { await page.goto('/'); await expect(page.locator('#ordexa-not-there')).toBeVisible({ timeout: 300 }) })
+PLAYWRIGHT_EXAM = """import { expect, test } from '%s'
+const open = async (page: any) => { if (test.info().project.use.baseURL) await page.goto('/') }
+test('B-9901 会过', async ({ page }) => { await open(page); expect(1).toBe(1) })
+test('B-9902 会失败', async ({ page }) => { await open(page); await expect(page.locator('#ordexa-not-there')).toBeVisible({ timeout: 300 }) })
 test.skip('B-9903 跳过', async () => { expect(1).toBe(1) })
 test.describe('重试', () => {
   test.describe.configure({ retries: 2 })
@@ -281,6 +296,7 @@ def test_fail(record_xml_attribute): record_xml_attribute('name', 'B-9902 会失
 @pytest.fixture
 def skipped(record_xml_attribute): record_xml_attribute('name', 'B-9903 跳过'); pytest.skip('x')
 def test_skip(skipped): pass
+def test_crash(record_xml_attribute): record_xml_attribute('name', 'B-9904 崩掉'); raise ConnectionRefusedError('x')
 """
 AXE_EXAM = """import OrdexaAxe from '@axe-core/playwright'
 %s
@@ -288,8 +304,8 @@ const page1 = '<!doctype html><html lang="zh"><head><title>小测试</title></he
 for (const [ident, scan] of [%s] as [string, any][]) for (const [n, html] of [[1, page1], [2, page1.replace('批准</button>', '批准</button><button></button>')]] as [number, string][])
   test(`${ident}-${n} axe 助手`, async ({ page }, info) => {
     await page.route('**/ordexa-exam-*', (route) => route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html }))
-    await page.goto(`/ordexa-exam-${n}`)
-    const own = await new OrdexaAxe({ page }).analyze()
+    await page.goto(`http://ordexa.invalid/ordexa-exam-${n}`)
+    const own = await new OrdexaAxe({ page }).setLegacyMode(await page.evaluate(() => navigator.userAgent.includes('Electron/'))).analyze()
     await info.attach('ordexa-rules', { body: JSON.stringify([own.violations, own.passes, own.incomplete, own.inapplicable].flat().map((r) => r.id)), contentType: 'application/json' })
     await scan(page, info, n === 1 ? '没毛病' : '有毛病')
   })
@@ -299,13 +315,14 @@ test.describe.configure({ mode: 'parallel' })
 const page3 = (text: string) => `<!doctype html><html lang="zh-CN"><head><meta name="viewport" content="width=device-width"><title>小测试</title></head><body><main data-main><h1>小测试</h1><p>${text}</p></main></body></html>`
 for (const [ident, own] of [%s] as [string, any][]) for (const [n, text] of [[1, '一切正常'], [2, '申领人：undefined']] as [number, string][])
   (own.test ?? test)(`${ident}-${n} checkState`, async ({ page }: any, info: any) => {
-    info.setTimeout(30_000)
+    if (info.timeout) info.setTimeout(Math.max(info.timeout, 30_000))
     await page.route('**/ordexa-exam-*', (route: any) => route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: page3(text) }))
-    await page.goto(`/ordexa-exam-${n}`)
+    await page.goto(`http://ordexa.invalid/ordexa-exam-${n}`)
     await own.checkState(page, info, n === 1 ? '没毛病' : '有毛病', { role: '考试' })
   })
 """
 EXPECTED = {"B-9901": "passed", "B-9902": "failed:assertion", "B-9903": "skipped", "B-9904": "flaky"}
+JUNIT_EXAM = {"B-9901": ("会过", ("passed",)), "B-9902": ("会失败", ("failed:assertion",)), "B-9903": ("跳过", ("skipped", "missing")), "B-9904": ("崩掉", ("failed:error", "missing"))}
 
 
 def exam_file(pattern):
@@ -316,21 +333,69 @@ def exam_file(pattern):
     return f"{folder.replace('*', 'exam')}/{last}".lstrip("/")
 
 
+def beside(target, helper):
+    """target 那个测试文件里，引 helper 该怎么写。"""
+    path = os.path.relpath(helper, os.path.dirname(target) or ".").replace(os.sep, "/")
+    return re.sub(r"\.tsx?$", "", path if path.startswith(".") else "./" + path)
+
+
 def helper_exam(target, scans, checks):
     """接在小测试后面，考两种助手，一次跑完。返回 ({编号: axe 助手}, {编号: checkState 的文件}, 代码)。"""
-    folder = os.path.dirname(target)
-
-    def place(helper):
-        path = os.path.relpath(helper, folder or ".").replace(os.sep, "/")
-        return re.sub(r"\.tsx?$", "", path if path.startswith(".") else "./" + path)
-
     def part(code, helpers, first, how):
         names = {f"B-99{first + i}": helper for i, helper in enumerate(helpers)}
-        imports = "\n".join(how.format(i=i, path=place(h)) for i, h in enumerate(helpers))
+        imports = "\n".join(how.format(i=i, path=beside(target, h)) for i, h in enumerate(helpers))
         return names, code % (imports, ", ".join(f"['{ident}', own{first}_{i}]" for i, ident in enumerate(names))) if helpers else ""
     axe, one = part(AXE_EXAM, scans, 10, "import {{ expectNoA11yViolations as own10_{i} }} from '{path}'")
     rules, two = part(RULES_EXAM, checks, 50, "import * as own50_{i} from '{path}'")
     return axe, rules, one + two
+
+
+def exam_places(state):
+    """每一层考哪几份助手：{层: (axe 助手, checkState)}。只考在它那个目录里的；同一个目录、同一组尺寸的几层，考第一层就够。
+
+    checkState 转手导出来的，只考测试真的在用的那一份：另一份的 test 可能开不了页面。"""
+    package, out, seen = state.package, {}, set()
+    if not state.has_pages():
+        return out
+    walks = {package.surface_of(p).get("walk") for p in package.browser_pages()} if package.has_surfaces() else set(package.layers())
+    places = {n: x.get("in", "") for n, x in package.layers().items() if x["kind"] == "playwright" and n in walks}
+    every = {x.get("in", "") for x in package.layers().values()}
+    for name, place in places.items():
+        key = place, package.sizes_for(name)
+        if key in seen:
+            continue
+        seen.add(key)
+        scans, checks = ([f for f in state.helpers_with(n) if max((p for p in every if not p or f.startswith(p + "/")), key=len, default="") == place] for n in HELPERS)
+        used = {g for f in checks for g in imported(package.project.root, f, (package.project.root / f).read_text(encoding="utf-8", errors="replace"))}
+        out[name] = scans, [f for f in checks if f not in used] or checks
+    return out
+
+
+def own_exam(project, state, recorder, name, layer, quiet):
+    """工具不会写的语言：跑项目自己写的四个小测试，看读得对不对。文件留在仓库里，不算哪一层的测试。"""
+    path, spot_in = layer["exam"], f"package/commands.json 的 test.{name}.exam"
+    how = "写四个小测试，标题带上编号：" + "、".join(f"{i} {word}" for i, (word, _) in JUNIT_EXAM.items()) + "。会失败的那个断言 1 等于 2，崩掉的那个在断言之前就抛错或者让程序退出"
+    text = (project.root / path).read_text(encoding="utf-8", errors="replace") if (project.root / path).is_file() else ""
+    lost = [f"{i} {word}" for i, (word, _) in JUNIT_EXAM.items() if not reports.mentions(text, i)]
+    if lost:
+        return [Refuse("没通过", f"{name} 层的小测试" + (f"里没有 {'、'.join(lost)}" if text else f"还没写：没有 {path}"), spot_in, f"在 {path} 里" + how)]
+    report, code = run_layer(recorder, name, layer, [path], state.package.sizes_for(name))
+    problems, where = broken(recorder, name, [path], report), spot(recorder, name, [path])
+    said = recorder.said(name)
+    for ident, (word, fine) in JUNIT_EXAM.items():
+        got = outcome(state.package, report, ident)[0]
+        if got == "missing" and got in fine and not reports.mentions(said, ident):
+            only_said = all(re.match(r"\s*(#|//|--|/?\*|;|<!--)", x) for x in text.splitlines() if reports.mentions(x, ident))
+            if word == "跳过" and not only_said:
+                quiet.append(name)  # 有的测试工具跳过了连名字都不打印
+                project.remind(f"{name} 层跳过的那个小测试，报告和这一次的输出里都没有它：跳过读得对不对没考过。测试工具能打印跳过的名字，就在 run 里打开")
+                continue
+            problems.append(Refuse("没通过", f"{name} 层的小测试 {ident} {word}，报告里没有它，这一次的输出里也没有：没真跑过，不算考过", where, f"在 {path} 里真写一个，标题带上 {ident}，不能只在注释里提一句。报告里不写它的，让 run 把测试工具的输出原样打印出来，里面要看得到它的名字"))
+        elif got not in fine and not (got == "missing" and problems):
+            problems.append(Refuse("没通过", f"{name} 层的小测试 {ident} {word}，应该读成“{WORDS[fine[0]]}”，读出来是“{WORDS[got]}”", where, "看原始输出和报告：崩掉、起不来的要写成 <error>，断言失败的写成 <failure>，跳过的写成 <skipped>；转报告的那一步写错了就改它"))
+    if code == 0:
+        problems.append(Refuse("没通过", f"{name} 层有测试失败，命令却返回 0", where, "去掉 run 命令里 || true 之类吞掉退出码的写法"))
+    return problems
 
 
 def exam(project):
@@ -338,30 +403,38 @@ def exam(project):
     layers, problems = state.package.layers(), []
     if state.package.problems:
         raise Refusals(state.package.problems)
-    has_pages, helpers = state.has_pages(), state.helpers()  # 开考前的指纹：考的是这一份
-    scans, checks = (state.helpers_with(n) if has_pages else [] for n in HELPERS)
-    if has_pages and not checks:
-        problems.append(Refuse("没通过", "有页面，可测试目录里没有哪个文件导出 checkState，页面没法照规则查", "tests/support/page.ts",
-                               "从起步模板里抄 tests/support/page.ts 和 axe.ts：export async function checkState(page, testInfo, state, { role, fails })"))
-    if has_pages and not scans:
-        problems.append(Refuse("没通过", "有页面，可测试目录里没有哪个文件导出 expectNoA11yViolations，页面没法扫 axe", "tests/support/axe.ts",
-                               "照 package/guide/0-setup.md 的“搭骨架”写一个，或从起步模板里抄：export async function expectNoA11yViolations(page, testInfo, state)"))
-    page_layer = next((n for n, x in layers.items() if x["kind"] == "playwright"), "") if has_pages else ""  # 助手只有一份，考一次就够
+    helpers, places = state.examined(), exam_places(state)  # 开考前的指纹：考的是这一份
+    for name, (scans, checks) in places.items():
+        place = layers[name].get("in", "")
+        folder, whose = f"{place + '/' if place else ''}tests/support/", f"{name} 层看的页面，{place + '/ 的' if place else ''}测试目录里"
+        if not checks:
+            problems.append(Refuse("没通过", f"有页面，可{whose if len(places) > 1 else '测试目录里'}没有哪个文件导出 checkState，页面没法照规则查", folder + "page.ts",
+                                   "从起步模板里抄 tests/support/page.ts 和 axe.ts：export async function checkState(page, testInfo, state, { role, fails })"))
+        if not scans:
+            problems.append(Refuse("没通过", f"有页面，可{whose if len(places) > 1 else '测试目录里'}没有哪个文件导出 expectNoA11yViolations，页面没法扫 axe", folder + "axe.ts",
+                                   "照 package/guide/0-setup.md 的“搭骨架”写一个，或从起步模板里抄：export async function expectNoA11yViolations(page, testInfo, state)"))
+    when = {f: (project.root / f).stat().st_mtime_ns for f in state.turners()}
     recorder = Recorder(project, project.new_dir("runs", "exam"))
     start_services(recorder, state.package.commands())
+    skipped, quiet = [], []  # 工具不会写小测试、项目也没写的；跳过了连名字都看不到的
     for name, layer in layers.items():
         target = exam_file(layer["files"][0])
         content = {"vitest": VITEST_EXAM, "playwright": PLAYWRIGHT_EXAM}.get(layer["kind"])
         expected = dict(EXPECTED)
         if layer["kind"] == "junit":
+            if layer.get("exam"):
+                problems += own_exam(project, state, recorder, name, layer, quiet)
+                continue
             if not target.endswith(".py"):
                 project.remind(f"{name} 层：这种语言的小测试工具不会写，没有考。请自己放一个会失败的测试，看 red 认不认")
+                skipped.append(name)
                 continue
-            content = PYTEST_EXAM
-            del expected["B-9904"]
+            content, expected["B-9904"] = PYTEST_EXAM, "failed:error"
             project.remind(f"{name} 层读的是 JUnit，它看不出重试过：不要给测试开重试")
-        axe, rules = {}, {}
-        if name == page_layer:
+        axe, rules, (scans, checks) = {}, {}, places.get(name, ([], []))
+        if layer["kind"] == "playwright":  # test 从测试真的在用的那个文件引：桌面程序的 page 不是浏览器开的
+            own = next((f for f in checks if {f} <= set(state.helpers_with("test")) & set(state.helpers_with("expect"))), "")
+            content = content.replace("%s", beside(target, own) if own else "@playwright/test")
             axe, rules, more = helper_exam(target, scans, checks)
             content += more
         path = project.root / target
@@ -369,9 +442,12 @@ def exam(project):
             raise Refuse("测试变了", "要放小测试的位置已经有文件了", target, "挪开这个文件再考")
         project.write(path, content)
         try:
-            report, code = run_layer(recorder, name, layer, [target])
+            report, code = run_layer(recorder, name, layer, [target], state.package.sizes_for(name))
         finally:
             path.unlink()
+        if layer["kind"] == "junit" and re.search("No module named '?pytest", "\n".join([recorder.said(name), *report.problems])):
+            problems.append(Refuse("没通过", f"{name} 层没写 exam，工具放了 pytest 写法的小测试，可这里没有 pytest", spot(recorder, name, [target]), f"不是用 pytest 跑的：在 package/commands.json 的 test.{name} 里加 exam，写一个文件，里面是会过、会失败、跳过、崩掉四个小测试（" + project.command('change begin "加 exam"') + "）。是用 pytest 跑的，把它装上"))
+            continue
         if report.problems and not report.tests:
             problems += broken(recorder, name, [target], report)
             continue
@@ -382,12 +458,18 @@ def exam(project):
                 problems.append(Refuse("没通过", f"{name} 层的小测试 {ident} 应该读成“{WORDS[want]}”，读出来是“{WORDS.get(got, got)}”", spot(recorder, name, [target]),
                                        "看原始输出：多半是 run 命令没把后面加的参数传给测试工具，或者配置改了报告"))
         problems += [Refuse("无障碍", what, spot(recorder, name, [target]), fix) for what, fix in reports.exam_axe(report, axe)]
-        problems += [Refuse("页面没过", what, spot(recorder, name, [target]), fix) for what, fix in reports.exam_rules(report, rules)]
+        problems += [Refuse("页面没过", what, spot(recorder, name, [target]), fix) for what, fix in reports.exam_rules(report, rules, [s.name for s in state.package.sizes(name)])]
         if code == 0:
             problems.append(Refuse("没通过", f"{name} 层有测试失败，命令却返回 0", spot(recorder, name, [target]), "去掉 run 命令里 || true 之类吞掉退出码的写法"))
+    problems += [Refuse("没通过", f"{f} 是跑测试时写出来的，却没写进 .gitignore：留着它，以后每条命令都会说转报告的脚本改过了", f, f"把 {f} 写进 .gitignore（已经提交了的，先 git rm --cached），再考一次")
+                 for f in state.turners() if when.get(f) != (project.root / f).stat().st_mtime_ns]
     finish(recorder, problems)
     project.log("exam", layers=state.exam_key(), helpers=helpers, commit=project.head(), run=run_name(project, recorder))
-    return f"测试工具考过了：{'、'.join(layers)} 各层的通过、失败、跳过、重试都读得对。" + (f"axe 助手也考过了：{'、'.join(scans)}。checkState 也考过了：{'、'.join(checks)}。" if has_pages else "")
+    own = [n for n, x in layers.items() if x["kind"] == "junit"]
+    groups = ([n for n in layers if n not in own], "跳过、重试"), ([n for n in own if n not in skipped + quiet], "跳过、崩掉"), (quiet, "崩掉")
+    told = [f"{'、'.join(rows)} {'各层' if rows[1:] else '层'}的通过、失败、{last}都读得对" for rows, last in groups if rows]
+    told += [f"{'、'.join(rows)} 层没有考{what}" for rows, what in ((quiet, "跳过"), (skipped, "")) if rows]
+    return f"测试工具考过了：{'；'.join(told)}。" + (f"axe 助手也考过了：{'、'.join(f for a, _ in places.values() for f in a)}。checkState 也考过了：{'、'.join(f for _, c in places.values() for f in c)}。" if places else "")
 
 
 # ---- red / green / refactor ----
@@ -432,13 +514,15 @@ def red(project, ident, idents):
                     f"测试标题里要写“{i} {behaviors[i]['title']}”，去掉 skip、only、重试"
                 problems.append(Refuse("没先失败", f"{i} 的测试没有因为断言失败，是{WORDS[status]}" + (f"：{first_lines(message)}" if message else ""), where, fix))
     finish(recorder, problems)
-    cases = {}
-    for mine, _, report in runs.values():
+    cases, said = {}, {}
+    for layer, (mine, _, report) in runs.items():
         for i in mine:
             tests = report.of(i)
             cases[i] = {"failed": len([t for t in tests if t["status"] != "passed"]), "of": len(tests), "passed": [t["title"] for t in tests if t["status"] == "passed"]}
             if cases[i]["passed"]:
                 project.remind(f"{i} 的 {len(tests)} 个情形里有 {len(cases[i]['passed'])} 个一上来就过了，看它们测没测到东西：" + "、".join(cases[i]["passed"]))
+            if results[i][0] == "failed:assertion" and state.package.layers()[layer]["kind"] == "junit":
+                said[i] = cases[i]["said"] = reports.one_line(reports.said_line(results[i][1]))
     rows = [r.split("\t") for r in project.git("diff", "--numstat", "--no-renames", "-z", "HEAD", "--", *EVERYTHING).text.split("\0") if r]
     added = {name: int(plus) if plus.isdigit() else 0 for plus, _, name in rows}
     for name in filter(None, project.git("ls-files", "-o", "--exclude-standard", "-z").text.split("\0")):
@@ -453,7 +537,8 @@ def red(project, ident, idents):
     waits = waiting_row(state, idents, ident).get("waiting")
     return (f"{'、'.join(borrowed)} 借来当 {ident} 的红灯了：测试不动，把它做绿才算完。" if borrowed else "") \
         + (f"{'、'.join(i for i in idents if i not in borrowed)} {'都' if idents[1:] else ''}因为断言失败了，测试已提交。" if len(idents) > len(borrowed) else "") \
-        + (f"{waits_line(state, waits)}：对方没合进来以前不催它。" if waits else "")
+        + (f"{waits_line(state, waits)}：对方没合进来以前不催它。" if waits else "") \
+        + ("\n工具靠字认的，看一眼是不是真停在断言上：" + "".join(f"\n  {i}：{x}" for i, x in said.items()) if said else "")
 
 
 def waiting_row(state, idents, me=""):
@@ -548,7 +633,7 @@ def refactor(project, ident, reason=None):
     problems, results = judge_pass(state, recorder, runs)
     finish(recorder, problems)
     rules = rules_count(state.package, runs)
-    project.log("refactor", task=ident, behaviors=results, rules=rules, tree=project.tree(), none=reason, commit=commit, run=run_name(project, recorder))
+    project.log("refactor", task=ident, behaviors=results, rules=rules, **evidence(runs), tree=project.tree(), none=reason, commit=commit, run=run_name(project, recorder))
     project.commit(f"{ident} refactor" + (f": 没有整理，{reason}" if reason else ""))
     return f"{ident} 的全部测试都过，已提交。" + (rules_line(rules) + "。" if rules else "")
 
@@ -789,11 +874,12 @@ def done(project, ident, reason=None):
     package, commit = state.package, project.head()
     # 只跑这块业务的：全部的在收口时跑，合并时从安装开始跑
     unit = [b for t in state.units[state.home[ident]]["tasks"] if state.tasks[t].closed for b in state.tasks[t].behaviors]
-    mine = [b for b in dict.fromkeys([*state.due(unit), *due]) if not in_browser(package, b)]
+    mine = [b for b in dict.fromkeys([*state.due(unit), *due]) if not in_browser(package, b) and not package.staged(b)]
     recorder, runs = run_behaviors(project, state, f"{ident}-done", mine)
     problems, results = judge_pass(state, recorder, runs)
-    # 浏览器测试不重跑：代码和刚才那次 refactor 一字不差，那次跑过这张卡的全部测试
-    browser = {b: task.refactor["behaviors"][b] for b in due if in_browser(package, b)}
+    # 浏览器的、量快慢的不重跑：代码和刚才那次 refactor 一字不差，那次跑过这张卡的全部测试
+    browser = {b: task.refactor["behaviors"][b] for b in due if in_browser(package, b) or package.staged(b)}
+    kinds = "、".join(word for word, some in (("浏览器", any(in_browser(package, b) for b in browser)), ("量快慢", any(package.staged(b) for b in browser))) if some)
     finish(recorder, problems)
     extra = extra_files(project, task)
     if extra:
@@ -801,7 +887,7 @@ def done(project, ident, reason=None):
     project.log("done", task=ident, behaviors={**results, **browser}, browser_from=task.refactor["run"] if browser else None, extra_files=extra, **waiting_row(state, task.behaviors), **every_test(project, package, [*closed_behaviors(state), *task.behaviors]),
                 tree=project.tree(), tests_changed=reason, weakened=[f"{n}: {line}" for n, rows in weak for line in rows], commit=commit, run=run_name(project, recorder))
     project.save_records(f"{ident} done")
-    return f"{ident} 关了。这次跑了这块业务的 {len(results)} 条行为" + (f"，另外 {len(browser)} 条浏览器的结果引用 construction/{task.refactor['run']}。" if browser else "。")
+    return f"{ident} 关了。这次跑了这块业务的 {len(results)} 条行为" + (f"，另外 {len(browser)} 条{kinds}的结果引用 construction/{task.refactor['run']}。" if browser else "。")
 
 
 # ---- 收口和最后的全量 ----
@@ -809,9 +895,11 @@ def done(project, ident, reason=None):
 def full_run(project, state, folder, expected, main=None, name="复验不一致", what=""):
     """干净克隆里：安装、起服务、检查、构建、全部测试。返回 (recorder, 结果, axe, 页面规则)。
 
+    量快慢的层放最后，等别的都跑完，一条一条来；合并的时候不跑它。
     合并的时候 project 自己就是那份干净克隆，直接在里面跑；main 是主线，容器和截图用它的。what：收口哪个 START。"""
-    refusal, main = name, main or project
+    refusal, merging, main = name, main is not None, main or project
     package, commands = state.package, state.package.commands()
+    layers = sorted(((n, x) for n, x in package.layers().items() if not merging or x.get("when") != "stage"), key=lambda row: row[1].get("when") == "stage")
     target = clone(project, project.head(), scratch(project, f"full-{folder.parent.name}-{folder.name}")) if main is project else project.root
     recorder = Recorder(project, folder, cwd=target, env=environment(main, lending=False))
     try:
@@ -820,11 +908,11 @@ def full_run(project, state, folder, expected, main=None, name="复验不一致"
                 recorder.must(name, commands[name], refusal, "干净克隆里没有你机器上的现成东西：把缺的文件提交，把缺的步骤写进命令")
         tracked = [f for f in project.git("ls-files", "-z", cwd=target).text.split("\0") if f]
         runs = {}
-        for name, layer in package.layers().items():
+        for name, layer in layers:
             mine = [b for b in expected if package.behaviors()[b]["layer"] == name]
             files = layer_files(tracked, layer)
             if files or mine:
-                runs[name] = (mine, files, run_layer(recorder, name, layer, files)[0])
+                runs[name] = (mine, files, run_layer(recorder, name, layer, files, package.sizes_for(name))[0])
         save_shots(main, package, runs, fresh=True)
         problems, results = judge_pass(state, recorder, runs, name=refusal, closing=what)
         for name, (_, files, report) in runs.items():
@@ -833,7 +921,8 @@ def full_run(project, state, folder, expected, main=None, name="复验不一致"
                 project.remind(f"{name} 层有 {len(quiet)} 条测试被跳过：{quiet[0]}")
         axe = axe_count(package, results)
         rules = None if problems else rules_count(package, runs)
-        finish(recorder, problems, commit=project.head(), behaviors=results, axe=axe, rules=rules)
+        recorder.evidence = evidence(runs)
+        finish(recorder, problems, commit=project.head(), behaviors=results, axe=axe, rules=rules, **recorder.evidence)
         return recorder, results, axe, rules
     finally:
         if main is project:
@@ -842,7 +931,7 @@ def full_run(project, state, folder, expected, main=None, name="复验不一致"
 
 def axe_count(package, results):
     """这次扫了几页几个状态；有一个不过，前面就拦住了。"""
-    rows = {(b["page"], s) for i, b in package.behaviors().items() if i in results and b.get("page") for s in b.get("states") or []}
+    rows = {(b["page"], s) for i, b in package.behaviors().items() if i in results and package.in_browser(b) and b.get("page") for s in b.get("states") or []}
     return {"pages": len({page for page, _ in rows}), "states": len(rows), "violations": 0} if rows else None
 
 
@@ -863,25 +952,30 @@ def close_unit(project, state, unit, commit):
     left = [t for t in unit["tasks"] if not state.tasks[t].closed]
     if left:
         raise Refuse("没通过", f"{unit['id']} 还有卡没关：{'、'.join(left)}", "construction/PROGRESS.md", "先关掉它们。" + project.command("next"))
-    package, closed = state.package, state.due(closed_behaviors(state))
+    package, closed = state.package, [b for b in state.due(closed_behaviors(state)) if not state.package.staged(b)]  # 量快慢的等阶段收口再跑
     own = {b for t in unit["tasks"] for b in state.tasks[t].behaviors}
     pages = [b for b in closed if in_browser(package, b)
              and (b in own or package.behaviors()[b].get("journey") in (unit.get("journeys") or []) or unit["id"] in state.joints.get(b, ()))]
     recorder, runs = Recorder(project, project.new_dir("runs", f"{unit['id']}-close")), {}
     with Unchanged(project):
         start_services(recorder, package.commands())
-        for name, layer in package.layers().items():
+        for name, layer in ((n, x) for n, x in package.layers().items() if x.get("when") != "stage"):
             mine = [b for b in (pages if layer["kind"] == "playwright" else closed) if package.behaviors()[b]["layer"] == name]
             files = layer_files(project.files(), layer)
             files = sorted(files_with(project.root, files, mine)) if layer["kind"] == "playwright" else files
             if files or mine:
-                runs[name] = (mine, files, run_layer(recorder, name, layer, files)[0])
+                runs[name] = (mine, files, run_layer(recorder, name, layer, files, package.sizes_for(name))[0])
     save_shots(project, package, runs)
     problems, results = judge_pass(state, recorder, runs, closing=unit["id"])
     finish(recorder, problems)
-    project.log("close", what=unit["id"], behaviors=results, commit=commit, run=run_name(project, recorder))
+    project.log("close", what=unit["id"], behaviors=results, **evidence(runs), commit=commit, run=run_name(project, recorder))
     project.save_records(f"{unit['id']} close")
-    return f"{unit['id']} 收口了：全部非浏览器测试，和这块的页面测试、旅程，{len(results)} 条行为全过。"
+    return f"{unit['id']} 收口了：全部非浏览器测试，和这块的页面测试、旅程，{len(results)} 条行为全过。" + slow_line(state, unit["id"], own)
+
+
+def slow_line(state, unit, behaviors):
+    slow = [b for b in behaviors if state.package.staged(b)]
+    return f"量快慢的 {len(slow)} 条没跑，等 {state.start_of(unit)['id']} 收口时单独跑。" if slow else ""
 
 
 def need_units(project, state, start):
@@ -907,7 +1001,7 @@ def close_start(project, state, start, commit):
     expected = state.due(closed_behaviors(state))
     recorder, results, axe, rules = full_run(project, state, project.new_dir("runs", f"{start['id']}-close"), expected, what=start["id"])
     tag = free_tag(project, start["id"])
-    project.log("close", what=start["id"], behaviors=results, axe=axe, rules=rules, tag=tag, commit=commit, run=run_name(project, recorder))
+    project.log("close", what=start["id"], behaviors=results, axe=axe, rules=rules, **recorder.evidence, tag=tag, commit=commit, run=run_name(project, recorder))
     project.save_records(f"{start['id']} close")
     project.git("tag", tag)
     from parallel import sweep
@@ -940,11 +1034,11 @@ def verify(project):
     tag = "" if state.start_closed(last) else free_tag(project, last["id"])
     if tag:
         project.log("close", what=last["id"], by="verify", tag=tag, commit=commit, run=run_name(project, recorder))
-    project.log("verify", behaviors=results, axe=axe, rules=rules, tree=project.tree(), commit=commit, run=run_name(project, recorder))
+    project.log("verify", behaviors=results, axe=axe, rules=rules, **recorder.evidence, tree=project.tree(), commit=commit, run=run_name(project, recorder))
     project.save_records("verify")
     if tag:
         project.git("tag", tag)
         from parallel import sweep
         sweep(project, [u["id"] for u in last["units"]])
     return f"最后的全量过了：干净克隆里 {len(results)} 条行为全过，记录在 {project.rel(folder)}。" + pages_line(axe, rules) \
-        + (f"\n{last['id']} 也收口了，打了标签 {tag}。" if tag else "")
+        + (f"\n{last['id']} 也收口了，打了标签 {tag}。" if tag else "") + state.package.not_run_lines()

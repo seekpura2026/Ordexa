@@ -1,0 +1,20 @@
+{
+ "steps": {
+  "build": "sh scripts/build.sh dist",
+  "up": "sh deploy/install.sh {dir} {here}",
+  "smoke": "sh deploy/smoke.sh {dir}",
+  "mark": "HOME={dir}/home {dir}/bin/supplies put 钢笔 3",
+  "read": "HOME={dir}/home {dir}/bin/supplies list",
+  "restart": "{dir}/bin/supplies --version",
+  "upgrade": "sh deploy/install.sh {dir} {here}",
+  "rollback": "ln -sf ../versions/{prev} {dir}/bin/supplies",
+  "stop": "rm {dir}/bin/supplies",
+  "down": "rm -rf {dir}/bin {dir}/home {dir}/versions"
+ },
+ "not_needed": {
+  "migrate": "没有数据库",
+  "backup": "库存在行政自己的电脑上，我们备份不了",
+  "wipe": "同 backup",
+  "restore": "同 backup"
+ }
+}

@@ -4,13 +4,15 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 from collections import OrderedDict
 
 import modules
 import score
 from base import TOOL, Refuse, sha
 from lines import of as lines_of_plan
-from plan import GUIDES, STEPS, Package, changed_files
+from plan import GUIDES, LAUNCH, STEPS, Package, changed_files
+from surfaces import NOD
 
 
 HELPERS = ("expectNoA11yViolations", "checkState")   # 页面助手导出的名字
@@ -36,6 +38,11 @@ class Task:
 
     def pending(self, *states):
         return [b for b, s in [*self.behaviors.items(), *self.borrowed.items()] if s in states]
+
+
+def passed(result):
+    """这一份评审过没过，照内容算，不看写的那个字：没有 must，也没有没试成的。旧日志里只有建议也记成 changes 的，同样算过。"""
+    return not result["must"] and not result.get("not_tried")
 
 
 class State:
@@ -259,7 +266,7 @@ class State:
         results = review["results"]
         if self.pending(review):
             return "waiting"
-        return "pass" if all(results[role]["verdict"] == "pass" for role in review["asked"]["roles"]) else "changes"
+        return "pass" if all(passed(results[role]) for role in review["asked"]["roles"]) else "changes"
 
     def pending(self, review):
         """还没收到结果的那几份请求：[(角色, 请求那条日志)]。请人裁过的，看裁决。"""
@@ -268,7 +275,7 @@ class State:
 
     def failed_roles(self, subject):
         review = self.reviews[subject]
-        return [role for role in review["asked"]["roles"] if review["results"][role]["verdict"] != "pass"]
+        return [role for role in review["asked"]["roles"] if not passed(review["results"][role])]
 
     def cards(self, units):
         """这几块（编号）的卡。改包以后已经没有了的块不算。"""
@@ -282,6 +289,14 @@ class State:
 
     def work_of(self, task):
         return [e for e in self.events if e["event"] in WORK and e.get("ok") and e.get("task") == task]
+
+    def evidence(self, kind, cards=None):
+        """这几张卡（不写就是全部）的测试自己交代的：{行为: [原话]}，看最近一次真跑的。kind：phone 是替手机答的，speed 是量到的数。"""
+        out = {}
+        for e in self.events:
+            if e.get("ok") and e["event"] in ("refactor", "close", "verify"):
+                out.update({b: (e.get(kind) or {}).get(b) for b in e.get("behaviors") or {}})
+        return {b: said for b, said in out.items() if said and b in self.owner and (cards is None or self.owner[b] in cards)}
 
     # ---- 哪块由哪次评审看 ----
     def with_skeleton(self, units):
@@ -352,7 +367,9 @@ class State:
         return next(({"what": what, "name": f"{what} {when}", "commit": commit} for _, what, when, commit in rows if self.project.tree(commit) != tree), None)
 
     def exam_key(self):
-        return json.dumps(self.package.layers(), sort_keys=True)
+        """考试考的是哪几层、哪几种尺寸：变了就要再考。旧包没有尺寸，和以前一样。"""
+        sizes = {n: self.package.sizes_for(n) for n in self.package.layers()} if self.package.has_surfaces() else {}
+        return json.dumps(self.package.layers(), sort_keys=True) + (json.dumps(sizes, sort_keys=True) if sizes else "")
 
     def exam_ok(self):
         return bool(self.exam) and self.exam.get("layers") == self.exam_key()
@@ -366,7 +383,7 @@ class State:
 
     def has_pages(self):
         """有页面，也有浏览器的测试：页面助手只在这时候要。"""
-        return bool(self.package.pages()) and any(x["kind"] == "playwright" for x in self.package.layers().values())
+        return bool(self.package.browser_pages()) and any(x["kind"] == "playwright" for x in self.package.layers().values())
 
     def helpers(self):
         """页面助手的指纹：导出那两个名字的文件，和它们一路用相对路径引进来的。"""
@@ -379,10 +396,31 @@ class State:
                 todo += imported(self.project.root, name, data.decode("utf-8", "replace"))
         return out
 
+    def turners(self):
+        """JUnit 层里自己写的那几份的指纹：run 命令里点名的仓库文件（转报告的脚本），和四个小测试。git 忽略的不算：那是每次跑出来的。旧包不看。"""
+        layers = self.package.layers().values() if self.package.has_surfaces() else ()
+        out, root, kept = {}, self.project.root, {*self.project.files()} if layers else ()
+        for layer in layers:
+            if layer["kind"] == "junit":
+                try:
+                    words = shlex.split(layer["run"])
+                except ValueError:
+                    words = layer["run"].split()
+                names = [layer.get("exam", ""), *(os.path.normpath(os.path.join(layer.get("in", ""), w)) for w in words)]
+                out.update({n: sha((root / n).read_bytes()) for n in names if n in kept and not n.startswith("package/")})
+        return out
+
+    def examined(self):
+        """考测试工具时考的是哪几份文件。"""
+        return {**self.helpers(), **self.turners()}
+
     def helpers_changed(self):
-        """考过以后改过、多出来、不见了的助手文件。改松了的助手什么都放过，所以要再考。"""
-        old, new = self.exam.get("helpers") or {}, self.helpers()
+        """考过以后改过、多出来、不见了的。改松了的助手、转报告的脚本什么都放过，所以要再考。"""
+        old, new = self.exam.get("helpers") or {}, self.examined()
         return sorted(f for f in {*old, *new} if old.get(f) != new.get(f))
+
+    def loose_said(self, loose):
+        return ("转报告的脚本、小测试" if {*loose} & {*self.turners()} else "页面助手") + "改过了"
 
     def begun(self, units=None, but=()):
         """手上做到一半的卡：(start, unit, task)。重开了还没动手的不算。units：只看这几块；but：不看这几块。"""
@@ -417,7 +455,7 @@ def way_back(project):
     if project.git("ls-files", "-o", "--", "package").text.strip():
         command += " && git clean -fdxq -- package"
     if project.git("diff", "--quiet", good, "HEAD", "--", "package", check=False).returncode:
-        command += " && git commit -qm 还原包 -- package"
+        command += f" && {' '.join(['git', *project.who()])} commit -qm 还原包 -- package"
     return command
 
 
@@ -431,8 +469,9 @@ def guide(name, *sections):
     return f"package/guide/{name}.md 的" + "".join(f"“{s}”" for s in sections)
 
 
-def plan_guide(step):
-    return str(TOOL.parent / "guides/plan" / f"{GUIDES[step]}.md")
+def plan_guide(step, package=None):
+    name = "5b-noscreen" if step == 5 and package and package.has_surfaces() and not package.seen_faces() else GUIDES[step]
+    return str(TOOL.parent / "guides/plan" / f"{name}.md")
 
 
 def next_step(project):
@@ -445,7 +484,7 @@ def next_planning(project):
         return say("还没开始", "建出包的工作目录", "SKILL.md", project.command("init <资料目录>"))
     tree = project.tree() if project.has_repo() else ""
     for step in range(1, 9):
-        now, read = f"出包第 {step} 步，共 8 步：{STEPS[step]}", plan_guide(step)
+        now, read = f"出包第 {step} 步，共 8 步：{STEPS[step]}", plan_guide(step, state.package)
         if step in modules.PUBLIC and step not in state.steps and modules.big(state.package):
             what, section, ready = modules.turn(state.package, step)
             return say(now, what, f"{modules.GUIDE} 的“{section}”，{read}", cmd(f"check {step}" if ready else "next"))
@@ -454,7 +493,7 @@ def next_planning(project):
         subject = {4: "model", 8: "package"}.get(step)
         got = state.review_state(subject, tree)
         # 需求不多时，模型由成包前的评审一起看
-        if not subject or got == "pass" or (subject == "model" and got == "none" and len(state.package.in_scope()) <= 60 and not modules.big(state.package)):
+        if not subject or got == "pass" or (subject == "model" and got == "none" and len(state.package.in_scope()) <= modules.MANY and not modules.big(state.package)):
             continue
         if got == "waiting":
             return say(now, "把评审请求各交给一个新会话，等它们写出 RESULT.json：" + "、".join(request_paths(state, subject)), read, cmd(f"review {subject}"))
@@ -463,7 +502,7 @@ def next_planning(project):
         what = "照发现改过了，再送一轮" if got == "again" else "把 START.md、DECISIONS.md 写完，全部查漏通过后送评审" if step == 8 else "送评审"
         return say(now, what, read, cmd(f"review {subject}"))
     if not state.packed or state.packed["tree"] != tree:
-        return say("出包第 8 步，共 8 步：成包", "评审过了，成包", plan_guide(8), cmd("pack"))
+        return say("出包第 8 步，共 8 步：成包", "评审过了，成包", plan_guide(8), cmd("pack"), [f"{NOD}。没有就停在这里等，成不了包"] if state.package.unanswered() else [])
     return say("包已经成了", f"把 {state.packed['zip']} 解压到一个新的空目录，施工从那里开始", "解压出来的 START.md", "在新目录里 python3 package/tool/ordexa.py next")
 
 
@@ -472,7 +511,7 @@ def request_paths(state, subject):
 
 
 def result_paths(state, subject):
-    return [f"construction/{r['dir']}/RESULT.json" for r in state.reviews[subject]["results"].values() if r["verdict"] != "pass"]
+    return [f"construction/{r['dir']}/RESULT.json" for r in state.reviews[subject]["results"].values() if not passed(r)]
 
 
 def came_back(project, state, subject):
@@ -502,7 +541,7 @@ def next_building(project):
                    guide("0-setup", "搭骨架", "考测试工具"), cmd("exam"))
     loose = state.helpers_changed()
     if loose:
-        return say("页面助手改过了：" + "、".join(loose), "再考一次。考过以后改的助手，查出来的结果不算数；要是嫌它太严改松的，还原它，去改页面", guide("0-setup", "考测试工具"), cmd("exam"))
+        return say(state.loose_said(loose) + "：" + "、".join(loose), "再考一次。考过以后改的，查出来的结果不算数；要是嫌它太严改松的，还原它，去改页面", guide("0-setup", "考测试工具"), cmd("exam"))
     if project.line:
         return next_in_line(project, state)
     subjects = [i for s in state.plan for i in (*(u["id"] for u in s["units"]), s["id"]) if i in state.reviews]
@@ -647,8 +686,8 @@ def next_after_starts(project, state):
     cmd, tree = project.command, project.tree()
     audit = state.review_state("audit", tree)
     if audit == "changes":
-        return say("终审查出了问题", "把每条必须改的发现写成新卡（任务、行为、计划都要加）；原来某张卡的毛病也可以直接 reopen 它。结果在：" + "、".join(result_paths(state, "audit")),
-                   guide("5-audit", "处理终审的发现"), cmd('change begin "终审的发现"'))
+        return say("终审查出了问题", f"原来某张卡的毛病，重开那张卡来改；清单里没有的行为，先运行 {cmd('change begin')} \"终审的发现\"，加进最相关的卡；真是一块新东西才开新卡。结果在：" + "、".join(result_paths(state, "audit")),
+                   guide("5-audit", "处理终审的发现"), cmd('reopen T-… "F1 …"'))
     if not state.all_closed() or not state.current(state.verify, tree):
         count, owed = len([x for x in state.suggestions if not x.get("page")]), score.booked_line(state)
         also = [f"评审留下 {count} 条建议（{cmd('status')} 里有清单）：值得改的现在一次改完，其余写进 README 的“已知问题”"] if count else []
@@ -660,7 +699,8 @@ def next_after_starts(project, state):
         return say("等终审", "把每份请求各交给一个新会话，可以同时跑，等它们写出 RESULT.json：" + "、".join(request_paths(state, "audit")), guide("5-audit", "派终审"), cmd("audit"))
     if audit == "pass":
         owed = score.booked_line(state)
-        return say("全部完成", "写交付说明，把 construction/PROGRESS.md 和它一起交出去", guide("4-release", "交付说明"), cmd("status"),
+        phone = state.evidence("phone")
+        return say("全部完成" + (f"。有 {len(phone)} 条测试是替手机答的，不是手机真答的：{'、'.join(phone)}" if phone else "") + "".join(f"。没跑：{x}" for x in state.package.not_run()), "写交付说明，把 construction/PROGRESS.md 和它一起交出去" + ("，没跑的一条一条写进去" if state.package.not_run() else ""), guide("4-release", "交付说明"), cmd("status"),
                    [f"这几页还有低于 3 分的，没清的写进 README 的“已知问题”：{owed}"] if owed else [])
     return say("部署演练过了", "写出终审请求", guide("5-audit", "派终审"), cmd("audit"))
 
@@ -675,6 +715,9 @@ def next_in_task(project, state, start, unit, task, also):
     red, none, waits = state.due(task.pending("red")), task.pending("none"), [b for b in task.pending("red") if state.waits(b)]
     if waits:
         also = [*also, f"接头测试 {waits_line(state, waits)}：对方没合进来以前不催它"]
+    if red and task.reopened:  # 重开以前就红着的接头测试，对方到了：先看着它失败一次，才算有了能重现的测试
+        return say(at(1), f"{task.id} 重开了：{task.reopened}。{'、'.join(red)} 等的对方到了，先拿它当红灯，测试不改。它一上来就过，说明毛病不在这里：加强能重现它的那条行为的测试，改成 red 那一条",
+                   f"{card}，" + guide("6-change", "重开一张卡"), cmd(f"red {task.id} {' '.join(red)}"), also)
     if red:
         return say(at(2), f"写业务代码，让 {'、'.join(red)} 通过。测试文件不要再动", f"{card}，" + guide("1-task", "再通过"), cmd(f"green {task.id}"), also)
     if none:
@@ -748,7 +791,8 @@ def axe_line(axe):
 
 
 def rules_line(rules):
-    return f"页面规则查了 {rules['pages']} 页 {rules['states']} 个状态，三种宽度，要改的 0，提醒 {rules['notes']} 条"
+    many = rules.get("widths", 3)  # 几个面的宽度不一样多，就只说每种都查了
+    return f"页面规则查了 {rules['pages']} 页 {rules['states']} 个状态，{'一两三四五六七八九'[many - 1] + '种宽度' if 0 < many < 10 else '每种宽度'}，要改的 0，提醒 {rules['notes']} 条"
 
 
 def progress(project):
@@ -777,8 +821,12 @@ def progress(project):
             if event:
                 lines.append(f"- {title}{'（试演）' if event.get('trial') else ''}：{event['time']}，提交 {event['commit'][:10]}，记录 construction/{event['run']}")
                 lines += [f"  - {x}" for x in event.get("notes") or []]
+        speed = state.evidence("speed")
+        lines += ["", "## 量到的快慢", ""] + [f"- {b} {'；'.join(said)}" for b, said in speed.items()] if speed else []
     else:
         lines += [f"- [{'x' if n in state.steps else ' '}] {n} {title}" for n, title in STEPS.items() if n < 8]
+    if state.package.not_run():
+        lines += ["", "## 没跑的（该做，这里没条件）", ""] + [f"- 没跑：{x}" for x in state.package.not_run()]
     lines += score.table(state)
     if state.suggestions:
         lines += ["", "## 评审的建议（不拦）", ""] + [f"- {x['id']} {x['where']}：{x['what']}（{x['from']}）" for x in state.suggestions]
@@ -799,7 +847,7 @@ def except_line(x):
 
 
 def need_line(n):
-    return f"{n['id']} {n['what']}：找{n['who']}要，最晚 {n['before']} 之前；没给时{n['until']}"
+    return f"{n['id']} {n['what']}：找{n['who']}要，最晚{'上线' if n['before'] == LAUNCH else ' ' + n['before'] + ' '}之前{'，不挡哪张卡' if n['before'] == LAUNCH else ''}；没给时{n['until']}"
 
 
 def handoff_line(h):

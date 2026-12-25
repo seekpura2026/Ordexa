@@ -1,0 +1,3 @@
+[
+ {"id": "X-01", "found_by": "technical", "what": "写到一半断电", "class": "base", "goes_to": ["R-001"], "why": "不能把原来的数弄丢"}
+]

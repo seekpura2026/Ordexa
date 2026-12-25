@@ -8,6 +8,6 @@
   "code": ["miniprogram/**"],
   "test": {
     "unit": {"run": "pnpm exec vitest run", "kind": "vitest", "files": ["tests/unit/**/*.test.ts"]},
-    "e2e": {"run": "pnpm exec playwright test", "kind": "playwright", "files": ["tests/e2e/**/*.spec.ts"], "widths": [375, 320, 430]}
+    "e2e": {"run": "pnpm exec playwright test", "kind": "playwright", "files": ["tests/e2e/**/*.spec.ts"]}
   }
 }

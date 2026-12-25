@@ -1,0 +1,9 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>我们的故事</title><style>
+*{box-sizing:border-box}body{margin:0;font:16px/1.6 system-ui,"PingFang SC",sans-serif;color:#1b1f24;background:#fff}
+button,.btn,input,select,textarea{font:inherit;min-height:44px;min-width:44px;padding:0 14px;border:1px solid #6b7280;border-radius:6px;background:#fff;color:#1b1f24}
+.primary{background:#0b57d0;color:#fff;border-color:#0b57d0}textarea{padding:10px}h1{font-size:24px;margin:12px 0}h2{font-size:18px}
+a{color:#0b57d0}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:10px;border-bottom:1px solid #d0d5dd;white-space:nowrap}
+.wrap{max-width:960px;margin:0 auto;padding:0 16px}nav a{display:inline-flex;align-items:center;min-height:44px;padding:0 12px}
+/* 跟着滚动一点点浮上来：CSS 自带的 animation-timeline，GSAP 的 scrub 也是这个样子 */
+@keyframes rise{from{opacity:0;transform:translateY(40px)}}.r{animation:rise linear both;animation-timeline:view();animation-range:entry 0% cover 30%}section{min-height:420px;padding:20px 0}h2{font-size:28px}</style></head><body><main class="wrap" data-main><div style="min-height:100vh"><h1>我们的故事</h1><p>往下看。</p></div><div id="s"></div></main>
+<script>s.innerHTML=['开店','第一位客人','搬到河边','学会做白茶','有了会员','小程序上线','第二家店','今天'].map((t,i)=>`<section class="r"><h2>${t}</h2><p>这一年我们做了 ${i+3} 件事，每一件都记在账上。</p></section>`).join('')</script></body></html>

@@ -12,8 +12,8 @@ import settled
 import tries
 from base import TOOL, Refusals, Refuse, matches, to_json
 from plan import ATTACKED, Package
-from runner import clone, discard, environment, scratch
-from state import State, waits_line
+from runner import chosen, clone, discard, environment, scratch
+from state import State, passed, waits_line
 
 EXAMPLE = {"role": "", "commit": "", "verdict": "pass 或 changes",
            "checked": [{"what": "查了什么", "command": "跑的命令或做的操作", "result": "看到的结果"}],
@@ -41,7 +41,7 @@ def spread(state, subject):
         return [], dict.fromkeys(roles, [])
     if subject == "audit":
         roles = state.failed_roles(subject) or ["final-auditor"] if previous else \
-            [*(["product"] if package.pages() else []), "engineering", *(["security"] if any(r & ATTACKED for r in package.risks().values()) else []), "final-auditor"]
+            [*(["product"] if package.pages() or package.has_surfaces() else []), "engineering", *(["security"] if any(r & ATTACKED for r in package.risks().values()) else []), "final-auditor"]
         return every, {**dict.fromkeys(roles, []), **state.unseen(every)}
     if previous:
         return previous["asked"]["units"], dict.fromkeys(state.failed_roles(subject), [])
@@ -141,7 +141,7 @@ def ask_or_collect(project, state, subject):
 
 def not_yet(project, state, subject):
     current = state.reviews[subject]
-    bad = [r for r in current["results"].values() if r["verdict"] != "pass"]
+    bad = [r for r in current["results"].values() if not passed(r)]
     where = "、".join(f"construction/{r['dir']}/RESULT.json" for r in bad)
     fix = "改好再送一轮"
     if subject in state.starts or subject in state.units:
@@ -151,7 +151,7 @@ def not_yet(project, state, subject):
     else:
         fix += "。不同意某条，就把理由写进同一目录的 DISPUTE.md，再运行一次 review"
     if subject == "audit":
-        fix = "把每条 must 写成新卡，先运行 " + project.command('change begin "终审的发现"') + "。不同意某条，就写 DISPUTE.md 再运行一次 audit"
+        fix = "原来某张卡的毛病，重开那张卡来改：" + project.command('reopen T-… "F1 …"') + "；清单里没有的行为，先运行 " + project.command('change begin "终审的发现"') + "，加进最相关的卡；真是一块新东西才开新卡。不同意某条，就写 DISPUTE.md 再运行一次 audit"
     must, untried = [m for r in bad for m in r["must"]], [f"{r['role']} 的 {x['item']}（{x['why']}）" for r in bad for x in r.get("not_tried") or []]
     if untried and not must:
         fix = "把挡路的解决了，再运行一次 " + project.command("audit" if subject == "audit" else f"review {subject}") + "，下一轮只试这几条"
@@ -208,7 +208,7 @@ def ask_ruling(project, state, subject, role):
 - 上一份评审：{project.construction / result['dir'] / 'RESULT.json'}
 - 施工方的理由：{project.construction / result['dir'] / 'DISPUTE.md'}
 
-自己动手重现有争议的那几条。施工方对，verdict 写 pass；要改，写 changes，并留下还要改的发现。
+自己动手重现有争议的那几条。施工方对，verdict 写 pass；要改，写 changes，还要改的那几条照旧写成 must。
 """ + "\n".join(job_lines(project, state, subject, number, job, role, folder, again=True) + ["", ""]) + how_to(project, state, role, head, target, folder, job)
     project.write(project.construction / folder / "REQUEST.md", text)
     project.log("review-asked", task=subject, round=number, ruling=role, roles=[role], dirs={role: folder}, pages={role: job.pages}, items={role: job.items}, tree=project.tree(), commit=head)
@@ -232,7 +232,7 @@ def how_to(project, state, role, head, target, folder, job=None):
         lines += [commands[k] for k in ("install", "services", "check", "build") if commands.get(k)]
         if commands.get("open"):
             lines.append(f"{commands['open']}    # 打开系统自己用；会打印网址和账号，按 Ctrl-C 停")
-        lines += [f"{layer['run']}    # {name} 层，后面可以加文件名" for name, layer in state.package.layers().items()] + ["```", ""]
+        lines += [how_to_run(project, state.package, name, layer) for name, layer in state.package.layers().items()] + ["```", ""]
     example = dict(EXAMPLE, role=role, commit=head)
     if job and job.items:
         example["checked"] = [{**EXAMPLE["checked"][0], "covers": list(job.items)[:1]}]
@@ -250,8 +250,18 @@ def how_to(project, state, role, head, target, folder, job=None):
 
 - `checked` 至少三条，每条写清跑了什么、看到什么。只读代码不算。
 - `where` 写成 `文件:行`，要真的存在；说的是“缺了什么”，就指向应该写它的那个文件。
-- 有 must、有没试成的，就写 changes；都没有才能写 pass。
+- 没有 must、也没有没试成的，就写 pass，有 should 也写 pass。
 """
+
+
+def how_to_run(project, package, name, layer):
+    """评审自己跑一层测试：写了 in 的进那个目录，尺寸和这一层自己的文件也给上，和工具自己跑的一样。用括号包着，几行接着跑也各在各的目录。"""
+    mine = [f for f in project.files() if matches(f, layer["files"]) and not f.startswith(("package/", "construction/"))]
+    if not mine:
+        return f"# {name} 层：这一层还没有测试"
+    sizes = package.sizes_for(name) if layer["kind"] == "playwright" else ""
+    ready = ([f"cd {shlex.quote(layer['in'])}"] if layer.get("in") else []) + ([f"export ORDEXA_SIZES={sizes}"] if sizes else [])
+    return f"({' && '.join([*ready, layer['run']])}{chosen(layer, mine)})    # {name} 层；只跑几个文件，就只留那几个文件名"
 
 
 def request(project, state, subject, role, number, head, target, folder, job):
@@ -276,6 +286,11 @@ def request(project, state, subject, role, number, head, target, folder, job):
         lines += ["- 评什么：把整个系统再攻一次。每块各自攻过了，专找几块合起来才有的洞：这一块放进来的，到那一块成了钱、权限或数据", f"- 提交范围：`git diff {first_commit(project)[:12]} {head[:12]}`，从收到包到现在的全部"]
     else:
         lines += [f"- 评什么：{names(state, [*job.new, *job.late, *(u for u in job.walked if u not in (*job.new, *job.late))]) or (names(state, [subject]) if number > 1 else '后来的改动')}"]
+    if role == "product" and project.building and state.package.has_surfaces():
+        paged, faces = state.package.typed([state.tasks[t].card for t in (state.tasks if subject == "audit" else state.cards(job.new or state.reviews[subject]["asked"]["units"]))])
+        how = "这几个面没有页面，另外看：" if paged else "这里没有页面，话术里说用浏览器的，换成这样："
+        ways = "；".join(f"{r.get('title') or r['id']}：{r.get('enter', '')}" for r in faces)
+        lines += [f"- {how}在一个干净地方，只看帮助、README、文档，照着从头用一次。从哪进来：{ways}", "- 帮助说得清吗，每种报错的原话看完知不知道下一步，文档照抄能不能成"] if faces else []
     if subject == "audit":
         lines += [f"- 最后的全量：`construction/{state.verify['run']}`；部署演练：`construction/{state.rehearse['run']}`" + (f"（上一版：{state.rehearse['previous_name']}）" if state.rehearse.get("previous_name") else "")]
         lines += [f"  - {note}" for note in state.rehearse.get("notes") or []]
@@ -297,9 +312,18 @@ def request(project, state, subject, role, number, head, target, folder, job):
         lines += ["", f"- 接头测试 {waits_line(state, seams)}：对方还没做好，它现在红着是对的，不算问题；等对方合进来会再跑"]
     if role in ("engineering", "final-auditor") and (number == 1 or job.new):
         lines += helper_lines(project, state)
-    if project.building and role in ("product", "look", "final-auditor") and state.package.pages():
+    if project.building and role == "engineering" and (number == 1 or job.new):
+        said = {b: c["said"] for t in state.cards([*job.new, *job.late]) for e in state.work_of(t) if e["event"] == "red" for b, c in (e.get("cases") or {}).items() if c.get("said")}
+        lines += ["", "- 这几条红灯是工具靠字认的，请看一眼是不是真停在断言上："] + [f"  - {b} {x}" for b, x in said.items()] if said else []
+    if project.building and role in ("product", "look", "final-auditor") and state.package.browser_pages():
         mine = [t for t in state.tasks if subject == "audit"] or state.cards(state.reviews[subject]["asked"]["units"] if number > 1 else [*job.new, *job.late, *job.walked])
         lines += page_lines(project, state, set(job.pages) if role == "look" else {p for t in mine for p in state.tasks[t].card["pages"]})
+    cards = None if subject == "audit" else state.cards(state.reviews[subject]["asked"]["units"] if number > 1 else [*job.new, *job.late, *job.walked]) if project.building else []
+    phone, speed = ({} if not project.building else state.evidence(kind, cards) for kind in ("phone", "speed"))
+    if phone:
+        lines += ["", "- 这几条测试里，手机是测试替它答的，只说明代码接住了这个回答，不说明手机真的这样答：" + "；".join(f"{b} {'，'.join(said)}" for b, said in phone.items())]
+    if speed and role in ("performance", "final-auditor"):
+        lines += ["", "- 测试量到的数，自己再量一遍，别照抄："] + [f"  - {b} {'；'.join(said)}" for b, said in speed.items()]
     lines += job_lines(project, state, subject, number, job, role, folder, again=not job.new and number > 1)
     return "\n".join(lines) + "\n\n" + how_to(project, state, role, head, target, folder, job)
 
@@ -339,12 +363,19 @@ def page_lines(project, state, pages):
             latest.update({tuple(key): [] for key in e["rules"]["checked"]})
             for row in e["rules"]["rows"]:
                 latest[row["page"], row["state"]].append(row)
-    merged = {}
+    merged, down = {}, []
     for (page, _), rows in sorted(latest.items()):
         for row in rows if page in pages else ():
-            merged.setdefault((page, row["rule"]), []).append(row)
-    lines = ["", "## 页面规则", "", f"- 截图：`{project.construction / 'shots'}/<页面编号>/<状态>-<角色>-<宽度>.jpg`，没写角色的不带那一截；三种宽度 390、768、1280，只留最近一次。几个角色看到的不一样，都要看",
+            if row["rule"] == "server-error":
+                down.append(f"  - {page} “{row['state']}”：{row['what']}")
+            else:
+                merged.setdefault((page, row["rule"]), []).append(row)
+    lines = ["", "## 页面规则", "", f"- 截图：`{project.construction / 'shots'}/<页面编号>/<状态>-<角色>-<宽度>.jpg`，没写角色的不带那一截；宽度{state.package.told_sizes([p for p in state.package.browser_pages() if p in pages] or list(state.package.browser_pages())[:1])}，只留最近一次。几个角色看到的不一样，都要看",
              "- 要改的都改完了。下面是只提醒、没有拦的，对着截图看哪些该改：" if merged else "- 要改的都改完了，也没有提醒"]
+    if down:
+        lines[4:4] = ["- 这几个状态是按服务出错扫的，测试里写明了。逐个看截图，应该是设计里的出错页，说清出了什么事、接下来怎么办；是框架自带的那张就写 must：", *down]
+    drawn = {page: (word, found) for page in sorted(pages) for word, folder in (("原型", "design/proto"), ("定稿图", "design/look")) if (found := state.package.pictures(folder, page))}
+    lines[4:4] = ["- 对着看的图：" + "；".join(f"{page} {word} " + "、".join(f"`package/{f}`" for f in found[:6]) + (f" 等 {len(found)} 张" if found[6:] else "") for page, (word, found) in drawn.items())] if drawn else []
     lines += [f"  - {page} [{rule}] " + "、".join(f"{r['state']} {r['count']} 处" for r in rows) + f"。例如 {rows[0]['what']}" for (page, rule), rows in list(merged.items())[:30]]
     return lines + ([f"  - 还有 {len(merged) - 30} 行"] if len(merged) > 30 else [])
 
@@ -488,11 +519,14 @@ def collect(project, state, subject):
             project.remind(f"{role} 建议改（不拦）：" + "；".join(f"{f['id']} {f['what']}" for f in should))
         for x in result["booked"]:
             project.remind(f"{x['where']} 修了两轮还不到 3 分，转成建议记账：{x['what']}")
-        got.append((role, event, result["verdict"], must, should + result["booked"], result["pages"], result["not_tried"]))
+        if should and result["verdict"] == "changes" and passed({**result, "must": must}):
+            project.remind(f"{role}：{'、'.join(f['id'] for f in should)} 都是建议，没有 must，这一份算过")
+        got.append((role, event, must, should + result["booked"], result["pages"], result["not_tried"]))
         for page, row in result["pages"].items():  # 后一份拿它比
             state.scores[page] = score.merge(state.scores.get(page), row, subject, current["round"], role, event.get("ruling"))
-    for role, event, verdict, must, should, pages, untried in got:
-        project.log("review", ok=verdict == "pass", task=subject, round=current["round"], role=role, verdict=verdict, must=must, should=should, pages=pages, not_tried=untried, ruling=event.get("ruling"), tree=event["tree"],
+    for role, event, must, should, pages, untried in got:
+        fine = passed({"must": must, "not_tried": untried})
+        project.log("review", ok=fine, task=subject, round=current["round"], role=role, verdict="pass" if fine else "changes", must=must, should=should, pages=pages, not_tried=untried, ruling=event.get("ruling"), tree=event["tree"],
                     seen=project.tree(), commit=event["commit"], dir=event["dirs"][role])
     if problems:
         raise Refusals(problems)

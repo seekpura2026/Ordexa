@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import bisect
+import collections
 import csv
 import html
+import itertools
 import re
 import unicodedata
 
@@ -308,7 +310,7 @@ def check(pack):
     check_files(pack, sources, other, rows, split, background)
     check_places(pack, split, cited, background)
     check_width(pack, rows, split, cited)
-    check_numbers(pack, sources, rows, split, cited)
+    check_numbers(pack, sources, rows, split, cited, background)
 
 
 def read_background(pack, sources):
@@ -342,14 +344,29 @@ def opaque(path):
 
 def check_files(pack, sources, other, rows, split, background):
     """不是文字资料的，每一份也要有人读过。接口、库表、代码有 R 或 D 点到就行；别的要有文字版，或者整份写进背景。"""
-    named = {plain_name(found[0]) for row in rows for value in row.get("source") or [] if (found := entry(value)) and not sources.wrong(*found)}
+    pointed = {}
+    for row in rows:
+        for value in row.get("source") or []:
+            if (found := entry(value)) and not sources.wrong(*found):
+                pointed.setdefault(plain_name(found[0]), []).append(found[1:])
     turned = {n for n, (parts, _, _) in split.items() if any(p.kind != "title" for p in parts)}
     lost = []
     for name in other:
         shut = opaque(sources.files[name])
         whole = (1, max(len(sources.lines(name)), 1)) in background.get(name, [])
-        if not (f"{name}.md" in turned or whole or (not shut and (name in named or name in background))):
+        if not (f"{name}.md" in turned or whole or (not shut and (name in pointed or name in background))):
             lost.append(f"\n  sources/{name}")
+    part = []
+    for name in other:
+        if name in pointed and sources.files[name].suffix.lower() in (".json", ".yaml", ".yml"):
+            lines = sources.lines(name)
+            marks = covered_lines(len(lines), pointed[name] + background.get(name, []))
+            wanted = [k for k, line in enumerate(lines, 1) if says(line)]
+            hit = sum(marks[k] for k in wanted)
+            if hit < len(wanted):
+                part.append(f"{name} 点到 {hit} 行、共 {len(wanted)} 行")
+    if part:
+        pack.project.remind(f"JSON、YAML 点到几行就算读过了，没点到的看看有没有漏：{listed(part)}")
     if lost:  # 合成一条，不把后面没去处的段落挤掉
         pack.bad("没去处", f"{len(lost)} 份资料没人读过", "".join(lost[:MOST]) + (f"\n  ……共 {len(lost)} 份" if lost[MOST:] else ""), "打开看完。Word、PDF、表格、图片、原型：转成文字，存成同一目录的“原名.md”（原型.html → 原型.html.md），按它登记；接口、库表、代码：出处直接写 openapi.yaml:12；"
                  '真用不上的写进 explore/background.json，说明为什么：{"at": "旧代码/", "why": "…"}')
@@ -503,7 +520,7 @@ def known(row):
     return out
 
 
-def check_numbers(pack, sources, rows, split, cited):
+def check_numbers(pack, sources, rows, split, cited, background):
     lost, cache = [], {}
     for name, ranges in cited.items():
         lines, titles = sources.lines(name), split[name][2]
@@ -512,7 +529,8 @@ def check_numbers(pack, sources, rows, split, cited):
             found = numbers(titles.get(k, lines[k - 1]))
             if found:
                 wanted[k] = found
-        order, by = sorted(wanted), {}
+        apart = covered_lines(len(lines), background.get(name, []))
+        order, by, grids = sorted(k for k in wanted if not apart[k]), {}, tables(split[name][0])
         for first, last, index in ranges:
             for k in order[bisect.bisect_left(order, first):bisect.bisect_right(order, last)]:
                 by.setdefault(k, set()).add(index)
@@ -523,6 +541,28 @@ def check_numbers(pack, sources, rows, split, cited):
             has = set().union(*(cache[index] for index in by[k]))
             miss = [shown for shown, ways in wanted[k] if not ways & has]
             if miss:
-                lost.append(f"{name}:{k} 的 {'，'.join(dict.fromkeys(miss))}")
+                lost.append((name, k, grids[k], list(dict.fromkeys(miss))))
     if lost:
-        pack.project.remind(f"原文这几行的数，指着它的 R 和 D 里都没写：{listed(lost)}。漏了就补进 text；没用的数不用管")
+        pack.project.remind(f"原文这几行的数，指着它的 R 和 D 里都没写：{listed(by_table(lost))}。漏了就补进 text；没用的数不用管")
+
+
+def tables(parts):
+    """{行: 第几张表}。中间隔着别的段落，或者又有一行表头（至少隔两行），就是另一张。"""
+    out, number, last = {}, 0, None
+    for p in parts:
+        if p.kind == "row":
+            number += last is None or p.first - last > 2
+            out.update(dict.fromkeys(range(p.first, p.last + 1), number))
+        last = p.last if p.kind == "row" else None
+    return collections.defaultdict(int, out)
+
+
+def by_table(lost):
+    """同一张表里的合成一处说。"""
+    out = []
+    for (name, grid), rows in itertools.groupby(lost, key=lambda x: (x[0], x[2] or -x[1])):
+        rows = list(rows)
+        missing = list(dict.fromkeys(m for _, _, _, miss in rows for m in miss))
+        where = f"{name}:{rows[0][1]}" + (f"-{rows[-1][1]} 这张表里 {len(rows)} 行" if rows[1:] else "")
+        out.append(f"{where} 的 {'，'.join(missing[:MOST])}" + ("……" if missing[MOST:] else ""))
+    return out

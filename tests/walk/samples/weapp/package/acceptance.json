@@ -1,0 +1,5 @@
+[
+ {"id": "B-001", "title": "后台打得开，还没有单子时说一声", "requirements": ["R-002"], "layer": "e2e", "given": "刚装好", "when": "打开后台", "then": "看到“还没有单子”", "page": "P-01", "states": ["还没有单子"]},
+ {"id": "B-002", "title": "店员看到新来的单子", "requirements": ["R-002"], "layer": "e2e", "given": "有一张单子", "when": "打开后台", "then": "看到它", "page": "P-01", "states": ["默认"], "journey": "J-01"},
+ {"id": "B-003", "title": "顾客扫码点单", "requirements": ["R-001"], "layer": "weapp", "given": "今天有菜", "when": "扫码", "then": "看到今天的菜", "page": "P-02", "states": ["默认"], "journey": "J-02"}
+]

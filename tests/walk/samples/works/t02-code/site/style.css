@@ -1,0 +1,7 @@
+body { margin: 0; font: 18px/1.6 system-ui, sans-serif; color: #1b1b1b; background: #fff; }
+main { padding: 24px; }
+a { display: inline-block; min-height: 44px; min-width: 44px; line-height: 44px; color: #1f5c8b; }
+svg { display: block; width: min(60vw, 420px); }
+.work { min-height: 100vh; opacity: 0; transition: opacity .3s; }
+.work.on { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .work { opacity: 1; transition: none; } }

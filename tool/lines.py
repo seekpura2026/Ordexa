@@ -9,6 +9,7 @@ from trace import listed, tell
 
 SMALL = 10      # 卡不超过这么多就不开路
 MOST = 6        # 最多试算到几路
+SHIPS = re.compile(r"(^|/)((deploy|scripts)/|deploy\.json$|Dockerfile[^/]*$|[^/]*compose[^/]*\.(ya?ml|sh)$)")  # 装上、开起来的脚本
 WHOLE = ("**", "**/*", "./**")
 WHEN = {"now": "收口就评", "stage": "阶段末评"}
 
@@ -185,7 +186,7 @@ class Lines:
             elif hit:
                 held[u] = f"和{'开着的' if hit in opened else '先开的'} {hit} {self.told(u, hit)}"
             elif len(opened) + len(good) >= limit:
-                held[u] = f"最多同时 {limit} 路，满了"
+                held[u] = f"最多同时 {limit} 路，满了" if len(opened) >= limit else f"最多同时 {limit} 路，还没开满，这次先开 {'、'.join(good)}，它排在后面"
             else:
                 good.append(u)
         return good, held
@@ -241,7 +242,27 @@ class Lines:
 
     def longest(self):
         chain = self.chain()
-        return f"{' → '.join(chain)}，{sum(len(self.units[u]['tasks']) for u in chain)} 张卡、{sum(self.work[u] for u in chain)} 条行为"
+        cards = sum(len(self.units[u]["tasks"]) for u in chain)
+        over = f"超过一半（{cards}/{len(self.home)}）：" if len(self.home) > SMALL and cards * 2 > len(self.home) else ""
+        return f"{over}{' → '.join(chain)}，{cards} 张卡、{sum(self.work[u] for u in chain)} 条行为"
+
+    def heavy(self):
+        """样板块的行为超过全部的三分之一，说一句；没超过是空的。卡少的不说。"""
+        count = {u: sum(len(self.cards[t]["behaviors"]) for t in unit["tasks"]) for u, unit in self.units.items()}
+        mine, every = count.get(self.sample, 0), sum(count.values())
+        if len(self.home) <= SMALL or mine * 3 <= every:
+            return ""
+        unit = self.units[self.sample]
+        walks = {b for b, row in self.pack.behaviors().items() if row.get("journey") in (unit.get("journeys") or [])}
+        ends = [t for t, card in self.cards.items() if walks & set(card["behaviors"])]
+        used, todo = set(), ends + [t for t in unit["tasks"] if any(SHIPS.search(f) for f in self.cards[t]["files"])]
+        while todo:  # 顺着 depends 往回走得到的都用得到
+            one = todo.pop()
+            if one in self.cards and one not in used:
+                used.add(one)
+                todo += self.cards[one]["depends"]
+        spare = [t for t in unit["tasks"] if t not in used] if ends else []  # 没写旅程的，说不准哪张用不到
+        return f"样板块占了全部行为的 {round(100 * mine / every)}%（{mine} 条），别的路都在等它。" + (f"它的旅程用不到的卡：{'、'.join(spare)}。能挪到后面的块就挪。" if spare else "")
 
     # ---- 给人看的 ----
     def names(self):
@@ -341,7 +362,9 @@ def across(pack, lines):
 
 
 def advise(pack, lines):
-    """5.1 的四样提醒。"""
+    """5.1 的四样提醒，加上样板块占得太多。"""
+    if lines.heavy():
+        pack.project.remind(lines.heavy())
     same = {}
     for a, b in lines.pairs():
         for kind, what in lines.shared(a, b):

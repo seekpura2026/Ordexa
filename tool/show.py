@@ -52,7 +52,7 @@ def show(project, ident):
     if ident == "lines":
         return show_lines(project)
     pack = Package(project)
-    cards, behaviors, operations, tables, api = pack.tasks(), pack.behaviors(), pack.operations(), pack.tables(), pack.json("design/api.json")
+    cards, behaviors, operations, tables, api = pack.tasks(), pack.behaviors(), pack.operations(), pack.tables(), pack.json("design/api.json", need=False)
     unit = next((u for _, u in pack.units() if u["id"] == ident), None)
     chosen = [t for t in (unit["tasks"] if unit else [ident]) if t in cards]
     if pack.shapes:

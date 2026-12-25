@@ -9,7 +9,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from base import Project, Refusals, Refuse, Usage, matches, sha, write_file
+from base import Project, Refusals, Refuse, Usage, matches, records, sha, write_file
 from lines import WHOLE
 from lines import of as lines_of_plan
 from plan import changed_files
@@ -74,7 +74,7 @@ def main_rows(project):
     if not project.line:
         return project.events()
     name = main_branch(project)
-    return parse(project.blob(name, LOG)) if name else []
+    return project.records(project.blob(name, LOG), "主线的 ") if name else []
 
 
 def lines_of(rows):
@@ -144,11 +144,7 @@ def merging(project, only_look=False):
 # ---- 日志 ----
 
 def parse(data):
-    out = []
-    for row in (data or b"").decode("utf-8", "replace").splitlines():
-        with contextlib.suppress(ValueError):
-            out.append(json.loads(row))
-    return out
+    return records(data)[0]
 
 
 def own_rows(rows, unit, known=()):
@@ -642,7 +638,7 @@ def facts(project, state, unit, there):
 
 def land(project, state, unit, there, strangers):
     """在干净克隆里合好、从安装开始全跑，全过了主线才往前走一步。断在哪里，主线都没动过。"""
-    from work import closed_behaviors, every_test, finish, full_run, pages_line, ready_to_test, run_name, waiting_row, weakened_tests
+    from work import closed_behaviors, every_test, finish, full_run, pages_line, ready_to_test, run_name, slow_line, waiting_row, weakened_tests
     before, tip = project.head(), there.head()
     target = clone(project, before, scratch(project, f"merge-{unit}"))
     try:
@@ -660,7 +656,7 @@ def land(project, state, unit, there, strangers):
         merged = conclude(fresh, f"merge {unit}")
         now = State(fresh)
         if not now.exam_ok() or now.helpers_changed():
-            raise Refuse("合不进来", f"两边都动过页面助手或测试命令，合起来的和 {unit} 考过的不一样", "、".join(now.helpers_changed()[:5]) or "package/commands.json 的 test", f"在那一路（{there.root}）里运行 {there.command('line')}，再 {there.command('exam')}，再合")
+            raise Refuse("合不进来", f"两边都动过页面助手、转报告的脚本或测试命令，合起来的和 {unit} 考过的不一样", "、".join(now.helpers_changed()[:5]) or "package/commands.json 的 test", f"在那一路（{there.root}）里运行 {there.command('line')}，再 {there.command('exam')}，再合")
         now = ready_to_test(fresh)
         told = {row for e in own for row in e.get("weakened") or []}
         weak = [(n, r) for n, rows in weakened_tests(fresh, now, before) for r in rows if f"{n}: {r}" not in told]
@@ -686,7 +682,7 @@ def land(project, state, unit, there, strangers):
         later = [b for b in now.givers if now.loose(b) and not now.waits(b) and now.home[now.owner[b]] != unit]
     finally:
         discard(target)
-    return f"{unit} 合进主线了，也收口了：合好的代码从安装开始跑，{len(results)} 条行为全过。" + pages_line(axe, rules) \
+    return f"{unit} 合进主线了，也收口了：合好的代码从安装开始跑，{len(results)} 条行为全过。" + slow_line(now, unit, {b for t in now.units[unit]["tasks"] for b in now.tasks[t].behaviors}) + pages_line(axe, rules) \
         + (f"\n接头测试 {waits_line(now, waits)}：等它合进来的时候再跑。" if waits else "") \
         + "".join(f"\n接头测试 {b} 归 {now.owner[b]}，那张卡重开着：由 {now.home[now.owner[b]]} 做完，它合进来的时候要过。" for b in later) \
         + (f"\n它还动了没有哪一路占着的文件：{'、'.join(strangers[:8])}" + ("…" if strangers[8:] else "") if strangers else "")

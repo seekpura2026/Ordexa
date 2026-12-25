@@ -1,0 +1,7 @@
+[
+ {"id": "B-001", "title": "报得出是哪一版", "requirements": ["R-001"], "layer": "cli", "given": "装好了", "when": "supplies --version", "then": "打印 supplies 和版本号，退出码 0"},
+ {"id": "B-002", "title": "再记一次就改成新的数，按名字排", "requirements": ["R-001", "R-002"], "layer": "unit", "given": "没有记过", "when": "记钢笔 3、本子 5，再记钢笔 1", "then": "列出来是本子 5、钢笔 1"},
+ {"id": "B-003", "title": "不够拿就拒绝，数不变", "requirements": ["R-003"], "layer": "unit", "given": "钢笔 3", "when": "拿 4 支", "then": "报错，还是 3"},
+ {"id": "B-004", "title": "报错写在标准错误里，用字说清，不靠颜色", "requirements": ["R-003"], "layer": "cli", "given": "钢笔 3", "when": "拿 4 支，拿一样没有的，数量写成字", "then": "标准输出是空的；说得出哪里错、现在有多少；退出码 2；没有颜色代码"},
+ {"id": "B-005", "title": "记下、拿走、看还剩多少", "requirements": ["R-001", "R-002", "R-003"], "layer": "cli", "given": "刚装好", "when": "照 J-01 走", "then": "最后还剩 1 支", "journey": "J-01"}
+]

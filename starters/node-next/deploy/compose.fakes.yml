@@ -1,0 +1,16 @@
+# 只给部署演练：外面服务的替身，自己一个小镜像，不进正式镜像。由 deploy/rehearse.sh 带上。
+services:
+  app:
+    depends_on: { fakes: { condition: service_started } }
+  fakes:
+    image: ${APP_IMAGE:?}-fakes
+    build:
+      context: ../scripts
+      dockerfile_inline: |
+        FROM node:26-alpine
+        WORKDIR /srv
+        COPY fakes.mjs rehearse-fakes.mjs ./
+        COPY fakes ./fakes
+        ENV ORDEXA_RUN=rehearsal
+        CMD ["node", "rehearse-fakes.mjs"]
+    init: true

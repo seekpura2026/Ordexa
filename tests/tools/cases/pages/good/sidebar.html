@@ -1,0 +1,13 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>库存后台</title><style>
+*{box-sizing:border-box}body{margin:0;font:16px/1.6 system-ui,"PingFang SC",sans-serif;color:#1b1f24;background:#fff}
+button,.btn,input,select,textarea{font:inherit;min-height:44px;min-width:44px;padding:0 14px;border:1px solid #6b7280;border-radius:6px;background:#fff;color:#1b1f24}
+.primary{background:#0b57d0;color:#fff;border-color:#0b57d0}textarea{padding:10px}h1{font-size:24px;margin:12px 0}h2{font-size:18px}
+a{color:#0b57d0}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:10px;border-bottom:1px solid #d0d5dd;white-space:nowrap}
+.wrap{max-width:960px;margin:0 auto;padding:0 16px}nav a{display:inline-flex;align-items:center;min-height:44px;padding:0 12px}
+/* 左边栏固定在左边，页头的按钮收起、展开它；窄屏默认收起。Bootstrap、AdminLTE 一类后台都是这个写法 */
+header{position:fixed;top:0;left:0;right:0;height:60px;background:#fff;border-bottom:1px solid #d0d5dd;display:flex;align-items:center;gap:12px;padding:0 12px;z-index:9}
+#side{position:fixed;top:60px;left:0;bottom:0;width:220px;background:#10233f;overflow-y:auto;z-index:8}#side[hidden]{display:none}#side a{display:flex;color:#fff;text-decoration:none}
+main{padding:76px 20px 40px 240px}body.slim main{padding-left:20px}section{min-height:620px}</style></head><body><header><button type="button" id="t" aria-controls="side" aria-expanded="true">菜单</button><b>库存后台</b></header>
+<nav id="side" aria-label="主导航"><a href="#a">概览</a><a href="#b" aria-current="page">库存</a><a href="#c">申领</a><a href="#d">报表</a></nav>
+<main data-main><h1>库存</h1><section><h2>快没了的</h2><p>复印纸剩 3 包</p></section><section><h2>刚入库的</h2><p>文件夹 40 个</p></section><section><h2>盘点</h2><p>上次盘点 12 月 20 日</p></section></main>
+<script>const show=on=>{side.hidden=!on;t.setAttribute('aria-expanded',on);document.body.classList.toggle('slim',!on)};t.onclick=()=>show(side.hidden);const m=matchMedia('(min-width:900px)');m.onchange=()=>show(m.matches);show(m.matches)</script></body></html>

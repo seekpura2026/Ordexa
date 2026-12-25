@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import re
 
+from base import mentions
+from trace import cells
+
 RUN = "python3 package/tool/ordexa.py"
 MADE = "工具从计划和任务卡算出来的，不手改；改了包，`change end` 会重写。"
 
@@ -118,9 +121,9 @@ def rounds(lines, unit, cards):
     pack = lines.pack
     known = pack.behaviors()
     later = {b for h, _ in handoffs(lines, unit, "to") if h.get("kind") == "data" for b in h["behaviors"]}  # 对方没合进来以前过不了
-    paged = [t for t, card in cards if card["pages"]]
+    paged, shown = [t for t, card in cards if card["pages"]], [p for _, card in cards for p in card["pages"] if p in pack.browser_pages()]
     first, card = next(((t, c) for t, c in cards if c["pages"]), cards[0])
-    on_page = [b for b in card["behaviors"] if known.get(b, {}).get("page") or known.get(b, {}).get("layer") == "e2e"]
+    on_page = [b for b in card["behaviors"] if known.get(b, {}).get("page") or known.get(b, {}).get("layer") in ({r.get("walk") for r in pack.surfaces()} or {"e2e"})]
     rows = [(said, ids) for said, ids in (("接口和规则", [b for b in card["behaviors"] if b not in on_page]), ("页面", on_page)) if ids]
     out = [f"拿 {first} 作例子，编号都是它的：", "", "```sh", f"{RUN} show {first}   # 这张卡的行为、接口、库表"]
     for said, ids in rows:
@@ -130,11 +133,12 @@ def rounds(lines, unit, cards):
     out += ["", f"{RUN} refactor {first}   # 整理完再跑一遍", f"{RUN} done {first}", "```", "",
             "每一轮先 `red` 后 `green`。没把握的（算法、锁、外部服务）可以单独先做一小组。每一步工具自己提交，不用你提交。拿不准下一步，就运行 `next`。"]
     if paged:
+        helpers = dict.fromkeys("/".join(filter(None, (pack.layers().get(pack.surface_of(p).get("walk"), {}).get("in"), "tests/support/page.ts"))) for p in shown)
         out += ["", f"**有页面的卡（{'、'.join(paged)}）分两轮：先接口和规则，再页面。页面那一轮当场做完，不留到收口，也不留给别人。**", "",
                 "- 先写浏览器测试（E2E），看着它失败，再写页面。",
-                "- 测试走到 `states` 里的每一个状态，断言看到了它，就在原地调用 `checkState`（`tests/support/page.ts`）。它一次做完三件：扫 axe；在 390、768、1280 三种宽度查页面规则；各截一张图。",
+                *([f"- 测试走到 `states` 里的每一个状态，断言看到了它，就在原地调用 `checkState`（{joined([f'`{x}`' for x in helpers])}）。它一次做完三件：扫 axe；在 {pack.told_sizes(dict.fromkeys(shown))}查页面规则；各截一张图。",
                 "- 有一个状态没调用它，或者它报了要改的，`green` 和 `refactor` 都不过。改页面，不改助手。",
-                "- `green` 以后打开 `construction/shots/` 里这几页的截图，自己看一遍好不好看、好不好用。"]
+                    "- `green` 以后打开 `construction/shots/` 里这几页的截图，自己看一遍好不好看、好不好用。"] if shown else ["- 测试要走到 `states` 里的每一个状态，并断言看到了它。"])]
     return out
 
 
@@ -182,7 +186,8 @@ def meets(lines, unit):
 def places(lines, unit, cards):
     """共用的东西在哪，先看哪几节。"""
     pack, out = lines.pack, ["", "## 共用的东西在哪", ""]
-    out.append("- 登录、权限、菜单外壳、表、公共组件，`S-0` 和样板块都做好了，照用，不另造。各放在哪、一块一个的文件叫什么名字、谁来收，看 `package/design/architecture.md` 的“目录”。")
+    out.append("- 登录、权限、菜单外壳、表，`S-0` 和样板块都做好了；共用的函数和组件各归哪张卡做，看下面列的和 `package/design/architecture.md` “共用的”那张表，已经合进来的照用，不另造。各放在哪、一块一个的文件叫什么名字、谁来收，看同一份的“目录”。")
+    out += shared(pack, unit)
     known, pages = pack.pages(), [p for t in (lines.units[lines.sample]["tasks"] if lines.sample else []) for p in lines.cards[t]["pages"]]
     if any(card["pages"] for _, card in cards):
         out.append(f"- 页面的样子照 `package/design/system.md`" + (f"，和样板块已经做好的 {joined([p + ' ' + known[p]['title'] for p in dict.fromkeys(pages) if p in known])}" if pages else "") + "。" + "用词、日期和金额的写法照 `package/design/rules.json`。" * (pack.dir / "design/rules.json").is_file())
@@ -198,10 +203,24 @@ def places(lines, unit, cards):
     return out
 
 
+def shared(pack, unit):
+    """architecture.md“共用的”那张表里，这一块要用的几行，原样。"""
+    table = [line for line in section(pack.raw("design/architecture.md"), r"(?:[\d.、]+[ \t]*)?共用的") if line.lstrip().startswith("|")]
+    if not table[2:]:
+        return []
+    column = next((k for k, title in enumerate(cells(table[0])) if "哪几块" in title), None)
+    def mine(line):
+        row = cells(line)
+        users = line if column is None or column >= len(row) else row[column]
+        return mentions(users, unit) or re.search(r"全部|所有|都用|[每各]一?块", users) or not re.search(r"U-\d", users)  # 写的不是编号，认不出归谁的照样印
+    rows = [line for line in table[2:] if mine(line)]
+    return ["- 这几样这一块要用，归表里写的那张卡做，已经合进来的照用，不另写一份：", "", *table[:2], *rows, ""] if rows else []
+
+
 def back(lines, unit):
     return ["", "## 做完交回", "",
             f"做完是指：`{RUN} next` 说这块的卡都关了；`git status --short` 什么都不打印。做不下去也照样交回，先做完不受影响的。", "",
             "不另写文件，只回复下面这些，没有的写“无”，然后停下等话：", "", "```text",
             f"{unit} 做完 | 做完但有疑问 | 做不下去", f"关了的卡：{' '.join(lines.units[unit]['tasks'])}", "最后的提交：…",
-            "接头测试：哪几条过了，哪几条在等谁", "动了单子以外的文件：哪个，为什么", "自己定的事：…", "包里要改的、要主线做的：…", "没做到的、没把握的：…", "```", "",
+            "接头测试：哪几条过了，哪几条在等谁", "动了单子以外的文件：哪个，为什么", "自己定的事：…", "包里要改的、要主线做的：…", "没做到的、没把握的：…", "该共用的：是什么，在哪个文件，还有谁会用到", "```", "",
             f"合并由主线做，你不合。退回来的话：先运行 `{RUN} line` 把主线合进来，再照它说的重开卡，改好，重新交回。"]
