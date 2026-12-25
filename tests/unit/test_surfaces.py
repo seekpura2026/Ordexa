@@ -123,6 +123,10 @@ class Looks(unittest.TestCase):
         def spoil(files):
             files["surfaces.json"][1].update(walk="e2e")
         self.refused(spoil, "admin、weapp 都在 e2e 层走，sizes 却不一样", "admin 是 390、1280；weapp 是 320、375、430", "分成两层")
+        def unsaid(files):  # 没写的就是默认那三种，也算一组
+            spoil(files)
+            del files["surfaces.json"][0]["sizes"]
+        self.refused(unsaid, "admin、weapp 都在 e2e 层走，sizes 却不一样", "admin 是 390、768、1280")
 
     def test_the_layer_it_is_first_built_in(self):
         """平时在源码上跑、走一遍用打好的包：两层同一组尺寸。哪个面都没提到的层不给。"""
@@ -138,6 +142,35 @@ class Looks(unittest.TestCase):
         files["commands.json"]["test"]["cli"] = {**files["commands.json"]["test"]["unit"], "files": ["tests/cli/*.check"]}
         self.refused(lambda f: None, "面 cli「命令行」没有一条旅程在 cli 层从头走到尾", '"layer":"cli"', "supplies --help", files=files)
         files["acceptance.json"][2]["layer"] = "cli"
+        self.assertEqual(self.look(files)[0], [])
+
+    def test_one_journey_counts_for_one_face(self):
+        """几个面共用一层：一条没写 page 的旅程只抵一个面，写了 page 的只抵那一页的面。"""
+        files = cli()
+        files["surfaces.json"] += [face("night", "unit", "敲", keeps="不存", title="定时任务", first="unit"), face("lib", "unit", "调", keeps="不存", title="库", first="unit")]
+        self.refused(lambda f: None, "cli「命令行」、night「定时任务」、lib「库」 都在 unit 层走，没写 page 的旅程只有 1 条", "一个面至少一条", files=files)
+        files["acceptance.json"] += [behavior("B-008", journey="J-01"), behavior("B-009", journey="J-01")]
+        files["tasks/T-02.md"] = files["tasks/T-02.md"].replace("B-002, B-003", "B-002, B-003, B-008, B-009")
+        self.assertEqual(self.look(files)[0], [])
+        # 两个看的面一层：后台的旅程不能替小程序算
+        def share(files):
+            files["surfaces.json"][1].update(walk="e2e", sizes=[390, 1280])
+            files["acceptance.json"][2].update(layer="e2e")
+            del files["acceptance.json"][2]["journey"]
+        self.refused(share, "面 weapp「面 weapp」没有一条旅程在 e2e 层从头走到尾")
+
+    def test_a_journey_only_in_the_unit_layer(self):
+        """第二条旅程只写在单测层，不算走到尾。"""
+        files = cli()
+        files["surfaces.json"][0]["walk"] = "cli"
+        files["commands.json"]["test"]["cli"] = {**files["commands.json"]["test"]["unit"], "files": ["tests/cli/*.check"]}
+        files["acceptance.json"][2]["layer"] = "cli"
+        files["acceptance.json"].append(behavior("B-009", journey="J-02"))
+        files["model.md"] = "模型\n### J-01 走一遍\n### J-02 退掉\n"
+        files["plan.json"]["starts"][1]["units"][0]["journeys"] = ["J-01", "J-02"]
+        files["tasks/T-02.md"] = files["tasks/T-02.md"].replace("B-002, B-003", "B-002, B-003, B-009")
+        self.refused(lambda f: None, "J-02", files=files)
+        files["acceptance.json"][-1]["layer"] = "cli"
         self.assertEqual(self.look(files)[0], [])
 
     def test_waiting_for_something_nobody_asked_for(self):

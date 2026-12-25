@@ -248,9 +248,18 @@ class Surfaces:
             for x in row.get("not_run") or []:
                 if x.get("needs") and x["needs"] not in needs:
                     self.bad("断链", f"面 {ident} 的 not_run“{x.get('what', '')}”等 {x['needs']}，plan.json 的 needs 里没有它", spot, "在 plan.json 的 needs 加上要负责人给的那一条，或者改成真有的编号")
-            walk = row.get("walk")
-            if walk in self.layers() and not any(b.get("journey") and b.get("layer") == walk and (not b.get("page") or self.surface_of(b["page"]) is row) for b in behaviors.values()):
-                self.bad("没覆盖", f"面 {ident}「{row.get('title', '')}」没有一条旅程在 {walk} 层从头走到尾", self.place("acceptance.json"),
+        for walk in dict.fromkeys(r.get("walk") for r in self.surfaces() if r.get("walk") in self.layers()):
+            trips = [b for b in behaviors.values() if b.get("journey") and b.get("layer") == walk]
+            alone = [r for r in self.surfaces() if r.get("walk") == walk and not any(b.get("page") and self.surface_of(b["page"]) is r for b in trips)]
+            loose = [b for b in trips if not b.get("page")]  # 没写 page 的，一条只抵一个面
+            if len(loose) >= len(alone):
+                continue
+            if loose:
+                self.bad("没覆盖", f"{'、'.join(r['id'] + '「' + r.get('title', '') + '」' for r in alone)} 都在 {walk} 层走，没写 page 的旅程只有 {len(loose)} 条，抵不了 {len(alone)} 个面", self.place("acceptance.json"),
+                         f'一个面至少一条 "layer":"{walk}","journey":"J-…" 的行为，用做好的成品从头走到尾：' + "；".join(f"{r['id']} 从“{r.get('enter', '')}”进去" for r in alone) + "。有页面的写上 page，就认得出是哪个面的")
+                continue
+            for row in alone:
+                self.bad("没覆盖", f"面 {row['id']}「{row.get('title', '')}」没有一条旅程在 {walk} 层从头走到尾", self.place("acceptance.json"),
                          f'加一条 "layer":"{walk}","journey":"J-…" 的行为：用做好的成品，从“{row.get("enter", "")}”进去；写在别的层、直接调内部函数的不算')
 
     def surfaces_8(self):
