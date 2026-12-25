@@ -1,9 +1,11 @@
 :root {
-  /* 颜色按用途命名。注释里写算出来的对比度。
+  /* 用起步模板的，名字就用下面这些，不改；没用模板的，改成那套组件库认得的（shadcn/ui 是 --background、--primary、--destructive、--ring）。
+     颜色写 #1f6f43、rgb() 或 hsl()；用 Ant Design 的不写 oklch()，它直接当成黑色。一个颜色只有一个意思。注释里写算出来的对比度。
      例子：--color-text: #1d2521;  在 --color-surface 上 15.6:1 */
   --color-surface: ;
   --color-text: ;
-  --color-border: ;
+  --color-border: ;          /* 输入框、按钮这类控件的边，至少 3:1 */
+  --color-line: ;            /* 表格线、卡片边、分隔线，不算在内 */
   --color-primary: ;
   --color-on-primary: ;
   --color-danger: ;
@@ -18,6 +20,8 @@
   --space-2: ;
   --space-4: ;
 
+  --control-height: ;        /* 电脑 32 到 36px */
+  --control-height-touch: ;  /* 手机 44px */
   --radius: ;
   --shadow-overlay: ;
   --duration: ;
