@@ -258,7 +258,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
 }
 ```
 
-**颜色怎么接的：** `tokens.ts` 在服务器上读 `app/tokens.css`，把真数值交给 Ant Design 去算；改 `tokens.css` 以后要重新构建。页面里自己写样式，照旧用 `var(--color-primary)`。颜色写 `#1f6f43`、`rgb()`、`hsl()`，不写 `oklch()`。
+**颜色怎么接的：** `tokens.ts` 在服务器上读 `app/tokens.css`，把真数值交给 Ant Design 去算；改 `tokens.css` 以后要重新构建。页面里自己写样式，照旧用 `var(--color-primary)`。颜色写 `#1f6f43`、`rgb()`、`hsl()`，不写 `oklch()`：它不报错，直接当成黑色。
 
 **会踩的坑：**
 
