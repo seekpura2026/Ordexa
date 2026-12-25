@@ -693,11 +693,19 @@ class NoPages(Case):
         self.assertNotIn("靠字认的", self.request("reviews/U-02/1-product"))
 
     def test_no_pytest(self):
-        """Python 的 junit 层没写 exam，又没有 pytest：直接说加 exam，不叫人先装 pytest。"""
-        files = package_files()
-        files["commands.json"]["test"]["unit"].update(run="sh -c \"echo No module named pytest; exit 1\"", files=["tests/test_*.py"])
-        self.build(files, exam=False)
-        self.ordexa("exam", ok=1, says=["unit 层没写 exam", "没有 pytest", "package/commands.json 的 test.unit 里加 exam"])
+        """Python 的 junit 层没写 exam，又没有 pytest：直接说加 exam，不叫人先装 pytest。命令本身是 unittest 的，这句话只在报告里。"""
+        away = """import sys
+open("report.xml", "w").write("<testsuite><testcase name='tests/test_x.py'><error message='collection failure'>E   ModuleNotFoundError: No module named 'pytest'</error></testcase></testsuite>")
+sys.exit(1)
+"""
+        for run in ("sh -c \"echo No module named pytest; exit 1\"", f"{sys.executable} away.py"):
+            with self.subTest(run):
+                files = package_files()
+                files["commands.json"]["test"]["unit"].update(run=run, files=["tests/test_*.py"])
+                self.build(files, exam=False)
+                write(self.root, {"away.py": away})
+                self.ordexa("exam", ok=1, says=["unit 层没写 exam", "没有 pytest", "package/commands.json 的 test.unit 里加 exam"])
+                self.tearDown(); self.setUp()
 
     def test_four_that_were_never_run(self):
         """小测试只在注释里提了一句、会失败的没报出来、命令把退出码吞了，都不算考过。"""

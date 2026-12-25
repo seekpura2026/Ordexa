@@ -444,7 +444,7 @@ def exam(project):
             report, code = run_layer(recorder, name, layer, [target], state.package.sizes_for(name))
         finally:
             path.unlink()
-        if layer["kind"] == "junit" and re.search("No module named '?pytest", recorder.said(name)):
+        if layer["kind"] == "junit" and re.search("No module named '?pytest", "\n".join([recorder.said(name), *report.problems])):
             problems.append(Refuse("没通过", f"{name} 层没写 exam，工具放了 pytest 写法的小测试，可这里没有 pytest", spot(recorder, name, [target]), f"不是用 pytest 跑的：在 package/commands.json 的 test.{name} 里加 exam，写一个文件，里面是会过、会失败、跳过、崩掉四个小测试（" + project.command('change begin "加 exam"') + "）。是用 pytest 跑的，把它装上"))
             continue
         if report.problems and not report.tests:
