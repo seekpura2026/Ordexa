@@ -47,7 +47,7 @@ SHAPES = {
                   "needs": [dict.fromkeys(("id", "what", "who", "before", "until"), str)]},
     SURFACES: [{**dict.fromkeys(("id", "title", "used", "who", "enter", "first", "walk", "a11y", "look", "keeps", "ship"), str), "sizes": [None], "not_run": [{"what": str, "needs": str}]}],
     "commands.json": {**dict.fromkeys(("install", "services", "check", "build", "start", "open"), str), "starter": None, "code": [str],
-                      "test": {"*": {**dict.fromkeys(("run", "kind", "report", "in"), str), "files": [str]}}},
+                      "test": {"*": {**dict.fromkeys(("run", "kind", "report", "in", "exam"), str), "files": [str]}}},
     "deploy.json": {"steps": {"*": str}, "not_needed": {"*": str}},
     "design/rules.json": {"words": [dict.fromkeys(("no", "use", "from"), str)], "formats": {"date": [str], "money": [str]},
                           "rules": [dict.fromkeys(("id", "text", "check", "from"), str)], "except": [dict.fromkeys(("rule", "page", "state", "why", "by", "until"), str)]},
@@ -283,10 +283,11 @@ class Package(Parts, Surfaces):
         return next((u["id"] for s in self.plan()[1:] for u in s["units"]), "")
 
     def wanted(self, cards):
-        """这几张卡要派哪几路评审，照设计第 6 节的表。"""
+        """这几张卡要派哪几路评审，照设计第 6 节的表。整个项目都没有页面的，product 照派：看帮助、报错、说明。"""
         cards = [t for t in cards if t in self.tasks()]
         pages, risks = {p for t in cards for p in self.tasks()[t]["pages"]}, set().union(*(self.risks()[t] for t in cards))
-        rows = (("product", pages), ("look", pages & self.core()), ("engineering", cards), ("security", risks & ATTACKED), ("performance", "speed" in risks))
+        unseen = cards if self.has_surfaces() and not self.pages() else []
+        rows = (("product", pages or unseen), ("look", pages & self.core()), ("engineering", cards), ("security", risks & ATTACKED), ("performance", "speed" in risks))
         return [role for role, needed in rows if needed]
 
     def reviewers(self, unit):
@@ -369,6 +370,7 @@ class Package(Parts, Surfaces):
         for name in DEPLOY_STEPS if value else ():
             if not value.get("steps", {}).get(name) and not value.get("not_needed", {}).get(name, "").strip():
                 self.bad("格式不对", f"部署步骤 {name} 没有命令，也没写为什么不需要", spot, "在 steps 里写命令，或在 not_needed 里写理由")
+        self.check_free([n for n in DEPLOY_STEPS if value and not value.get("steps", {}).get(n) and value.get("not_needed", {}).get(n, "").strip()])
         return value
 
     def plan(self):

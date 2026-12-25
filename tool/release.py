@@ -340,6 +340,7 @@ class Rehearsal:
         self.port, self.count, self.notes, self.started = str(free_port()), 0, [], False
         self.data = scratch(project, f"rehearse-{folder.name}")
         self.new, self.old, self.last = None, None, None
+        self.previous, self.previous_name = None, None
 
     def step(self, name, where=None, here=None, must_fail=False):
         """跑一步，返回标准输出。not_needed 的步骤跳过，理由写进报告。"""
@@ -360,7 +361,7 @@ class Rehearsal:
         code, text = self.recorder.run(label, f"( {command}\n) > {shlex.quote(str(saved))}; code=$?; cat {shlex.quote(str(saved))}; exit $code", cwd=where or self.new)
         where_text = f"{self.recorder.where(label)}，最后几行：\n{tail(text)}"
         if must_fail and code == 0:
-            raise Refuse("演练失败", "网站已经停了，smoke 还是通过：它没有真的在看网站", where_text, "让 smoke 去访问 {port} 上的正式入口，打不开就要返回非 0")
+            raise Refuse("演练失败", "已经 stop 了，smoke 还是通过：它没有真的在看装上的那一份", where_text, "让 smoke 真的去用装上的那一份，用不了就返回非 0：网站访问 {port} 上的正式入口，命令行和库调装好的那个")
         if not must_fail and code != 0:
             raise Refuse("演练失败", f"第 {self.count} 步 {name} 没成（{'超时' if code is None else f'退出码 {code}'}）：{command}", where_text, "看原始输出，改 deploy.json 用到的脚本或配置；要改 deploy.json 本身就走 change")
         return saved.read_text(encoding="utf-8", errors="replace").strip() if saved.is_file() else ""
@@ -373,6 +374,8 @@ class Rehearsal:
 
     def run(self):
         project, state = self.project, self.state
+        if not self.steps.get("steps"):
+            raise Refuse("演练失败", "每一步都写了不需要，什么都没跑，不能说演练过了", "package/deploy.json 的 not_needed", "装上、真用一次、停掉、升级、退回，哪种项目都要：走 change，在 steps 里写上命令")
         self.commit = project.head()
         before = state.previous_start(project.tree())
         self.previous, self.previous_name = before and before["commit"], before and before["name"]
@@ -409,7 +412,7 @@ class Rehearsal:
             self.step("mark", **old)
             self.last = self.step("read", **old)
         else:
-            self.notes.append(f"上一版（{before['what']}）按计划没有写数据的接口：升级和回滚只验证了起得来、冒烟过，没有比数据")
+            self.notes.append(f"上一版（{before['what']}）按计划没有写数据的接口：{self.only_looked()}没有比数据")
         for action, when in (("upgrade", "升级之后"), ("rollback", "回滚之后")):
             if action == "upgrade":
                 self.step("build")
@@ -417,6 +420,12 @@ class Rehearsal:
             self.step("smoke")
             if writable:
                 self.same(when)
+
+    def only_looked(self):
+        """升级和回滚里真跑过什么，就说什么。"""
+        steps = self.steps.get("steps") or {}
+        did = "和".join(word for word, name in (("升级", "upgrade"), ("回滚", "rollback")) if steps.get(name))
+        return f"{did}只验证了起得来、冒烟过，" if did and steps.get("smoke") else f"{did}只看了命令没报错，没有冒烟，" if did else ""
 
     def can_write(self, before):
         """看计划里的事实：到上一个 START 为止，有没有会写表的接口。"""

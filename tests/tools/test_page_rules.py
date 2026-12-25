@@ -43,6 +43,10 @@ class PageRules(RealTools):
     def test_helper(self):
         self.passes("tests/pages/helper.spec.ts", 9)
 
+    def test_scrolled_into_view(self):
+        """滚到才浮现的内容：每种宽度先从头滚到底再回来，毛病查得到。"""
+        self.passes("tests/pages/scroll.spec.ts", 2)
+
     def test_failure_reads_as_an_assertion(self):
         self.kind = "playwright"
         report = self.expect("tests/pages/told.spec.ts", {"B-401": "failed:assertion"})

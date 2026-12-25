@@ -127,23 +127,48 @@ def read_playwright(path, port=None):
 
 # ---- JUnit ----
 
+# 程序没起来、崩了、连不上、引不进来：测试没走到断言。只看第一行话，断言里提到这些字的不算
+CRASHED = re.compile(r"\bcrash(?:ed|es)?\b|unable to (?:launch|start|connect)|(?:failed|could not|couldn.t|cannot|can.t) (?:to )?(?:launch|start|connect|import|be launched)|connection (?:refused|reset|closed)|lost connection|"
+                     r"is not running|not installed|ImportError|ModuleNotFoundError|No module named|没连上|连不上|起不来|崩了|崩溃", re.I)
+# 找不到要看的控件：界面还没做出来，算该有的失败
+NOT_FOUND = re.compile(r"NoMatchingView|NoSuchElement|ElementNotFound|ElementNotVisible|no (?:matching )?(?:elements?|views?|nodes?|widgets?)(?: \w+)? (?:found|match)|(?:unable to|could not|cannot|can.t) (?:find|locate) (?:an? |the )?(?:\w+ )?(?:element|view|node|widget|component)|(?:element|view|widget)\b.{0,80} not found|找不到(?:控件|元素)", re.I)
+
+
 def junit_status(case):
     if case.find("skipped") is not None:
         return "skipped", ""
     error, failure = case.find("error"), case.find("failure")
     if error is not None:
-        return "failed:error", f"{error.get('type') or ''} {error.get('message') or ''} {error.text or ''}"
+        text = f"{error.get('type') or ''} {error.get('message') or ''} {error.text or ''}"
+        return ("failed:assertion" if NOT_FOUND.search(error.get("type") or "") and not CRASHED.search(error.get("message") or "") else "failed:error"), text
     if failure is None:
         return ("flaky" if case.find("flakyFailure") is not None or case.find("rerunFailure") is not None else "passed"), ""
     text = f"{failure.get('message') or ''}\n{failure.text or ''}"
     name = re.match(r"\s*([\w.]*(?:Error|Exception))\b", failure.get("type") or "") or re.match(r"\s*([\w.]*(?:Error|Exception))\b", text)
-    is_assertion = not name or re.search(r"assert|expect|equal|compar", name.group(1), re.I)
+    first = f"{failure.get('type') or ''} {next((x for x in text.splitlines() if x.strip()), '')}".strip()
+    if name and re.search(r"assert|expect|equal|compar", name.group(1), re.I) or re.match(r"(?:Error: *)?(?:assert|expect)\b", first, re.I):
+        is_assertion = True
+    else:
+        is_assertion = not CRASHED.search(first) and (not name or bool(NOT_FOUND.search(first)))
     return ("failed:assertion" if is_assertion and not NOT_READY.search(text) else "failed:error"), text
+
+
+def uncollected(case):
+    """pytest 连测试文件都没读进来，记成一条没有编号的假测试。返回真正的原因：它标着 E 的那几行。"""
+    error = case.find("error")
+    if error is None or (error.get("message") or "").strip().lower() != "collection failure":
+        return ""
+    text = plain(error.text)
+    why = [x[1:].strip() for x in text.splitlines() if re.match(r"E\s", x)] or [x.strip() for x in text.splitlines() if x.strip()][-3:]
+    return f"测试文件 {case.get('name') or ''} 没能读进来：{'；'.join(why)[:600]}"
 
 
 def read_junit(path):
     report = Report()
     for case in ET.parse(str(path)).iter("testcase"):
+        if uncollected(case):
+            report.problems.append(uncollected(case))
+            continue
         status, message = junit_status(case)
         report.add(f"{case.get('classname') or ''} › {case.get('name') or ''}", status, message)
     return report

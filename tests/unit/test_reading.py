@@ -66,7 +66,8 @@ import d from './data.json'\nimport x from 'node:fs'\nimport y from './没有'\n
         def event(states, rows):
             return {"ok": True, "rules": {"checked": [["P-01", s] for s in states], "rows": [{"page": "P-01", "state": s, "rule": r, "count": 2, "what": f"b：{r}"} for s, r in rows]}}
         project = SimpleNamespace(construction=Path("/主仓库/construction"))
-        seen = SimpleNamespace(events=[event(["默认", "空"], [("默认", "touch"), ("空", "touch"), ("默认", "disabled")]), {"ok": True}, event(["默认"], [("默认", "touch")])])
+        package = SimpleNamespace(browser_pages=lambda: {"P-01": {}}, told_sizes=lambda pages: "390 一种宽度")
+        seen = SimpleNamespace(package=package, events=[event(["默认", "空"], [("默认", "touch"), ("空", "touch"), ("默认", "disabled")]), {"ok": True}, event(["默认"], [("默认", "touch")])])
         lines = review.page_lines(project, seen, {"P-01"})
         self.assertIn("/主仓库/construction/shots/<页面编号>/<状态>-<角色>-<宽度>.jpg", "\n".join(lines).replace("`", ""))
         self.assertEqual([x for x in lines if x.startswith("  - ")], ["  - P-01 [touch] 空 2 处、默认 2 处。例如 b：touch"])
@@ -80,12 +81,25 @@ import d from './data.json'\nimport x from 'node:fs'\nimport y from './没有'\n
             '<failure type="AssertionError" message="1 != 2"/>': "failed:assertion", '<failure message="AssertionError: assert 1 == 2">x</failure>': "failed:assertion",
             '<failure message="ModuleNotFoundError: No module named x"/>': "failed:error", '<failure type="TypeError" message="x"/>': "failed:error",
             '<failure message="Failed" type="">main_test.go:9: want 3, got 4</failure>': "failed:assertion", '<failure type="Xunit.Sdk.EqualException" message="x"/>': "failed:assertion",
+            # 找不到控件是该有的失败；程序崩了、起不来、连不上、引不进来，不是
+            '<failure type="androidx.test.espresso.NoMatchingViewException" message="No views in hierarchy found matching: with text: 提交"/>': "failed:assertion",
+            '<error type="org.openqa.selenium.NoSuchElementException" message="no such element"/>': "failed:assertion",
+            '<failure message="Error: Test Failed: No elements found for “MATCHER(id == “submit”)”"/>': "failed:assertion", '<failure message="Error: expect(element).toBeVisible()"/>': "failed:assertion",
+            '<failure message="Element &quot;提交&quot; not found"/>': "failed:assertion", '<failure message="assert \'App crashed\' in out"/>': "failed:assertion",
+            '<failure type="AssertionError" message="expected: connection refused, got: ok"/>': "failed:assertion",
+            '<failure message="App crashed in 提交按钮"/>': "failed:error", '<failure message="Unable to launch app com.example.shop"/>': "failed:error",
+            '<failure message="Failed to connect to 127.0.0.1:7001"/>': "failed:error", '<failure message="ConnectionRefusedError: [Errno 61] Connection refused"/>': "failed:error",
+            '<failure message="ImportError: cannot import name take"/>': "failed:error", '<error type="NoSuchElementException" message="App crashed"/>': "failed:error",
             '<error message="fixture failed"/>': "failed:error", "<skipped/>": "skipped", "<flakyFailure/>": "flaky", "": "passed"}
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "r.xml"
             for inside, wanted in cases.items():
                 path.write_text(f'<testsuites><testsuite><testcase classname="c" name="B-001 x">{inside}</testcase></testsuite></testsuites>', encoding="utf-8")
                 self.assertEqual(reports.read("junit", path).tests[0]["status"], wanted, inside)
+            # pytest 连文件都读不进来：说真正的原因，不当成一条测试
+            path.write_text('<testsuites><testsuite><testcase classname="" name="tests.test_take"><error message="collection failure">tests/test_take.py:1: in &lt;module&gt;\n    import supplies\nE   ModuleNotFoundError: No module named \'supplies\'</error></testcase></testsuite></testsuites>', encoding="utf-8")
+            report = reports.read("junit", path)
+            self.assertEqual((report.tests, report.problems), ([], ["测试文件 tests.test_take 没能读进来：ModuleNotFoundError: No module named 'supplies'"]))
             for broken in ("", "<testsuite>", "不是 XML"):
                 path.write_text(broken, encoding="utf-8")
                 self.assertTrue(reports.read("junit", path).problems)

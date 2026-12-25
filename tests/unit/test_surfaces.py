@@ -2,6 +2,7 @@
 """面：surfaces.json 的查漏、尺寸只写一处、几个目录各跑各的、没跑的一路带到最后（设计 3.9）。浏览器用 fake_playwright.py 冒充。"""
 import copy
 import json
+import shutil
 import sys
 import tempfile
 import unittest
@@ -11,7 +12,7 @@ import context  # noqa: F401
 import base
 import plan
 import release
-from support import REPO, Case, behavior, card, face, make_skill, package_files, write
+from support import REPO, Case, behavior, card, deploy_plan, face, make_skill, package_files, write
 
 HELPER = "export async function checkState() {}\n"
 AXE = "export async function expectNoA11yViolations() {}\n"
@@ -31,6 +32,7 @@ def two():
         face("weapp", "weapp", sizes=[320, 375, 430], keeps="不存，都在服务端", first="weapp",
              not_run=[{"what": "真机里走一遍", "needs": "N-01"}])]
     files["commands.json"]["test"].update(e2e=layer(), weapp=layer("weapp"))
+    files["commands.json"]["test"]["unit"]["exam"] = "tests/four.exam"
     files["commands.json"]["open"] = "true"
     files["commands.json"]["code"].append("weapp/src/**")
     files["design/pages/P-01.md"] = PAGE.format(id="P-01", route="/", more="surface: admin\n")
@@ -44,6 +46,17 @@ def two():
     files["plan.json"]["starts"][1]["units"][0]["journeys"] = ["J-01", "J-02"]
     files["plan.json"]["needs"] = [{"id": "N-01", "what": "小程序 AppID", "who": "负责人", "before": "T-02", "until": "用测试号"}]
     files["DECISIONS.md"] = "# 给负责人\n## 要您给的\n- N-01 小程序 AppID\n## 这个包没有做的检查\n- 没跑：真机里走一遍\n"
+    return files
+
+
+FOUR = {"tests/four.exam": "B-9901 会过 | 1 == 1\nB-9902 会失败 | 1 == 2\nB-9903 跳过 | skip\nB-9904 崩掉 | no_such_name\n"}
+
+
+def cli(keeps="不存，只读输入的文件"):
+    """一个命令行：没有页面，没有接口。"""
+    files = package_files()
+    files["surfaces.json"] = [face("cli", "unit", "敲", title="命令行", enter="supplies --help", keeps=keeps)]
+    files["commands.json"]["test"]["unit"]["exam"] = "tests/four.exam"
     return files
 
 
@@ -110,8 +123,8 @@ class Looks(unittest.TestCase):
         self.refused(spoil, "admin、weapp 都在 e2e 层走，sizes 却不一样", "admin 是 390、1280；weapp 是 320、375、430", "分成两层")
 
     def test_a_command_walked_in_the_unit_layer(self):
-        files = package_files()
-        files["surfaces.json"] = [face("cli", "cli", "敲", title="命令行", enter="supplies --help")]
+        files = cli()
+        files["surfaces.json"][0]["walk"] = "cli"
         files["commands.json"]["test"]["cli"] = {**files["commands.json"]["test"]["unit"], "files": ["tests/cli/*.check"]}
         self.refused(lambda f: None, "面 cli「命令行」没有一条旅程在 cli 层从头走到尾", '"layer":"cli"', "supplies --help", files=files)
         files["acceptance.json"][2]["layer"] = "cli"
@@ -132,7 +145,7 @@ class Looks(unittest.TestCase):
     def test_no_axe_outside_the_browser(self):
         self.refused(lambda f: f["commands.json"]["test"]["weapp"].update(kind="junit", report="r.xml"), "weapp 不是 playwright", "写一条真行为的编号")
         files = two()
-        files["commands.json"]["test"]["weapp"].update(kind="junit", report="r.xml")
+        files["commands.json"]["test"]["weapp"].update(kind="junit", report="r.xml", exam="weapp/four.exam")
         files["surfaces.json"][1]["a11y"] = "B-003"
         bad, _, pack = self.look(files)
         self.assertEqual((bad, list(pack.browser_pages()), list(pack.seen_pages())), ([], ["P-01"], ["P-01", "P-02"]))
@@ -142,6 +155,39 @@ class Looks(unittest.TestCase):
         self.refused(lambda f: f["commands.json"].update(starter=["node-next"]), "starter 写法不对", '"weapp": "weapp-native"')
         self.refused(lambda f: f["commands.json"].update(starter={"weapp": "nothing"}), "没有 nothing 这个起步模板")
         self.refused(lambda f: f["commands.json"].update(starter={"../x": "node-next"}), "'../x'，不是一个子目录")
+
+    def free(self, *names, reason="托管平台自己管"):
+        def spoil(files):
+            plan = files["deploy.json"]
+            for name in names or list(plan["steps"]):
+                del plan["steps"][name]
+                plan["not_needed"][name] = reason
+        return spoil
+
+    def test_steps_nobody_can_skip(self):
+        """十四步全写不需要：拦。存东西的，备份那几步也不能不要；migrate 可以。"""
+        self.refused(self.free(), "部署步骤 build、up、smoke、upgrade、rollback、stop、down 写了不需要，可哪种项目都要", "在 steps 里写命令")
+        self.refused(self.free(), "mark、read、restart、backup、wipe、restore 写了不需要，可面 admin 存着东西：订单在库里", "以“不存”开头")
+        self.refused(self.free("backup"), "部署步骤 backup 写了不需要，可面 admin 存着东西")
+        files = cli()
+        self.free("migrate", "mark", "read", "restart", "backup", "wipe", "restore")(files)
+        self.assertEqual(self.look(files)[0], [])
+        files = two()
+        self.free("migrate", reason="程序启动时自己做")(files)
+        self.assertEqual(self.look(files)[0], [])
+
+    def test_no_pages_still_two_reviewers(self):
+        """没有页面的项目：产品审照派。旧包照旧。"""
+        pack = self.look(cli())[2]
+        self.assertEqual(pack.reviewers("U-02"), {"product": "now", "engineering": "now"})
+        self.assertEqual(self.look(package_files(), building=True)[2].reviewers("U-02"), {"engineering": "now"})
+
+    def test_layers_the_tool_cannot_examine(self):
+        def put(path):
+            return lambda f: f["commands.json"]["test"]["unit"].update(exam=path)
+        self.refused(put(""), "test.unit 用 junit，这种语言的小测试工具不会写，又没写 exam", "S-0 的第一张卡写", files=cli())
+        self.refused(put("tests/four.check"), "test.unit 的 exam 写的是 tests/four.check", "不能落在哪一层的 files 里", files=cli())
+        self.refused(lambda f: f["commands.json"]["test"]["e2e"].update(exam="x"), "test.e2e 写了 exam，可 playwright 的小测试工具自己会写")
 
     def test_what_was_left_out(self):
         files = two()
@@ -185,6 +231,7 @@ class Builds(Case):
         self.box_files = {"fake_playwright.py": (REPO / "tests/fake_playwright.py").read_text(encoding="utf-8")}
         for place in ("", "weapp/"):
             self.box_files.update({f"{place}tests/support/page.ts": HELPER, f"{place}tests/support/axe.ts": AXE})
+        self.box_files.update(FOUR)
         self.box_files["weapp/src/app.py"] = "page = 0\n"
         write(self.root, self.box_files)
         self.build(files or two(), exam=False)
@@ -257,6 +304,58 @@ class Builds(Case):
         self.ordexa("close", "U-02")
         self.ordexa("review", "U-02")
         self.assertIn("P-02 不在手机上用，这一项看最窄时还好不好用", self.request("reviews/U-02/1-product"))
+
+
+class NoPages(Case):
+    """没有页面、没有起步模板的：自己写四个小测试考工具，两路评审，装上真用一次。"""
+
+    def test_exam_with_its_own_four(self):
+        self.build(cli(), exam=False)
+        self.ordexa("exam", ok=1, says=["unit 层的小测试还没写：没有 tests/four.exam", "test.unit.exam", "B-9901 会过、B-9902 会失败、B-9903 跳过、B-9904 崩掉"])
+        write(self.root, {"tests/four.exam": FOUR["tests/four.exam"].replace("B-9904 崩掉 | no_such_name\n", "")})
+        self.ordexa("exam", ok=1, says="小测试里没有 B-9904 崩掉")
+        write(self.root, {"tests/four.exam": FOUR["tests/four.exam"].replace("no_such_name", "1 == 2")})  # 崩了的，报告里写成了断言失败
+        self.ordexa("exam", ok=1, says=["B-9904 崩掉，应该读成“出错（不是断言失败）”，读出来是“断言失败”", "exam/unit.report.xml.gz"])
+        write(self.root, FOUR)
+        self.ordexa("exam", says="unit 各层")
+        self.first_start()  # 小测试留在仓库里，平时不跑它
+
+    def test_two_reviewers_to_the_end(self):
+        self.build(cli(), exam=False)
+        write(self.root, FOUR)
+        self.ordexa("exam")
+        self.two_starts()
+        self.ordexa("review", "U-02")
+        text = self.request("reviews/U-02/1-product")
+        for part in ("这里没有页面", "只看帮助、README、文档，照着从头用一次。从哪进来：命令行：supplies --help"):
+            self.assertIn(part, text)
+        self.answer()
+        self.ordexa("review", "U-02")
+        self.ordexa("verify")
+        self.ordexa("rehearse")
+        self.ordexa("audit")
+        self.assertIn("这里没有页面", self.request("audit/1-product"))
+        self.answer()
+        self.ordexa("audit", says="全部完成")
+
+    def test_report_that_was_not_written(self):
+        """报告没写出来，就不指向它。"""
+        self.load("s0")
+        write(self.root, {**self.STUB, **self.T2[0], "no-report": "x"})
+        said = self.ordexa("red", "T-02", ok=1, says=["没有写出报告", "tests/two.check，没有报告"])
+        self.assertNotIn("report.json.gz", said)
+
+    def test_only_what_really_ran(self):
+        """旧包也一样：一步都没跑，不能说演练过了；没跑升级、没冒烟，不说起得来、冒烟过。"""
+        plan = deploy_plan()
+        self.load("all", {"deploy.json": {"steps": {}, "not_needed": dict.fromkeys(plan["steps"], "托管平台自己管")}})
+        self.ordexa("rehearse", ok=1, says=["每一步都写了不需要，什么都没跑", "change"])
+        for lost, wanted in ((("upgrade", "rollback"), "没有写数据的接口：没有比数据"), (("smoke",), "升级和回滚只看了命令没报错，没有冒烟，没有比数据"), (("rollback",), "升级只验证了起得来、冒烟过，没有比数据")):
+            with self.subTest(lost):
+                shutil.rmtree(self.root)
+                steps = {k: v for k, v in plan["steps"].items() if k not in lost}
+                self.load("all", {"deploy.json": {"steps": steps, "not_needed": dict.fromkeys(lost, "平台自己管")}})
+                self.ordexa("rehearse", says=wanted)
 
 
 if __name__ == "__main__":

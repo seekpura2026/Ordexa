@@ -82,6 +82,19 @@ const settle = (page: Page) => page.evaluate(async () => {
   watcher.disconnect()
 })
 
+/** 从头滚到底，再回到原来的地方：滚到才浮现的内容、滚到才下载的图，这样才看得见、查得到。最多 40 屏。
+ *  弹窗、菜单开着时不滚，滚了它们会收起来。 */
+const sweep = (page: Page) => page.evaluate(async () => {
+  const open = [...document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog], [role=menu], [role=listbox], [popover]')].some((el) => el.checkVisibility({ visibilityProperty: true }))
+  if (open || document.documentElement.scrollHeight <= innerHeight + 1) return
+  const [x, y] = [scrollX, scrollY]
+  const go = (left: number, top: number) => { scrollTo({ left, top, behavior: 'instant' }); return new Promise((resolve) => setTimeout(resolve, 60)) }
+  for (let screen = 0; screen < 40 && screen * innerHeight < document.documentElement.scrollHeight; screen += 1) await go(0, screen * innerHeight)
+  const until = Date.now() + 1000
+  while (Date.now() < until && [...document.images].some((image) => !image.complete)) await new Promise((resolve) => setTimeout(resolve, 30))
+  await go(x, y)
+})
+
 /** 看得见的输入框里现在填着什么。密码也只在内存里比，不写进附件。 */
 const filled = (page: Page) => page.evaluate(() => {
   const out: { name: string; kind: string; value: string }[] = []
@@ -151,7 +164,7 @@ function tell(findings: Finding[]) {
 export async function checkState(page: Page, testInfo: TestInfo, state: string, { role = '', fails = [] }: { role?: string; fails?: string[] } = {}) {
   const log = logs.get(page)
   if (!log) throw new Error(`“${state}”：这个页面没有被记着，控制台报错和失败的请求会漏掉。测试文件里改成 import { test, expect, checkState } from '../support/page'；自己开的第二个页面，打开网址之前先调用 watch(page)`)
-  if (testInfo.timeout) testInfo.setTimeout(testInfo.timeout + 15_000) // 每查一个状态要几秒，不占测试自己的时间
+  if (testInfo.timeout) testInfo.setTimeout(testInfo.timeout + 25_000) // 每查一个状态要几秒，不占测试自己的时间
 
   let root = testInfo.config.configFile ? path.dirname(testInfo.config.configFile) : process.cwd()
   while (!existsSync(path.join(root, 'package/tool')) && root !== path.dirname(root)) root = path.dirname(root) // 放在 weapp/ 这样的子目录里时，包在上一层
@@ -175,6 +188,8 @@ export async function checkState(page: Page, testInfo: TestInfo, state: string, 
   }
 
   await settle(page)
+  await sweep(page)
+  await settle(page)
   const before = await filled(page)
   // 焦点只在原来的宽度算数：我们来回换宽度，可能会把它弄丢
   const focusLost = (await check(usual.width)).stop.some((one) => one.rule === 'dialog-focus')
@@ -182,6 +197,8 @@ export async function checkState(page: Page, testInfo: TestInfo, state: string, 
     await scan()
     for (const size of SIZES) {
       await page.setViewportSize(size.view)
+      await settle(page)
+      await sweep(page)
       await settle(page)
       const result = await check(size.view.width)
       for (const one of [...result.stop, ...result.note]) one.width = size.name

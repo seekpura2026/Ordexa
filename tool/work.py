@@ -90,7 +90,9 @@ def first_lines(text, count=4):
 
 
 def spot(recorder, layer, files):
-    return f"{'、'.join(files[:3]) or '（没有测试文件）'}，报告 {recorder.project.rel(recorder.folder / recorder.file(layer, 'report.json.gz'))}"
+    """测试文件，和真的写出来了的那份报告。"""
+    saved = next((p for p in (recorder.folder / recorder.file(layer, f"report.{kind}.gz") for kind in ("json", "xml")) if p.is_file()), None)
+    return f"{'、'.join(files[:3]) or '（没有测试文件）'}，" + (f"报告 {recorder.project.rel(saved)}" if saved else "没有报告")
 
 
 def not_passed(recorder, layer, files, ident, status, message, name="没通过"):
@@ -285,6 +287,7 @@ def test_fail(record_xml_attribute): record_xml_attribute('name', 'B-9902 会失
 @pytest.fixture
 def skipped(record_xml_attribute): record_xml_attribute('name', 'B-9903 跳过'); pytest.skip('x')
 def test_skip(skipped): pass
+def test_crash(record_xml_attribute): record_xml_attribute('name', 'B-9904 崩掉'); raise ConnectionRefusedError('x')
 """
 AXE_EXAM = """import OrdexaAxe from '@axe-core/playwright'
 %s
@@ -310,6 +313,7 @@ for (const [ident, own] of [%s] as [string, any][]) for (const [n, text] of [[1,
   })
 """
 EXPECTED = {"B-9901": "passed", "B-9902": "failed:assertion", "B-9903": "skipped", "B-9904": "flaky"}
+JUNIT_EXAM = {"B-9901": ("会过", ("passed",)), "B-9902": ("会失败", ("failed:assertion",)), "B-9903": ("跳过", ("skipped", "missing")), "B-9904": ("崩掉", ("failed:error", "missing"))}
 
 
 def exam_file(pattern):
@@ -358,6 +362,25 @@ def exam_places(state):
     return out
 
 
+def own_exam(project, state, recorder, name, layer):
+    """工具不会写的语言：跑项目自己写的四个小测试，看读得对不对。文件留在仓库里，不算哪一层的测试。"""
+    path, spot_in = layer["exam"], f"package/commands.json 的 test.{name}.exam"
+    how = "写四个小测试，标题带上编号：" + "、".join(f"{i} {word}" for i, (word, _) in JUNIT_EXAM.items()) + "。会失败的那个断言 1 等于 2，崩掉的那个在断言之前就抛错或者让程序退出"
+    text = (project.root / path).read_text(encoding="utf-8", errors="replace") if (project.root / path).is_file() else ""
+    lost = [f"{i} {word}" for i, (word, _) in JUNIT_EXAM.items() if not reports.mentions(text, i)]
+    if lost:
+        return [Refuse("没通过", f"{name} 层的小测试" + (f"里没有 {'、'.join(lost)}" if text else f"还没写：没有 {path}"), spot_in, f"在 {path} 里" + how)]
+    report, code = run_layer(recorder, name, layer, [path], state.package.sizes_for(name))
+    problems, where = broken(recorder, name, [path], report), spot(recorder, name, [path])
+    for ident, (word, fine) in JUNIT_EXAM.items():
+        got = outcome(state.package, report, ident)[0]
+        if got not in fine and not (got == "missing" and problems):
+            problems.append(Refuse("没通过", f"{name} 层的小测试 {ident} {word}，应该读成“{WORDS[fine[0]]}”，读出来是“{WORDS[got]}”", where, "看原始输出和报告：崩掉、起不来的要写成 <error>，断言失败的写成 <failure>，跳过的写成 <skipped>；转报告的那一步写错了就改它"))
+    if code == 0:
+        problems.append(Refuse("没通过", f"{name} 层有测试失败，命令却返回 0", where, "去掉 run 命令里 || true 之类吞掉退出码的写法"))
+    return problems
+
+
 def exam(project):
     state = ready(project)
     layers, problems = state.package.layers(), []
@@ -380,11 +403,13 @@ def exam(project):
         content = {"vitest": VITEST_EXAM, "playwright": PLAYWRIGHT_EXAM}.get(layer["kind"])
         expected = dict(EXPECTED)
         if layer["kind"] == "junit":
+            if layer.get("exam"):
+                problems += own_exam(project, state, recorder, name, layer)
+                continue
             if not target.endswith(".py"):
                 project.remind(f"{name} 层：这种语言的小测试工具不会写，没有考。请自己放一个会失败的测试，看 red 认不认")
                 continue
-            content = PYTEST_EXAM
-            del expected["B-9904"]
+            content, expected["B-9904"] = PYTEST_EXAM, "failed:error"
             project.remind(f"{name} 层读的是 JUnit，它看不出重试过：不要给测试开重试")
         axe, rules, (scans, checks) = {}, {}, places.get(name, ([], []))
         if layer["kind"] == "playwright":  # test 从测试真的在用的那个文件引：桌面程序的 page 不是浏览器开的

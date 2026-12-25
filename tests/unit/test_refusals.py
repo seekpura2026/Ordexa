@@ -741,7 +741,7 @@ class Rehearse(Case):
 
     def test_smoke_passes_after_stop(self):
         self.with_script("smoke", "true\n")
-        self.ordexa("rehearse", ok=1, says=["演练失败", "没有真的在看网站"])
+        self.ordexa("rehearse", ok=1, says=["演练失败", "没有真的在看装上的那一份"])
         self.fix("smoke")
         self.ordexa("rehearse")
         self.assertIn("verify", self.ordexa("next"), "代码变了，最后的全量要重跑")

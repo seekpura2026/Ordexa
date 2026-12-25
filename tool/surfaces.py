@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from collections import namedtuple
 
+from base import matches
 from trace import listed
 
 NAME = "surfaces.json"
@@ -111,6 +112,19 @@ class Surfaces:
         return rows + [((x["what"],), f"没跑：{r.get('title')}：{x['what']}") for r in self.surfaces() for x in r.get("not_run") or [] if x.get("what")]
 
     # ---- 查漏 ----
+    def check_free(self, free):
+        """写了不需要的部署步骤，照事实看能不能不要。旧包不查。"""
+        if not self.has_surfaces():
+            return
+        spot, always = self.where("deploy.json", "not_needed"), [n for n in free if n not in FREE]
+        if always:
+            self.bad("格式不对", f"部署步骤 {'、'.join(always)} 写了不需要，可哪种项目都要", spot,
+                     "在 steps 里写命令：build 打出成品，up 在干净地方装上，smoke 真用一次，stop、down 停掉、卸掉，upgrade、rollback 换一版再换回来。命令行、库、静态页也这样；真发布没条件做，写进 surfaces.json 的 not_run")
+        stores, lost = [r for r in self.surfaces() if r.get("keeps") and not r["keeps"].startswith("不存")], [n for n in free if n in KEPT]
+        if stores and lost:
+            self.bad("格式不对", f"部署步骤 {'、'.join(lost)} 写了不需要，可面 {stores[0]['id']} 存着东西：{stores[0]['keeps']}", spot,
+                     f"在 steps 里写命令：写进一条（mark）、读出来（read），重启、备份、清空、恢复以后都还在。真的什么都不存，就把 {NAME} 的 keeps 写成以“不存”开头")
+
     def lacks(self, row, fields, step):
         missing = [f for f in fields if not row.get(f) or not str(row[f]).strip()]
         if missing:
@@ -172,6 +186,7 @@ class Surfaces:
 
     def surfaces_6(self):
         layers, groups = self.layers(), {}
+        self.check_exams()
         for row in self.surfaces():
             ident, spot = row["id"], self.where(NAME, row["id"])
             missing = self.lacks(row, ("first", "walk", "a11y", "look", "keeps", "ship"), 6)
@@ -193,6 +208,18 @@ class Surfaces:
         for walk, mine in groups.items():
             if walk in layers and len({tuple(sorted(sizes)) for _, sizes in mine}) > 1:
                 self.bad("格式不对", f"{'、'.join(i for i, _ in mine)} 都在 {walk} 层走，sizes 却不一样：" + "；".join(f"{i} 是 {'、'.join(s)}" for i, s in mine), self.where(NAME), "一层只有一组尺寸：写成一样的，或者在 commands.json 里分成两层，各写各的 walk")
+
+    def check_exams(self):
+        """工具不会写的语言，小测试由 S-0 的第一张卡写；它有会失败的，不能混进平时要跑的文件里。"""
+        for name, layer in self.layers().items():
+            path, spot, place = layer.get("exam", ""), self.where("commands.json", name), layer.get("in", "")
+            if layer["kind"] != "junit":
+                if path:
+                    self.bad("格式不对", f"test.{name} 写了 exam，可 {layer['kind']} 的小测试工具自己会写", spot, "去掉 exam；它只给 junit 的层用")
+            elif not path and not layer["files"][0].endswith(".py"):
+                self.bad("格式不对", f"test.{name} 用 junit，这种语言的小测试工具不会写，又没写 exam：读得对不对没人考过", spot, f'加上 "exam": "{place + "/" if place else ""}…"：一个文件，里面是会过、会失败、跳过、崩掉四个小测试，由 S-0 的第一张卡写')
+            elif path and (path != path.strip("/") or ".." in path.split("/") or place and not path.startswith(place + "/") or matches(path, [f for x in self.layers().values() for f in x["files"]])):
+                self.bad("格式不对", f"test.{name} 的 exam 写的是 {path}", spot, "写一个文件，从仓库根写起" + (f"，在 {place}/ 下面" if place else "") + "；里面有会失败的测试，不能落在哪一层的 files 里，不然平时也会跑到它")
 
     def surfaces_7(self):
         behaviors, needs = self.behaviors(), {n["id"] for n in self.needs()}

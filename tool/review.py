@@ -41,7 +41,7 @@ def spread(state, subject):
         return [], dict.fromkeys(roles, [])
     if subject == "audit":
         roles = state.failed_roles(subject) or ["final-auditor"] if previous else \
-            [*(["product"] if package.pages() else []), "engineering", *(["security"] if any(r & ATTACKED for r in package.risks().values()) else []), "final-auditor"]
+            [*(["product"] if package.pages() or package.has_surfaces() else []), "engineering", *(["security"] if any(r & ATTACKED for r in package.risks().values()) else []), "final-auditor"]
         return every, {**dict.fromkeys(roles, []), **state.unseen(every)}
     if previous:
         return previous["asked"]["units"], dict.fromkeys(state.failed_roles(subject), [])
@@ -283,6 +283,9 @@ def request(project, state, subject, role, number, head, target, folder, job):
         lines += ["- 评什么：把整个系统再攻一次。每块各自攻过了，专找几块合起来才有的洞：这一块放进来的，到那一块成了钱、权限或数据", f"- 提交范围：`git diff {first_commit(project)[:12]} {head[:12]}`，从收到包到现在的全部"]
     else:
         lines += [f"- 评什么：{names(state, [*job.new, *job.late, *(u for u in job.walked if u not in (*job.new, *job.late))]) or (names(state, [subject]) if number > 1 else '后来的改动')}"]
+    if role == "product" and not state.package.pages() and project.building:
+        ways = "；".join(f"{r.get('title') or r['id']}：{r.get('enter', '')}" for r in state.package.surfaces())
+        lines += [f"- 这里没有页面，话术里说用浏览器的，换成这样：在一个干净地方，只看帮助、README、文档，照着从头用一次。从哪进来：{ways}", "- 帮助说得清吗，每种报错的原话看完知不知道下一步，文档照抄能不能成"]
     if subject == "audit":
         lines += [f"- 最后的全量：`construction/{state.verify['run']}`；部署演练：`construction/{state.rehearse['run']}`" + (f"（上一版：{state.rehearse['previous_name']}）" if state.rehearse.get("previous_name") else "")]
         lines += [f"  - {note}" for note in state.rehearse.get("notes") or []]
