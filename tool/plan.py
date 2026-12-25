@@ -260,7 +260,9 @@ class Package(Parts):
 
     def risks(self):
         """每张卡碰了哪几样：{"T-05": {"money", "access"}}，没有就是空的。旧包的 high 算要攻的四样都有。"""
-        return {t: set(OLD_RISKS.get(card["risk"], set())) | {r for r in risk_words(card) if r in RISKS} for t, card in self.tasks().items()}
+        if "risks" not in self._read:
+            self._read["risks"] = {t: set(OLD_RISKS.get(card["risk"], set())) | {r for r in risk_words(card) if r in RISKS} for t, card in self.tasks().items()}
+        return self._read["risks"]
 
     def dangers(self, task):
         """卡里“要防什么”的每一条，原文。"""
@@ -270,6 +272,13 @@ class Package(Parts):
         """样板块：S-0 之后的第一块业务；只有 S-0 就是空的。"""
         return next((u["id"] for s in self.plan()[1:] for u in s["units"]), "")
 
+    def wanted(self, cards):
+        """这几张卡要派哪几路评审，照设计第 6 节的表。"""
+        cards = [t for t in cards if t in self.tasks()]
+        pages, risks = {p for t in cards for p in self.tasks()[t]["pages"]}, set().union(*(self.risks()[t] for t in cards))
+        rows = (("product", pages), ("look", pages & self.core()), ("engineering", cards), ("security", risks & ATTACKED), ("performance", "speed" in risks))
+        return [role for role, needed in rows if needed]
+
     def reviewers(self, unit):
         """这块业务派哪几路，什么时候：{"product": "now", "look": "stage"}。now 是收口就评，stage 是阶段末。
 
@@ -277,12 +286,9 @@ class Package(Parts):
         first, sample = [u for s in self.plan()[:1] for u in s["units"]], self.sample()
         if unit in [u["id"] for u in first]:
             return {}
-        cards = [t for u in [u for _, u in self.units() if u["id"] == unit] + (first if unit == sample else []) for t in u["tasks"] if t in self.tasks()]
-        pages, risks = {p for t in cards for p in self.tasks()[t]["pages"]}, set().union(*(self.risks()[t] for t in cards))
-        now = "now" if unit == sample or risks & ATTACKED else "stage"
-        rows = [("product", pages, now), ("look", pages & self.core(), "now" if unit == sample else "stage"), ("engineering", True, now),
-                ("security", risks & ATTACKED, now), ("performance", "speed" in risks, "stage")]
-        return {role: when for role, wanted, when in rows if wanted}
+        roles = self.wanted(t for u in [u for _, u in self.units() if u["id"] == unit] + (first if unit == sample else []) for t in u["tasks"])
+        now = "now" if unit == sample or "security" in roles else "stage"
+        return {role: "stage" if role == "performance" or (role == "look" and unit != sample) else now for role in roles}
 
     def journeys(self):
         return self.read_journeys()
@@ -627,18 +633,18 @@ class Package(Parts):
                 self.project.remind(f"{why}，卡的 risk 没写 {word}：" + "、".join(lost))
 
     def check_risk(self, ident, card, spot):
-        """risk 写 none，或者五样里的几样；不是 none 的，要防什么写够三条，专项审照着攻。施工时旧包的写法照收。"""
+        """risk 写 none，或者五样里的几样；不是 none 的，要防什么写够三条，只有 speed 的写一条，专项审照着试。施工时旧包的写法照收。"""
         words, old = risk_words(card), self.project.building
         if not (old and card["risk"] in OLD_RISKS) and (not words or [w for w in words if w not in RISKS]) and words != ["none"]:
             self.bad("格式不对", f"{ident} 的 risk 写的是“{card['risk']}”", spot, f"写碰了哪几样，逗号隔开：{'、'.join(RISKS)}；没有就写 none")
             return
-        count = len(self.dangers(ident))
-        if self.risks()[ident] and count < 3:
+        count, least = len(self.dangers(ident)), 3 if self.risks()[ident] & ATTACKED else 1
+        if self.risks()[ident] and count < least:
             what = f"{ident} 的 risk 是 {card['risk']}，“要防什么”只有 {count} 条"
             if old:
                 self.project.remind(what)
             else:
-                self.bad("格式不对", what, spot, "正文加一节“## 要防什么”，至少三条，一条一种攻法和应当看到的结果，数写死：“同一张单批两次：第二次拒绝，库存只扣一次”")
+                self.bad("格式不对", what, spot, "正文加一节“## 要防什么”，写一条就够：哪个动作、灌多少条、几个人同时、多少毫秒以内" if least == 1 else "正文加一节“## 要防什么”，至少三条，一条一种攻法和应当看到的结果，数写死：“同一张单批两次：第二次拒绝，库存只扣一次”")
 
     def check_order(self, tasks, journeys, behaviors):
         spot, place, units = self.where("plan.json"), {}, self.units()

@@ -102,6 +102,9 @@ class Walk:
                 finding = decided.get(example["role"])
                 example.update(verdict="changes" if finding else "pass", findings=[finding] if finding else [], checked=[
                     {"what": f"第 {i} 项", "command": "预先准备的评审结果", "result": "符合"} for i in (1, 2, 3)])
+                sheet = path.with_name("CHECKLIST.md")
+                example.pop("not_tried", None)
+                example["checked"][0]["covers"] = re.findall(r"^- (A\d+) ", sheet.read_text(encoding="utf-8"), re.M) if sheet.is_file() else []
                 example.update(scored(self.root or self.plan, example))
                 target.write_text(json.dumps(example, ensure_ascii=False), encoding="utf-8")
         return write
@@ -184,15 +187,15 @@ class Walk:
         self.step("close U-02")
 
     def start_2(self):
-        """S-1 的评审在跑，先做 S-2 的卡；交回来了，手上这张做完就处理。"""
-        self.step("review S-1")
+        """样板块 U-02 的评审在跑，先做 S-2 的卡；交回来了，手上这张做完就处理。"""
+        self.step("review U-02")
         text, _ = self.next()
-        assert "S-1 在等评审" in text and "1-engineering/REQUEST.md" in text and "1-product/REQUEST.md" in text, text
+        assert "U-02 在等评审" in text and "1-engineering/REQUEST.md" in text and "1-product/REQUEST.md" in text and "1-security/REQUEST.md" in text, text
         self.step("red T-03", ["t03-tests"], "B-013")
         finding = {"id": "F1", "level": "must", "where": "migrations/001-items.sql:4", "what": "数据库没有拦住负数库存", "repro": "update item set stock = -1", "expected": "被约束拒绝"}
         self.verdict(("engineering", finding))()
         text, _ = self.next()
-        assert "S-1 的评审交回来了，这张关了就处理" in text, text
+        assert "U-02 的评审交回来了，这张关了就处理" in text, text
         self.step("green T-03", ["t03-code"])
         self.step("red T-03", ["t03-early-tests"], ok=1, says="proof B-014")
         self.break_it("'bad_request'", "201", "200")
@@ -200,18 +203,18 @@ class Walk:
         assert list((self.root / "construction/runs").glob("*-T-03-proof-before")), "要真的换回去跑过"
         self.step("refactor T-03", extra="--none '只多了一列'")
         self.step("done T-03")
-        self.step("review S-1", ok=1, says="数据库没有拦住负数库存")
+        self.step("review U-02", ok=1, says="数据库没有拦住负数库存")
         _, command = self.next()
         assert "reopen T-…" in command, command
         self.sh("python3 package/tool/ordexa.py reopen T-02 'F1 数据库没有拦住负数库存' --tidy")
         self.step("refactor T-02", ["t02-fix"])
         self.step("done T-02")
-        self.step("review S-1", says="第 2 轮")
-        assert not (self.root / "construction/reviews/S-1/2-product").exists(), "product 上一轮过了，不用再看"
+        self.step("review U-02", says="第 2 轮")
+        assert not (self.root / "construction/reviews/U-02/2-product").exists(), "product 上一轮过了，不用再看"
         self.step("close U-03")
         text, _ = self.next()
         assert "等评审" in text, text
-        self.step("review S-1", [self.verdict()])
+        self.step("review U-02", [self.verdict()])
         assert "| P-02（核心） | 4.0 |" in self.sh("python3 package/tool/ordexa.py status")
         self.step("close S-1", says="axe 扫了 2 页 3 个状态，违规 0。页面规则查了 2 页 3 个状态，三种宽度，要改的 0，提醒 ")
         self.shots()
@@ -224,14 +227,18 @@ class Walk:
         assert names == [f"{state}-员工-{width}.jpg" for state in ("P-01/默认", "P-02/库存不足", "P-02/默认") for width in ("1280", "390", "768")], names
         assert "shots" not in self.sh("git ls-files construction")
         assert not [p for p in (self.root / "construction").rglob("*report.json.gz") if b"shot-390" in gzip.decompress(p.read_bytes())]
-        request = (self.root / "construction/reviews/S-1/1-product/REQUEST.md").read_text(encoding="utf-8")
+        request = (self.root / "construction/reviews/U-02/1-product/REQUEST.md").read_text(encoding="utf-8")
         assert "## 页面规则" in request and "construction/shots" in request, request
-        look = (self.root / "construction/reviews/S-1/1-look/REQUEST.md").read_text(encoding="utf-8")
+        look = (self.root / "construction/reviews/U-02/1-look/REQUEST.md").read_text(encoding="utf-8")
         assert "只看核心页面 P-02" in look and "P-01" not in look and "P-01「首页」、P-02「申领页」（核心页面）" in request, look
+        sheet = (self.root / "construction/reviews/U-02/1-security/CHECKLIST.md").read_text(encoding="utf-8")
+        first = self.sh("git log --format=%H --reverse").split()[0][:12]
+        assert f"提交范围：`git diff {first} " in (self.root / "construction/reviews/U-02/1-security/REQUEST.md").read_text(encoding="utf-8"), "骨架也要看，从收到的包算起"
+        assert "A1 T-02" in sheet and "只有一张成功" in sheet, sheet
 
     def open_site(self):
         """照评审请求里写的环境变量和命令打开网站，看一眼，按 Ctrl-C。"""
-        request = max((self.root / "construction/reviews/S-1").glob("*-engineering/REQUEST.md")).read_text(encoding="utf-8")
+        request = max((self.root / "construction/reviews/U-02").glob("*-engineering/REQUEST.md")).read_text(encoding="utf-8")
         env = {**os.environ, **dict(re.findall(r"^export (\w+)=(.*)$", request, re.M))}
         command = re.search(r"^(.*?)    # 打开系统自己用", request, re.M).group(1)
         list_databases = """import pg from 'pg'; import { execSync } from 'node:child_process'
@@ -266,10 +273,10 @@ class Walk:
         print(f"{time.monotonic() - self.begin:6.1f}s  +{time.monotonic() - started:5.1f}s  open：打开、访问、停掉，端口和数据库都收走了", flush=True)
 
     def finish(self):
-        said = self.step("rehearse", says="上一版：S-1 第 1 轮送评审时的提交")  # S-2 的卡在它等评审时就做完了，收口时的代码和现在一样
+        said = self.step("rehearse", says="上一版：U-02 第 1 轮送评审时的提交")  # S-2 的卡在它等评审时就做完了，收口时的代码和现在一样
         assert "如实列出" not in said, "S-1 能写数据，升级和回滚要真的比过"
         self.step("audit")
-        assert sorted(p.name for p in (self.root / "construction/audit").iterdir()) == ["1-engineering", "1-final-auditor", "1-product"]
+        assert sorted(p.name for p in (self.root / "construction/audit").iterdir()) == ["1-engineering", "1-final-auditor", "1-product", "1-security"]
         finding = {"id": "F1", "level": "must", "where": "package/spec.md:3", "what": "姓名只写空格，也被当成写了", "repro": "requester 传两个空格", "expected": "当没写"}
         self.step("audit", [self.verdict(("final-auditor", finding))], ok=1, says="姓名只写空格")
         self.sh("python3 package/tool/ordexa.py reopen T-03 'F1 姓名只写空格，也被当成写了'")

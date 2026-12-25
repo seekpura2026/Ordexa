@@ -7,6 +7,7 @@ ITEMS = ("信息层级", "布局留白", "字", "颜色", "组件细节", "前�
 FINE, GOOD = 3, 4   # 合格、良好
 TRIES = 2           # 普通页面修几轮
 WHO = ("product", "look")
+PICTURES = (".jpg", ".jpeg", ".png", ".webp")
 
 
 def short(scores, core):
@@ -36,11 +37,11 @@ def merge(old, row, subject, number, role, ruling=False):
             "must": old["must"] or new["must"], "roles": old["roles"] + [role]}
 
 
-def to_score(state, subject, role, starts):
-    """这一路这次要打分的页：没看过的 START 里的全部，加上它上一轮打过、还不够分的。look 只看核心页面。"""
+def to_score(state, subject, role, units):
+    """这一路这次要打分的页：这几块里的全部，加上它上一轮打过、还不够分的。look 只看核心页面。"""
     if role not in WHO:
         return []
-    core, pages = state.package.core(), {p for s in starts for t in state.cards(state.starts[s]) for p in state.tasks[t].card["pages"]}
+    core, pages = state.package.core(), {p for t in state.cards(units) for p in state.tasks[t].card["pages"]}
     if subject in state.reviews and role in state.failed_roles(subject):
         for page, row in (state.answered[subject, role].get("pages") or {}).items():
             if not row.get("booked") and any(short(x["scores"], page in core) for x in (row, state.scores[page])):
@@ -63,13 +64,13 @@ def lines(state, subject, number, pages, shots):
     tired = [p for p in pages if worn(state, subject, p, number)]
     return ["", "## 页面打分", "", f"- 要打分的页，一页不能少：" + "、".join(f"{p}「{titles[p]['title']}」" + ("（核心页面）" if p in core else "") for p in pages),
             f"- 每页十项，一项不能少，0 到 5 的整数，{FINE} 是合格，{GOOD} 是良好。`scores` 按这个顺序写：" + "、".join(ITEMS),
-            f"- 最低的三页，和每个不够分的页，写上 `worst`（最差的那张截图，`{shots}` 里的，写成 `{pages[0]}/默认-390.jpg` 这样；这一页没有截图，就写哪个状态、多宽）和 `fix`（具体怎么改）",
+            f"- 最低的三页，和每个不够分的页，写上 `worst`（最差的那张截图，`{shots}` 里的写成 `{pages[0]}/默认-390.jpg` 这样；自己截的放在 `RESULT.json` 旁边，只写文件名；这一页没有截图，就写哪个状态、多宽）和 `fix`（具体怎么改）",
             f"- 核心页面平均不到 {GOOD}，或者有一项低于 {FINE}，不能写 pass；别的页有一项低于 {FINE}，也要写 must。这种 must 的 `what` 用页面编号和那一项开头，比如“{pages[0]} 颜色 2 分：……”",
             *([f"- 已经修过两轮的：{'、'.join(tired)}。还低于 {FINE} 就照实打分，不用写 must，工具会记账"] if tired else [])]
 
 
-def read(shots, asked, core, rows):
-    """核对 RESULT.json 的 pages，返回 ([(问题, 怎么改)], {页: 打的分})。请求里没列的页不看。"""
+def read(shots, folder, asked, core, rows):
+    """核对 RESULT.json 的 pages，folder 是它在的目录，返回 ([(问题, 怎么改)], {页: 打的分})。请求里没列的页不看。"""
     if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
         return [("pages 要是数组，里面是对象", "照 REQUEST.md 里的格式重写")], {}
     bad, got = [], {}
@@ -98,8 +99,9 @@ def read(shots, asked, core, rows):
         bad.append((f"{'、'.join(lack)} 没写全 worst 和 fix", "最低的三页，和每个不够分的页，都写最差的那张截图和具体怎么改"))
     for page in full:
         real = sorted(f"{page}/{p.name}" for p in (shots / page).glob("*.jpg"))
-        if real and got[page]["worst"] not in real:
-            bad.append((f"{page} 的 worst 指的截图不存在：{got[page]['worst']}", "写真有的，比如 " + "、".join(real[:6])))
+        own = [p.name for p in folder.iterdir() if p.suffix.lower() in PICTURES]  # 工具截的那几张里不一定有最差的那一刻
+        if real and got[page]["worst"] not in real and got[page]["worst"].split("/")[-1] not in own:
+            bad.append((f"{page} 的 worst 指的截图不存在：{got[page]['worst']}", "写真有的，比如 " + "、".join(real[:6]) + "；自己截的放在 RESULT.json 旁边"))
     return bad, got
 
 
@@ -122,7 +124,7 @@ def judge(state, subject, number, role, ruling, result):
         what = f"核心页面 {page} 不够分，" + ("不收 pass" if result["verdict"] == "pass" else "又没有写成 must") if main else f"{page} 有低于 {FINE} 分的，没有写成 must"
         what += f"：{told(both, main)}" + ("（两份取低的以后）" if len(both["roles"]) > 1 else "")
         bad.append((what, f"verdict 写 changes，加一条 must，what 用“{page} {low[0]} {both['scores'][ITEMS.index(low[0])]} 分”开头，写清怎么改" + (f"。核心页面要平均 {GOOD} 分、每项至少 {FINE} 分" if main else "")))
-    if result["booked"] and not [f for f in result["findings"] if f["level"] == "must"]:
+    if result["booked"] and not result["not_tried"] and not [f for f in result["findings"] if f["level"] == "must"]:
         result["verdict"] = "pass"
     return bad
 

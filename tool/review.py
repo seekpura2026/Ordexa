@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 from collections import Counter
 
 import modules
 import score
+import tries
 from base import TOOL, Refusals, Refuse, matches, to_json
-from plan import Package
+from plan import ATTACKED, Package
 from runner import clone, discard, environment, scratch
 from state import State
 
@@ -25,31 +27,32 @@ FACES = {
 }
 
 
-def roles_for(state, subject):
-    """第 2 轮起只派上一轮有 must 的；终审过了以后代码又变，只请 final-auditor 看改动。
+REVIEWERS = ("product", "look", "engineering", "security", "performance")  # 话术是 roles/reviewer-<路>.md
 
-    终审以后又加了整个 START，再加上看它的那几路。"""
-    if subject in state.reviews:
-        roles = state.failed_roles(subject) or ["final-auditor"]
-        fresh = state.fresh_starts() if subject == "audit" else []
-        return [r for r in ("product", "look", "engineering", "final-auditor", "package-auditor", *FACES) if r in roles or (fresh and r in roles_of(state, fresh))]
-    if subject in ("model", "package"):
-        return list(FACES) if subject == "package" and modules.big(state.package) else ["package-auditor"]
+
+def spread(state, subject):
+    """这一轮：(一共看哪几块, {哪一路: 要从头看的块})。
+
+    第 2 轮起只派上一轮没过的；终审过了以后代码又变，只请 final-auditor 看改动，后来又加了没人看过的块，再加上看它的那几路。"""
+    previous, package, every = state.reviews.get(subject), state.package, [u for s in state.plan for u in state.unit_ids(s)]
+    if not state.project.building:
+        roles = state.failed_roles(subject) if previous else list(FACES) if subject == "package" and modules.big(package) else ["package-auditor"]
+        return [], dict.fromkeys(roles, [])
     if subject == "audit":
-        look = "look" in roles_of(state, state.fresh_starts())
-        return [*(["product"] if state.package.pages() else []), *(["look"] if look else []), "engineering", "final-auditor"]
-    return roles_of(state, [state.starts[subject]])
-
-
-def roles_of(state, starts):
-    """有页面加 product，有核心页面再加 look。"""
-    pages = {p for s in starts for t in state.cards(s) for p in state.tasks[t].card["pages"]}
-    return [*(["product"] if pages else []), *(["look"] if pages & state.package.core() else []), "engineering"]
+        roles = state.failed_roles(subject) or ["final-auditor"] if previous else \
+            [*(["product"] if package.pages() else []), "engineering", *(["security"] if any(r & ATTACKED for r in package.risks().values()) else []), "final-auditor"]
+        return every, {**dict.fromkeys(roles, []), **state.unseen(every)}
+    if previous:
+        return previous["asked"]["units"], dict.fromkeys(state.failed_roles(subject), [])
+    if subject in state.units:
+        units = state.with_skeleton([subject])  # 每一路都连骨架一起看：登录、权限的底子在那里
+        return units, {role: units for role, when in state.table[subject].items() if when == "now"}
+    return state.stage(state.starts[subject])
 
 
 def role_file(project, role):
     role = "package-auditor" if role in FACES else role
-    name = f"reviewer-{role}.md" if role in ("product", "look", "engineering") else f"{role}.md"
+    name = f"reviewer-{role}.md" if role in REVIEWERS else f"{role}.md"
     return ("package/roles/" if project.building else f"{TOOL.parent}/roles/") + name
 
 
@@ -64,31 +67,59 @@ def review(project, subject):
             raise Refusals(problems)
         project.commit(f"送评审：{subject}", ["package", "sources", "construction"])
     else:
-        from work import need_units, ready_to_test
+        from work import ready_to_test
         state = ready_to_test(project)
-        start = reviewable(project, state, subject)
+        reviewable(project, state, subject)
         if state.review_state(subject, "") in ("none", "again"):
-            for one in [*state.fresh_starts(start), start]:
-                need_units(project, state, one)
+            need_closed(project, state, subject)
             project.need_clean()
     return ask_or_collect(project, state, subject)
 
 
+def need_closed(project, state, subject):
+    """要看的块都收口了；START 里收口就评的块，自己那次也过了。"""
+    from work import need_units
+    if subject in state.starts:
+        need_units(project, state, state.starts[subject])
+    left = [u for u in (state.with_skeleton([subject]) if subject in state.units else []) if not state.unit_closed(state.units[u])]
+    if left:
+        raise Refuse("没通过", f"还没收口：{'、'.join(left)}", "construction/PROGRESS.md", "先收口。" + project.command("next"))
+
+
 def reviewable(project, state, subject):
-    """这个编号能不能单独评；能就返回它的 START。"""
-    start = state.starts.get(subject)
-    if not start:
-        home = next((s for s in state.plan for u in s["units"] if subject in (u["id"], *u["tasks"])), None)
-        if not home:
-            raise Refuse("断链", f"计划里没有 {subject}", "package/plan.json", "写计划里有的 S-…：" + "、".join(state.starts))
-        raise Refuse("断链", f"现在评审按 START 做，不单独评 {subject}", "package/plan.json", f"{home['id']} 的每块都收口以后运行 " + project.command(f"review {home['id']}"))
-    if subject in state.reviews or state.reviewed_alone(start):
-        return start
-    if start is state.plan[-1]:
-        raise Refuse("断链", f"{subject} 不单独评：它是最后一个 START，终审就是它的评审", "package/plan.json", project.command("next"))
-    if "audit" in state.reviews:
-        raise Refuse("断链", f"{subject} 不单独评：终审已经开始了，由终审的下一轮看", "package/plan.json", project.command("next"))
-    raise Refuse("断链", f"{subject} 不单独评：它只有骨架，跟下一个 START 一起评", "package/plan.json", "到时候运行 " + project.command(f"review {state.plan[1]['id']}"))
+    """这个编号能不能单独评。不能，就说清它什么时候评。"""
+    def no(what, fix):
+        raise Refuse("断链", f"{subject} 不单独评：{what}", "package/plan.json", fix)
+    last, late = state.plan[-1], "终审已经开始了，由终审的下一轮看"
+    if subject in state.starts:
+        start = state.starts[subject]
+        if subject in state.reviews or state.reviewed_alone(start):
+            return
+        if start is last:
+            no("它是最后一个 START，终审就是它的评审", project.command("next"))
+        if "audit" in state.reviews:
+            no(late, project.command("next"))
+        if start is state.plan[0]:
+            no(f"它只有骨架，跟样板块 {state.package.sample()} 一起评", "到时候运行 " + project.command(f"review {state.package.sample()}"))
+        no("它的每块都评过了，后来也没改", "收口它：" + project.command(f"close {subject}"))
+    if subject in state.units:
+        if state.alone(subject):
+            return
+        start, sample = state.start_of(subject), state.package.sample()
+        roles = "、".join(state.table[subject])
+        if start is state.plan[0] and sample:
+            no(f"它是骨架，跟样板块 {sample} 一起评", "到时候运行 " + project.command(f"review {sample}"))
+        if "audit" in state.reviews:
+            no(late, project.command("next"))
+        if subject in state.covered:
+            no(f"它在 {state.covered[subject]['task']} 的评审里看过了", project.command("next"))
+        if start is last:
+            no(f"它在最后一个 START，由终审看（{roles}）", project.command("next"))
+        no(f"收口就评的只有样板块和要 security 的，它等阶段末跟 {start['id']} 一起评（{roles}）", f"{start['id']} 的每块都收口以后运行 " + project.command(f"review {start['id']}"))
+    home = next((u["id"] for u in state.units.values() if subject in u["tasks"]), None)
+    if home:
+        raise Refuse("断链", f"评审按块和 START 做，不单独评一张卡 {subject}", "package/plan.json", f"它在 {home}。" + project.command("next"))
+    raise Refuse("断链", f"计划里没有 {subject}", "package/plan.json", "写计划里有的：" + "、".join([*state.starts, *(u for u in state.units if state.alone(u))]))
 
 
 def ask_or_collect(project, state, subject):
@@ -112,7 +143,7 @@ def not_yet(project, state, subject):
     bad = [r for r in current["results"].values() if r["verdict"] != "pass"]
     where = "、".join(f"construction/{r['dir']}/RESULT.json" for r in bad)
     fix = "改好再送一轮"
-    if subject in state.starts:
+    if subject in state.starts or subject in state.units:
         fix = "归到各自的卡，重开来改：" + project.command('reopen T-… "F1 …"') + "（只改写法就加 --tidy），关掉以后再送一轮"
     if any(r["role"] in current["ruling"] for r in bad):
         fix = "裁过了，还是要改。" + fix
@@ -120,7 +151,11 @@ def not_yet(project, state, subject):
         fix += "。不同意某条，就把理由写进同一目录的 DISPUTE.md，再运行一次 review"
     if subject == "audit":
         fix = "把每条 must 写成新卡，先运行 " + project.command('change begin "终审的发现"') + "。不同意某条，就写 DISPUTE.md 再运行一次 audit"
-    return Refuse("评审没过", f"{subject} 还有没解决的 must：{'、'.join(m for r in bad for m in r['must']) or '评审要求修改'}", where, fix)
+    must, untried = [m for r in bad for m in r["must"]], [f"{r['role']} 的 {x['item']}（{x['why']}）" for r in bad for x in r.get("not_tried") or []]
+    if untried and not must:
+        fix = "把挡路的解决了，再运行一次 " + project.command("audit" if subject == "audit" else f"review {subject}") + "，下一轮只试这几条"
+    what = [f"还有没解决的 must：{'、'.join(must)}" if must else "", f"还有没试成的：{'；'.join(untried)}" if untried else ""]
+    return Refuse("评审没过", f"{subject} " + ("；".join(x for x in what if x) or "评审要求修改"), where, fix)
 
 
 # ---- 写请求 ----
@@ -129,22 +164,33 @@ def folder_name(subject, number, role):
     return f"audit/{number}-{role}" if subject == "audit" else f"reviews/{subject}/{number}-{role}"
 
 
+class Job:
+    """一路评审这一轮的活：new 从头看的块，late 评过以后又改的块，pages 要打分的页，items 一定要试的。"""
+
+    def __init__(self, state, subject, number, role, units, new):
+        self.new, first = new, number == 1 and state.project.building
+        stage, audit = subject in state.starts, subject == "audit"
+        self.late = [u for u in units if u not in new and state.changed(u)] if first and stage and role in ("product", "engineering") else []
+        # 旅程：阶段末走整个 START 的，终审走最后一个 START 的，再加上还没人看过的
+        walked = state.unit_ids(state.starts[subject]) if first and stage else state.unit_ids(state.plan[-1]) if first and audit else []
+        self.walked = [u for u in units if u in {*new, *walked}] if role == "product" else []
+        self.pages = score.to_score(state, subject, role, [*new, *self.late])
+        self.items = tries.listed(state, subject, role, new, self.walked, whole=first and audit)
+
+
 def ask(project, state, subject):
     previous = state.reviews.get(subject)
-    number, roles = (previous["round"] + 1 if previous else 1), roles_for(state, subject)
+    number, (units, new) = (previous["round"] + 1 if previous else 1), spread(state, subject)
+    roles = [r for r in (*REVIEWERS, "final-auditor", "package-auditor", *FACES) if r in new]
     if number > 3:
         project.remind(f"{subject} 这是第 {number} 轮评审了。看看是不是卡太大，或者规格本身没说清")
-    head, dirs = project.head(), {role: folder_name(subject, number, role) for role in roles}
-    # 第 1 轮，和终审以后又加的：还没有哪次评审看过的 START
-    fresh = [s["id"] for s in state.fresh_starts(state.starts.get(subject))] if project.building and (not previous or subject == "audit") else []
-    starts = (previous["asked"].get("starts", []) if previous else []) + fresh
-    own = {role: fresh if role in ("product", "look", "engineering") else [] for role in roles}
-    pages = {role: score.to_score(state, subject, role, own[role]) for role in roles}
+    head, dirs, jobs = project.head(), {role: folder_name(subject, number, role) for role in roles}, {role: Job(state, subject, number, role, units, new[role]) for role in roles}
     drop_clones(project, subject)
     for role in roles:
         target = clone(project, head, scratch(project, f"review-{subject}-{number}-{role}"))
-        project.write(project.construction / dirs[role] / "REQUEST.md", request(project, state, subject, role, number, head, target, dirs[role], starts, own[role], pages[role]))
-    project.log("review-asked", task=subject, round=number, roles=roles, dirs=dirs, starts=starts, pages=pages, tree=project.tree(), commit=head)
+        project.write(project.construction / dirs[role] / "REQUEST.md", request(project, state, subject, role, number, head, target, dirs[role], jobs[role]))
+    project.log("review-asked", task=subject, round=number, roles=roles, dirs=dirs, units=units, new=new, pages={r: j.pages for r, j in jobs.items()}, items={r: j.items for r, j in jobs.items()},
+                tree=project.tree(), commit=head)
     where = "\n".join(f"  construction/{d}/REQUEST.md" for d in dirs.values())
     return f"第 {number} 轮评审请求写好了，每份交给一个新会话：\n{where}\n它们写出 RESULT.json 之后，再运行一次这条命令。"
 
@@ -152,7 +198,7 @@ def ask(project, state, subject):
 def ask_ruling(project, state, subject, role):
     result = state.reviews[subject]["results"][role]
     number, head = state.reviews[subject]["round"], project.head()
-    folder, pages = result["dir"] + "-ruling", score.to_score(state, subject, role, [])
+    folder, job = result["dir"] + "-ruling", Job(state, subject, number + 1, role, [], [])
     target = clone(project, head, scratch(project, f"review-{subject}-{number}-{role}-ruling"))
     text = f"""# 裁一次分歧：{subject}
 
@@ -162,13 +208,21 @@ def ask_ruling(project, state, subject, role):
 - 施工方的理由：{project.construction / result['dir'] / 'DISPUTE.md'}
 
 自己动手重现有争议的那几条。施工方对，verdict 写 pass；要改，写 changes，并留下还要改的发现。
-""" + "\n".join(score.lines(state, subject, number, pages, project.construction / "shots") + ["", ""]) + how_to(project, state, role, head, target, folder, pages)
+""" + "\n".join(job_lines(project, state, subject, number, job, role, folder, again=True) + ["", ""]) + how_to(project, state, role, head, target, folder, job)
     project.write(project.construction / folder / "REQUEST.md", text)
-    project.log("review-asked", task=subject, round=number, ruling=role, roles=[role], dirs={role: folder}, pages={role: pages}, tree=project.tree(), commit=head)
+    project.log("review-asked", task=subject, round=number, ruling=role, roles=[role], dirs={role: folder}, pages={role: job.pages}, items={role: job.items}, tree=project.tree(), commit=head)
     return f"请另一个新会话来裁：construction/{folder}/REQUEST.md。它写出 RESULT.json 之后，再运行一次这条命令。"
 
 
-def how_to(project, state, role, head, target, folder, pages=()):
+def job_lines(project, state, subject, number, job, role, folder, again=False):
+    """要编号试的、要打分的。编号的单子另写一份。"""
+    path = project.construction / folder / "CHECKLIST.md"
+    if job.items:
+        project.write(path, tries.sheet(subject, role, job.items))
+    return tries.lines(job.items, path, role, again) + score.lines(state, subject, number, job.pages, project.construction / "shots")
+
+
+def how_to(project, state, role, head, target, folder, job=None):
     """怎么跑起来、结果写到哪、格式是什么。"""
     commands, lines = state.package.commands(), []
     if project.building:
@@ -179,8 +233,11 @@ def how_to(project, state, role, head, target, folder, pages=()):
             lines.append(f"{commands['open']}    # 打开系统自己用；会打印网址和账号，按 Ctrl-C 停")
         lines += [f"{layer['run']}    # {name} 层，后面可以加文件名" for name, layer in state.package.layers().items()] + ["```", ""]
     example = dict(EXAMPLE, role=role, commit=head)
-    if pages:
-        example["pages"] = [{"page": p, "scores": [], "worst": "", "fix": ""} for p in pages]
+    if job and job.items:
+        example["checked"] = [{**EXAMPLE["checked"][0], "covers": list(job.items)[:1]}]
+        example["not_tried"] = [{"item": "没试成的编号", "why": "为什么；都试成了就写 []"}]
+    if job and job.pages:
+        example["pages"] = [{"page": p, "scores": [], "worst": "", "fix": ""} for p in job.pages]
     return "\n".join(lines) + f"""
 ## 结果写到哪
 
@@ -192,12 +249,11 @@ def how_to(project, state, role, head, target, folder, pages=()):
 
 - `checked` 至少三条，每条写清跑了什么、看到什么。只读代码不算。
 - `where` 写成 `文件:行`，要真的存在；说的是“缺了什么”，就指向应该写它的那个文件。
-- 有 must 就写 changes；没有 must 才能写 pass。
+- 有 must、有没试成的，就写 changes；都没有才能写 pass。
 """
 
 
-def request(project, state, subject, role, number, head, target, folder, starts, fresh, pages):
-    """fresh：这一路要从头看的 START；starts：这个对象一共看哪些；pages：这一路要打分的页。"""
+def request(project, state, subject, role, number, head, target, folder, job):
     lines, place = [f"# 评审请求：{subject}（第 {number} 轮，{role}）", "", f"- 你的话术：`{role_file(project, role)}`，先读它"], state.package.place
     if subject == "model":
         lines += [f"- 评什么：`{place('model.md')}`，对照 `{place('spec.md')}`、`{place('requirements.json')}` 和 `sources/`"]
@@ -212,29 +268,63 @@ def request(project, state, subject, role, number, head, target, folder, starts,
     elif role == "final-auditor":
         lines += [f"- 评什么：整个系统，依次对照 `package/sources/`（负责人的原话）、`{place('spec.md')}`、`{place('acceptance.json')}`"]
     elif role == "look":
-        lines += [f"- 评什么：只看核心页面 {'、'.join(pages) or '里上一轮的 must'}。照这一页要办的事自己用一遍，自己打分；别的页面和代码有别的会话在看"]
+        lines += [f"- 评什么：只看核心页面 {'、'.join(job.pages) or '里上一轮的 must'}。照这一页要办的事自己用一遍，自己打分；别的页面和代码有别的会话在看"]
+        cards = [t for t in state.cards(job.new or state.reviews[subject]["asked"]["units"]) if set(job.pages) & set(state.tasks[t].card["pages"])]
+        lines += ["- 做出这几页的卡：" + "、".join(f"`package/tasks/{t}.md`" for t in cards)] if cards else []
+    elif role == "security" and subject == "audit" and number == 1:
+        lines += ["- 评什么：把整个系统再攻一次。每块各自攻过了，专找几块合起来才有的洞：这一块放进来的，到那一块成了钱、权限或数据", f"- 提交范围：`git diff {first_commit(project)[:12]} {head[:12]}`，从收到包到现在的全部"]
     else:
-        lines += [f"- 评什么：{'、'.join(s + '「' + state.starts[s].get('title', '') + '」' for s in fresh or starts if s in state.starts) or '后来的改动'}"]
+        lines += [f"- 评什么：{names(state, [*job.new, *job.late, *(u for u in job.walked if u not in (*job.new, *job.late))]) or (names(state, [subject]) if number > 1 else '后来的改动')}"]
     if subject == "audit":
         lines += [f"- 最后的全量：`construction/{state.verify['run']}`；部署演练：`construction/{state.rehearse['run']}`" + (f"（上一版：{state.rehearse['previous_name']}）" if state.rehearse.get("previous_name") else "")]
         lines += [f"  - {note}" for note in state.rehearse.get("notes") or []]
     lines.append(f"- 提交：`{head}`")
     if number > 1:
-        if not fresh or role in state.failed_roles(subject):
-            lines += again_lines(project, state, subject, role, head, starts, fresh)
-        if fresh and role != "look":
-            lines += start_lines(project, state, fresh, head, state.reviews[subject]["asked"]["commit"], "新加的 START：")
+        if not job.new or role in state.failed_roles(subject):
+            lines += again_lines(project, state, subject, role, head, job.new)
+        if job.new and role != "look":
+            lines += unit_lines(project, state, job.new, head, "后来加的，")
     elif project.building:
-        if role not in ("final-auditor", "look"):
-            asked = [e for e in state.events if e["event"] == "review-asked" and e.get("starts") and e["round"] == 1]
-            lines += start_lines(project, state, fresh, head, asked[-1]["commit"] if asked else first_commit(project))
+        if job.new and role != "look":
+            lines += unit_lines(project, state, job.new, head)
         if subject == "audit":
-            lines += later_lines(project, state, head)
-    if project.building and role != "engineering" and state.package.pages():
-        seen = state.tasks if subject == "audit" else [t for s in starts if s in state.starts for t in state.cards(state.starts[s])]
-        lines += page_lines(project, state, set(pages) if role == "look" else {p for t in seen for p in state.tasks[t].card["pages"]})
-    lines += score.lines(state, subject, number, pages, project.construction / "shots")
-    return "\n".join(lines) + "\n\n" + how_to(project, state, role, head, target, folder, pages)
+            lines += later_lines(project, state, head, "前面各 START 评审之后又改过的", [u for s in state.plan for u in state.unit_ids(s)])
+        elif job.late:
+            lines += later_lines(project, state, head, "这几块评过了，只看评审之后又改过的", job.late)
+    if role in ("engineering", "final-auditor") and (number == 1 or job.new):
+        lines += helper_lines(project, state)
+    if project.building and role in ("product", "look", "final-auditor") and state.package.pages():
+        mine = [t for t in state.tasks if subject == "audit"] or state.cards(state.reviews[subject]["asked"]["units"] if number > 1 else [*job.new, *job.late, *job.walked])
+        lines += page_lines(project, state, set(job.pages) if role == "look" else {p for t in mine for p in state.tasks[t].card["pages"]})
+    lines += job_lines(project, state, subject, number, job, role, folder, again=not job.new and number > 1)
+    return "\n".join(lines) + "\n\n" + how_to(project, state, role, head, target, folder, job)
+
+
+def names(state, idents):
+    """几块、几个 START 的名字；整个 START 都在，就只说 START。"""
+    out = []
+    for start in state.plan:
+        units = state.unit_ids(start)
+        if start["id"] in idents or all(u in idents for u in units):
+            out.append(f"{start['id']}「{start.get('title', '')}」")
+        else:
+            out += [f"{u}「{state.units[u].get('title', '')}」" for u in units if u in idents]
+    return "、".join(out)
+
+
+def helper_lines(project, state):
+    """项目里的页面助手和包里带的不一样：不拦，请评审看放松了什么。考试只考得出两三种毛病。"""
+    home, out = "package/starter/tests/support", []
+    if not (project.root / home / "page.ts").is_file():
+        return []
+    given = {f: twin for twin, name in (("axe.ts", "expectNoA11yViolations"), ("page.ts", "checkState")) for f in state.helpers_with(name)}
+    for name in state.helpers():
+        twin = f"package/starter/{name}" if (project.root / "package/starter" / name).is_file() else f"{home}/{given[name]}" if name in given else ""
+        if not twin:
+            out.append(f"- `{name}`：助手引进来的，包里没有这一份，整份看")
+        elif (project.root / twin).read_bytes() != (project.root / name).read_bytes():
+            out.append(f"- `git diff --no-index {shlex.quote(twin)} {shlex.quote(name)}`")
+    return ["", "## 页面助手和包里带的不一样", "", "页面查得严不严全看它们，考测试工具考不出每一种放松。逐行说出每处改动放松了什么：少查了哪条规则、哪种宽度、哪个元素，写进 `checked`；放松了又说不出必须这样的理由，就写 must。", "", *out] if out else []
 
 
 def page_lines(project, state, pages):
@@ -255,50 +345,63 @@ def page_lines(project, state, pages):
     return lines + ([f"  - 还有 {len(merged) - 30} 行"] if len(merged) > 30 else [])
 
 
-def start_lines(project, state, starts, head, base, which=""):
-    """第一次看这几个 START：全部块、卡、旅程，和从 base（上一次评审）以来的改动。"""
-    lines, risks = ["", f"## {which}要看的块和卡", ""], state.package.risks()
-    for unit in [u for s in starts for u in state.starts[s]["units"]]:
-        lines.append(f"- {unit['id']}「{unit.get('title', '')}」，旅程 {'、'.join(unit.get('journeys', [])) or '没有'}（全部行为、接口、库表用 `{project.command('show ' + unit['id'])}` 打印）")
-        for t in sorted(unit["tasks"], key=lambda t: not risks[t]):
+def unit_lines(project, state, units, head, which=""):
+    """从头看这几块：全部卡、旅程，和它们的改动。"""
+    lines, risks, mine = ["", f"## {which}要看的块和卡", ""], state.package.risks(), state.cards(units)
+    for ident in units:
+        unit, start = state.units[ident], state.start_of(ident)
+        lines.append(f"- {ident}「{unit.get('title', '')}」（{start['id']}「{start.get('title', '')}」），旅程 {'、'.join(unit.get('journeys', [])) or '没有'}（全部行为、接口、库表用 `{project.command('show ' + ident)}` 打印）")
+        for t in sorted(unit["tasks"], key=lambda t: not risks[t] & ATTACKED):
             card = state.tasks[t].card
-            lines.append(f"  - `package/tasks/{t}.md` {card['title']}" + (f"（risk: {card['risk']}，先亲手攻击它）" if risks[t] else ""))
-    lines += ["", f"## {which}改动", "", f"- 提交范围：`git diff {base[:12]} {head[:12]}`"]
-    return lines + work_lines(project, state, [t for s in starts for t in state.cards(state.starts[s])], 0, [(base, head)])
+            lines.append(f"  - `package/tasks/{t}.md` {card['title']}" + (f"（risk: {card['risk']}）" if risks[t] else ""))
+    base = base_of(project, state, mine)
+    commits, every = commits_of(project, base, head, mine), commits_of(project, base, head, state.tasks)
+    lines += ["", f"## {which}改动", ""]
+    if len(commits) == len(every):
+        return lines + [f"- 提交范围：`git diff {base[:12]} {head[:12]}`"] + work_lines(project, state, mine, 0, [(base, head)])
+    lines += [f"- 提交范围：`git diff {base[:12]} {head[:12]}`，里面夹着别的块的提交，要看的是这些："] + [f"  - `git show {c[:12]}` {title}" for c, title in commits]
+    return lines + work_lines(project, state, mine, 0, [(c + "^", c) for c, _ in commits])
 
 
-def again_lines(project, state, subject, role, head, starts, fresh):
+def base_of(project, state, cards):
+    """改动从哪算起：动手做这几张卡之前，最近一次送评审的提交；还没送过，就是收到的包。"""
+    begun = min((state.work_of(t)[0]["n"] for t in cards if state.work_of(t)), default=0)
+    asked = [e for e in state.events if e["event"] == "review-asked" and not e.get("ruling") and e["n"] < begun]
+    return asked[-1]["commit"] if asked else first_commit(project)
+
+
+def again_lines(project, state, subject, role, head, fresh):
     """第 2 轮起：只核对。改动从这一路上次看的那一刻算起，按提交列，不混进别的 START 的，也不混进 fresh：它们另有一段。"""
     since, result = state.asked.get((subject, role)), state.answered.get((subject, role))
     if role in state.failed_roles(subject):
-        lines = ["", "## 这一轮只核对上一轮的 must", "", *(f"- {m}" for m in result["must"]), f"- 上轮结果：`{project.construction / result['dir'] / 'RESULT.json'}`",
+        title = "## 这一轮只核对上一轮的 must" if result["must"] or not result.get("not_tried") else "## 这一轮只试上一轮没试成的"
+        lines = ["", title, "", *(f"- {m}" for m in result["must"]), f"- 上轮结果：`{project.construction / result['dir'] / 'RESULT.json'}`",
                  "- 逐条重新动手确认，再看为它们改的地方有没有带出新问题"]
     else:
         lines = ["", "## 这一轮只看改动", "", "- 上次通过以后，代码又变了", f"- 上次结果：`{project.construction / result['dir'] / 'RESULT.json'}`"]
     lines += ["- 另外的新发现，只有会丢数据、越权、算错、用不了的才写 must，其余写 should", "", "## 改动", ""]
     if not project.building:
         return lines + [f"- `git diff {since['commit'][:12]} {head[:12]} -- package`"]
-    everything = subject == "audit"
-    apart = [t for s in fresh for t in state.cards(state.starts[s])]
-    cards = [t for t in (state.tasks if everything else [t for s in starts if s in state.starts for t in state.cards(state.starts[s])])
-             if t not in apart and any(e["n"] > since["n"] for e in state.work_of(t))]
+    apart = state.cards(fresh)
+    cards = [t for t in (state.tasks if subject == "audit" else state.cards(state.reviews[subject]["asked"]["units"])) if t not in apart and any(e["n"] > since["n"] for e in state.work_of(t))]
     commits = commits_of(project, since["commit"], head, cards)
     lines += [f"- `git show {commit[:12]}` {title}" for commit, title in commits] or ["- 没有代码改动"]
     return lines + work_lines(project, state, cards, since["n"], [(commit + "^", commit) for commit, _ in commits])
 
 
-def later_lines(project, state, head):
-    """已经评过的 START，请求写出以后又改过的卡：过了就是过了，留到终审一起看。"""
-    lines = ["", "## 前面各 START 评审之后又改过的", ""]
-    for start in state.plan:
-        by = state.covered[start["id"]]["task"] if start["id"] in state.covered else ""
-        for t in state.cards(start) if by else ():
-            asked = state.reviews[by]["asked"]
+def later_lines(project, state, head, title, units):
+    """已经评过的块，请求写出以后又改过的卡：过了就是过了，留到阶段末、终审一起看。"""
+    lines = ["", f"## {title}", ""]
+    for unit in [u for u in units if u in state.looked]:
+        asked = state.looked[unit]
+        for t in state.cards([unit]):
             work = [e for e in state.work_of(t) if e["n"] > asked["n"]]
             if work:
-                files = [f for c, _ in commits_of(project, asked["commit"], head, [t], only=True) for f in changed(project, c + "^", c)]
+                commits = [c for c, _ in commits_of(project, asked["commit"], head, [t], only=True)]
+                files = [f for c in commits for f in changed(project, c + "^", c)]
                 why = [e["why"] for e in work if e["event"] == "reopen"] + [e["why"] for e in state.events if e["event"] == "change-end" and e["n"] > asked["n"] and t in e["tasks"]]
-                lines.append(f"- {start['id']} 的 `package/tasks/{t}.md`：{'；'.join(why) or '新加的卡'}。文件：" + ("、".join(f"`{f}`" for f in dict.fromkeys(files)) or "没有"))
+                lines.append(f"- {state.start_of(unit)['id']} › {unit} 的 `package/tasks/{t}.md`：{'；'.join(why) or '新加的卡'}。文件：" + ("、".join(f"`{f}`" for f in dict.fromkeys(files)) or "没有")
+                             + "".join(f"\n  - `git show {c[:12]}`" for c in commits))
     return lines + ([] if lines[-1] else ["- 没有"])
 
 
@@ -362,7 +465,7 @@ def collect(project, state, subject):
         if not path.is_file():
             missing.append(project.rel(path))
             continue
-        found, result = read_result(project, path, role, event["commit"], event.get("pages", {}).get(role) or [], state.package.core())
+        found, result = read_result(project, path, role, event["commit"], event.get("pages", {}).get(role) or [], state.package.core(), event.get("items", {}).get(role) or {})
         if not found:
             found = [Refuse("评审没过", what, project.rel(path), fix) for what, fix in score.judge(state, subject, current["round"], role, event.get("ruling"), result)]
         if found:
@@ -374,11 +477,11 @@ def collect(project, state, subject):
             project.remind(f"{role} 建议改（不拦）：" + "；".join(f"{f['id']} {f['what']}" for f in should))
         for x in result["booked"]:
             project.remind(f"{x['where']} 修了两轮还不到 3 分，转成建议记账：{x['what']}")
-        got.append((role, event, result["verdict"], must, should + result["booked"], result["pages"]))
+        got.append((role, event, result["verdict"], must, should + result["booked"], result["pages"], result["not_tried"]))
         for page, row in result["pages"].items():  # 后一份拿它比
             state.scores[page] = score.merge(state.scores.get(page), row, subject, current["round"], role, event.get("ruling"))
-    for role, event, verdict, must, should, pages in got:
-        project.log("review", ok=verdict == "pass", task=subject, round=current["round"], role=role, verdict=verdict, must=must, should=should, pages=pages, ruling=event.get("ruling"), tree=event["tree"],
+    for role, event, verdict, must, should, pages, untried in got:
+        project.log("review", ok=verdict == "pass", task=subject, round=current["round"], role=role, verdict=verdict, must=must, should=should, pages=pages, not_tried=untried, ruling=event.get("ruling"), tree=event["tree"],
                     seen=project.tree(), commit=event["commit"], dir=event["dirs"][role])
     if problems:
         raise Refusals(problems)
@@ -392,7 +495,7 @@ def collect(project, state, subject):
     return f"{subject} 第 {current['round']} 轮评审过了。"
 
 
-def read_result(project, path, role, commit, pages=(), core=()):
+def read_result(project, path, role, commit, pages=(), core=(), items=None):
     """返回 (问题, 结果)。格式问题让评审的人自己改。"""
     spot, problems = project.rel(path), []
 
@@ -425,12 +528,17 @@ def read_result(project, path, role, commit, pages=(), core=()):
     musts = [f for f in findings if f.get("level") == "must"]
     if result.get("verdict") == "pass" and musts:
         bad(f"有 {len(musts)} 条 must，却写了 pass", "写成 changes；或者确认它不是必须改的，改成 should")
-    if result.get("verdict") == "changes" and not findings:
+    wrong, untried = tries.read(items or {}, real, result.get("not_tried") or [])
+    for what, fix in wrong:
+        bad(what, fix)
+    if result.get("verdict") == "pass" and untried:
+        bad(f"有 {len(untried)} 条没试成（{'、'.join(x['item'] for x in untried)}），却写了 pass", "写成 changes；或者想办法试成了再写 pass")
+    if result.get("verdict") == "changes" and not findings and not untried:
         bad("写了 changes，却没有一条发现", "写清要改什么；没有要改的就写 pass")
-    found, scores = score.read(project.construction / "shots", pages, core, result.get("pages")) if pages else ([], {})
+    found, scores = score.read(project.construction / "shots", path.parent, pages, core, result.get("pages")) if pages else ([], {})
     for what, fix in found:
         bad(what, fix)
-    result["findings"], result["pages"] = findings, scores
+    result["findings"], result["pages"], result["not_tried"] = findings, scores, untried
     return problems, result
 
 

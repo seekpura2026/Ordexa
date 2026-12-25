@@ -26,24 +26,24 @@ def must(what, ident="F1"):
 
 class Score(Case):
     def judged(self, *says, ok=1):
-        return self.ordexa("review", "S-1", ok=ok, says=says)
+        return self.ordexa("review", "U-02", ok=ok, says=says)
 
     def redo(self, only):
-        for path in (self.root / "construction/reviews/S-1").glob(f"*{only}*/RESULT.json"):
+        for path in (self.root / "construction/reviews/U-02").glob(f"*{only}*/RESULT.json"):
             path.unlink()
 
     def fixed(self, number):
         """照发现改过一次，写出下一轮请求。"""
         self.tidy("T-02", "照打分改", {"src/app.py": f"stock = 5\ndef take(n): return stock - n\n# {number}\n"})
-        self.ordexa("review", "S-1", says=f"第 {number} 轮")
+        self.ordexa("review", "U-02", says=f"第 {number} 轮")
 
     def rounds(self, number):
-        return sorted(p.name for p in (self.root / "construction/reviews/S-1").glob(f"{number}-*"))
+        return sorted(p.name for p in (self.root / "construction/reviews/U-02").glob(f"{number}-*"))
 
     def test_who_and_what_the_request_says(self):
         self.load("asked", files())
         self.assertEqual(self.rounds(1), ["1-engineering", "1-look", "1-product"])
-        product, look, engineering = (self.request(f"reviews/S-1/1-{r}") for r in ("product", "look", "engineering"))
+        product, look, engineering = (self.request(f"reviews/U-02/1-{r}") for r in ("product", "look", "engineering"))
         for text in ("P-01「页 P-01」（核心页面）、P-02「页 P-02」", "信息层级、布局留白、字、颜色、组件细节、前后一致、动线、手机上、文案、整体气质"):
             self.assertIn(text, product)
         self.assertIn("一页不能少：P-01「页 P-01」（核心页面）\n", look)
@@ -74,6 +74,10 @@ class Score(Case):
                 self.answer(pages=rows)
                 self.judged("评审没过", says)
                 self.redo("product")
+        write(self.root, {"construction/reviews/U-02/1-product/弹窗.png": "x"})
+        self.answer(pages=[{**one, "worst": "弹窗.png"}, {**two, "scores": LOW}])
+        self.judged("P-02 有低于 3 分的", "没有写成 must")  # 自己截的那张认了，只剩这一条
+        self.redo("product")
         self.answer(pages=[{**one, "worst": f"{self.root}/construction/shots/P-01/默认-主管-390.jpg"}, two])
         self.judged("评审过了", ok=0)
 
@@ -94,7 +98,7 @@ class Score(Case):
         for number in (2, 3, 4):  # 核心页面不记账，几轮都拦
             self.fixed(number)
             self.assertEqual(self.rounds(number), [f"{number}-look"])
-            self.assertNotIn("不用写 must", self.request(f"reviews/S-1/{number}-look"))
+            self.assertNotIn("不用写 must", self.request(f"reviews/U-02/{number}-look"))
             self.answer(scores={"P-01": LOW})
             self.judged("不收 pass")
             self.redo(f"{number}-look")
@@ -117,7 +121,7 @@ class Score(Case):
         self.judged("太挤")
         said = self.ordexa("status")
         self.assertIn("| P-01（核心） | 3.8 | 3 | 3 | 4 |", said)
-        self.assertIn("S-1 第 1 轮 product、look", said)
+        self.assertIn("U-02 第 1 轮 product、look", said)
 
     def test_other_pages_two_rounds_then_the_ledger(self):
         self.load("asked", files())
@@ -132,7 +136,7 @@ class Score(Case):
         self.answer(color, scores={"P-02": LOW})
         self.judged("太灰")
         self.fixed(2)
-        request = self.request("reviews/S-1/2-product")
+        request = self.request("reviews/U-02/2-product")
         self.assertIn("一页不能少：P-02「页 P-02」\n", request)
         self.assertNotIn("不用写 must", request)
         self.answer(scores={"P-02": LOW})
@@ -141,12 +145,12 @@ class Score(Case):
         self.answer(color, scores={"P-02": LOW})
         self.judged("太灰")
         self.fixed(3)
-        self.assertIn("已经修过两轮的：P-02", self.request("reviews/S-1/3-product"))
+        self.assertIn("已经修过两轮的：P-02", self.request("reviews/U-02/3-product"))
         self.answer(color, must("P-02 字段填了会丢", "F2"), scores={"P-02": LOW})
         said = self.judged("P-02 修了两轮还不到 3 分，转成建议记账", "F2 P-02 字段填了会丢")
         self.assertNotIn("F1 P-02", said, "真的毛病照样拦，打分那条不拦")
         self.fixed(4)
-        self.assertNotIn("页面打分", self.request("reviews/S-1/4-product"), "记了账的不再打")
+        self.assertNotIn("页面打分", self.request("reviews/U-02/4-product"), "记了账的不再打")
         self.answer()
         self.judged("评审过了", ok=0)
         self.ledger()
@@ -190,9 +194,9 @@ class Score(Case):
         self.answer(must("P-01 颜色 2 分：太灰"), only="look", scores={"P-01": LOW})
         self.answer()
         self.judged("太灰")
-        write(self.root, {"construction/reviews/S-1/1-look/DISPUTE.md": "公司就是这个灰"})
+        write(self.root, {"construction/reviews/U-02/1-look/DISPUTE.md": "公司就是这个灰"})
         self.judged("另一个新会话来裁", ok=0)
-        self.assertIn("一页不能少：P-01", self.request("reviews/S-1/1-look-ruling"))
+        self.assertIn("一页不能少：P-01", self.request("reviews/U-02/1-look-ruling"))
         self.answer(scores={"P-01": LOW})
         self.judged("不收 pass")
         self.redo("look-ruling")

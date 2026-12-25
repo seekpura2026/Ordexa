@@ -43,7 +43,9 @@ class State:
         self.starts = {s["id"]: s for s in self.plan}
         self.units = {u["id"]: u for s in self.plan for u in s["units"]}
         self.closes, self.reviews, self.change = {}, {}, None
-        self.covered = {}         # 每个 START 由哪次评审第一次看过：那条 review-asked 日志
+        self.covered, self.looked = {}, {}   # 每块业务第一次、最近一次由哪次评审看：那条 review-asked 日志
+        self.seen = set()         # (块, 哪一路)：这一路从头看过这块
+        self.table = {u: self.package.reviewers(u) for u in self.units}
         self.asked, self.answered = {}, {}   # (对象, 角色) 最近一次请求、最近一次结果
         self.suggestions = []     # 评审里不拦的建议
         self.scores = {}          # 每页最近一次打的分，两路取低的
@@ -127,8 +129,10 @@ class State:
                 self.reviews[subject]["ruling"][e["ruling"]] = e
             else:
                 self.reviews[subject] = {"round": e["round"], "asked": e, "results": {}, "ruling": {}}
-                for start in e.get("starts") or []:
-                    self.covered.setdefault(start, e)
+                for unit in e.get("units") or []:
+                    self.covered.setdefault(unit, e)
+                    self.looked[unit] = e
+                self.seen |= {(unit, role) for role, units in (e.get("new") or {}).items() for unit in units}
         elif e.get("verdict") and subject in self.reviews:
             self.reviews[subject]["results"][e["role"]] = self.answered[subject, e["role"]] = e
             pages = e.get("pages") or {}
@@ -147,16 +151,21 @@ class State:
         if not review:
             return "none"
         got = self.verdict(review)
-        if got == "changes" and self.touched(subject, review, tree):
+        if got == "changes" and (self.touched(subject, review, tree) or self.untried(subject)):
             return "again"
         return "again" if got == "pass" and subject == "audit" and review["asked"]["tree"] != tree else got
 
     def touched(self, subject, review, tree):
-        """拿到结果以后动过没有。START 要有重开或新加的卡关上了才算，别的看内容变没变。"""
+        """拿到结果以后动过没有。START 和单独评的块，要有重开或新加的卡关上了才算，别的看内容变没变。"""
         last = max(review["results"].values(), key=lambda e: e["n"])
-        if subject in self.starts:
-            return any(self.tasks[t].done_n > last["n"] for s in review["asked"]["starts"] if s in self.starts for t in self.cards(self.starts[s]))
+        if subject in self.starts or subject in self.units:
+            return any(self.tasks[t].done_n > last["n"] for t in self.cards(review["asked"]["units"]))
         return last["seen"] != tree
+
+    def untried(self, subject):
+        """没过，只因为有没试成的：没有代码要改，把挡路的解决了就能再送。"""
+        bad = [self.reviews[subject]["results"][role] for role in self.failed_roles(subject)]
+        return any(r.get("not_tried") for r in bad) and not any(r["must"] for r in bad)
 
     def verdict(self, review):
         results = review["results"]
@@ -173,20 +182,58 @@ class State:
         review = self.reviews[subject]
         return [role for role in review["asked"]["roles"] if review["results"][role]["verdict"] != "pass"]
 
-    def cards(self, start):
-        return [t for u in start["units"] for t in u["tasks"]]
+    def cards(self, units):
+        """这几块（编号）的卡。改包以后已经没有了的块不算。"""
+        return [t for u in units if u in self.units for t in self.units[u]["tasks"]]
+
+    def unit_ids(self, start):
+        return [u["id"] for u in start["units"]]
+
+    def start_of(self, unit):
+        return next(s for s in self.plan if any(u["id"] == unit for u in s["units"]))
 
     def work_of(self, task):
         return [e for e in self.events if e["event"] in WORK and e.get("ok") and e.get("task") == task]
 
-    def fresh_starts(self, upto=None):
-        """到 upto 为止，还没有哪次评审看过的 START。第一次评审因此把 S-0 也带上。"""
-        rows = self.plan[:self.plan.index(upto) + 1] if upto else self.plan
-        return [s for s in rows if s["id"] not in self.covered]
+    # ---- 哪块由哪次评审看 ----
+    def with_skeleton(self, units):
+        """S-0 不单独评，算在样板块头上；没有样板块评过它，就跟第一个送评审的一起看。"""
+        first = [u["id"] for u in self.plan[0]["units"]]
+        return [*(first if self.package.sample() in units or not set(first) <= set(self.covered) else []), *(u for u in units if u not in first)]
+
+    def alone(self, unit):
+        """收口就评的块。阶段末或终审已经看过的、终审开始以后才加的，不再单独评。"""
+        return unit in self.reviews or ("now" in self.table[unit].values() and unit not in self.covered and "audit" not in self.reviews)
+
+    def unseen(self, units):
+        """照表该派、可还没有从头看过的：{哪一路: [块]}。"""
+        rows = {}
+        for unit in units:
+            for role in self.package.wanted(self.cards([unit])):
+                if (unit, role) not in self.seen:
+                    rows.setdefault(role, []).append(unit)
+        return rows
+
+    def changed(self, unit):
+        """评过以后又动过它的卡。"""
+        return unit in self.looked and any(e["n"] > self.looked[unit]["n"] for t in self.cards([unit]) for e in self.work_of(t))
+
+    def stage(self, start):
+        """阶段末这一次：(看哪几块, {哪一路: 要从头看的块})。空的就是没有要看的了。
+
+        没评过的照表派；评过的只看评过以后又改的；product 把整个 START 的旅程走一遍，整个 START 只有一块、它刚走过又没改，就不用再走。"""
+        units = [u["id"] for u in start["units"]]
+        scope = self.with_skeleton(units)
+        roles, late = self.unseen(scope), [u for u in scope if self.changed(u)]
+        if late:
+            roles.setdefault("engineering", [])
+        if any("product" in self.table[u] for u in units) and (units[1:] or late):
+            roles.setdefault("product", [])
+        return scope, roles
 
     def reviewed_alone(self, start):
-        """第一个跟着下一个评，最后一个由终审评；终审开始以后加的也由终审看。"""
-        return start is not self.plan[0] and start is not self.plan[-1] and "audit" not in self.reviews
+        """第一个跟着样板块评，最后一个由终审评；终审开始以后加的也由终审看。每块都评过、又没改的，也不用再评。"""
+        return start is not self.plan[0] and start is not self.plan[-1] and "audit" not in self.reviews and (start["id"] in self.reviews or bool(self.stage(start)[1]))
 
     def unit_closed(self, unit):
         """收口记录在、卡都关着就算。重开过的卡关上以后不用重新收口，最后的全量会跑全部。"""
@@ -211,7 +258,8 @@ class State:
         before = [s["id"] for s in self.plan[:-1]]
         rows = [(e["n"], e["what"], "收口时的提交", e["commit"]) for e in self.closes.values()]
         rows += [(e["n"], e["task"], f"第 {e['round']} 轮送评审时的提交", e["commit"]) for e in self.events if e["event"] == "review-asked" and not e.get("ruling")]
-        rows = sorted((r for r in rows if r[1] in before), reverse=True)
+        before += [u["id"] for s in self.plan[:-1] for u in s["units"] if u["id"] in self.reviews]  # 单独评的块
+        rows = sorted((r for r in rows if r[1] in before and (r[1] in self.starts or r[2] != "收口时的提交")), reverse=True)
         return next(({"what": what, "name": f"{what} {when}", "commit": commit} for _, what, when, commit in rows if self.project.tree(commit) != tree), None)
 
     def exam_key(self):
@@ -360,25 +408,26 @@ def next_building(project):
     loose = state.helpers_changed()
     if loose:
         return say("页面助手改过了：" + "、".join(loose), "再考一次。考过以后改的助手，查出来的结果不算数；要是嫌它太严改松的，还原它，去改页面", guide("0-setup", "考测试工具"), cmd("exam"))
-    waiting = [s for s in state.plan if s["id"] in state.reviews and state.review_state(s["id"], "") == "waiting"]
-    back = [s for s in waiting if came_back(project, state, s["id"])]
-    also = [f"{s['id']} 在等评审：{'、'.join(request_paths(state, s['id']))}，交回来后运行 {cmd('review ' + s['id'])}" for s in waiting if s not in back]
+    subjects = [i for s in state.plan for i in (*(u["id"] for u in s["units"]), s["id"]) if i in state.reviews]
+    waiting = [i for i in subjects if state.review_state(i, "") == "waiting"]
+    back = [i for i in waiting if came_back(project, state, i)]
+    also = [f"{i} 在等评审：{'、'.join(request_paths(state, i))}，交回来后运行 {cmd('review ' + i)}" for i in waiting if i not in back]
     begun = state.begun()
     if begun:
-        back += [s for s in state.plan if state.review_state(s["id"], "") == "changes"]
-        return next_in_task(project, state, *begun, [f"{s['id']} 的评审交回来了，这张关了就处理" for s in back] + also)
+        back += [i for i in subjects if state.review_state(i, "") == "changes"]
+        return next_in_task(project, state, *begun, [f"{i} 的评审交回来了，这张关了就处理" for i in back] + also)
     for start in state.plan:
-        found = "" if state.start_closed(start) else next_in_start(project, state, start, start in back, also)
+        found = "" if state.start_closed(start) else next_in_start(project, state, start, back, also)
         if found:
             return found
     if also:
-        return say("等评审", "手上没有别的事了。把评审请求各交给一个新会话，等它们写出 RESULT.json", guide("2-review", "派评审"), cmd(f"review {waiting[0]['id']}"), also)
+        return say("等评审", "手上没有别的事了。把评审请求各交给一个新会话，等它们写出 RESULT.json", guide("2-review", "派评审"), cmd(f"review {waiting[0]}"), also)
     return next_after_starts(project, state)
 
 
 def next_in_start(project, state, start, back, also):
     """这个 START 现在能做的一件事。在等评审、或者轮到最后的全量了，就返回空。"""
-    cmd, ident = project.command, start["id"]
+    cmd, ident, wait = project.command, start["id"], False
     for unit in start["units"]:
         left = [state.tasks[t] for t in unit["tasks"] if not state.tasks[t].closed]
         if left:
@@ -386,19 +435,37 @@ def next_in_start(project, state, start, back, also):
             return next_in_task(project, state, start, unit, (free or left)[0], also)
         if not state.unit_closed(unit):
             return say(f"{ident} › {unit['id']}「{unit.get('title', '')}」的卡都关了", "收口这块业务：跑它的旅程", guide("3-stage", "收口一块业务"), cmd(f"close {unit['id']}"), also)
-    if start is state.plan[-1]:
+        if state.alone(unit["id"]):
+            got, said = next_review(project, state, unit["id"], f"{ident} › {unit['id']}「{unit.get('title', '')}」收口了，它要马上评", back, also)
+            if said:
+                return said
+            wait = wait or got == "waiting"
+    if start is state.plan[-1] or wait:
         return ""
     now = f"{ident}「{start.get('title', '')}」的每块都收口了"
-    got = state.review_state(ident, "") if state.reviewed_alone(start) else "pass"
-    if got == "waiting":
-        return say(f"{ident} 的评审交回来了", "收结果", guide("2-review", "处理发现"), cmd(f"review {ident}"), also) if back else ""
-    if got == "changes":
-        return say(f"{ident} 的评审要求修改", "先把每条发现归到它那张卡，重开那张卡来改（行为没错、只改写法的，后面加 --tidy）：" + "、".join(result_paths(state, ident))
-                   + f"。不同意就把理由写进同一目录的 DISPUTE.md，再运行 review {ident} 请人裁", guide("2-review", "处理发现", "有分歧时"), cmd('reopen T-… "F1 …"'), also)
+    got, said = next_review(project, state, ident, now, back, also) if state.reviewed_alone(start) else ("pass", "")
     if got == "pass":
         return say(now, "收口这个阶段：在干净克隆里从安装开始跑全部", guide("3-stage", "收口一个阶段"), cmd(f"close {ident}"), also)
-    what = f"要改的改过了，写出第 {state.reviews[ident]['round'] + 1} 轮评审请求，只核对上一轮的 must" if got == "again" else "写出这个阶段的评审请求，备好干净克隆"
-    return say(now, what, guide("2-review", "派评审"), cmd(f"review {ident}"), also)
+    return said
+
+
+def next_review(project, state, ident, now, back, also):
+    """单独评的块、阶段末的 START，评审走到哪了：(状态, 要做的事)。在等、或者过了，就没有事。"""
+    cmd, got = project.command, state.review_state(ident, "")
+    if got == "waiting":
+        return got, say(f"{ident} 的评审交回来了", "收结果", guide("2-review", "处理发现"), cmd(f"review {ident}"), also) if ident in back else ""
+    if got == "pass":
+        return got, ""
+    if got == "changes":
+        return got, say(f"{ident} 的评审要求修改", "先把每条发现归到它那张卡，重开那张卡来改（行为没错、只改写法的，后面加 --tidy）：" + "、".join(result_paths(state, ident))
+                        + f"。不同意就把理由写进同一目录的 DISPUTE.md，再运行 review {ident} 请人裁", guide("2-review", "处理发现", "有分歧时"), cmd('reopen T-… "F1 …"'), also)
+    if got == "none":
+        what = "写出评审请求，备好干净克隆。写完不用等，接着往下做"
+    elif state.untried(ident):
+        what = f"上一轮有没试成的，原因在 {'、'.join(result_paths(state, ident))}：先把挡路的解决了，再写出第 {state.reviews[ident]['round'] + 1} 轮评审请求"
+    else:
+        what = f"要改的改过了，写出第 {state.reviews[ident]['round'] + 1} 轮评审请求，只核对上一轮的 must"
+    return got, say(now, what, guide("2-review", "派评审"), cmd(f"review {ident}"), also)
 
 
 def next_after_starts(project, state):
@@ -457,6 +524,26 @@ def next_in_task(project, state, start, unit, task, also):
 REVIEW_WORDS = {"none": "还没评审", "waiting": "等结果", "changes": "要求修改", "pass": "通过", "again": "改过了，要再评一轮"}
 
 
+def reviewed_line(state, start, tree):
+    """这个 START 的每块由哪次评审第一次看过，现在怎么样；阶段末那一次另外说。"""
+    rows, units = OrderedDict(), [u["id"] for u in start["units"]]
+    for unit in units:
+        rows.setdefault(state.covered[unit]["task"] if unit in state.covered else "", []).append(unit)
+    if start["id"] in state.reviews:
+        rows.setdefault(start["id"], [])
+    if list(rows) == [""]:
+        return []
+    out = []
+    for subject, mine in rows.items():
+        who = "、".join(mine) + " " if mine and len(mine) < len(units) else ""
+        if not subject:
+            out.append(f"{who}还没评审")
+            continue
+        first, now = state.covered[mine[0]]["round"] if mine else 1, state.reviews[subject]["round"]
+        out.append(f"{who}由 {subject} 第 {first} 轮评审看，" + (f"现在是第 {now} 轮，" if now > first else "") + REVIEW_WORDS[state.review_state(subject, tree)])
+    return out
+
+
 def axe_line(axe):
     return f"axe 扫了 {axe['pages']} 页 {axe['states']} 个状态，违规 0"
 
@@ -479,10 +566,7 @@ def progress(project):
                     green, total = len(task.pending("green")), len(task.behaviors)
                     word = "已关" if task.closed else "重开" if task.done_n else "进行中" if green or task.pending("red") else "没开始"
                     lines.append(f"| {unit['id']} | {t} {task.card['title']} | {green}/{total} 通过 | {word} |")
-            word, first = "还没评审", state.covered.get(start["id"])
-            if first:
-                now = state.reviews[first["task"]]["round"]
-                word = f"由 {first['task']} 第 {first['round']} 轮评审看，" + (f"现在是第 {now} 轮，" if now > first["round"] else "") + REVIEW_WORDS[state.review_state(first["task"], tree)]
+            word = "；".join(reviewed_line(state, start, tree)) or "还没评审"
             lines += ["", f"- 收口了的块：{'、'.join(u['id'] for u in start['units'] if state.unit_closed(u)) or '没有'}", f"- 评审：{word}", ""]
         scanned = [e for e in [*state.closes.values(), state.verify] if e and e.get("axe")]
         if scanned:
