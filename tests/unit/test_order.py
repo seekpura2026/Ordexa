@@ -229,6 +229,83 @@ class Stage(Case):
         self.ordexa("close", "S-1")
 
 
+class Suggestions(Case):
+    """只有建议的，写了 changes 也算过；过没过照内容算，不看写的那个字。"""
+
+    def rewrite(self, **change):
+        """把最近那条评审日志改成旧工具写下的样子。"""
+        path = self.root / "construction/log.jsonl"
+        rows = path.read_text(encoding="utf-8").splitlines()
+        at = max(i for i, line in enumerate(rows) if json.loads(line)["event"] == "review")
+        rows[at] = json.dumps({**json.loads(rows[at]), "verdict": "changes", "ok": False, **change}, ensure_ascii=False)
+        path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        git(self.root, "commit", "-qam", "旧工具写的日志")
+
+    def test_changes_with_nothing_but_suggestions(self):
+        self.load("asked")
+        self.answer({**SHOULD, "id": "F1", "what": "少一句注释"}, SHOULD, verdict="changes")
+        said = self.ordexa("review", "U-02", says=["建议改（不拦）：F1 少一句注释；F2 名字可以更清楚", "engineering：F1、F2 都是建议，没有 must，这一份算过", "第 1 轮评审过了"])
+        self.assertNotIn("第 2 轮", said)
+        row = self.log_rows("review")[-1]
+        self.assertEqual((row["verdict"], [x["id"] for x in row["should"]]), ("pass", ["F1", "F2"]))
+        self.assertNotIn("review U-02", self.ordexa("next"))
+        self.assertIn("名字可以更清楚", self.ordexa("status").split("## 评审的建议")[1])
+        self.ordexa("review", "U-02", says="已经过了")
+        self.ordexa("close", "S-1")
+
+    def test_one_must_and_one_suggestion(self):
+        self.load("closed", pages(three_starts()))
+        self.ordexa("review", "U-02")
+        self.answer(MUST, only="1-product")
+        self.answer(SHOULD, only="1-engineering", verdict="changes")
+        self.ordexa("review", "U-02", ok=1, says=["会变负数", "这一份算过"])
+        said = self.ordexa("review", "U-02", ok=1, says="会变负数")
+        self.assertNotIn("1-engineering", said)
+        self.tidy("T-02", "F1 会变负数", {"src/app.py": self.T2[1]["src/app.py"] + "# 不会了\n"})
+        self.ordexa("review", "U-02", says="第 2 轮")
+        self.assertEqual([p.name for p in (self.root / "construction/reviews/U-02").glob("2-*")], ["2-product"])
+
+    def test_audit(self):
+        self.load("audit")
+        self.ordexa("audit")
+        self.answer(SHOULD, verdict="changes")
+        self.assertIn("全部完成", self.ordexa("audit", says="这一份算过"))
+
+    def test_audit_with_one_must(self):
+        self.load("audit")
+        self.ordexa("audit")
+        self.answer(MUST, only="1-engineering")
+        self.answer(SHOULD, only="1-final", verdict="changes")
+        self.ordexa("audit", ok=1, says="会变负数")
+        self.tidy("T-03", "F1 会变负数", {"src/app.py": self.T3[1]["src/app.py"] + "low = 1\n# 不会了\n"})
+        self.ordexa("verify")
+        self.ordexa("rehearse")
+        self.ordexa("audit", says="第 2 轮")
+        self.assertEqual([p.name for p in (self.root / "construction/audit").glob("2-*")], ["2-engineering"])
+
+    def test_a_ruling(self):
+        self.load("asked")
+        self.answer(MUST)
+        self.ordexa("review", "U-02", ok=1)
+        write(self.root, {"construction/reviews/U-02/1-engineering/DISPUTE.md": "规格没要求拦"})
+        self.ordexa("review", "U-02", says="1-engineering-ruling")
+        self.answer(SHOULD, verdict="changes")
+        self.ordexa("review", "U-02", says=["这一份算过", "评审过了"])
+
+    def test_old_log(self):
+        """旧工具照字面记成 changes 的：没有 must 就算过，不用再送一轮；有没试成的还是没过。"""
+        self.load("asked")
+        self.answer(SHOULD)
+        self.ordexa("review", "U-02")
+        self.rewrite(not_tried=[{"item": "A1", "why": "没有账号"}])
+        self.assertIn("review U-02", self.ordexa("next"))
+        self.ordexa("close", "S-1", ok=1, says="还有没试成的")
+        self.rewrite(not_tried=[])
+        self.assertNotIn("review U-02", self.ordexa("next"))
+        self.ordexa("review", "U-02", says="已经过了")
+        self.ordexa("close", "S-1")
+
+
 class Previous(Case):
     def test_as_it_was_when_sent_to_review(self):
         """S-1 等评审时 S-2 全做完了：S-1 收口时的代码和现在一样，上一版用它送评审时的，不退到只有骨架的 S-0。"""

@@ -580,7 +580,8 @@ class Review(Case):
         self.load("asked")
         self.ordexa("review", "U-02", ok=1, says="还没交回结果")
         bad = [({"checked": []}, "至少要三条"), ({"commit": "0" * 40}, "要评的是"), ({"verdict": "pass", "findings": [MUST]}, "却写了 pass"),
-               ({"findings": [{**MUST, "where": "src/app.py:99"}]}, "位置不存在"), ({"role": "product"}, "应该是 engineering"), ({"verdict": "ok"}, "只能写 pass 或 changes")]
+               ({"findings": [{**MUST, "where": "src/app.py:99"}]}, "位置不存在"), ({"role": "product"}, "应该是 engineering"), ({"verdict": "ok"}, "只能写 pass 或 changes"),
+               ({"verdict": "changes"}, "没有一条发现")]
         for change, says in bad:
             self.answer(**change)
             self.ordexa("review", "U-02", ok=1, says=["评审没过", says])

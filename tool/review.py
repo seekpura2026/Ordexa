@@ -14,7 +14,7 @@ import tries
 from base import TOOL, Refusals, Refuse, matches, to_json
 from plan import ATTACKED, Package
 from runner import clone, discard, environment, scratch
-from state import State, waits_line
+from state import State, passed, waits_line
 
 EXAMPLE = {"role": "", "commit": "", "verdict": "pass 或 changes",
            "checked": [{"what": "查了什么", "command": "跑的命令或做的操作", "result": "看到的结果"}],
@@ -142,7 +142,7 @@ def ask_or_collect(project, state, subject):
 
 def not_yet(project, state, subject):
     current = state.reviews[subject]
-    bad = [r for r in current["results"].values() if r["verdict"] != "pass"]
+    bad = [r for r in current["results"].values() if not passed(r)]
     where = "、".join(f"construction/{r['dir']}/RESULT.json" for r in bad)
     fix = "改好再送一轮"
     if subject in state.starts or subject in state.units:
@@ -209,7 +209,7 @@ def ask_ruling(project, state, subject, role):
 - 上一份评审：{project.construction / result['dir'] / 'RESULT.json'}
 - 施工方的理由：{project.construction / result['dir'] / 'DISPUTE.md'}
 
-自己动手重现有争议的那几条。施工方对，verdict 写 pass；要改，写 changes，并留下还要改的发现。
+自己动手重现有争议的那几条。施工方对，verdict 写 pass；要改，写 changes，还要改的那几条照旧写成 must。
 """ + "\n".join(job_lines(project, state, subject, number, job, role, folder, again=True) + ["", ""]) + how_to(project, state, role, head, target, folder, job)
     project.write(project.construction / folder / "REQUEST.md", text)
     project.log("review-asked", task=subject, round=number, ruling=role, roles=[role], dirs={role: folder}, pages={role: job.pages}, items={role: job.items}, tree=project.tree(), commit=head)
@@ -251,7 +251,7 @@ def how_to(project, state, role, head, target, folder, job=None):
 
 - `checked` 至少三条，每条写清跑了什么、看到什么。只读代码不算。
 - `where` 写成 `文件:行`，要真的存在；说的是“缺了什么”，就指向应该写它的那个文件。
-- 有 must、有没试成的，就写 changes；都没有才能写 pass。
+- 没有 must、也没有没试成的，就写 pass，有 should 也写 pass。
 """
 
 
@@ -518,11 +518,14 @@ def collect(project, state, subject):
             project.remind(f"{role} 建议改（不拦）：" + "；".join(f"{f['id']} {f['what']}" for f in should))
         for x in result["booked"]:
             project.remind(f"{x['where']} 修了两轮还不到 3 分，转成建议记账：{x['what']}")
-        got.append((role, event, result["verdict"], must, should + result["booked"], result["pages"], result["not_tried"]))
+        if should and result["verdict"] == "changes" and passed({**result, "must": must}):
+            project.remind(f"{role}：{'、'.join(f['id'] for f in should)} 都是建议，没有 must，这一份算过")
+        got.append((role, event, must, should + result["booked"], result["pages"], result["not_tried"]))
         for page, row in result["pages"].items():  # 后一份拿它比
             state.scores[page] = score.merge(state.scores.get(page), row, subject, current["round"], role, event.get("ruling"))
-    for role, event, verdict, must, should, pages, untried in got:
-        project.log("review", ok=verdict == "pass", task=subject, round=current["round"], role=role, verdict=verdict, must=must, should=should, pages=pages, not_tried=untried, ruling=event.get("ruling"), tree=event["tree"],
+    for role, event, must, should, pages, untried in got:
+        fine = passed({"must": must, "not_tried": untried})
+        project.log("review", ok=fine, task=subject, round=current["round"], role=role, verdict="pass" if fine else "changes", must=must, should=should, pages=pages, not_tried=untried, ruling=event.get("ruling"), tree=event["tree"],
                     seen=project.tree(), commit=event["commit"], dir=event["dirs"][role])
     if problems:
         raise Refusals(problems)

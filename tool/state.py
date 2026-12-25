@@ -40,6 +40,11 @@ class Task:
         return [b for b, s in [*self.behaviors.items(), *self.borrowed.items()] if s in states]
 
 
+def passed(result):
+    """这一份评审过没过，照内容算，不看写的那个字：没有 must，也没有没试成的。旧日志里只有建议也记成 changes 的，同样算过。"""
+    return not result["must"] and not result.get("not_tried")
+
+
 class State:
     def __init__(self, project, events=None):
         self.project, self.package = project, Package(project)
@@ -261,7 +266,7 @@ class State:
         results = review["results"]
         if self.pending(review):
             return "waiting"
-        return "pass" if all(results[role]["verdict"] == "pass" for role in review["asked"]["roles"]) else "changes"
+        return "pass" if all(passed(results[role]) for role in review["asked"]["roles"]) else "changes"
 
     def pending(self, review):
         """还没收到结果的那几份请求：[(角色, 请求那条日志)]。请人裁过的，看裁决。"""
@@ -270,7 +275,7 @@ class State:
 
     def failed_roles(self, subject):
         review = self.reviews[subject]
-        return [role for role in review["asked"]["roles"] if review["results"][role]["verdict"] != "pass"]
+        return [role for role in review["asked"]["roles"] if not passed(review["results"][role])]
 
     def cards(self, units):
         """这几块（编号）的卡。改包以后已经没有了的块不算。"""
@@ -506,7 +511,7 @@ def request_paths(state, subject):
 
 
 def result_paths(state, subject):
-    return [f"construction/{r['dir']}/RESULT.json" for r in state.reviews[subject]["results"].values() if r["verdict"] != "pass"]
+    return [f"construction/{r['dir']}/RESULT.json" for r in state.reviews[subject]["results"].values() if not passed(r)]
 
 
 def came_back(project, state, subject):

@@ -130,8 +130,6 @@ def judge(state, subject, number, role, ruling, result):
         what = f"核心页面 {page} 不够分，" + ("不收 pass" if result["verdict"] == "pass" else "又没有写成 must") if main else f"{page} 有低于 {FINE} 分的，没有写成 must"
         what += f"：{told(both, main)}" + ("（两份取低的以后）" if len(both["roles"]) > 1 else "")
         bad.append((what, f"verdict 写 changes，加一条 must，what 用“{page} {low[0]} {both['scores'][ITEMS.index(low[0])]} 分”开头，写清怎么改" + (f"。核心页面要平均 {GOOD} 分、每项至少 {FINE} 分" if main else "")))
-    if result["booked"] and not result["not_tried"] and not [f for f in result["findings"] if f["level"] == "must"]:
-        result["verdict"] = "pass"
     return bad
 
 

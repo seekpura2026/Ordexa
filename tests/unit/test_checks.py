@@ -444,6 +444,11 @@ class Checks(Case):
             self.fill(files)
             self.assertTrue(self.plan("check", "4").strip().endswith(expected))
         self.plan("review", "model")
+        self.answer(self.HINT, verdict="changes")
+        self.plan("review", "model", says=["这一份算过", "第 1 轮评审过了"])
+        self.assertIn("check 5", self.plan("next"))
+
+    HINT = {"id": "F1", "level": "should", "where": "package/requirements.json:1", "what": "可以更清楚"}
 
     def packed(self, files):
         self.fill(files)
@@ -484,6 +489,19 @@ class Checks(Case):
         first = archive.read_bytes()
         self.plan("pack")
         self.assertEqual(archive.read_bytes(), first, "同样的内容要成出同样的包")
+
+    def test_package_review_with_suggestions_only(self):
+        """写了 changes、只有 should：过了，改完 should 直接成包，不开第 2 轮。"""
+        self.planning()
+        self.fill(full())
+        self.plan("review", "package")
+        self.answer(self.HINT, verdict="changes")
+        self.plan("review", "package", says=["F1 都是建议，没有 must，这一份算过", "第 1 轮评审过了"])
+        write(self.root / "package", {"spec.md": "上限 9\n"})
+        self.plan("check", "8")
+        self.assertIn("成包", self.plan("next"))
+        self.plan("pack", says="又改过")
+        self.assertFalse(list((self.root / "construction/reviews/package").glob("2-*")))
 
     def test_package_review_with_a_must(self):
         self.planning()
