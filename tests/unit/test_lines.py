@@ -376,7 +376,9 @@ class Sheets(unittest.TestCase):
             self.assertNotIn(others, text)
             self.assertNotIn("| 例子 |", text)
         self.assertIn("该共用的：是什么，在哪个文件，还有谁会用到", text)
-        self.assertNotIn("这几样已经有了", self.lines.sheet("U-01008"), "没有这张表就不说")
+        self.assertIn("共用的函数和组件各归哪张卡做，看下面列的", text)
+        self.assertNotIn("公共组件", text)
+        self.assertNotIn("这几样这一块要用", self.lines.sheet("U-01008"), "没有这张表就不说")
 
     def test_one_that_borrows(self):
         text = self.lines.sheet("U-01008")

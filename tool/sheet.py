@@ -186,7 +186,7 @@ def meets(lines, unit):
 def places(lines, unit, cards):
     """共用的东西在哪，先看哪几节。"""
     pack, out = lines.pack, ["", "## 共用的东西在哪", ""]
-    out.append("- 登录、权限、菜单外壳、表、公共组件，`S-0` 和样板块都做好了，照用，不另造。各放在哪、一块一个的文件叫什么名字、谁来收，看 `package/design/architecture.md` 的“目录”。")
+    out.append("- 登录、权限、菜单外壳、表，`S-0` 和样板块都做好了；共用的函数和组件各归哪张卡做，看下面列的和 `package/design/architecture.md` “共用的”那张表，已经合进来的照用，不另造。各放在哪、一块一个的文件叫什么名字、谁来收，看同一份的“目录”。")
     out += shared(pack, unit)
     known, pages = pack.pages(), [p for t in (lines.units[lines.sample]["tasks"] if lines.sample else []) for p in lines.cards[t]["pages"]]
     if any(card["pages"] for _, card in cards):
@@ -214,7 +214,7 @@ def shared(pack, unit):
         users = line if column is None or column >= len(row) else row[column]
         return mentions(users, unit) or re.search(r"全部|所有|都用|[每各]一?块", users) or not re.search(r"U-\d", users)  # 写的不是编号，认不出归谁的照样印
     rows = [line for line in table[2:] if mine(line)]
-    return ["- 这几样已经有了，照用，不另写一份：", "", *table[:2], *rows, ""] if rows else []
+    return ["- 这几样这一块要用，归表里写的那张卡做，已经合进来的照用，不另写一份：", "", *table[:2], *rows, ""] if rows else []
 
 
 def back(lines, unit):
