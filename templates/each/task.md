@@ -21,7 +21,7 @@ risk: money, access
 - `package/model.md` 第 2 节“申请”的状态表，第 4 节第 1、2 行
 - `package/design/pages/P-03.md` 全部
 - `package/design/architecture.md` 第 5、6 节；“共用的”里 `reserveStock`、`ReasonDialog` 两行，直接用
-- `package/design/system.md` 的“组件”；照着写的样板页 `app/items/[id]/page.tsx`
+- `package/design/system.md` 的“组件”“招牌”；照着写的样板页 `app/items/[id]/page.tsx`
 
 ## 要改的文件
 - 新建 `lib/requests/approve.ts`、`app/requests/[id]/approve-dialog.tsx`

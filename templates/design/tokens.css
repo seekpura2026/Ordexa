@@ -4,7 +4,8 @@
      例子：--color-text: #1d2521;  在 --color-surface 上 15.6:1 */
   --color-surface: ;
   --color-text: ;
-  --color-border: ;
+  --color-border: ;          /* 输入框、按钮这类控件的边，至少 3:1 */
+  --color-line: ;            /* 表格线、卡片边、分隔线，不算在内 */
   --color-primary: ;
   --color-on-primary: ;
   --color-danger: ;

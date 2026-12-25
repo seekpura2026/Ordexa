@@ -16,7 +16,7 @@
 
 1. `package/modules.json`：你管什么、不管什么、拥有哪些表、用到谁。
 2. `package/requirements/` 里 `module` 是你的每一条，和它们的原文那几行（`sources/`）；`"module":"00"` 的也读。
-3. 公共部分：`spec/00.md`、`design/rules.json`；做到那一步，再读 `model/00.md`、`design/system.md` 和样板页、`design/architecture.md`、`design/api/00.json`。
+3. 公共部分：`spec/00.md`、`design/rules.json`；做到那一步，再读 `model/00.md`、`design/system.md` 和 `design/look/` 的样板页、`design/architecture.md`、`design/api/00.json`。
 4. 你 `uses` 的模块已经写出来的文件，只看和你接得上的几节。
 5. 这一步的说明，全文：`<skill>/guides/plan/` 里的 `3-spec.md`、`4-model.md`、`5-pages.md`、`6-contracts.md`、`7-tasks.md`、`7a-lines.md`，和它们叫你读的那几份。说明里写全系统的事（列有哪几个面、选技术栈和组件库、做样板页、排阶段、派审计、跑工具）归主会话，你跳过。
 
@@ -39,7 +39,7 @@
 
 ## 怎么和别人接得上
 
-- **公共部分有的，照用，不另写一份。** 词、参数、报错结构、组件、格式、`architecture.md` 的“共用的”都先去那里找。没有才写进交回要，不自己造一个像的。页面照样板页写，只写哪里不同；几个面的，表头写 `surface`。
+- **公共部分有的，照用，不另写一份。** 词、参数、报错结构、组件、格式、`architecture.md` 的“共用的”都先去那里找。没有才写进交回要，不自己造一个像的。页面照样板页写，只写哪里不同；长相只有一份，招牌用现成的件，不另做；几个面的，表头写 `surface`。
 - **点名接口和表，写名字**：`approveRequest`、`stock`，或合好的 `design/api.json`、`design/data.sql`。不写 `design/api/03.json`、`design/data/03.sql`：施工方的包里没有它们。
 - **外键指到排在你后面的模块的表**：合好的 SQL 按模块号先后执行，那时表还没建。你这边只建列；写进交回，由那个模块在自己的文件里用 `alter table … add constraint` 加。
 - **别人的表只读。** 要改它，用对方模块在服务端的函数：写清函数名、给什么、回什么、不成时怎样，放进交回的“要别人给”。

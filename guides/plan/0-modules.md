@@ -14,7 +14,7 @@
 | 2 | 不再派，等两个探索回来 | 原始资料 | `product.md` `technical.md` | 逐条比，**切模块** |
 | 3 | 一个模块一个 `module-author` | 模块号、步数 | `spec/03.md` | 先写 `spec/00.md`、`design/rules.json` |
 | 4 | 还是这几个；写完派一个 `package-auditor` | 同上 | `model/03.md` | 先写 `model/00.md`：权限框架、跨模块旅程 |
-| 5 | 还是这几个 | 同上 | `design/pages/P-03….md`、`examples/`、`demo/03.js` | 先定组件库，做外壳和样板页，发给负责人看 |
+| 5 | 还是这几个 | 同上 | `design/pages/P-03….md`、`examples/`、`demo/03.js` | 先定组件库、派设计师、做外壳，样板发给负责人看 |
 | 6 | 还是这几个 | 同上 | `design/api/03.json`、`design/data/03.sql` | 先写架构、目录、约定、命令、部署 |
 | 7 | 还是这几个 | 同上 | `acceptance/03.json`、`tasks/T-03….md` | 排阶段和块，写交接，看 `show lines` |
 | 8 | 三个 `package-auditor` | 工具写的三份请求 | 三份 `RESULT.json` | 改，成包 |
@@ -109,7 +109,7 @@
 | 6 | 其余的技术；`architecture.md`，尤其“共用的”，和“目录”里一块一个文件怎么自动收集；接口和库表的约定（路径、分页、报错、时间、金额、主键的写法）；`external.md`、`commands.json`、`deploy.json`；`design/api/00.json` 放公用的 `components` 和 `getHealth` |
 | 7 | `plan.json` 先只写阶段：每个 START 的 `goal` 是走通哪条主要旅程，`units` 空着，等卡交回再排。模块照它切卡 |
 
-**第 5 步的样板页**照 `5-pages.md` 第 3 节做，用最主要的旅程里的真页面，编号归那个模块（`P-0401`），由你写好；模块会话接过去以后不改样子。发给负责人以后不等答复就派模块。他回了，改 `system.md`、`tokens.css` 和样板页，记进 `rules.json`，下一圈告诉大家；成包之前要有他一句话。
+**第 5 步的样板页**照 `5-pages.md` 第 3 节做，长相全系统只有一份：由你派设计师，模块会话只用，不各做各的。用最主要的旅程里的真页面，编号归那个模块（`P-0401`），页面文件由你写好。发给负责人以后不等答复就派模块。他回了，请设计师改，下一圈告诉大家。
 
 **Demo 分文件**：你写 `demo/index.html`，每个模块写 `demo/03.js`，里面只往 `PAGES` 加自己的页；你在 `index.html` 里各加一行 `<script src="03.js"></script>`。模块要新组件或新样式，写进交回，由你加。
 
