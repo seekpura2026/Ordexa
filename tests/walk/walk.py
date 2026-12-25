@@ -26,7 +26,7 @@ sys.path.insert(0, str(HERE.parent))
 from support import make_skill  # noqa: E402
 
 PLAN_FILES = {
-    1: ["decisions.json"], 2: ["explore"], 3: ["spec.md", "DECISIONS.md", "requirements.json"], 4: ["model.md"],
+    1: ["decisions.json", "requirements.json", "explore/background.json"], 2: ["explore"], 3: ["spec.md", "DECISIONS.md"], 4: ["model.md"],
     5: ["design/pages", "design/system.md", "design/tokens.css", "design/rules.json", "demo"],
     6: ["design/architecture.md", "design/external.md", "design/data.sql", "design/api.json"],
     7: ["acceptance.json", "tasks", "plan.json"], 8: ["START.md"]}
@@ -168,7 +168,13 @@ class Walk:
         put(next(p for p in (self.own / early, TOY / "product" / early) if p.is_file()), self.root / "tests/api/bad-request.test.ts")
         self.step("red T-02", extra="B-009", ok=1, says="proof B-009")
         self.break_it()
-        self.sh(f"python3 package/tool/ordexa.py proof B-009 --break '{self.work / 'break.patch'}'")
+        said = self.sh(f"python3 package/tool/ordexa.py proof B-009 --break '{self.work / 'break.patch'}'", ok=1)
+        assert "代码先写了" in said, said  # 上一组顺手写了它的代码：撤掉那一段，先看到失败，再写回来
+        assert not self.sh("git status --porcelain -- . ':!construction' ':!tests'"), "业务代码要还原"
+        self.sh(f"git apply --exclude='construction/*' '{self.work / 'break.patch'}'")
+        self.step("red T-02", extra="B-009")
+        self.sh(f"git apply -R --exclude='construction/*' '{self.work / 'break.patch'}'")
+        self.step("green T-02")
         self.step("red T-02", ["t02-tests2"])
         self.step("green T-02", ["t02-code2"])
         self.step("refactor T-02", extra="--none '刚写完，没有重复'")
