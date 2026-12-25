@@ -100,12 +100,21 @@ def face(ident="web", walk="e2e", used="看", **more):
             "look": "几种宽度的截图", "keeps": "全在库里", "ship": "十四步", **more}
 
 
+def nodded(files, **more):
+    """给人看、又没有原型的面要有的那条决定：负责人对样板页点过头了。"""
+    where = next((n for n in ("decisions/00.json", "decisions.json") if n in files), "decisions.json")
+    row = {"id": "D-99", "topic": "样板页：用哪一版", "status": "proposed", "choice": "第一版", "source": [], "reason": "一屏看得全", "alternative": "第二版", "ask": True, "answer": "就用第一版", **more}
+    files[where] = [d for d in files.get(where) or [] if d["id"] != "D-99"] + [row]
+    return files
+
+
 def faced(files, *rows):
     """出包时要写的那两样：有哪几个面（没给就是一个命令行），单元测试那一层自己的小测试在哪。"""
     commands = copy.deepcopy(files.get("commands.json"))
     if isinstance(commands, dict) and "unit" in (commands.get("test") or {}):
         commands["test"]["unit"].setdefault("exam", "tests/four.exam")
-    return {"surfaces.json": list(rows) or [face("cli", "unit", "敲")], **files, **({"commands.json": commands} if commands else {})}
+    out = {"surfaces.json": list(rows) or [face("cli", "unit", "敲")], **files, **({"commands.json": commands} if commands else {})}
+    return nodded(out) if any(r["used"] == "看" for r in rows) else out
 
 
 def three_starts():

@@ -334,6 +334,20 @@ class Sheets(unittest.TestCase):
         sources, files = office()
         cls.office = lines.of(package(files, sources))
 
+    def test_shared_things_it_must_use(self):
+        """architecture.md 的“共用的”那张表：这一块要用的几行原样印出来。"""
+        head = "| 什么 | 签名和文件 | 哪张卡做 | 哪几块用 | 最容易弄错 |\n|---|---|---|---|---|\n"
+        mine, others, every = "| 占用库存 | `lib/reserve.ts`：`reserve(tx \\| db)` | T-02 | U-03 申领 | 同一个事务 |", "| 弹窗 | `app/dialog.tsx` | T-03 | U-04 | 关掉再打开 |", "| 写日志 | `lib/log.ts` | T-01 | 每一块 | 只加不改 |"
+        files = units(row("U-02"), row("U-03"), row("U-04"), lines=2)
+        for title in ("### 共用的", "### 2.1 共用的"):
+            files["design/architecture.md"] = f"# 架构\n\n{title}\n先读这张表。\n\n{head}<!-- 例子\n| 例子 | x | T-03 | U-03 | x |\n-->\n{mine}\n{others}\n{every}\n\n## 3. 别的\n"
+            text = lines.of(package(files)).sheet("U-03")
+            self.assertIn(f"{head}{mine}\n{every}\n\n", text)
+            self.assertNotIn(others, text)
+            self.assertNotIn("| 例子 |", text)
+        self.assertIn("该共用的：是什么，在哪个文件，还有谁会用到", text)
+        self.assertNotIn("这几样已经有了", self.lines.sheet("U-01008"), "没有这张表就不说")
+
     def test_one_that_borrows(self):
         text = self.lines.sheet("U-01008")
         for wanted in ("`line/U-01008`", "package/roles/implementer.md", "`python3 package/tool/ordexa.py show T-01008`", "- `src/form_007/**`", "- `src/menu/index.ts`", "先用 U-02006 盘点单 的样例", "`package/examples/form_005.json`",

@@ -19,6 +19,7 @@ import lines
 from base import TOOL, Project, Refusals, Refuse, Usage, sha, to_json, write_file
 from plan import TRACED, Package, affected, changed_files, manifest
 from runner import Recorder, clone, discard, free_port, project_name, scratch, tail
+from surfaces import NOD
 from state import State, need_task, package_commit, progress
 
 SKILL = TOOL.parent
@@ -64,6 +65,9 @@ def init(root, source):
     project.write(root / ".gitignore", "/*.zip\n.DS_Store\n")  # 只挡成包的那个；资料里的 zip 要进 git，评审才看得到
     if not (root / ".git").exists():
         project.git("init", "-q")
+    if not project.known():  # 新电脑：只在这个仓库里写一个名字，后面谁在这里提交都不会失败
+        project.git("config", "user.name", "ordexa")
+        project.git("config", "user.email", "ordexa@localhost")
     project.log("init", source=source.name)
     project.commit("出包开始", [n for n in ("sources", "package", "construction", ".gitignore") if (root / n).is_file() or any((root / n).glob("*"))])
     found = [f"  sources/{where}：{why}" for where, why in secrets(target)]
@@ -218,6 +222,9 @@ def pack(project):
     package = Package(project)
     if package.check(8):
         raise Refusals(package.problems)
+    waits = package.unanswered()
+    if waits:
+        raise Refuse("没答复", NOD, "、".join(package.where("decisions.json", d["id"]) for d in waits), "把样板页发给负责人，说明只差这一句；他回了，原话写进这条决定的 answer，要改的改完再 check")
     from review import need_review
     need_review(project, state, "package")
     later = after_review(project, state.reviews["package"]["asked"]["commit"])

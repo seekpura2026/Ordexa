@@ -13,8 +13,9 @@ import context  # noqa: F401
 import base
 import plan
 import release
+import state
 import tries
-from support import REPO, RUNNER, Case, behavior, card, deploy_plan, face, make_skill, package_files, write
+from support import REPO, RUNNER, Case, behavior, card, deploy_plan, face, make_skill, nodded, package_files, write
 
 HELPER = "export async function checkState() {}\n"
 AXE = "export async function expectNoA11yViolations() {}\n"
@@ -48,7 +49,7 @@ def two():
     files["plan.json"]["starts"][1]["units"][0]["journeys"] = ["J-01", "J-02"]
     files["plan.json"]["needs"] = [{"id": "N-01", "what": "小程序 AppID", "who": "负责人", "before": "T-02", "until": "用测试号"}]
     files["DECISIONS.md"] = "# 给负责人\n## 要您给的\n- N-01 小程序 AppID\n## 这个包没有做的检查\n- 没跑：真机里走一遍\n"
-    return files
+    return nodded(files)
 
 
 FOUR = {"tests/four.exam": "B-9901 会过 | 1 == 1\nB-9902 会失败 | 1 == 2\nB-9903 跳过 | skip\nB-9904 崩掉 | no_such_name\n"}
@@ -176,7 +177,7 @@ class Looks(unittest.TestCase):
             files["surfaces.json"][1].update(walk="e2e", sizes=[390, 1280])
             files["acceptance.json"][2].update(layer="e2e")
             del files["acceptance.json"][2]["journey"]
-        self.refused(share, "面 weapp「面 weapp」没有一条旅程在 e2e 层从头走到尾")
+        self.refused(share, "面 weapp「面 weapp」没有一条旅程在 e2e 层从头走到尾", "给「面 weapp」另写一条从它的入口进来的旅程")
 
     def test_a_journey_only_in_the_unit_layer(self):
         """第二条旅程只写在单测层，不算走到尾。"""
@@ -285,6 +286,63 @@ class Looks(unittest.TestCase):
         for name in ("design/api.json", "design/data.sql"):
             files.pop(name, None)
         self.assertEqual(self.look(files)[0], [])
+
+    def test_the_sample_page_needs_a_word_from_the_owner(self):
+        """给人看、没有原型的面：要有样板页那条决定。照原型的，图真在才不用。"""
+        def without(files):
+            files["decisions.json"] = []
+        self.refused(without, "面 admin、weapp 是给人看的，又没有原型", '"ask": true', upto=5)
+        self.assertFalse([b for b in self.look({**two(), "decisions.json": []}, upto=4)[0] if "样板页" in b])
+        self.refused(lambda f: nodded(f, ask=False), "样板页要请负责人点头", upto=5)
+        self.refused(lambda f: nodded(f, topic="看看样板页"), "样板页要请负责人点头", upto=5)
+        files = two()
+        without(files)
+        files["surfaces.json"][0]["look"] = files["surfaces.json"][1]["look"] = "照原型，1280 宽"
+        files["design/proto/P-01-默认-1280.png"] = files["design/proto/P-011-默认.png"] = "图"
+        self.refused(lambda f: None, "面 weapp 是给人看的，又没有原型", files=files, upto=5)
+        files["design/proto/P-02-默认-1280.png"] = "图"
+        self.assertEqual(self.look(files)[0], [])
+        without(files := two())
+        self.assertEqual(self.look(files, building=True)[0], [], "施工时不再要")
+        self.assertFalse([b for b in self.look({**cli(), "decisions.json": []})[0] if "样板页" in b])
+
+    def test_waits_for_the_sample_page_word(self):
+        self.assertEqual([d["id"] for d in self.look(nodded(two(), answer=""))[2].unanswered()], ["D-99"])
+        self.assertEqual(self.look(two())[2].unanswered(), [])
+        self.assertEqual(self.look(nodded(cli(), answer=""))[2].unanswered(), [], "没有给人看的面，不等")
+
+    def test_needed_only_before_going_live(self):
+        """before 写“上线”：不挡任何一张卡，START.md 和给负责人的话里要有。"""
+        files = two()
+        files["plan.json"]["needs"][0]["before"] = "上线"
+        bad, notes, pack = self.look(files)
+        self.assertEqual(bad, [])
+        self.assertTrue([n for n in notes if "上线之前要拿到，START.md 里没写：N-01 小程序 AppID" in n], notes)
+        self.assertEqual(state.need_line(pack.needs()[0]), "N-01 小程序 AppID：找负责人要，最晚上线之前，不挡哪张卡；没给时用测试号")
+        files["START.md"] = "上线之前要拿到：小程序 AppID\n"
+        self.assertFalse([n for n in self.look(files)[1] if "START.md 里没写" in n])
+        self.refused(lambda f: f["plan.json"]["needs"][0].update(before="发布"), "发布")
+
+    def test_which_guide_for_the_fifth_step(self):
+        """一个给人看的面都没有：读 5b-noscreen；有的，和没有 surfaces.json 的旧包：读 5-pages。"""
+        both = cli()
+        both["surfaces.json"].append(face("web"))
+        for files, name in ((cli(), "5b-noscreen.md"), (two(), "5-pages.md"), (both, "5-pages.md"), (package_files(), "5-pages.md")):
+            self.assertTrue(state.plan_guide(5, self.look(files)[2]).endswith("/guides/plan/" + name))
+        self.assertTrue(state.plan_guide(6, self.look(cli())[2]).endswith("6-contracts.md"))
+
+    def test_a_step_that_is_not_needed_is_told(self):
+        """不适用的部署步骤也是没做的检查：第 8 步列得出来，DECISIONS.md 里没写就提醒。"""
+        files = cli()
+        files["deploy.json"] = deploy_plan()
+        files["deploy.json"]["steps"].pop("migrate", None)
+        files["deploy.json"]["not_needed"] = {"migrate": "没有数据库"}
+        files["DECISIONS.md"] = "# 给负责人\n没有数据库。\n## 这个包没有做的检查\n- 命令行 没有查无障碍：没人看\n"
+        _, notes, pack = self.look(files)
+        self.assertIn("部署步骤 migrate 不适用：没有数据库", [said for _, said in pack.left_out()])
+        self.assertIn("DECISIONS.md 的“这个包没有做的检查”里没写：部署步骤 migrate 不适用：没有数据库", notes)
+        files["DECISIONS.md"] += "- 部署步骤 migrate 不适用：没有数据库\n"
+        self.assertFalse([n for n in self.look(files)[1] if "没有做的检查”里没写" in n])
 
     def test_nothing_for_the_owner_to_decide(self):
         """没有要定的：照“用不上就删掉”删掉 decisions.json，不再说缺文件，不用编一条出来。"""
@@ -448,6 +506,19 @@ class Builds(Case):
         self.ordexa("audit", says=["全部完成。" + waits])
         self.ordexa("status", says="- " + waits)
 
+    def test_a_page_after_the_hash(self):
+        """route 带 # 的页，从 red 走到 green：截图归对页。"""
+        files = two()
+        files["design/pages/P-01.md"] = files["design/pages/P-01.md"].replace("route: /\n", "route: /#/orders\n")
+        self.put(files)
+        self.ordexa("exam")
+        self.first_start()
+        write(self.root, {"src/app.py": "stock = 5\npage = 0\n", "tests/e2e/a.page": self.WEB.replace("| / ", "| /#/orders "), "weapp/tests/e2e/a.page": self.APP})
+        self.ordexa("red", "T-02")
+        write(self.root, {"src/app.py": "stock = 5\npage = 1\n", "weapp/src/app.py": "page = 1\n"})
+        self.ordexa("green", "T-02")
+        self.assertEqual(sorted({p.parent.name for p in (self.root / "construction/shots").rglob("*.jpg")}), ["P-01", "P-02"])
+
     def test_said_for_the_phone(self):
         """测试替手机答的：评审请求里看得出是哪几条，最后一句话也带着。正当的 404 页声明过就过。"""
         self.put()
@@ -523,6 +594,7 @@ class NoPages(Case):
         write(self.root, FOUR)
         self.ordexa("exam")
         self.two_starts()
+        self.assertFalse([e for e in self.log_rows("refactor") if e.get("rules")], "没有页面，不数查了几页")
         self.ordexa("review", "U-02")
         text = self.request("reviews/U-02/1-product")
         for part in ("这里没有页面，话术里说用浏览器的，换成这样", "从哪进来：命令行：supplies --help"):
@@ -642,6 +714,19 @@ class NoPages(Case):
 
     APP = "$HOME/{name}"
 
+    def test_old_version_could_already_write(self):
+        """按计划上一版已经有写数据的接口，mark 在旧版上没成：演练不过，不能说一句“没有比数据”就放行。"""
+        files = self.deploys(mark=f"grep -q take {self.APP}/site && echo pen-3 >> {self.APP}/data")
+        files["design/api.json"] = {"openapi": "3.1.0", "paths": {"/works": {"post": {"operationId": "addWork", "x-requirements": [], "x-tables": {"read": [], "write": ["works"]}, "x-roles": {"公开": "都行"}, "x-caller": "external", "responses": {"201": {}}}}}}
+        files["design/data.sql"] = "create table works (id int);\n"
+        files["tasks/T-01.md"] = card("T-01", "B-001", operations="addWork", tables="works")
+        self.build(files, exam=False)
+        write(self.root, FOUR)
+        self.ordexa("exam")
+        self.first_start()
+        self.card_two()
+        self.assertNotIn("没有比数据", self.ordexa("rehearse", ok=1, says="mark"))
+
     def test_old_version_has_its_own_smoke(self):
         """退回去以后跑旧版自己那份冒烟；没有接口、写了 mark 的，升级和退回也比数据。"""
         said = self.rehearse(self.deploys(smoke=f"sh deploy/smoke.sh {self.APP}", rollback=f"sh -c 'git show {{prev}}:src/app.py > {self.APP}/site'"))
@@ -714,10 +799,10 @@ class Speed(Case):
         self.build(files, exam=False)
         write(self.root, {**FOUR, "slow.py": run})
 
-    def ran(self, what):
+    def ran(self, what, env=None):
         """这一次跑了哪几层，照先后。"""
         folder = sorted((self.root / "construction").glob(what))[-1]
-        return [r["name"] for r in json.loads((folder / "record.json").read_text(encoding="utf-8"))["commands"] if r["name"] in ("unit", "slow")]
+        return [r["env"].get(env) if env else r["name"] for r in json.loads((folder / "record.json").read_text(encoding="utf-8"))["commands"] if r["name"] in ("unit", "slow")]
 
     def test_runs_last_and_alone(self):
         self.slow()
@@ -737,6 +822,7 @@ class Speed(Case):
         self.passed("U-02")
         self.ordexa("verify")
         self.assertEqual(self.ran("verify/*"), ["unit", "slow"])
+        self.assertEqual(self.ran("verify/*", "ORDEXA_WORKERS")[1], "1", "量快慢的只开一个进程，不和自己抢")
         self.assertEqual(self.log_rows("verify")[-1]["speed"], {"B-004": ["5 万条里查：80 毫秒"]})
         self.ordexa("rehearse")
 

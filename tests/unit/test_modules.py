@@ -9,6 +9,7 @@ from pathlib import Path
 
 import context  # noqa: F401
 import base
+import modules
 import named
 import plan
 from big import MODULES, big, by_module
@@ -64,9 +65,9 @@ class Whole(Case):
             old.rename(package / stem / ("00" + old.suffix))
         self.put("surfaces.json", "decisions/", "requirements/", "explore/background.json")
         self.run_tool("check", "1")
-        self.says("第 2 步", "范围内的需求有 72 条", "“第 2 步：对账，切模块”")
+        self.says("第 2 步", without=["写不下来"])  # 72 条还不到线；要不要切，写包的人也可以自己定
         self.put("explore/")
-        self.assertIn("先切模块", self.run_tool("check", "2"))
+        self.assertNotIn("先切模块", self.run_tool("check", "2"))
         self.put("modules.json")
         self.assertNotIn("提醒", self.run_tool("check", "2"))
         self.turn(3, ["spec/00.md", "design/rules.json", "DECISIONS.md"], ["spec/"])
@@ -237,8 +238,25 @@ class Table(Look):
 
     def test_a_long_source_or_many_needs_are_reminded(self):
         self.reminded(None, "资料有 40,000 字，一个会话写不下来", files=package_files(), sources={"PRD.md": "库存不能是负数。" * 5000 + "\n"}, upto=2)
-        self.reminded(None, "范围内的需求有 72 条，一个会话写不下来", files=SMALL, upto=2)
-        self.reminded(None, "一个会话写不下来", 0, files=SMALL, upto=3)
+        def many(count):
+            row = SMALL["requirements.json"][0]
+            return {**SMALL, "requirements.json": [{**row, "id": f"R-{n:03}", "scope": "in"} for n in range(1, count + 1)]}
+        for count, step, times in ((100, 2, 0), (101, 2, 1), (101, 3, 0)):
+            notes = self.look(files=many(count), upto=step)[1]
+            self.assertEqual(len([n for n in notes if "范围内的需求有 101 条，一个会话写不下来" in n]), times, notes)
+        with tempfile.TemporaryDirectory() as folder:
+            write(Path(folder), {"sources/PRD.md": "x\n"})
+            write(Path(folder) / "package", many(101))
+            said, = modules.hint(plan.Package(base.Project(folder)), 2)
+            self.assertIn("范围内的需求有 101 条，对完账接着切模块", said)
+            self.assertIn("“第 2 步：对账，切模块”", said)
+
+    def test_short_ids_from_before_the_cut(self):
+        """切模块之前编的 P-09、R-001、D-09 留着，算公共的，不报断链。"""
+        def spoil(files):
+            files["design/pages/P-09.md"] = files["design/pages/P-02003.md"].replace("P-02003", "P-09")
+            files["decisions/00.json"] = [*files.get("decisions/00.json", []), {**files["decisions/03.json"][0], "id": "D-09"}]
+        self.assertFalse([b for b in self.look(spoil, upto=5)[0] if "哪个模块" in b[1]])
 
     def test_the_table_itself(self):
         def row(**change):
@@ -266,7 +284,7 @@ class Table(Look):
 
     def test_the_old_short_decisions_are_public(self):
         def spoil(files):
-            files["decisions/00.json"] = [{**files["decisions/01.json"][0], "id": "D-07"}]
+            files["decisions/00.json"] = [{**files["decisions/01.json"][0], "id": "D-07"}, *files["decisions/00.json"]]
         self.assertEqual(self.look(spoil)[0], [])
 
     def test_a_row_in_the_wrong_file(self):

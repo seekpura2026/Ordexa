@@ -11,6 +11,8 @@ from trace import listed
 NAME = "surfaces.json"
 USED = ("看", "敲", "调")
 WEB = ("390", "768", "1280")   # 没写尺寸时用的三种
+PICTURES = (".png", ".jpg", ".jpeg", ".webp")
+NOD = "还差负责人对样板页的一句话"
 PHONE = 480                    # 不超过它的才算手机
 WORDS = ("小程序", "桌面", "安装包", "命令行", "App", "SDK", "开放接口")
 KEPT = ("mark", "read", "restart", "backup", "wipe", "restore")   # 有一个面存东西就都要
@@ -215,6 +217,31 @@ class Surfaces:
                 said = page.get("surface")
                 self.bad("断链", f"{ident} 的 surface 写的是“{said}”，没有这个面" if said else f"有 {len(rows)} 个面，{ident} 没写归哪一个", self.where(f"design/pages/{ident}.md"), f"表头写 surface: {'、'.join(r['id'] for r in rows)} 里的一个")
 
+        self.check_nod()
+
+    def seen_faces(self):
+        return [r for r in self.surfaces() if r.get("used") == "看"]
+
+    def nods(self):
+        """样板页那条决定：topic 以“样板页”开头，ask 是 true。"""
+        return [d for d in self.decisions(need=False) if d.get("topic", "").startswith("样板页") and d.get("ask")]
+
+    def lacks_nod(self):
+        """给人看、又没有原型的面：样子要负责人点头。照原型的，look 这么写，design/proto/ 里还要真有它的图。"""
+        shots = [p.name for p in (self.dir / "design/proto").rglob("*") if p.suffix.lower() in PICTURES]
+        return [r for r in self.seen_faces() if self.has_surfaces() and not (
+            str(r.get("look") or "").startswith("照原型") and any(re.match(re.escape(p) + r"(?!\d)", n) for p in self.pages() if self.surface_of(p) is r for n in shots))]
+
+    def unanswered(self):
+        """还没有负责人一句话的那几条；都有原型、没有给人看的面，就不等。"""
+        return [d for d in self.nods() if not d.get("answer", "").strip()] if self.lacks_nod() else []
+
+    def check_nod(self):
+        rows = self.lacks_nod() if not self.project.building and not self.nods() else []
+        if rows:
+            self.bad("没归属", f"面 {'、'.join(r['id'] for r in rows)} 是给人看的，又没有原型：样板页要请负责人点头，decisions.json 里没有这条", "package/decisions.json",
+                     '加一条，topic 以“样板页”开头（“样板页：用哪一版”），"ask": true；他回的话写进 answer。照原型做的不用：look 以“照原型”开头，图放进 design/proto/，文件名以页面编号开头（P-01-默认-1280.png）')
+
     def surfaces_6(self):
         layers, groups = self.layers(), {}
         self.check_exams()
@@ -269,11 +296,11 @@ class Surfaces:
                 continue
             if loose:
                 self.bad("没覆盖", f"{'、'.join(r['id'] + '「' + r.get('title', '') + '」' for r in alone)} 都在 {walk} 层走，没写 page 的旅程只有 {len(loose)} 条，抵不了 {len(alone)} 个面", self.place("acceptance.json"),
-                         f'一个面至少一条 "layer":"{walk}","journey":"J-…" 的行为，用做好的成品从头走到尾：' + "；".join(f"{r['id']} 从“{r.get('enter', '')}”进去" for r in alone) + "。有页面的写上 page，就认得出是哪个面的")
+                         f'一个面至少一条 "layer":"{walk}","journey":"J-…" 的行为，用做好的成品从头走到尾。给 ' + "、".join(f"「{r.get('title', '')}」" for r in alone[len(loose):] or alone) + " 另写一条从它的入口（" + "；".join(f"“{r.get('enter', '')}”" for r in alone[len(loose):] or alone) + "）进来的旅程，不是把原来那条拆开。有页面的写上 page，就认得出是哪个面的")
                 continue
             for row in alone:
                 self.bad("没覆盖", f"面 {row['id']}「{row.get('title', '')}」没有一条旅程在 {walk} 层从头走到尾", self.place("acceptance.json"),
-                         f'加一条 "layer":"{walk}","journey":"J-…" 的行为：用做好的成品，从“{row.get("enter", "")}”进去；写在别的层、直接调内部函数的不算')
+                         f'给「{row.get("title", "")}」另写一条从它的入口进来的旅程："layer":"{walk}","journey":"J-…"，用做好的成品，从“{row.get("enter", "")}”进去；写在别的层、直接调内部函数的不算')
 
     def surfaces_8(self):
         rows = self.left_out()

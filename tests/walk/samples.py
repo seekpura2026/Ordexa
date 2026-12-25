@@ -21,12 +21,13 @@ from support import make_skill  # noqa: E402
 STARTER = REPO / "starters/node-next"
 STEPS = {1: ["surfaces.json", "decisions.json", "requirements.json", "explore/background.json"], 2: ["explore"], 3: ["spec.md", "DECISIONS.md"], 4: ["model.md"], 5: ["design/pages", "design/system.md", "design/tokens.css", "design/rules.json", "demo"],
          6: ["design/architecture.md", "design/external.md", "design/api.json", "design/data.sql", "commands.json", "deploy.json"], 7: ["acceptance.json", "tasks", "plan.json", "examples"], 8: ["START.md"]}
-LIMIT = 120
+LIMIT = 300  # 机器忙的时候 works 要 100 秒上下
 
 
 class Sample(Walk):
     """先按步写包，再一张卡一张卡做。用不上的模板删掉：没有接口就没有 api.json，没有库就没有 data.sql。"""
     name = ""
+    LEFT = ()  # 查到第 8 步要列出来的没做的检查
 
     def __init__(self, work):
         self.home = HERE / "samples" / self.name
@@ -52,7 +53,9 @@ class Sample(Walk):
         for step in range(1, 8):
             self.step(f"check {step}", [write(step)])
         self.step("review package", [write(8)])
-        self.left_out = self.sh(f"{tool} --root '{self.plan}' check 8")
+        said = self.sh(f"{tool} --root '{self.plan}' check 8").split("要一条不少：\n")
+        missing = [x for x in self.LEFT if f"- {x}" not in said[-1].splitlines()]
+        assert len(said) == 2 and not missing, f"查到第 8 步没列出：{missing}\n{said[-1]}"
         self.step("review package", [self.verdict()])
         self.step("pack")
         archive, = self.plan.glob("*.zip")
@@ -115,6 +118,7 @@ class Sample(Walk):
 class Cli(Sample):
     """命令行：Python 标准库，不联网。没有页面、没有接口、没有起步模板；库存存在用户目录里。"""
     name = "cli"
+    LEFT = ("部署步骤 migrate 不适用：没有数据库", "部署步骤 backup 不适用：库存在行政自己的电脑上，我们备份不了", "命令行 没有查无障碍：没人看")
 
     def go(self):
         self.planning()
@@ -131,8 +135,9 @@ class Cli(Sample):
 
 
 class Weapp(Sample):
-    """后台加小程序：两个面、两组宽度、两个目录。浏览器是假的，只证明工具这一侧接得住。"""
+    """后台加小程序：两个面、两组宽度、两个目录。浏览器是假的：axe 的结果、页面规则、截图、考工具的四个小测试，都是 fake_playwright.py 编出来的，只证明工具这一侧接得住。"""
     name = "weapp"
+    LEFT = ("部署步骤 migrate 不适用：没有数据库", "没跑：顾客小程序：微信开发者工具和真机里走一遍主旅程")
 
     def go(self):
         self.planning()
@@ -155,6 +160,7 @@ class Weapp(Sample):
 class Works(Sample):
     """作品展示：没有库、没有接口、不用登录，有一个真的返回 404 的页，内容滚到才浮现。用真的浏览器。"""
     name = "works"
+    LEFT = tuple(f"部署步骤 {name} 不适用：不存东西，内容都在 git 里" for name in ("migrate", "mark", "read", "restart", "backup", "wipe", "restore"))
 
     def go(self):
         self.planning()

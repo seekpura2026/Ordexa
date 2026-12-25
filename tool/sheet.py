@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import re
 
+from base import mentions
+from trace import cells
+
 RUN = "python3 package/tool/ordexa.py"
 MADE = "工具从计划和任务卡算出来的，不手改；改了包，`change end` 会重写。"
 
@@ -183,6 +186,7 @@ def places(lines, unit, cards):
     """共用的东西在哪，先看哪几节。"""
     pack, out = lines.pack, ["", "## 共用的东西在哪", ""]
     out.append("- 登录、权限、菜单外壳、表、公共组件，`S-0` 和样板块都做好了，照用，不另造。各放在哪、一块一个的文件叫什么名字、谁来收，看 `package/design/architecture.md` 的“目录”。")
+    out += shared(pack, unit)
     known, pages = pack.pages(), [p for t in (lines.units[lines.sample]["tasks"] if lines.sample else []) for p in lines.cards[t]["pages"]]
     if any(card["pages"] for _, card in cards):
         out.append(f"- 页面的样子照 `package/design/system.md`" + (f"，和样板块已经做好的 {joined([p + ' ' + known[p]['title'] for p in dict.fromkeys(pages) if p in known])}" if pages else "") + "。" + "用词、日期和金额的写法照 `package/design/rules.json`。" * (pack.dir / "design/rules.json").is_file())
@@ -198,10 +202,24 @@ def places(lines, unit, cards):
     return out
 
 
+def shared(pack, unit):
+    """architecture.md“共用的”那张表里，这一块要用的几行，原样。"""
+    table = [line for line in section(pack.raw("design/architecture.md"), r"(?:[\d.、]+[ \t]*)?共用的") if line.lstrip().startswith("|")]
+    if not table[2:]:
+        return []
+    column = next((k for k, title in enumerate(cells(table[0])) if "哪几块" in title), None)
+    def mine(line):
+        row = cells(line)
+        users = line if column is None or column >= len(row) else row[column]
+        return mentions(users, unit) or re.search(r"全部|所有|都用|[每各]一?块", users)
+    rows = [line for line in table[2:] if mine(line)]
+    return ["- 这几样已经有了，照用，不另写一份：", "", *table[:2], *rows, ""] if rows else []
+
+
 def back(lines, unit):
     return ["", "## 做完交回", "",
             f"做完是指：`{RUN} next` 说这块的卡都关了；`git status --short` 什么都不打印。做不下去也照样交回，先做完不受影响的。", "",
             "不另写文件，只回复下面这些，没有的写“无”，然后停下等话：", "", "```text",
             f"{unit} 做完 | 做完但有疑问 | 做不下去", f"关了的卡：{' '.join(lines.units[unit]['tasks'])}", "最后的提交：…",
-            "接头测试：哪几条过了，哪几条在等谁", "动了单子以外的文件：哪个，为什么", "自己定的事：…", "包里要改的、要主线做的：…", "没做到的、没把握的：…", "```", "",
+            "接头测试：哪几条过了，哪几条在等谁", "动了单子以外的文件：哪个，为什么", "自己定的事：…", "包里要改的、要主线做的：…", "没做到的、没把握的：…", "该共用的：是什么，在哪个文件，还有谁会用到", "```", "",
             f"合并由主线做，你不合。退回来的话：先运行 `{RUN} line` 把主线合进来，再照它说的重开卡，改好，重新交回。"]

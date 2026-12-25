@@ -11,7 +11,8 @@ import modules
 import score
 from base import TOOL, Refuse, sha
 from lines import of as lines_of_plan
-from plan import GUIDES, STEPS, Package, changed_files
+from plan import GUIDES, LAUNCH, STEPS, Package, changed_files
+from surfaces import NOD
 
 
 HELPERS = ("expectNoA11yViolations", "checkState")   # 页面助手导出的名字
@@ -448,7 +449,7 @@ def way_back(project):
     if project.git("ls-files", "-o", "--", "package").text.strip():
         command += " && git clean -fdxq -- package"
     if project.git("diff", "--quiet", good, "HEAD", "--", "package", check=False).returncode:
-        command += " && git commit -qm 还原包 -- package"
+        command += f" && {' '.join(['git', *project.who()])} commit -qm 还原包 -- package"
     return command
 
 
@@ -462,8 +463,9 @@ def guide(name, *sections):
     return f"package/guide/{name}.md 的" + "".join(f"“{s}”" for s in sections)
 
 
-def plan_guide(step):
-    return str(TOOL.parent / "guides/plan" / f"{GUIDES[step]}.md")
+def plan_guide(step, package=None):
+    name = "5b-noscreen" if step == 5 and package and package.has_surfaces() and not package.seen_faces() else GUIDES[step]
+    return str(TOOL.parent / "guides/plan" / f"{name}.md")
 
 
 def next_step(project):
@@ -476,7 +478,7 @@ def next_planning(project):
         return say("还没开始", "建出包的工作目录", "SKILL.md", project.command("init <资料目录>"))
     tree = project.tree() if project.has_repo() else ""
     for step in range(1, 9):
-        now, read = f"出包第 {step} 步，共 8 步：{STEPS[step]}", plan_guide(step)
+        now, read = f"出包第 {step} 步，共 8 步：{STEPS[step]}", plan_guide(step, state.package)
         if step in modules.PUBLIC and step not in state.steps and modules.big(state.package):
             what, section, ready = modules.turn(state.package, step)
             return say(now, what, f"{modules.GUIDE} 的“{section}”，{read}", cmd(f"check {step}" if ready else "next"))
@@ -485,7 +487,7 @@ def next_planning(project):
         subject = {4: "model", 8: "package"}.get(step)
         got = state.review_state(subject, tree)
         # 需求不多时，模型由成包前的评审一起看
-        if not subject or got == "pass" or (subject == "model" and got == "none" and len(state.package.in_scope()) <= 60 and not modules.big(state.package)):
+        if not subject or got == "pass" or (subject == "model" and got == "none" and len(state.package.in_scope()) <= modules.MANY and not modules.big(state.package)):
             continue
         if got == "waiting":
             return say(now, "把评审请求各交给一个新会话，等它们写出 RESULT.json：" + "、".join(request_paths(state, subject)), read, cmd(f"review {subject}"))
@@ -494,7 +496,7 @@ def next_planning(project):
         what = "照发现改过了，再送一轮" if got == "again" else "把 START.md、DECISIONS.md 写完，全部查漏通过后送评审" if step == 8 else "送评审"
         return say(now, what, read, cmd(f"review {subject}"))
     if not state.packed or state.packed["tree"] != tree:
-        return say("出包第 8 步，共 8 步：成包", "评审过了，成包", plan_guide(8), cmd("pack"))
+        return say("出包第 8 步，共 8 步：成包", "评审过了，成包", plan_guide(8), cmd("pack"), [f"{NOD}。没有就停在这里等，成不了包"] if state.package.unanswered() else [])
     return say("包已经成了", f"把 {state.packed['zip']} 解压到一个新的空目录，施工从那里开始", "解压出来的 START.md", "在新目录里 python3 package/tool/ordexa.py next")
 
 
@@ -839,7 +841,7 @@ def except_line(x):
 
 
 def need_line(n):
-    return f"{n['id']} {n['what']}：找{n['who']}要，最晚 {n['before']} 之前；没给时{n['until']}"
+    return f"{n['id']} {n['what']}：找{n['who']}要，最晚{'上线' if n['before'] == LAUNCH else ' ' + n['before'] + ' '}之前{'，不挡哪张卡' if n['before'] == LAUNCH else ''}；没给时{n['until']}"
 
 
 def handoff_line(h):

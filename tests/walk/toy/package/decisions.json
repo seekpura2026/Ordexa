@@ -1,5 +1,6 @@
 [
  {"id": "D-01", "topic": "数据库", "status": "proposed", "choice": "PostgreSQL", "source": [], "reason": "要靠事务防止库存变负数", "alternative": "SQLite", "ask": false},
  {"id": "D-02", "topic": "库存不够时", "status": "written", "choice": "整单拒绝，告诉还剩多少", "source": ["PRD.md:10"], "reason": "PRD 写明", "alternative": "", "ask": false},
- {"id": "D-03", "topic": "要不要登录", "status": "proposed", "choice": "第一版不登录", "source": [], "reason": "PRD 没提", "alternative": "接公司账号", "ask": true}
+ {"id": "D-03", "topic": "要不要登录", "status": "proposed", "choice": "第一版不登录", "source": [], "reason": "PRD 没提", "alternative": "接公司账号", "ask": true},
+ {"id": "D-04", "topic": "样板页：用哪一版", "status": "proposed", "choice": "第一版，一屏看得见库存和数量", "source": [], "reason": "手机上不用滚", "alternative": "第二版，分两步填", "ask": true, "answer": "就第一版"}
 ]

@@ -18,6 +18,7 @@ from parts import Parts
 from surfaces import NAME as SURFACES, Surfaces
 
 STEPS = {1: "对齐真源", 2: "双轴探索", 3: "定规格", 4: "建模", 5: "页面、设计系统、Demo", 6: "工程合同", 7: "任务和验收", 8: "成包"}
+LAUNCH = "上线"   # needs 的 before 写它：不挡任何一张卡，只挡上线
 GUIDES = {1: "1-sources", 2: "2-explore", 3: "3-spec", 4: "4-model", 5: "5-pages", 6: "6-contracts", 7: "7-tasks", 8: "8-pack"}
 DEPLOY_STEPS = ["build", "up", "migrate", "smoke", "mark", "read", "restart", "backup", "wipe", "restore", "upgrade",
                 "rollback", "stop", "down"]
@@ -146,13 +147,13 @@ class Package(Parts, Surfaces):
             return ""
         data = path.read_text(encoding="utf-8-sig", errors="replace")
         if need:
-            self.not_template(name)
+            self.not_template(name, need)
         return data
 
-    def not_template(self, name):
+    def not_template(self, name, need=False):
         if ("same", name) not in self._read and self.is_template(name):
             self._read["same", name] = True
-            self.bad("缺文件", f"{name} 还是没动过的模板", self.where(name), "照这个项目重写；用不上就删掉")
+            self.bad("缺文件", f"{name} 还是没动过的模板", self.where(name), "照这个项目重写" + ("" if need else "；用不上就删掉"))
 
     def json(self, name, need=True):
         """读一次就记住；类型不对的地方都报出来，换成空的。是目录的，合成一份。"""
@@ -757,7 +758,8 @@ class Package(Parts, Surfaces):
         part = re.search(r"^#+[^\n]*要[您你]给的[^\n]*\n(.*?)(?=^#|\Z)", text, re.M | re.S)
         rows = [r.strip()[1:].strip() for r in part.group(1).splitlines() if re.match(r"\s*[-*]\s", r)] if part else []
         for n in self.needs():
-            self.link(n["before"], tasks, "任务", self.where("plan.json", n["id"]))
+            if n["before"] != LAUNCH:
+                self.link(n["before"], tasks, "任务", self.where("plan.json", n["id"]))
         lost = [f"{n['id']} {n['what']}" for n in self.needs() if not any(n["what"] in r or mentions(r, n["id"]) for r in rows)]
         if lost:
             self.project.remind("plan.json 的 needs 有，DECISIONS.md 的“要您给的”没写：" + "、".join(lost))
@@ -838,7 +840,10 @@ class Package(Parts, Surfaces):
                 self.bad("没覆盖", f"旅程 {ident} {title} 没有从头走到尾的 {'、'.join(dict.fromkeys(walks)) or 'e2e'}", spot, f'加一条 "layer":"{(walks or ["e2e"])[0]}","journey":"{ident}" 的行为')
 
     def check_8(self):
-        self.text("START.md")
+        start = self.text("START.md")
+        late = [f"{n['id']} {n['what']}" for n in self.needs() if n["before"] == LAUNCH and n["what"] not in start and not mentions(start, n["id"])]
+        if late and not self.project.building:
+            self.project.remind("这几样上线之前要拿到，START.md 里没写：" + "、".join(late))
         templates = TOOL.parent / "templates"
         for path in sorted(templates.rglob("*")):
             self.not_template(path.relative_to(templates).as_posix())

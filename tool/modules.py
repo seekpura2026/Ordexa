@@ -6,7 +6,7 @@ import re
 from base import TOOL
 from trace import listed, tell
 
-MANY, LONG = 60, 30_000
+MANY, LONG = 100, 30_000
 GUIDE = TOOL.parent / "guides/plan/0-modules.md"
 IDS = {2: "D", 4: "J", 5: "P", 7: "BTU"}
 WHAT = {"D": "决定", "J": "旅程", "P": "页面", "B": "行为", "T": "卡", "U": "块"}
@@ -18,8 +18,9 @@ def big(pack):
 
 
 def number(ident):
-    """B-03045 → "03"。"""
-    return ident.partition("-")[2][:2]
+    """B-03045 → "03"。切模块之前编的 D-01、P-01、R-001 没有模块号，算公共的。"""
+    digits = ident.partition("-")[2]
+    return "00" if ident[:1] in "DPR" and len(digits) < 4 else digits[:2]
 
 
 def table(pack):
@@ -96,7 +97,7 @@ def check_ids(pack, kinds, known):
     lost, moved = [], []
     for kind in kinds:
         for ident in rows[kind]():
-            mine = "00" if kind == "D" and len(ident) < 6 else number(ident)  # 切模块之前登记的 D-01 算公共的
+            mine = number(ident)
             if mine not in known:
                 lost.append((f"{WHAT[kind]} {ident} 的前两位 {mine} 不是哪个模块的编号", spot(pack, kind, ident)))
             elif kind in "BDJ" and pack.split(FILES[kind]):

@@ -3,15 +3,18 @@ import copy
 import io
 import json
 import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 import zipfile
 from datetime import date
 from pathlib import Path
+from unittest import mock
 
 import context  # noqa: F401
 from release import secrets
-from support import face, faced, GUARD, REPO, Case, behavior, card, git, make_skill, package_files, three_starts, write
+from support import face, faced, GUARD, REPO, Case, behavior, card, git, make_skill, nodded, package_files, three_starts, write
 
 
 def full():
@@ -435,8 +438,8 @@ class Checks(Case):
     def test_model_is_reviewed_alone_only_when_the_package_is_big(self):
         self.planning()
         files = full()
-        for count, expected in ((60, "check 5"), (61, "review model")):
-            files["requirements.json"] = [{"id": f"R-0{n:02}", "text": "x", "source": ["PRD.md:1"], "origin": "written", "scope": "in"} for n in range(1, count + 1)]
+        for count, expected in ((100, "check 5"), (101, "review model")):
+            files["requirements.json"] = [{"id": f"R-{n:03}", "text": "x", "source": ["PRD.md:1"], "origin": "written", "scope": "in"} for n in range(1, count + 1)]
             self.fill(files)
             self.assertTrue(self.plan("check", "4").strip().endswith(expected))
         self.plan("review", "model")
@@ -505,7 +508,36 @@ class Checks(Case):
         write(self.skill / "templates", {"decisions.json": []})
         self.fill(full())
         write(self.root / "package", {"decisions.json": (self.skill / "templates/decisions.json").read_text(encoding="utf-8")})
-        self.plan("check", "1", ok=1, says="还是没动过的模板")
+        self.plan("check", "1", ok=1, says=["还是没动过的模板", "用不上就删掉"])
+        write(self.skill / "templates", {"spec.md": "# 规格\n"})
+        self.fill({**full(), "spec.md": "# 规格\n"})
+        said = self.plan("check", "3", ok=1, says="spec.md 还是没动过的模板")
+        self.assertNotIn("用不上就删掉", said, "必须写的，删了只会换成“缺文件”")
+
+    def test_pack_waits_for_the_sample_page_word(self):
+        self.planning()
+        files = nodded(full(), answer="")
+        self.packed(files)
+        self.plan("check", "8")
+        self.assertIn("另外：还差负责人对样板页的一句话", self.plan("next"))
+        self.plan("pack", ok=1, says=["还差负责人对样板页的一句话", "decisions.json"])
+        self.assertEqual(list(self.root.glob("*.zip")), [])
+        self.packed(nodded(files))
+        self.assertNotIn("样板页的一句话", self.plan("next"))
+        self.plan("pack", says="成包了")
+
+    def test_commits_work_when_git_does_not_know_who(self):
+        """新电脑没设 git 身份：init 以后在这个目录里提交，也不会失败；设过的不动。"""
+        config = self.box / "gitconfig"
+        env = {k: v for k, v in self.env.items() if not re.match(r"GIT_(AUTHOR|COMMITTER)_|EMAIL$", k)}
+        for known, text in ((True, "[user]\nname = t\nemail = t@t\n"), (False, "[user]\nuseConfigOnly = true\n")):
+            with self.subTest(known), mock.patch.object(self, "env", {**env, "GIT_CONFIG_GLOBAL": str(config), "GIT_CONFIG_NOSYSTEM": "1"}):
+                config.write_text(text, encoding="utf-8")
+                shutil.rmtree(self.root, True)
+                self.planning()
+                write(self.root, {"package/spec.md": "x"})
+                done = subprocess.run("git add -A && git commit -qm 写规格 && git log -1 --format=%an", shell=True, cwd=self.root, env=self.env, capture_output=True, text=True)
+                self.assertEqual((done.returncode, done.stdout.strip()), (0, "t" if known else "ordexa"), done.stderr)
 
     def test_any_file_left_as_the_template(self):
         self.skill = make_skill(self.box / "技 能")

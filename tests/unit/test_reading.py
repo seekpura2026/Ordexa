@@ -145,6 +145,13 @@ import d from './data.json'\nimport x from 'node:fs'\nimport y from './没有'\n
             **{f'<failure message="{said}"/>': "failed:assertion" for said in ("XCTAssertEqual failed: (&quot;没连上&quot;) is not equal to (&quot;已连上&quot;)", "XCTAssertTrue failed - 打印机没连上时要说一声", "Expectation failed: (status → &quot;is not running&quot;) == &quot;running&quot;",
                                                                                   "状态应该是“已连上”，实际是“没连上”", "Failed: DID NOT RAISE x", "main_test.go:9: want 3, got 4", "order.total: want 3, got 4", "Value of: Take(1)")},
             '<failure type="RSpec::Expectations::ExpectationNotMetError" message="expected 3"/>': "failed:assertion", '<failure type="Xunit.Sdk.TrueException" message="x"/>': "failed:assertion", '<failure type="REQUIRE" message="x"/>': "failed:assertion",
+            # 要对的两边正好是“没连上”这种字
+            '<failure type="RSpec::Expectations::ExpectationNotMetError" message="&#10;expected: &quot;Connection refused&quot;&#10;     got: &quot;ok&quot;"/>': "failed:assertion",
+            '<failure message="expected: &quot;Connection refused&quot;&#10;     got: &quot;ok&quot;"/>': "failed:assertion",
+            '<failure type="PHPUnit\\Framework\\ExpectationFailedException">PrinterTest::testOffline&#10;Failed asserting that two strings are equal.&#10;--- Expected&#10;+++ Actual&#10;-\'没连上\'&#10;+\'\'</failure>': "failed:assertion",
+            '<failure message="Failed asserting that \'已连上\' is identical to \'没连上\'."/>': "failed:assertion",
+            '<failure message="XCTAssertEqual failed: (&quot;ok&quot;) is not equal to (&quot;Connection refused&quot;)"/>': "failed:assertion",
+            '<failure message="Expectation failed: (printer.said → &quot;ok&quot;) == &quot;Connection refused&quot;"/>': "failed:assertion",
             '<error message="fixture failed"/>': "failed:error", "<skipped/>": "skipped", "<flakyFailure/>": "flaky", "": "passed"}
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "r.xml"
