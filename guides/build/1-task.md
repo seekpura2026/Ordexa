@@ -32,6 +32,8 @@ test.each([
 });
 ```
 
+先自己跑一次 `commands.json` 的 `check`（类型、lint），改干净再 `red`：测试一红就锁住了，类型错到 `done` 才报，要重来一遍。
+
 ```bash
 python3 package/tool/ordexa.py red T-04 B-021 B-022      # 这一组的编号，空格隔开
 ```
@@ -163,7 +165,7 @@ python3 package/tool/ordexa.py proof B-024 --break /tmp/B-024.patch
 python3 package/tool/ordexa.py done T-04
 ```
 
-它在当前提交上跑这块业务的全部非浏览器测试；收口这块时再跑全部的。这张卡的浏览器测试刚由 `refactor` 在同样的代码上跑过，直接引用那次的结果。
+它在当前提交上先跑 `check`，再跑这块业务的全部非浏览器测试；收口这块时再跑全部的。这张卡的浏览器测试刚由 `refactor` 在同样的代码上跑过，直接引用那次的结果。
 
 - 弄红了别的卡的测试：先认定是你改坏了，修代码。确实是规则变了，才改那条旧测试，并写 `--tests-changed "R-005 改成按物品算，见 D-03"`。
 - 工作区不干净：看清是什么。该提交的由 `refactor` 提交；生成物加进 `.gitignore`。
