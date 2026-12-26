@@ -275,6 +275,33 @@ class Checks(Case):
         for name in ("work.py", "reports.py"):
             self.assertNotIn("starters", (tool.parent / name).read_text(encoding="utf-8"), "施工方手里没有 starters/")
 
+    def test_packed_from_a_read_only_skill(self):
+        """装好的 skill 整个只读：照样成包，和可写的那份逐字节一样，解开都能写，脚本还能执行，临时目录不剩。"""
+        self.planning()
+        script = self.skill / "starters/node-next/scripts/hello.sh"
+        write(self.skill, {script.relative_to(self.skill): "#!/bin/sh\necho 好\n"})
+        script.chmod(0o755)
+        files = full()
+        files["commands.json"]["starter"] = {".": "node-next", "weapp": "weapp-native"}
+        self.packed(files)
+        self.plan("pack")
+        archive, = self.root.glob("*.zip")
+        writable = archive.read_bytes()
+        archive.unlink()
+        self.lock(self.skill)
+        self.plan("pack", says="成包了")
+        self.assertEqual(archive.read_bytes(), writable)
+        self.assertEqual([p.name for p in (self.box / "tmp").iterdir()], [])
+        with zipfile.ZipFile(archive) as stream:
+            modes = {i.filename: i.external_attr >> 16 for i in stream.infolist()}
+        self.assertEqual({n for n, m in modes.items() if m != 0o644}, {"package/starter/scripts/hello.sh"})
+        self.assertEqual(modes["package/starter/scripts/hello.sh"], 0o755)
+        if shutil.which("unzip"):
+            subprocess.run(["unzip", "-q", str(archive), "-d", str(self.box / "包")], check=True)
+            for path in (self.box / "包").rglob("*"):
+                self.assertTrue(path.stat().st_mode & 0o200, path)
+            self.assertEqual(subprocess.run([str(self.box / "包/package/starter/scripts/hello.sh")], stdout=subprocess.PIPE, text=True).stdout, "好\n")
+
     def fill(self, files):
         for path in sorted((self.root / "package").rglob("*"), reverse=True):
             path.unlink() if path.is_file() else path.rmdir()
@@ -426,6 +453,27 @@ class Checks(Case):
         self.assertIn("S-1 有 11 张卡，超过 10 张", sized(10, 1))
         self.assertNotIn("多半把同一条规则", sized(3, 11))
         self.assertIn("1 条需求写了 41 条行为，多半把同一条规则", sized(2, 17))
+
+    def test_init_from_read_only_folders(self):
+        """skill 和资料夹都只读：工作目录里的目录、抄过来的模板都能写，只有资料文件只读。"""
+        skill, source, root = make_skill(self.box / "技 能"), self.box / "一夹", self.box / "工作"
+        shutil.copytree(str(REPO / "templates"), str(skill / "templates"))
+        write(source, {"PRD.md": "会算库存\n", "夹/a.md": "x\n"})
+        self.lock(skill, source)
+        self.ordexa("--root", str(root), "init", str(source), tool=skill / "tool/ordexa.py")
+        rows = [p for p in (root, *root.rglob("*")) if ".git" not in p.relative_to(root).parts]
+        self.assertIn(root / "package/DECISIONS.md", rows)
+        self.assertEqual(sorted(p.relative_to(root).as_posix() for p in rows if not p.stat().st_mode & 0o200), ["sources/PRD.md", "sources/夹/a.md"])
+
+    def lock(self, *folders):
+        """这几个目录整个去掉写权限，别的位不动。收尾时把整个临时目录的写权限加回来，没过的时候也删得掉。"""
+        def back():
+            for path in self.box.rglob("*"):
+                if not path.is_symlink():
+                    path.chmod(path.stat().st_mode | 0o200)
+        self.addCleanup(back)
+        for path in [p for folder in folders for p in (folder, *folder.rglob("*"))]:
+            path.chmod(path.stat().st_mode & ~0o222)
 
     def test_questions_for_the_owner_are_printed_at_step_one(self):
         self.planning()
