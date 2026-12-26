@@ -18,7 +18,7 @@
    | `weapp-native` | 微信小程序 |
    | `electron` | 装在电脑上的程序，数据存本机 |
 
-   选了就把它的 `commands.json` 和 `deploy.json` 复制进 `package/`，写上 `"starter": "node-next"`，只改产品需要的地方；`pack` 会把整套带进包里。有小程序的照 `5c-weapp.md`。
+   选了就把它的 `commands.json` 和 `deploy.json` 复制进 `package/`，先改成可写（`<skill>` 可能是只读的，抄出来也是），写上 `"starter": "node-next"`，只改产品需要的地方；`pack` 会把整套带进包里。有小程序的照 `5c-weapp.md`。
    **没有库、没有登录的站，命令行，库，别的语言，都不套它们**：不写 `starter`，照 `6a-noserver.md` 的例子自己定。测试工具要能出 Playwright、Vitest 或 JUnit 报告。版本写到具体的号，记进 `decisions.json`。
 2. **`architecture.md`**，照模板，没有的写“没有”。页面用的类型从 `api.json` 生成，不手抄第二份；密钥只写名字、用途、缺了会怎样，不写值。
    - **几块业务都要登记的东西，一块一个文件，自动收集**：路由、菜单、演示数据、规则、文案、权限表、后台任务。在“目录”里写清放哪、谁来收；用起步模板的照它的 `README.md`“加一块业务”那张表抄。
