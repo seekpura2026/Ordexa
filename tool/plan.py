@@ -34,6 +34,11 @@ OLD_RISKS = {"high": ATTACKED, "normal": set()}    # 旧包的写法
 
 TRACED = r"(tasks|design/pages|requirements|acceptance)/|(requirements|acceptance|design/api)\.json$|design/data\.sql$"  # 改了能算出影响哪张卡的文件
 
+# DECISIONS.md 里说“这是您说的”的几种说法。前面是“要、等、不是”，后面是“就、再”的，说的是还没发生的事，不算。
+SAID = re.compile(r"您(?:已经|自己|也|都|明确|早就|当时|之前|上次)?(?:(?:说|写|定|答|答复|答应|选|提|要求|同意|确认|点头|拍板)(?:过|了|的)|要的|点[过了]头|说(?:要|不|先|只|：|“)|写(?:着|明)|要求)"
+                  r"(?!算|话|时候|以后|之后|之前|才|，?(?:我们)?[就再])")
+NOT_SAID = re.compile(r"(?:要|请|等|由|让|给|跟|向|对|替|如果|若|假如|除非|万一|以后|不是|并非|没有)$")
+
 # 每份 JSON 该长什么样。读进来就照它核对，后面的代码不用再防着类型不对。"*" 是任意键；None 是不管；没列出的键也不管。
 OPERATION = {"operationId": str, "x-requirements": [str], "x-tables": {"read": [str], "write": [str]}, "x-caller": str, "x-roles": {"*": str}, "x-module": str, "responses": {"*": None}}
 SHAPES = {
@@ -861,9 +866,42 @@ class Package(Parts, Surfaces):
             words = "、".join(r for r in RISKS if r in ATTACKED)
             self.project.remind(f"没有一张卡的 risk 写 {words}，这份计划不会有安全评审" + (f"。可它有{has}：没有人会去攻，越权、改错钱要到上线以后才知道。现在就给做{has}的卡写上" if has else "。碰到这几样的卡要写上") + how)
 
+    def not_his(self, ident):
+        """这条 R、D 为什么不是负责人说的；是他说的、说不准的，就是空的。proposed 的 D 有了 answer，就是他答过的。"""
+        decisions = by_id(self.decisions(need=False))
+        ours = lambda d: d.get("status") == "proposed" and not d.get("answer", "").strip()  # noqa: E731
+        told = lambda d: f"{d['id']}“{d.get('topic', '')}”的 status 是 proposed，是我们先定的"  # noqa: E731
+        if ident in decisions:
+            return told(decisions[ident]) if ours(decisions[ident]) else ""
+        row = by_id(self.requirements(need=False)).get(ident, {})
+        based = [d for d in decisions.values() if mentions(row.get("note", ""), d["id"])]
+        if any(map(ours, based)):
+            return "它的 note 里 " + "；".join(told(d) for d in based if ours(d))
+        return "它的 origin 是 added，是我们加的" if row.get("origin") == "added" and not any(d.get("answer", "").strip() for d in based) else ""
+
+    def check_said(self, page):
+        """一个分句里说“您说的”，同一分句里的编号就得真是他说的。"""
+        rows = []
+        for number, line in enumerate(page.splitlines(), 1):
+            for clause in re.split(r"[。；;]", line):
+                if not any(not NOT_SAID.search(clause[:m.start()]) for m in SAID.finditer(clause)):
+                    continue
+                for part in clause.split("，"):
+                    if "我们" in part and not SAID.search(part):
+                        continue  # “……，R-012 是我们先这么定的”，说清了是谁定的
+                    for ident in dict.fromkeys(re.findall(r"(?<![A-Za-z0-9-])[RD]-\d+", part)):
+                        why = self.not_his(ident)
+                        if why:
+                            rows.append((f"{ident} 说成了负责人说的，其实{why}：{clause.strip()[:60]}", f"package/DECISIONS.md:{number}"))
+        if rows and self.project.building:  # 旧包已经这么写了，不挡施工
+            self.project.remind("DECISIONS.md 把我们定的说成了负责人说的：" + trace.listed(f"{where.split(':')[-1]} 行 {what}" for what, where in rows))
+        elif rows:
+            trace.tell(self, "出处不对", rows, "改成“我们先这么定，不同意就……”，别说是他说的。他真说过，就把原话写进那条决定的 answer；需求是资料里有的，origin 改成 written，写上出处")
+
     def check_8(self):
         start = self.text("START.md")
         page = self.text("DECISIONS.md", need=False)
+        self.check_said(page)
         added = [f"\n  - {r['id']} {r.get('text', '')}" for r in self.requirements() if r.get("origin") == "added" and r.get("scope") == "in" and not mentions(page, r["id"])]
         if added and not self.project.building:
             self.project.remind(f"这 {len(added)} 条是我们加的，这一版要做，DECISIONS.md 里没有它们的编号。“我们加了的”那一节讲到了没有：" + "".join(added))

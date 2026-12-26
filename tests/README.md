@@ -44,6 +44,8 @@ S-2 的卡里还有一条上一张卡就做成了的行为：`red` 拦下来，�
 |---|---|
 | 缺文件、断链、没归属、没覆盖、出处不对、有密钥 | `unit/test_checks.py` |
 | 给人看的面要有样板页的定稿图、能打开的网页和“招牌”；没参与的人用过一遍才成得了包；样板页要负责人一句话，没有就成不了包；`next` 第 5 步点哪份说明；上线之前才要的东西 | `unit/test_surfaces.py` 的 `Looks`，`unit/test_checks.py` |
+| `DECISIONS.md` 把我们定的说成负责人说的；“您说一声就改”这类不误拦 | `unit/test_surfaces.py` 的 `Says`，名字里有 `owner` |
+| skill 装成只读：`init`、`pack` 照样行，压缩包和可写时一字不差，解开能写、脚本能执行 | `unit/test_checks.py`，名字里有 `read_only` |
 | 新电脑没设 git 身份，`init` 以后照样能提交 | `unit/test_checks.py` |
 | 两个目录各跑各的宽度，真的 Playwright，从 `exam` 到 `verify` | `tools/test_real_tools.py` 的 `TwoPlaces` |
 | 没去处，有文件没人读过（只有原型、只有表格也一样）；对着原文和字段查的五样（设计 3.7） | `unit/test_trace.py`，每条规则都有过的和不过的 |

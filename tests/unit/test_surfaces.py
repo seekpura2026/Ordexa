@@ -537,6 +537,43 @@ class Says(unittest.TestCase):
         self.assertNotIn("没有人会去攻", "".join(self.risky(roles={"公开": "不登录"})))
         self.assertEqual(self.notes(cli(), "不会有", building=True), [], "成包以后不再说")
 
+    def owner(self, *lines, building=False):
+        """office 的几条：R-012 导出是我们加的，R-013 打印照 D-04，R-014 加急照他答过的 D-05，R-015 撤回是资料里写的。"""
+        files = cli()
+        files["requirements.json"] += [{"id": i, "text": t, "source": s, "origin": o, "scope": "out", "note": n} for i, t, s, o, n in (
+            ("R-012", "申领记录能导出", [], "added", "X-01"), ("R-013", "批准单能打印", ["PRD.md:1"], "written", "照 D-04"),
+            ("R-014", "加急的申领", [], "added", "照 D-05"), ("R-015", "申领能撤回", ["PRD.md:1"], "written", ""))]
+        files["decisions.json"] = [{"id": i, "topic": t, "status": s, "choice": "不做", "source": ["PRD.md:1"], "reason": "", "alternative": "", "ask": False, "answer": a} for i, t, s, a in (
+            ("D-04", "要不要打印批准单", "proposed", ""), ("D-05", "要不要加急", "proposed", "要，主管批"), ("D-06", "领到哪一层", "written", ""))]
+        files["DECISIONS.md"] = "# 给负责人的一页\n" + "\n".join(lines) + "\n"
+        with tempfile.TemporaryDirectory() as folder:
+            write(Path(folder) / ("package" if building else ""), {"sources/PRD.md": "会算库存\n"})
+            write(Path(folder) / "package", files)
+            if building:
+                write(folder, {"package/MANIFEST.json": {"files": {}}, "START.md": "开始"})
+            pack = plan.Package(base.Project(folder))
+            pack.check(8)
+            return [p.text() for p in pack.problems if "负责人说的" in p.what], [n for n in pack.project.notes if "负责人说的" in n]
+
+    def test_ours_told_as_the_owners(self):
+        bad, _ = self.owner("## 这一版不做的", "- 撤回（R-015）、打印批准单（R-013）您说了不要。")
+        self.assertEqual(len(bad), 1, bad)
+        for word in ("DECISIONS.md:3", "R-013", "D-04“要不要打印批准单”的 status 是 proposed", "我们先这么定，不同意就"):
+            self.assertIn(word, bad[0])
+        self.assertIn("R-012 说成了负责人说的，其实它的 origin 是 added", self.owner("- 您要求能导出申领记录（R-012）")[0][0])
+        for line in ("领用上限照您定的 D-04", "D-04 您点过头", "D-04：您答的是不打印", "按您写的，不打印 D-04", "您明确说不打印，见 D-04", "打印是您要的（D-04）", "| 打印批准单 | 您说不要 | D-04 |",
+                     "您说一声就改；打印您说过不要（D-04）", "您当时要求 R-012，R-015 也是", "您说先不做（D-04），我们照办"):
+            self.assertEqual(len(self.owner(line)[0]), 1, line)
+        self.assertEqual(len(self.owner("您说了不要：R-012、R-013、D-04")[0]), 3)
+        self.assertEqual((self.owner("打印您说了不要（D-04）", building=True)[0], len(self.owner("打印您说了不要（D-04）", building=True)[1])), ([], 1), "旧包只提醒")
+
+    def test_not_about_what_the_owner_said(self):
+        for line in ("打印批准单（D-04）先不做，您说一声就改", "## 要您定的 D-04", "要您给的：打印机型号（D-04）", "您没答的：D-04", "D-04 等您定了再做", "D-04 您定了我们再做", "D-04 您说了算", "如果您说要打印，就加上 D-04",
+                     "您说要就加上 D-04", "D-04 您同意的话就这么做", "免审批的件数要您点头（D-04）", "改过几次您看得到（R-012）", "D-04 不是您说的，是我们先定的", "请您写明用哪台打印机（D-04）", "这条还没跟您说过：D-04",
+                     "导出（R-012）比您的原话窄：只导当月", "您说了不要撤回（R-015）。打印（D-04）我们先不做，不同意就加", "撤回您说了不要（R-015），打印（D-04）我们先这么定，不同意就说",
+                     "加急您答过要做（D-05、R-014）", "领到三楼是您写的（D-06）", "您说了不要打印", "您说了不要：R-099"):
+            self.assertEqual(self.owner(line), ([], []), line)
+
     def test_added_by_us_and_not_told(self):
         files = cli()
         files["requirements.json"] += [{"id": i, "text": t, "source": [], "origin": o, "scope": s} for i, t, o, s in (

@@ -53,9 +53,9 @@ def init(root, source):
         shutil.copy2(str(source), str(target / source.name))
     else:
         shutil.copytree(str(source), str(target), ignore=lambda _, names: [n for n in names if n in SKIP])
-    for path in target.rglob("*"):
-        if path.is_file() and not path.is_symlink():
-            path.chmod(0o444)
+    for path in (target, *target.rglob("*")):  # 资料文件只读；目录要能写，资料夹本来只读的也是
+        if not path.is_symlink():
+            path.chmod(0o444 if path.is_file() else path.stat().st_mode | 0o200)
     project = Project(root)
     templates = SKILL / "templates"
     for path in sorted(templates.rglob("*")) if templates.is_dir() else []:
@@ -180,13 +180,30 @@ def secret_in_line(line):
     return ""
 
 
+def copy_file(source, target):
+    """只抄内容和执行位，不抄“只读”：装好的 skill 整个只读是正常的，抄出来的要能写、能删。"""
+    shutil.copyfile(str(source), str(target))
+    target.chmod(0o755 if source.stat().st_mode & 0o100 else 0o644)
+
+
+def copy_tree(source, target, leaves_out=SKIP.__contains__):
+    """整个目录照上面那样抄；目录都是新建的，已经有的就往里加。"""
+    target.mkdir(parents=True, exist_ok=True)
+    for path in sorted(source.iterdir()):
+        if not leaves_out(path.name):
+            if path.is_dir():
+                copy_tree(path, target / path.name, leaves_out)
+            else:
+                copy_file(path, target / path.name)
+
+
 def copy_part(source, target, what):
     files = [p for p in sorted(source.glob("*")) if p.is_file() and p.name not in SKIP] if source.is_dir() else []
     if not files:
         raise Usage(f"skill 不完整：缺 {what}（{source}）")
     target.mkdir(parents=True, exist_ok=True)
     for path in files:
-        shutil.copyfile(str(path), str(target / path.name))
+        copy_file(path, target / path.name)
 
 
 def starter_leaves_out(name):
@@ -196,9 +213,9 @@ def starter_leaves_out(name):
 def copy_starters(places, target):
     """起步模板跟着包走，几套叠成一份骨架，点开头的文件也带上。两份 json 包里已经有了，不带；编译和打包出来的也不带。"""
     for place, name in sorted(places.items(), key=lambda x: x[0] != "."):
-        shutil.copytree(str(SKILL / "starters" / name), str(target / place), ignore=lambda _, names: [n for n in names if starter_leaves_out(n)], dirs_exist_ok=True)
+        copy_tree(SKILL / "starters" / name, target / place, starter_leaves_out)
         if not (SKILL / "starters" / name / "README.md").is_file():  # 网站的两套共用一份说明
-            shutil.copyfile(str(SKILL / "starters/README.md"), str(target / place / "README.md"))
+            copy_file(SKILL / "starters/README.md", target / place / "README.md")
 
 
 def page_helpers(package):
@@ -240,7 +257,7 @@ def pack(project):
     out = project.root / (re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "-", project.root.name) + "-package.zip")
     with tempfile.TemporaryDirectory(prefix="ordexa-pack-") as folder:
         stage = Path(folder) / "stage"
-        shutil.copytree(str(project.package), str(stage / "package"), ignore=lambda _, names: [n for n in names if n in SKIP])
+        copy_tree(project.package, stage / "package")
         for name, text in package.merged().items():  # 施工方用合好的一份
             shutil.rmtree(str(stage / "package" / name.rsplit(".", 1)[0]))
             (stage / "package" / name).write_text(text, encoding="utf-8")
@@ -252,9 +269,9 @@ def pack(project):
         copy_starters(package.starters(), stage / "package/starter")
         for name, source in page_helpers(package).items():
             (stage / "package" / name).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(str(source), str(stage / "package" / name))
+            copy_file(source, stage / "package" / name)
         write_lines(package, stage)
-        shutil.copytree(str(project.root / "sources"), str(stage / "package/sources"), copy_function=shutil.copyfile, ignore=lambda _, names: [n for n in names if n in SKIP])
+        copy_tree(project.root / "sources", stage / "package/sources")
         (stage / "package/MANIFEST.json").write_text(to_json({"after_review": later, "files": manifest(stage / "package")}), encoding="utf-8")
         found = secrets(stage)
         if found:
@@ -263,7 +280,7 @@ def pack(project):
         with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
             for path in sorted(p for p in stage.rglob("*") if p.is_file()):
                 info = zipfile.ZipInfo(path.relative_to(stage).as_posix(), (1980, 1, 1, 0, 0, 0))
-                info.compress_type, info.external_attr = zipfile.ZIP_DEFLATED, 0o644 << 16
+                info.compress_type, info.external_attr = zipfile.ZIP_DEFLATED, (0o755 if path.stat().st_mode & 0o100 else 0o644) << 16
                 archive.writestr(info, path.read_bytes())
         recheck(temporary, Path(folder) / "again")
         shutil.copyfile(str(temporary), str(out))
